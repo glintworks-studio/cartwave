@@ -9,7 +9,17 @@ Baseline: `main` exported to `../before-batch5`. Machine: Windows 11 Pro 26200 (
 
 ## 1. Summary (one screen)
 
-GATES_TABLE
+**Six of the seven gates pass; gate 7 fails (A3's number), so nothing was merged.** Build a68efca.
+
+| Gate | Result |
+|---|---|
+| 1 bit-identical audio | **PASS.** 308 project files: 242 identical, 66 changed, all with studio tracks (A3); all 308 identical with the studio tracks muted. Game export: 68 of 101 files identical to `main`, the other 33 studio renders (A3); all 101 identical to the A3 build |
+| 2 visual regression | **PASS, with one re-shoot.** 100 %: every change labelled. 150 %: 2 unlabelled px in `mixer_selected` at (20, 520). Two re-shoots of unmodified `main` differ from each other by those 2 px, and the branch equals one of them outside the labelled top bar |
+| 3 tests | **PASS, with harness flakes.** `cargo test` 325 passed, 0 failed, 3 ignored, debug and release; clippy clean; 0 warnings. Suites: shell 49, design 23, polish 14, polish 2 92, 4a 53, 4b 43, PB 13, AU 18 without a FAIL. Batch 3: AT-25 failed once (a solo click lost), then 79 of 79 in 4 repeats. DP-03 (a lost click) failed 2 of 4 earlier runs. Neither flake is fixed |
+| 4 audio | **PASS.** 600 s, 224,974 blocks matched, 0 mismatched, 0 dropouts, 0 allocation violations; 16 overrides, 15 re-enables (the script's header asks for 31.6 events, which 600 s at 19 s can't give: 31 is the most) |
+| 5 performance | **PASS** on one run of 10 rounds, nothing left out ([table](docs/batch5/perf/gate/perf_summary.md)), **after three failed runs of earlier builds** (B5-D14, D15; [the last](docs/batch5/perf/failed-e265df8/perf_summary.md)). Drawing on 2,000 points +92 k/frame (SE 32; limit 235), 32 parameters playing +30 k/frame and +43 k/callback (limit 141), scrolling -467, time selection -53. Over the limit but inside the noise, so passing by the rule: `zoom_wheel` +298 (SE 208), `header_width` +549 (SE 520). The automation scenarios compare plain and automated songs on this build: `main` has no automation to compare with |
+| 6 lime, contrast | **PASS.** Lime 0 in 8 scenes; the lowest new label 4.98 : 1 |
+| 7 A2, A3, A4 | **FAIL: A3.** The 50 ms swing must go below 0.005; 141 of 202 presets do, **61 don't** (worst 0.041). The prompt allows reported exceptions for loudness, not for this. "Peaks roughly symmetric" is doubtful as well: 70 presets stay under 0.6 balance. A2 passes by its own clause (as far as the voice goes, gap reported). A4: nothing private tracked or in the history |
 
 **What changed.**
 - **A1** The mixer view hides the bottom pane (the Detail View) by default; **Shift+Tab** shows or
@@ -42,7 +52,7 @@ GATES_TABLE
 |---|---|
 | A1 the mixer and the bottom pane | **Met.** Hidden by default in the mixer, Shift+Tab shows / hides it there, per view for the session (AU-18). The mixer at 100 % and 150 % against `pre-presets`: only the strips' scrollbar thumb differs (the 420 px browser) ([report](docs/batch5/regression/a1-diff-100/report-100.md), [screen](docs/screens/batch5/mixer-pane-hidden.png)). |
 | A2 three quiet presets | **Partly met: the targets aren't reachable.** Projects keep instrument copies, so the presets changed in place (299 of 299 old project files identical). Raised with the bank's own mechanism as far as the voice goes (Volume 15, the macro's loudest step 15, its shape kept): Pizzicato −33.4 → −31.6 LUFS (target −26.3), Music Box −34.7 → −30.3 (−26.3), Menu Blip −37.3 → −33.9 (−30.1). Remaining gaps 5.3, 4.0 and 3.8 LU (after A3 −31.6 / −30.3 / −33.9 are the pack's numbers): a thin pulse with a fast decay at the voice's maximum. Closing them needs a character change (the duty or the decay), Mika's call. WAVs, `levels.md`, PROVENANCE change lines done. |
-| A3 studio baseline steps | **Met where it is DC; reported where it isn't.** Cause: unipolar voices + a 5 Hz bus blocker. Fix: bipolar voices. 50 ms swing ≤ 0.005: **27 → 141 of 202**; none worse; worst 0.18 → 0.041; the DC over each whole sound ≤ 0.0006 (was up to 0.0082); peak balance median 0.52 → 0.88; no clipping; loudness within ±0.3 LU for 196 (exceptions −0.56 … +0.35, listed). The 61 still over 0.005 are basses, noise drums / FX and DPCM: a 50 ms window catches their own low waveform (their locked twins measure the same way). Locked tracks bit-identical in all 308 project files. Re-baseline: [a3-rebaseline.md](docs/batch5/a3-rebaseline.md). Cost: none measurable (64-track render 2.45–2.57 s vs 2.50–2.53 s). |
+| A3 studio baseline steps | **Number not met (gate 7 fails): 61 of 202 presets stay over 0.005.** Cause: unipolar voices + a 5 Hz bus blocker. Fix: bipolar voices. 50 ms swing ≤ 0.005: **27 → 141 of 202**; none worse; worst 0.18 → 0.041; the DC over each whole sound ≤ 0.0006 (was up to 0.0082); peak balance median 0.52 → 0.88; no clipping; loudness within ±0.3 LU for 196 (exceptions −0.56 … +0.35, listed). The 61 still over 0.005 are basses, noise drums / FX and DPCM: a 50 ms window catches their own low waveform (an explanation, not shown for most: 7 have a locked render of their own and match it; the rest have none, so it rests on similar sounds). Locked tracks bit-identical in all 308 project files. Re-baseline: [a3-rebaseline.md](docs/batch5/a3-rebaseline.md). Cost: none measurable (64-track render 2.45–2.57 s vs 2.50–2.53 s). |
 | A4 private reference render | **Done, private.** §5. Nothing under `reference-private/` is tracked; `git status --ignored` shows it ignored before every push. |
 
 **Decisions** (each in [`docs/RUNLOG.md`](docs/RUNLOG.md)):
@@ -60,7 +70,14 @@ GATES_TABLE
 - **B5-D14** Gate 5's first run failed on the arrangement's UI thread (+0.5 to +1.2 M cycles a frame
   with 64 tracks): lane headers were built and redrawn outside Automation Mode. Fixed, then measured again.
 
-MERGE
+- **B5-D15** The last gate failure led to a **correctness bug**: Draw Mode and paste changed the envelope
+  *outside* their range. Fixed, with a test that fails on the old build; the earlier AU tests missed it.
+- **B5-D16** Gate 7 was first noted as passing. Reread against the prompt, A3's number isn't met.
+
+**Merge: none.** The prompt merges only if every gate passes, and gate 7 doesn't. No `pre-batch5` tag;
+`main` stays at 4529f1e; everything is on `batch5/automation-2`. **For the owner:** either accept A3 as it
+is (its remaining swing looks like the sounds' own low waveform, but only 7 of the presets over the limit
+have a locked render to show it) and merge, or restate A3's measure, or ask for a further DC blocker.
 
 ## 2. A3: before and after (every preset; the full table is [`docs/batch5/a3-dc.md`](docs/batch5/a3-dc.md))
 

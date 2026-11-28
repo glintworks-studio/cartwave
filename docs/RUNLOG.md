@@ -2152,3 +2152,13 @@ Entries above this heading keep the working title as written. Report: [RENAME.md
   (fails on e265df8). As Batch 4c's log says, a second sample of the same build would be choosing
   the sample; this is a new build, so **every gate reruns on it, and the 10 performance rounds run
   once: whatever they say is the result.**
+- **B5-D16 (final gates on a68efca; no merge).** Gates 1 to 6 pass on the final build; the 10
+  performance rounds ran once, as D15 committed, with nothing left out (`docs/batch5/perf/gate/`).
+  Gate 2's one unlabelled region (2 px, `mixer_selected` 150 %) appears between two shots of unmodified
+  `main`. Gate 3: AT-25 failed once in 5 runs (a lost click), DP-03 earlier 2 of 4; both unfixed.
+  **Gate 7 fails.** It had been noted as verified on the strength of D6's report, but the prompt says
+  "the baseline swing goes below 0.005" and lets only loudness have reported exceptions: 61 of 202
+  presets are over. D6's "the locked renders of the same kinds measure the same way" also claims more
+  than the table shows: 7 of the presets over the limit have a locked render of their own (all within it),
+  the other 53 listed by the table's rounding have none. Batch 4b's precedent (B4B-D34): a gate not met
+  by its letter means **no tag, no merge**; `main` stays at 4529f1e for the owner to decide.

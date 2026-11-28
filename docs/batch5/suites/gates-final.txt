@@ -1,0 +1,87 @@
+== build a68efca
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.64s
+debug 325 0 3
+release 325 0 3
+== identity
+corpus: 308 files, 242 identical (render, export and channels), 0 that neither build opens
+corpus: 308 with the locked tracks alone identical (every studio track muted)
+corpus: 66 changed, 0 of them without a studio track
+differs: studio/studio.wav
+differs: studio/studio_intro.wav
+differs: studio/studio_loop.wav
+differs: studio/studio_stem_dpcm.wav
+differs: studio/studio_stem_dpcm_intro.wav
+differs: studio/studio_stem_dpcm_loop.wav
+differs: studio/studio_stem_lead.wav
+differs: studio/studio_stem_lead_intro.wav
+differs: studio/studio_stem_lead_loop.wav
+differs: studio/studio_stem_noise.wav
+differs: studio/studio_stem_noise_intro.wav
+differs: studio/studio_stem_noise_loop.wav
+differs: studio/studio_stem_pulse_2.wav
+differs: studio/studio_stem_pulse_2_intro.wav
+differs: studio/studio_stem_pulse_2_loop.wav
+differs: studio/studio_stem_triangle.wav
+differs: studio/studio_stem_triangle_intro.wav
+differs: studio/studio_stem_triangle_loop.wav
+differs: studio/studio_stem_vrc6_pulse_1.wav
+differs: studio/studio_stem_vrc6_pulse_1_intro.wav
+differs: studio/studio_stem_vrc6_pulse_1_loop.wav
+differs: studio/studio_stem_vrc6_pulse_2.wav
+differs: studio/studio_stem_vrc6_pulse_2_intro.wav
+differs: studio/studio_stem_vrc6_pulse_2_loop.wav
+differs: studio/studio_stem_vrc6_saw.wav
+differs: studio/studio_stem_vrc6_saw_intro.wav
+differs: studio/studio_stem_vrc6_saw_loop.wav
+differs: panned/panned.wav
+differs: panned/panned_intro.wav
+differs: panned/panned_loop.wav
+differs: panned/panned_stem_lead.wav
+differs: panned/panned_stem_lead_intro.wav
+differs: panned/panned_stem_lead_loop.wav
+game export: 101 files, 68 byte-identical
+== regress
+**PASS**: every change is labelled
+**FAIL**: unlabelled changes in mixer_selected
+== suites
+shell exit 0; PASS lines 49; no FAIL lines
+batch3 exit 0; PASS lines 78; FAIL: FAIL AT-25: exclusive solo, Ctrl-click adds: [True, False, True]
+design exit 0; PASS lines 23; no FAIL lines
+polish exit 0; PASS lines 14; no FAIL lines
+p2 exit 0; PASS lines 92; no FAIL lines
+b4a exit 0; PASS lines 53; no FAIL lines
+b4b exit 0; PASS lines 43; no FAIL lines
+pb exit 0; PASS lines 13; no FAIL lines
+b5 exit 0; PASS lines 18; no FAIL lines
+logs -> ../b5-work/suites4
+== lime
+# Lime audit, Batch 5 (gate 6)
+
+| scene | lime px allowed | violations | where |
+|---|---|---|---|
+| auto_armed | 4261 | 0 | - |
+| auto_chooser | 4261 | 0 | - |
+| auto_device | 4261 | 0 | - |
+| auto_draw | 4261 | 0 | - |
+| auto_locked | 4261 | 0 | - |
+| auto_mode | 4261 | 0 | - |
+| auto_overridden | 4318 | 0 | - |
+| auto_timesel | 4261 | 0 | - |
+
+**Violations: 0**
+
+== audio
+# summary: 600 s, device "VX3211-2K (NVIDIA High Definition Audio) ú 48000 Hz ú 2 ch ú requested 256 frames"
+# callbacks 59998, frames/cb 480..1056, cost mean 0.319% p99 0.90% max 3.40% of period
+# underruns: starved 0 late 0 (overruns 0), max callback gap 10.33 ms
+# edits applied 32, edit->frame tick max 16.63 ms, send->engine max 9.71 ms, dropped commands 0
+# alloc violations 0, ui stalls 0, device rebuilds 0
+# thread cycles: audio 184.8 k/callback, ui 3772.8 k/presented frame
+# audio thread: 0.0 k instr/callback, 0.00 uJ/callback, P-core share ?; ui thread: 0 k instr/frame, 0.0 uJ/frame, P-core share ?
+# process: 0.0 M instr/s, 0.0 mW, P-core share ?, 0.0 % of a core; audio thread 0.00 M instr/s, 0.00 mW
+# overloads (CoreAudio kAudioDeviceProcessorOverload via cpal Xrun): 0; silent callbacks 0
+# cb_hist_permille: 1:8187 2:24293 3:17083 4:5041 5:2611 6:1499 7:581 8:274 9:125 10:74 11:41 12:64 13:52 14:31 15:10 16:5 17:5 18:4 19:2 20:1 22:1 23:1 24:1 26:1 27:2 28:1 30:2 31:3 33:1 34:2
+# match: 224974 blocks matched, 4 before lock, 0 mismatched; 0 mismatch runs: 0 dropouts (max 0.00 ms), 0 capture gaps, 0 foreign; tap lost 0; 1 locks; 28798254 samples compared
+# match jumps (app s: gap): 
+# loopback: 0 blocks, 0 pilot dropouts
+override events 16 (automation overridden lines 16), re-enable events 15
