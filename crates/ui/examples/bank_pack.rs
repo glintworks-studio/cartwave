@@ -107,6 +107,16 @@ fn mean_swing(x: &[f32], sr: usize) -> (f64, f64) {
     (lo, hi)
 }
 
+/// The DC over the whole sound: the mean from the first sample above -60 dBFS
+/// to the last (B5-D17: A3's measure).
+fn whole_dc(x: &[f32]) -> f64 {
+    let floor = 10f32.powf(-60.0 / 20.0);
+    let (Some(a), Some(b)) = (x.iter().position(|v| v.abs() > floor), x.iter().rposition(|v| v.abs() > floor)) else {
+        return 0.0;
+    };
+    x[a..=b].iter().map(|&v| v as f64).sum::<f64>() / (b - a + 1) as f64
+}
+
 /// Dated change lines for presets changed after they shipped.
 fn change_line(name: &str) -> &'static str {
     match name {
@@ -152,7 +162,7 @@ fn main() {
     // minimum and maximum while it sounds, the negative and positive peaks,
     // loudness and clipping. Tab-separated on stdout.
     if args.iter().any(|a| a == "--dc") {
-        println!("preset\tauthentic\trender\tmean_lo\tmean_hi\tpeak_neg\tpeak_pos\tlufs\tclips");
+        println!("preset\tauthentic\trender\tmean_lo\tmean_hi\tpeak_neg\tpeak_pos\tlufs\tclips\tdc");
         for p in bank::all() {
             let mut renders = vec![("studio", project_for(p, false))];
             if p.authentic() {
@@ -164,7 +174,7 @@ fn main() {
                 let (lo, hi) = mean_swing(&first, 48_000);
                 let (neg, pos) = first.iter().fold((0f32, 0f32), |(a, b), &v| (a.min(v), b.max(v)));
                 let lufs = ui::game_export::measure_ch(&x, 48_000, ch).map_or(f64::NEG_INFINITY, |m| m.0);
-                println!("{}\t{}\t{what}\t{lo:.5}\t{hi:.5}\t{neg:.4}\t{pos:.4}\t{lufs:.2}\t{}", p.name, p.authentic(), x.iter().any(|v| v.abs() >= 1.0));
+                println!("{}\t{}\t{what}\t{lo:.5}\t{hi:.5}\t{neg:.4}\t{pos:.4}\t{lufs:.2}\t{}\t{:.6}", p.name, p.authentic(), x.iter().any(|v| v.abs() >= 1.0), whole_dc(&first));
             }
         }
         return;

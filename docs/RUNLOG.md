@@ -2162,3 +2162,14 @@ Entries above this heading keep the working title as written. Report: [RENAME.md
   than the table shows: 7 of the presets over the limit have a locked render of their own (all within it),
   the other 53 listed by the table's rounding have none. Batch 4b's precedent (B4B-D34): a gate not met
   by its letter means **no tag, no merge**; `main` stays at 4529f1e for the owner to decide.
+- **B5-D17 (the owner accepts A3; merge).** Owner's decision on gate 7: A3 is accepted as it stands. The
+  50 ms swing was the wrong measure for basses, noise and DPCM; the whole-sound DC (<= 0.0006) and the
+  locked comparisons show the fix works. **A3's measure from now on: DC over the whole sound <= 0.001,
+  and no larger than the locked render's where one exists** (`bank_pack --dc`'s new `dc` column,
+  `a3_table.py`, `a3-dc.md`). Correction found while recording it: D6's "every studio preset" for the
+  0.0006 covered **160 of 202**. `dc_overall.py` skips `hardware/`, so the 42 authentic presets'
+  studio renders had no figure, and they are the only ones with a locked twin. Measured now: all 202
+  <= 0.001 (largest 0.000615, Sampled Tom), 0 of 42 larger than their locked render; the other columns
+  match the earlier table exactly. Only documents, the measuring tools and that dev example changed
+  after the gated build a68efca, so the gates weren't rerun. `pre-batch5` tagged, `main`
+  fast-forwarded.
