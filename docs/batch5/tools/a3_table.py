@@ -60,6 +60,18 @@ def main():
           "Swing: the larger of |min| and |max| of a 50 ms running mean while the preset sounds (full scale = 1). "
           "Peaks: negative / positive sample (balance: smaller / larger magnitude, 1.00 = symmetric). "
           "Locked: the same authentic preset on its locked channel (unchanged), for reference.\n")
+    # The measure (B5-D17, the owner): whole-sound DC; the swing is for reference.
+    dc = {n: abs(float(a[(n, "studio")]["dc"])) for n in names}
+    lock = {n: abs(float(a[(n, "locked")]["dc"])) for n in names if (n, "locked") in a}
+    over = [n for n in names if dc[n] > 0.001]
+    above = [n for n in lock if dc[n] > lock[n]]
+    top = max(dc, key=dc.get)
+    print("**The measure (since B5-D17): the DC over the whole sound (the mean from the first sample above -60 dBFS to the last) "
+          "is at most 0.001, and no larger than the locked render's where one exists.** The 50 ms swing below is kept for reference "
+          "only: it catches the own waveform of basses, noise and DPCM.\n")
+    print(f"- **{'PASS' if not over and not above else 'FAIL'}**: {len(names) - len(over)} of {len(names)} studio renders at or below 0.001 "
+          f"(largest {dc[top]:.6f}, {top})" + ("" if not over else "; over: " + ", ".join(over))
+          + f"; {len(lock)} have a locked render, {len(above)} larger than it" + ("" if not above else ": " + ", ".join(above)) + ".")
     print(f"- Studio renders: **{stats['n']}**; swing ≤ 0.005: **{stats['under_b']} before → {stats['under']} after**.")
     print(f"- Swing larger after than before: {len(stats['worse'])}" + ("" if not stats["worse"] else ": " + ", ".join(f"{n} ({x:.4f} → {y:.4f})" for n, x, y in stats["worse"])) + ".")
     print(f"- Over 0.005 after and not within the locked render's own swing (×1.25 + 0.0005), or with no locked render: {len(stats['over_locked'])}" + ("" if not stats["over_locked"] else ": " + ", ".join(f"{n} {s:.4f}" + (f" (locked {l:.4f})" if l is not None else "") for n, s, l in stats["over_locked"])) + ".")
