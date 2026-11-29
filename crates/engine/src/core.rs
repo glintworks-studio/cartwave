@@ -709,6 +709,72 @@ mod tests {
         assert_eq!(shared.edits_applied.load(Ordering::Relaxed), 6);
     }
 
+    /// Fills the command queue, as edits do while no device drains it.
+    fn fill(e: &mut crate::Engine) {
+        for _ in 0..1024 {
+            assert!(e.send(Command::Bpm(150.0)));
+        }
+        assert_eq!(e.tx.slots(), 0, "the queue is full");
+    }
+
+    /// The device comes back: callbacks, with the UI's pump tick (which
+    /// collects the garbage) between them.
+    fn catch_up(e: &mut crate::Engine, c: &mut Core) {
+        let mut out = vec![0f32; 512 * 2];
+        for _ in 0..8 {
+            c.process(&mut out, 2, 0);
+            e.collect_garbage();
+        }
+    }
+
+    /// B9: a command sent while the queue is full (no device, or a stalled
+    /// one) still reaches the engine once the queue drains. The UI records
+    /// each value as sent and never sends it again, so a lost one stays
+    /// wrong: a mute that doesn't mute, an edit that isn't heard.
+    #[test]
+    fn a_command_the_full_queue_refuses_still_arrives() {
+        use chip::driver::ParamId;
+        let (mut e, mut c) = crate::Engine::detached();
+        fill(&mut e);
+        e.send(Command::Mute(0b101));
+        e.send(Command::Param { lane: 0, id: ParamId::Duty, value: 3 });
+        e.send(Command::Param { lane: 1, id: ParamId::Duty, value: 1 });
+        e.send(Command::Bpm(90.0));
+        e.send_song(SongSnapshot::default());
+        e.send(Command::Play);
+        assert!(e.audible_position().is_none(), "the engine hasn't caught up");
+        catch_up(&mut e, &mut c);
+        let p = &c.mix.player;
+        // All at once, so a failure shows everything that was lost.
+        let got = (
+            p.driver.mute,
+            p.driver.params.get(0, ParamId::Duty),
+            p.driver.params.get(1, ParamId::Duty),
+            p.bpm(),
+            c.shared.edits_applied.load(Ordering::Relaxed),
+            p.playing(),
+        );
+        assert_eq!(got, (0b101, 3, 1, 90.0, 1, true), "(mute, duty 1, duty 2, tempo, songs, playing)");
+        assert_eq!(e.pending(), 0, "nothing left over");
+    }
+
+    /// B9: a refused command keeps its place: a later one never overtakes it.
+    #[test]
+    fn refused_commands_keep_their_order() {
+        let (mut e, mut c) = crate::Engine::detached();
+        fill(&mut e);
+        e.send(Command::Seek(1920.0));
+        e.send(Command::Play);
+        e.send(Command::Stop);
+        e.send(Command::Mute(1));
+        // The queue has room again, but the UI hasn't ticked yet.
+        c.process(&mut vec![0f32; 512 * 2], 2, 0);
+        e.send(Command::Mute(2));
+        catch_up(&mut e, &mut c);
+        let p = &c.mix.player;
+        assert_eq!((p.position(), p.playing(), p.driver.mute), (1920.0, false, 2), "(position, playing, mute)");
+    }
+
     #[test]
     fn detects_injected_stall_as_late_callback() {
         let (mut c, mut tx, _grx, shared) = core();
