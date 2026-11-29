@@ -99,3 +99,26 @@ crates/ui      the interface (library; plugin-reusable)
 crates/app     the standalone window
 docs/          reports, scenario/bench tools, screenshots, songs, the UX audit
 ```
+
+## 6. How agents work here
+
+Agents follow **the internal factory process**. In general terms:
+
+- Work comes as small tickets, each with acceptance checks. VISION.md is checked first.
+- Each ticket is built on its own local branch, test first for bugs, and reviewed on its diff.
+- **The gates must pass**: build, tests in debug and release, clippy, bit-identical audio, visual
+  regression and the performance rule (ENGINE.md §7b) where they apply. A gate that didn't run
+  counts as not passed.
+- **Only low-risk changes that can be undone merge without the owner**, under the owner's standing
+  go-ahead for them. Everything else waits for the owner: the file format, golden or migration
+  hashes and re-baselined renders, licences and provenance, third-party code, deletions, anything
+  public, anything with a wide effect, and any change to sound or to what's on screen.
+- Agents never push, open pull requests or add remotes themselves, and never rewrite history.
+- A change to sound waits for a listening check and a visible change for a screenshot check, by a
+  person. An agent attaches what they need and doesn't claim the check itself.
+
+## Agent skills
+
+- Issue tracker: `docs/agents/issue-tracker.md`
+- Triage labels: `docs/agents/triage-labels.md`
+- Domain docs: single-context, VISION.md first. `docs/agents/domain.md`
