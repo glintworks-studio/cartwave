@@ -25,17 +25,32 @@ pub fn wrap_loop(t: f64, start: f64, end: f64) -> f64 {
     if end <= 0.0 || t < end {
         return t;
     }
-    let start = if start < end { start.max(0.0) } else { 0.0 };
+    let start = effective_start(start, end);
     // `t >= end > start` here, so the remainder is never negative (no_std: no rem_euclid).
     start + (t - start) % (end - start)
+}
+
+/// The loop start a wrap goes to: one at or past the end counts as 0.
+fn effective_start(start: f64, end: f64) -> f64 {
+    if start < end { start.max(0.0) } else { 0.0 }
+}
+
+/// The last whole tick before the loop `start..end` (-1 for a loop from 0):
+/// notes start on whole ticks, so `note start > before_loop` is exactly
+/// `note start >= loop start`.
+fn before_loop(start: f64, end: f64) -> f64 {
+    let start = effective_start(start, end);
+    let floor = start as u64 as f64; // no_std: no ceil
+    if floor < start { floor } else { floor - 1.0 }
 }
 
 /// Called by `Player::render_with` on the console's clock.
 pub trait TickHook {
     /// A frame tick at CPU cycle `cycle` (before the console's own), with
     /// the song positions the driver gets (`prev`: the previous tick's,
-    /// `None` after a seek or start; -1 after a loop wrap).
-    fn tick(&mut self, rom: &[u8; crate::dmc::ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, playing: bool);
+    /// `None` after a seek or start; just before the loop start after a loop
+    /// wrap, with `wrapped` set).
+    fn tick(&mut self, rom: &[u8; crate::dmc::ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, wrapped: bool, playing: bool);
     /// The console has rendered `out`, up to (excluding) CPU cycle `end`.
     fn chunk(&mut self, rom: &[u8; crate::dmc::ROM_SIZE], end: u64, out: &mut [f32]);
 }
@@ -45,7 +60,7 @@ pub struct NoHook;
 
 impl TickHook for NoHook {
     #[inline]
-    fn tick(&mut self, _: &[u8; crate::dmc::ROM_SIZE], _: u64, _: Option<f64>, _: f64, _: bool) {}
+    fn tick(&mut self, _: &[u8; crate::dmc::ROM_SIZE], _: u64, _: Option<f64>, _: f64, _: bool, _: bool) {}
     #[inline]
     fn chunk(&mut self, _: &[u8; crate::dmc::ROM_SIZE], _: u64, _: &mut [f32]) {}
 }
@@ -184,19 +199,20 @@ impl Player {
         self.driver.vrc6 = on;
     }
 
-    /// The (previous, current) song positions the next frame tick sees.
-    fn tick_positions(&self) -> (Option<f64>, f64) {
+    /// The (previous, current) song positions the next frame tick sees, and
+    /// whether it is the first one after a loop wrap.
+    fn tick_positions(&self) -> (Option<f64>, f64, bool) {
         let pos = self.position();
-        let prev = match self.prev_tick_pos {
-            // Wrapped at the loop end: everything from 0 counts as new.
-            Some(p) if pos < p => Some(-1.0),
-            p => p,
-        };
-        (prev, pos)
+        match self.prev_tick_pos {
+            // Wrapped at the loop end: everything from the loop start on
+            // counts as new, nothing before it (it may have ended long ago).
+            Some(p) if pos < p => (Some(before_loop(self.loop_start, self.loop_end)), pos, true),
+            p => (p, pos, false),
+        }
     }
 
     fn frame_tick(&mut self, song: &Song) {
-        let (prev, pos) = self.tick_positions();
+        let (prev, pos, _) = self.tick_positions();
         self.writes.clear();
         self.driver.tick(song, prev, pos, self.playing, &mut self.writes);
         for &(a, v) in self.writes.as_slice() {
@@ -220,8 +236,8 @@ impl Player {
             while self.next_tick_x2 / 2 < end {
                 let t = self.next_tick_x2 / 2;
                 self.synth.run_until(t);
-                let (prev, pos) = self.tick_positions();
-                hook.tick(&self.synth.rom, t, prev, pos, self.playing);
+                let (prev, pos, wrapped) = self.tick_positions();
+                hook.tick(&self.synth.rom, t, prev, pos, wrapped, self.playing);
                 self.frame_tick(song);
                 self.next_tick_x2 += CPU_CYCLES_PER_FRAME_X2;
             }

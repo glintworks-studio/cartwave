@@ -388,7 +388,8 @@ impl Driver {
     }
 
     /// One frame tick. `pos` is the song position (ticks) now, `prev` the one
-    /// at the previous tick (`None` after a seek, a wrap or when starting).
+    /// at the previous tick (`None` after a seek or when starting; just before
+    /// the loop start after a wrap).
     /// `playing == false` releases everything.
     pub fn tick(&mut self, song: &Song, prev: Option<f64>, pos: f64, playing: bool, w: &mut Writes) {
         self.ticks += 1;
