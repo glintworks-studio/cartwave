@@ -8,21 +8,30 @@ use std::thread::JoinHandle;
 use crate::file::{self, Project};
 use crate::history::Doc;
 
-#[derive(Default)]
-pub(crate) struct Autosave {
-    /// The document last written to the recovery file.
-    written: Option<Doc>,
-    /// The write in progress, or ended since the last interval, and its
-    /// document: written only once the write has succeeded.
-    writing: Option<(Doc, JoinHandle<Result<(), String>>)>,
+type Writing = JoinHandle<Result<(), String>>;
+
+/// `X`: the project's fields outside undo (mute, solo, Main gain, filter,
+/// format …), compared with the document (B6).
+pub(crate) struct Autosave<X> {
+    /// The document and extras last written to the recovery file.
+    written: Option<(Doc, X)>,
+    /// The write in progress, or ended since the last interval, with its
+    /// document and extras: written only once the write has succeeded.
+    writing: Option<((Doc, X), Writing)>,
 }
 
-impl Autosave {
-    /// An autosave is due: write `project` (whose document is `d`) to `path`
-    /// on a thread, unless the recovery file has `d` already. A write that
-    /// failed left the file as it was, so `d` is tried again here. A write
+impl<X> Default for Autosave<X> {
+    fn default() -> Self {
+        Self { written: None, writing: None }
+    }
+}
+
+impl<X: PartialEq> Autosave<X> {
+    /// An autosave is due: write `project` (whose document and extras are `d`, `x`) to `path`
+    /// on a thread, unless the recovery file has them already. A write that
+    /// failed left the file as it was, so they are tried again here. A write
     /// still in progress is left to end (two would share the temporary file).
-    pub(crate) fn due(&mut self, d: Doc, path: Option<PathBuf>, project: impl FnOnce() -> Project) {
+    pub(crate) fn due(&mut self, d: Doc, x: X, path: Option<PathBuf>, project: impl FnOnce() -> Project) {
         if self.writing.as_ref().is_some_and(|(_, w)| !w.is_finished()) {
             return;
         }
@@ -32,17 +41,17 @@ impl Autosave {
                 self.written = Some(doc);
             }
         }
-        if self.written.as_ref().is_some_and(|w| w.same_as(&d)) {
+        if self.written.as_ref().is_some_and(|(w, wx)| w.same_as(&d) && *wx == x) {
             return;
         }
         let Some(path) = path else { return };
         // Serialising a big song takes milliseconds: off the UI thread.
         let p = project();
-        self.begin(d, move || file::save(&p, &path));
+        self.begin((d, x), move || file::save(&p, &path));
     }
 
     /// Starts the write of `d`.
-    fn begin(&mut self, d: Doc, write: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    fn begin(&mut self, d: (Doc, X), write: impl FnOnce() -> Result<(), String> + Send + 'static) {
         self.writing = Some((d, std::thread::spawn(write)));
     }
 }
@@ -52,7 +61,7 @@ mod tests {
     use super::*;
 
     struct Rig {
-        a: Autosave,
+        a: Autosave<()>,
         p: Project,
         dir: PathBuf,
         /// Writes started.
@@ -89,7 +98,7 @@ mod tests {
         fn interval(&mut self) {
             let d = Doc::of(&self.p.arrangement, self.p.bpm, self.p.arrangement.console_params());
             let (p, path, tries) = (self.p.clone(), self.path(), &mut self.tries);
-            self.a.due(d, Some(path), || {
+            self.a.due(d, (), Some(path), || {
                 *tries += 1;
                 p
             });
@@ -162,7 +171,7 @@ mod tests {
         r.writable();
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let d = Doc::of(&r.p.arrangement, r.p.bpm, r.p.arrangement.console_params());
-        r.a.begin(d, move || {
+        r.a.begin((d, ()), move || {
             let _ = wait.recv();
             Ok(())
         });
@@ -170,7 +179,7 @@ mod tests {
         let d = Doc::of(&r.p.arrangement, r.p.bpm, r.p.arrangement.console_params());
         let (p, path) = (r.p.clone(), r.path());
         let mut second = false;
-        r.a.due(d, Some(path), || {
+        r.a.due(d, (), Some(path), || {
             second = true;
             p
         });
