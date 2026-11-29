@@ -100,6 +100,33 @@ impl Engine {
         }
     }
 
+    /// Tests: an engine with no host thread and no device, and the core the
+    /// test runs in the device's place (the same queue sizes as `start`).
+    #[cfg(test)]
+    pub(crate) fn detached() -> (Self, Box<core::Core>) {
+        let cfg = EngineConfig::default();
+        let (tx, rx) = RingBuffer::new(COMMAND_QUEUE);
+        let (gtx, grx) = RingBuffer::new(GARBAGE_QUEUE);
+        let shared = Arc::new(Shared::default());
+        let epoch = Instant::now();
+        let core = core::Core::new(cfg.sample_rate, rx, gtx, shared.clone(), epoch);
+        let e = Self {
+            tx,
+            reconfig: Arc::new(host::Reconfig { cfg: Mutex::new(None), err: Arc::default() }),
+            garbage: grx,
+            shared,
+            epoch,
+            stop: Arc::default(),
+            host: None,
+            info: Arc::default(),
+            sent: 0,
+            dropped: 0,
+            sample_rate: cfg.sample_rate,
+            cfg,
+        };
+        (e, core)
+    }
+
     /// Switches the output device, buffer size or sample rate while running
     /// (Settings > Audio). The host drops the stream and rebuilds it through
     /// the same path as a device change; the song, transport and chip state
