@@ -270,6 +270,16 @@ impl Envelope {
     }
 }
 
+/// One clip's move, for `Automation::carry_all`: what `carry` takes.
+#[derive(Clone, Copy, Debug)]
+pub struct Carry {
+    pub from: AutoOwner,
+    pub to: AutoOwner,
+    pub start: u32,
+    pub len: u32,
+    pub dt: i64,
+}
+
 /// Every envelope of the song, plus the per-session state around them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Automation {
@@ -343,20 +353,28 @@ impl Automation {
     /// off; manual 26.9.2). On another track, each envelope moves to the same
     /// parameter there.
     pub fn carry(&mut self, from: AutoOwner, to: AutoOwner, start: u32, len: u32, dt: i64) {
-        if dt == 0 && from == to {
+        self.carry_all(&[Carry { from, to, start, len, dt }]);
+    }
+
+    /// `carry` for clips moved together. Every range is read before any is
+    /// written: one clip may land where another was (B3).
+    pub fn carry_all(&mut self, moves: &[Carry]) {
+        let stays = |m: &Carry| m.dt == 0 && m.from == m.to;
+        if moves.iter().all(stays) {
             return;
         }
-        let keys: Vec<AutoKey> = self.envs.keys().filter(|(o, _)| *o == from).cloned().collect();
-        for k in keys {
-            let end = start.saturating_add(len);
-            if from == to {
-                self.edit(&k).shift_range(start, end, dt);
-            } else {
-                let clip = self.edit(&k).copy_range(start, end);
-                self.edit(&k).delete_range(start, end);
-                let at = (start as i64 + dt).max(0) as u32;
-                self.edit(&(to, k.1.clone())).paste(at, len, &clip);
+        let mut read = Vec::new();
+        for m in moves.iter().filter(|m| !stays(m)) {
+            for (k, e) in self.envs.iter().filter(|((o, _), _)| *o == m.from) {
+                read.push((*m, k.clone(), e.copy_range(m.start, m.start.saturating_add(m.len))));
             }
+        }
+        for (m, k, _) in &read {
+            self.edit(k).delete_range(m.start, m.start.saturating_add(m.len));
+        }
+        for (m, (_, id), clip) in read {
+            let at = (m.start as i64 + m.dt).max(0) as u32;
+            self.edit(&(m.to, id)).paste(at, m.len, &clip);
         }
         self.prune();
     }
