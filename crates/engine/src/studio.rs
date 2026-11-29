@@ -421,9 +421,10 @@ impl Rack {
     }
 
     /// One frame tick at `cycle`: every track's allocator, then its voices'
-    /// driver code. `lanes` are the snapshot's studio lanes (same order).
+    /// driver code. `lanes` are the snapshot's studio lanes (same order);
+    /// `wrapped`: the first tick after a loop wrap.
     #[allow(clippy::too_many_arguments)]
-    pub fn tick(&mut self, song: &Song, lanes: &[StudioLane], cycle: u64, prev: Option<f64>, pos: f64, playing: bool, rom: &[u8; ROM_SIZE], blep: &mut Steps) {
+    pub fn tick(&mut self, song: &Song, lanes: &[StudioLane], cycle: u64, prev: Option<f64>, pos: f64, wrapped: bool, playing: bool, rom: &[u8; ROM_SIZE], blep: &mut Steps) {
         self.ticks += 1;
         let tick = self.ticks;
         for (i, t) in self.tracks.iter_mut().enumerate() {
@@ -473,7 +474,7 @@ impl Rack {
                 }
                 t.automated = g_auto.is_some() || p_auto.is_some();
             }
-            allocate(&mut t.slots[..cap], notes, max_len, prev, pos, &t.ctl, unison);
+            allocate(&mut t.slots[..cap], notes, max_len, prev, pos, wrapped, &t.ctl, unison);
             // Voices past the cap (lowered while sounding) are released.
             for s in t.slots[cap..].iter_mut() {
                 s.want = None;
@@ -550,9 +551,11 @@ impl Rack {
 /// voices (the cap applied). A note sounds if it runs at `pos`, or started
 /// since `prev` (a note shorter than a frame still gets one frame, as on a
 /// locked track). Each voice keeps its note while that note sounds; every
-/// other sounding note takes a free voice, else steals the quietest.
+/// other sounding note takes a free voice, else steals the quietest. After a
+/// loop wrap (`wrapped`) the running notes are chased as after a seek: one
+/// that started before the loop start may steal too.
 #[allow(clippy::too_many_arguments)]
-fn allocate(slots: &mut [Slot], notes: &[Note], max_len: u32, prev: Option<f64>, pos: f64, ctl: &TrackCtl, unison: u8) {
+fn allocate(slots: &mut [Slot], notes: &[Note], max_len: u32, prev: Option<f64>, pos: f64, wrapped: bool, ctl: &TrackCtl, unison: u8) {
     let unison = unison.clamp(1, UNISON_MAX);
     for s in slots.iter_mut() {
         s.taken = false;
@@ -586,16 +589,18 @@ fn allocate(slots: &mut [Slot], notes: &[Note], max_len: u32, prev: Option<f64>,
     }
     // 2. The other sounding notes, oldest first: each wants `unison` voices
     // (copy k of its note; one voice per note without unison).
+    let steal_after = if wrapped { None } else { prev };
     for n in notes[lo..hi].iter().filter(|n| sounds(n)) {
         for k in 0..unison {
-            give(slots, n, k, prev, ctl);
+            give(slots, n, k, steal_after, ctl);
         }
     }
 }
 
 /// Gives unison voice `k` of note `n` a voice unless one already has it: a
-/// free voice, else (for a note that has just started) the quietest one.
-fn give(slots: &mut [Slot], n: &Note, k: u8, prev: Option<f64>, ctl: &TrackCtl) {
+/// free voice, else (for a note that started after `steal_after`; `None`: any
+/// note) the quietest one.
+fn give(slots: &mut [Slot], n: &Note, k: u8, steal_after: Option<f64>, ctl: &TrackCtl) {
     if slots.iter().any(|s| (s.taken || s.given) && s.uni == k && s.want.is_some_and(|w| w.start == n.start && w.pitch == n.pitch)) {
         return;
     }
@@ -604,7 +609,7 @@ fn give(slots: &mut [Slot], n: &Note, k: u8, prev: Option<f64>, ctl: &TrackCtl) 
     let free = slots.iter().position(|s| !s.taken && !s.given && s.voice.free());
     // Only a note that has just started steals: a note that lost its
     // voice to a newer one stays lost (it would steal it back next tick).
-    let starting = prev.is_none_or(|p| n.start as f64 > p);
+    let starting = steal_after.is_none_or(|p| n.start as f64 > p);
     let pick = free.or_else(|| {
         if !starting {
             return None;

@@ -242,7 +242,8 @@ the RF modulator path is not modelled.
     quantised to frame ticks (≤ 16.6 ms late)**. At 150 BPM one frame is 39.9 ticks and a 1/16 note
     is 6.01 frames.
   - A note shorter than a frame still sounds for one frame (like a tracker row). After a seek, only
-    notes still running are chased.
+    notes still running are chased. After a loop wrap, the notes from the loop start on start, and
+    those still running across it are chased; none that ended before it is replayed (B7).
 - **Note-on / off per channel** (only what the hardware has):
 
 | Channel | Note-on | Sustain (parameter change) | Note-off |
