@@ -300,6 +300,32 @@ mod tests {
         assert!((p.position() - 1032.0).abs() < 0.05, "{}", p.position());
     }
 
+    /// B7: a loop wrap starts the notes from the loop start on (also one
+    /// shorter than a frame, exactly there), and never replays one that ended
+    /// before it.
+    #[test]
+    fn a_loop_wrap_with_a_late_start_replays_no_ended_note() {
+        let mut p = Box::new(Player::new(48_000.0));
+        p.set_bpm(150.0); // 2400 ticks/s: the loop is 0.4 s
+        p.set_loop_start(960.0);
+        p.set_loop_end(1920.0);
+        let ended = [Note::new(480, 600, 69)];
+        let at_start = [Note::new(960, 970, 69)];
+        let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+        lanes[0] = &ended;
+        lanes[1] = &at_start;
+        let song = Song::plain(lanes);
+        p.seek(960.0);
+        p.play();
+        let mut buf = vec![0f32; 480];
+        // 1.4 s: passes 1 to 3 and half of pass 4.
+        for _ in 0..140 {
+            p.render(&song, &mut buf);
+        }
+        assert_eq!(p.driver.note_ons[1], 4, "the note at the loop start plays in every pass");
+        assert_eq!(p.driver.note_ons[0], 0, "the note that ended before the loop start never plays");
+    }
+
     #[test]
     fn note_starts_quantised_to_frame_ticks() {
         let mut p = Box::new(Player::new(48_000.0));

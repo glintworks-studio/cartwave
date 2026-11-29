@@ -552,6 +552,41 @@ mod tests {
         assert_eq!(ctl.sounding.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 
+    /// Plays 1.4 s of the loop 960..1920 (0.4 s a pass: three wraps) on one
+    /// studio track and returns its (note-ons, steals).
+    fn loop_late(notes: &[(u32, u32, u8, Option<u8>)], voices: usize) -> (u32, u32) {
+        let snap = snap_with(notes);
+        let (rack, ctl) = rack_with(VoiceKind::Pulse, voices, 0);
+        let mut m = Mixdown::new(48_000.0);
+        m.adopt_rack(rack);
+        m.player.set_loop_start(960.0);
+        m.player.set_loop_end(1920.0);
+        m.player.seek(960.0);
+        play(&mut m, &snap, 1.4);
+        let get = |a: &std::sync::atomic::AtomicU32| a.load(std::sync::atomic::Ordering::Relaxed);
+        (get(&ctl.note_ons), get(&ctl.steals))
+    }
+
+    /// B7: on a studio track too, a loop wrap with a late start replays no
+    /// note that ended before the loop start.
+    #[test]
+    fn a_loop_wrap_with_a_late_start_replays_no_ended_studio_note() {
+        // A chord that ended long before the loop, and a note inside it.
+        let mut notes = chord(&[48, 52, 55, 59], 0, 240);
+        notes.push((1200, 240, 72, None));
+        assert_eq!(loop_late(&notes, 8), (4, 0), "only the note inside the loop, once a pass");
+    }
+
+    /// B7: a note that runs across the loop start is chased at the wrap, and
+    /// takes a busy voice at once if it has to, as after a seek.
+    #[test]
+    fn a_loop_wrap_gives_a_running_studio_note_a_voice_at_once() {
+        // One voice: the second note holds it up to the loop end.
+        let notes = [(0, 1200, 60, None), (1800, 120, 72, None)];
+        // (The render ends halfway through pass 4, before its second note.)
+        assert_eq!(loop_late(&notes, 1), (4 + 3, 3), "both notes every pass; each wrap steals the voice");
+    }
+
     /// Growing the pool (a bigger rack from the UI) keeps the sounding voices
     /// and their notes; the old rack comes back to be freed.
     #[test]
