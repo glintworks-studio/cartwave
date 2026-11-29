@@ -1068,6 +1068,9 @@ pub struct ClipBoard {
     pub clips: Vec<ClipCopy>,
     pub len: u32,
     pub all_lanes: bool,
+    /// A Copy / Cut Time's automation: (track, `None` for Main; parameter;
+    /// its stretch). Paste Time puts it back; a plain Paste doesn't.
+    pub auto: Vec<(Option<usize>, String, crate::automation::Span)>,
 }
 
 /// Why a Consolidate left a track alone.
@@ -1161,6 +1164,7 @@ impl Arrangement {
             clips: sel.iter().map(|c| ClipCopy { lane_off: c.lane - top, start: c.start_ticks - start, clip: (*c).clone() }).collect(),
             len: end - start,
             all_lanes: false,
+            auto: Vec::new(),
         })
     }
 
@@ -1177,7 +1181,37 @@ impl Arrangement {
                 ClipCopy { lane_off: c.lane - top, start: part.start_ticks - start, clip: part }
             })
             .collect();
-        ClipBoard { clips, len: end.saturating_sub(start), all_lanes }
+        let auto = if all_lanes && start < end { self.copy_auto(start, end) } else { Vec::new() };
+        ClipBoard { clips, len: end.saturating_sub(start), all_lanes, auto }
+    }
+
+    /// Every envelope's stretch `start..end`, by track index (a Copy Time).
+    fn copy_auto(&self, start: u32, end: u32) -> Vec<(Option<usize>, String, crate::automation::Span)> {
+        use crate::automation::AutoOwner;
+        let lane_of = |o: &AutoOwner| match o {
+            AutoOwner::Main => Some(None),
+            AutoOwner::Track(id) => self.lanes.iter().position(|l| l.id == *id).map(Some),
+        };
+        self.automation.envs.iter().filter(|(_, e)| !e.is_empty()).filter_map(|((o, id), e)| Some((lane_of(o)?, id.clone(), e.span(start, end)))).collect()
+    }
+
+    /// Paste Time / Duplicate Time (R46): `cb`'s length of time inserted at
+    /// `at` on every track, with its clips and automation in it.
+    pub fn paste_time(&mut self, cb: &ClipBoard, at: u32, lane: usize, open: &dyn Fn(usize) -> bool) {
+        use crate::automation::AutoOwner;
+        self.insert_time(at, cb.len);
+        self.paste(cb, at, lane, open);
+        if at.saturating_add(cb.len) > MAX_SONG_TICKS {
+            return;
+        }
+        for (l, id, span) in &cb.auto {
+            let owner = match *l {
+                None => AutoOwner::Main,
+                Some(l) if l < self.lanes.len() && open(l) => AutoOwner::Track(self.lanes[l].id),
+                Some(_) => continue,
+            };
+            self.automation.put_span(&(owner, id.clone()), at, cb.len, span);
+        }
     }
 
     /// Pastes `cb` at tick `at`, its top track on `lane` (a Copy Time pastes
@@ -1209,11 +1243,13 @@ impl Arrangement {
     }
 
     /// Insert Silence / Paste Time (R46, R47): `len` empty ticks at `at` on
-    /// every track; a clip crossing `at` is split there, later ones move.
+    /// every track; a clip crossing `at` is split there, later ones move, the
+    /// automation (Main's too) with them.
     pub fn insert_time(&mut self, at: u32, len: u32) {
         if len == 0 {
             return;
         }
+        self.automation.insert_time(at, len);
         let ids: Vec<u32> = self.clips.iter().filter(|c| c.start_ticks < at && c.end_ticks() > at).map(|c| c.id).collect();
         for id in ids {
             self.split_clip(id, at);
@@ -1226,12 +1262,13 @@ impl Arrangement {
         }
     }
 
-    /// Cut / Delete Time (R46): `start..end` goes on every track and the gap
-    /// closes.
+    /// Cut / Delete Time (R46): `start..end` goes on every track, automation
+    /// and all, and the gap closes.
     pub fn delete_time(&mut self, start: u32, end: u32) {
         if end <= start {
             return;
         }
+        self.automation.delete_time(start, end);
         let all = 0..=self.lanes.len().saturating_sub(1);
         self.clear_range(start, end, all);
         let later: Vec<u32> = self.clips.iter().filter(|c| c.start_ticks >= end).map(|c| c.id).collect();
@@ -1294,13 +1331,35 @@ impl Arrangement {
     }
 
     /// ← → with clips selected (R51): moves them by `dt` ticks (never
-    /// before the song start); they win overlaps.
+    /// before the song start); they win overlaps. Their automation goes with
+    /// them, as when they are dragged (R112).
     pub fn nudge_selected(&mut self, dt: i64) -> bool {
+        self.nudge(dt, true)
+    }
+
+    /// `nudge_selected` with Lock Envelopes on (R112): the automation stays
+    /// at its song position.
+    pub fn nudge_selected_locked(&mut self, dt: i64) -> bool {
+        self.nudge(dt, false)
+    }
+
+    fn nudge(&mut self, dt: i64, carry: bool) -> bool {
         let sel = self.selection.clone();
         let Some(min) = sel.iter().filter_map(|id| self.clip(*id)).map(|c| c.start_ticks).min() else { return false };
         let dt = dt.max(-(min as i64));
         if dt == 0 {
             return false;
+        }
+        if carry {
+            let mut lanes: Vec<usize> = sel.iter().filter_map(|id| self.clip(*id)).map(|c| c.lane).collect();
+            lanes.sort_unstable();
+            lanes.dedup();
+            for lane in lanes {
+                let spans = self.clips.iter().filter(|c| c.lane == lane && sel.contains(&c.id)).map(|c| (c.start_ticks, c.end_ticks())).collect();
+                if let Some(id) = self.lanes.get(lane).map(|l| l.id) {
+                    self.automation.move_spans(crate::automation::AutoOwner::Track(id), spans, dt);
+                }
+            }
         }
         for id in &sel {
             if let Some(c) = self.clip_mut(*id) {
@@ -1616,6 +1675,150 @@ mod auto_move_tests {
         // Separate envelopes: an edit to the copy leaves the original alone.
         a.automation.edit(&copy).add(9 * B, 1.0);
         assert_eq!(a.automation.get(&k0).cloned(), e0);
+    }
+
+    /// Lock Envelopes: the nudged clip leaves its automation in place (R112).
+    #[test]
+    fn b4_nudge_with_lock_envelopes_leaves_automation() {
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 4 * B, B);
+        let k = key(&a, 0);
+        set(&mut a, &k, &dip());
+        a.selection = vec![id];
+        let before = a.automation.clone();
+        assert!(a.nudge_selected_locked(PPQ as i64));
+        assert_eq!(a.clip(id).unwrap().start_ticks, 4 * B + PPQ);
+        assert_eq!(a.automation, before);
+    }
+
+    /// Cut Time then Paste Time puts the automation back; Duplicate Time
+    /// repeats it. A plain Paste brings none.
+    #[test]
+    fn b4_cut_paste_and_duplicate_time_bring_automation() {
+        let mut a = Arrangement::empty();
+        a.add_clip(0, 4 * B, B);
+        let (k0, m) = (key(&a, 0), main_key());
+        for k in [&k0, &m] {
+            set(&mut a, k, &dip());
+        }
+        let curve = |a: &Arrangement, k: &AutoKey| (0..8 * B).step_by(60).map(|t| at(a, k, t)).collect::<Vec<_>>();
+        let (want0, want_m) = (curve(&a, &k0), curve(&a, &m));
+        let cb = a.copy_range(3 * B, 6 * B, 0..=7, true);
+        a.delete_time(3 * B, 6 * B);
+        assert!(curve(&a, &k0).iter().all(|v| *v == 15.0), "cut");
+        let mut plain = a.clone();
+        plain.paste(&cb, 3 * B, 0, &|_| true);
+        assert_eq!(plain.automation, a.automation, "a plain Paste brings no automation");
+        a.paste_time(&cb, 3 * B, 0, &|_| true);
+        assert_eq!((curve(&a, &k0), curve(&a, &m)), (want0, want_m), "pasted back");
+        // Duplicate Time.
+        let cb = a.copy_range(4 * B, 5 * B, 0..=7, true);
+        a.paste_time(&cb, 5 * B, 0, &|_| true);
+        for k in [&k0, &m] {
+            assert_eq!((at(&a, k, 4 * B + B / 2), at(&a, k, 5 * B + B / 2)), (3.0, 3.0), "{k:?}: both dips");
+        }
+        assert_eq!(spans_of(&a), [(4 * B, 5 * B), (5 * B, 6 * B)]);
+    }
+
+    fn spans_of(a: &Arrangement) -> Vec<(u32, u32)> {
+        let mut v: Vec<_> = a.clips.iter().map(|c| (c.start_ticks, c.end_ticks())).collect();
+        v.sort();
+        v
+    }
+
+    /// Against the definition, on random envelopes with curves and jumps:
+    /// what plays after Insert Time, Delete Time and a move is the old value
+    /// of the time that is now there, to within rounding.
+    #[test]
+    fn b4_moves_keep_what_plays() {
+        let mut seed = 7u32;
+        let mut rnd = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % n
+        };
+        for case in 0..500 {
+            let n = 1 + rnd(8);
+            let pts = (0..n).map(|_| Pt { t: rnd(40) * 100, v: rnd(16) as f32, c: rnd(19) as f32 / 10.0 - 0.9 }).collect();
+            let old = Envelope::new(pts);
+            let (t0, len) = (rnd(40) * 100 + 50 * rnd(2), 100 + rnd(12) * 100);
+            let t1 = t0 + len;
+            let v = |e: &Envelope, t: u32| e.value_at(t as f64).unwrap();
+            let same = |what: &str, got: f32, want: f32, t: u32| assert!((got - want).abs() < 0.01, "case {case} {what}: tick {t}: {got}, not {want} ({old:?}, {t0}..{t1})");
+            let mut a = Arrangement::empty();
+            let k = key(&a, 0);
+            *a.automation.edit(&k) = old.clone();
+            let base = a.clone();
+            a.insert_time(t0, len);
+            let e = a.automation.get(&k).unwrap().clone();
+            for t in (0..6000).step_by(10) {
+                if t < t0 {
+                    same("insert, before", v(&e, t), v(&old, t), t);
+                } else if t >= t1 {
+                    same("insert, after", v(&e, t), v(&old, t - len), t);
+                }
+            }
+            let mut a = base.clone();
+            a.delete_time(t0, t1);
+            let e = a.automation.get(&k).unwrap().clone();
+            for t in (0..6000).step_by(10) {
+                let want = if t < t0 { v(&old, t) } else { v(&old, t + len) };
+                same("delete", v(&e, t), want, t);
+            }
+            // A move: the stretch at its new place, the outside of both as it was.
+            let mut a = base.clone();
+            let d = (100 + rnd(20) * 50).min(t0.max(100)) as i64;
+            let dt = if rnd(2) == 0 || t0 < 100 { d } else { -d };
+            a.automation.move_spans(k.0, vec![(t0, t1)], dt);
+            let e = a.automation.get(&k).unwrap().clone();
+            let (n0, n1) = ((t0 as i64 + dt) as u32, (t1 as i64 + dt) as u32);
+            for t in (0..8000).step_by(10) {
+                if t >= n0 && t < n1 {
+                    same("move, moved", v(&e, t), v(&old, (t as i64 - dt) as u32), t);
+                } else if t < t0 || t >= t1 {
+                    same("move, outside", v(&e, t), v(&old, t), t);
+                }
+            }
+        }
+    }
+
+    /// A clip nudged many times leaves no trail of points behind it.
+    #[test]
+    fn b4_nudging_adds_no_trail_of_points() {
+        for dir in [1i64, -1] {
+            let mut a = Arrangement::empty();
+            let id = a.add_clip(0, 40 * B, B);
+            let (k, flat) = (key(&a, 0), (AutoOwner::Track(a.lanes[0].id), "chip.duty".to_string()));
+            set(&mut a, &k, &[(0, 15.0), (40 * B, 15.0), (40 * B, 5.0), (41 * B, 5.0), (41 * B, 15.0), (90 * B, 15.0)]);
+            set(&mut a, &flat, &[(0, 2.0)]);
+            a.selection = vec![id];
+            for _ in 0..100 {
+                assert!(a.nudge_selected(dir * 240));
+            }
+            assert!(a.automation.get(&k).unwrap().len() <= 8, "{:?}", a.automation.get(&k));
+            assert_eq!(a.automation.get(&flat).unwrap().len(), 1, "{:?}", a.automation.get(&flat));
+        }
+    }
+
+    /// One undo step restores everything a time command moved.
+    #[test]
+    fn b4_undo_restores_the_automation() {
+        use crate::history::{Doc, History};
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 4 * B, B);
+        let k = key(&a, 0);
+        set(&mut a, &k, &dip());
+        let p = engine::Params::default();
+        let want = a.automation.envs.clone();
+        a.selection = vec![id];
+        for edit in [|a: &mut Arrangement| a.insert_time(B, B), |a: &mut Arrangement| a.delete_time(B, 2 * B), |a: &mut Arrangement| assert!(a.nudge_selected(240)), |a: &mut Arrangement| assert!(a.duplicate_track(0).is_some())] {
+            let mut b = a.clone();
+            let mut h = History::new(Doc::of(&b, 150.0, p));
+            edit(&mut b);
+            assert_ne!(b.automation.envs, want);
+            h.commit(Doc::of(&b, 150.0, p));
+            h.undo(Doc::of(&b, 150.0, p)).unwrap().apply_to(&mut b);
+            assert_eq!(b.automation.envs, want);
+        }
     }
 }
 
