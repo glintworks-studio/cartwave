@@ -602,16 +602,26 @@ impl Arrangement {
 }
 
 /// How many channels the project's audio has (Batch 4b §4, RUNLOG B4B-D*):
-/// 2 once a studio track is panned off centre, else 1. Locked tracks and
-/// the console are always centred (the hardware is mono), so a project of
-/// locked tracks only is mono. Exports follow it: a mono WAV (byte-identical
-/// to before) or a stereo one, the mix and every stem alike.
+/// 2 once a studio track is panned off centre, by its pan knob or by a pan
+/// envelope the engine plays, else 1. Locked tracks and the console are
+/// always centred (the hardware is mono), so a project of locked tracks only
+/// is mono. Exports follow it: a mono WAV (byte-identical to before) or a
+/// stereo one, the mix and every stem alike.
 pub fn channels(a: &Arrangement) -> u16 {
-    if a.lanes.iter().any(|l| l.lock.is_none() && l.pan != 0) {
+    if a.lanes.iter().any(|l| l.lock.is_none() && (l.pan != 0 || pan_automated(a, l))) {
         2
     } else {
         1
     }
+}
+
+/// Whether `l`'s pan envelope takes it off centre: the engine's own envelopes
+/// (so not an overridden one), in the engine's pan steps. Between two points
+/// an envelope never leaves their values, so the points are enough.
+fn pan_automated(a: &Arrangement, l: &Lane) -> bool {
+    const MAX: i32 = engine::studio::PAN_MAX as i32;
+    let (envs, pts) = a.automation.engine_track(l);
+    envs.iter().filter(|e| e.target == chip::auto::AutoTarget::Pan).any(|e| e.points(&pts).iter().any(|p| chip::auto::quantise(p.value, -MAX, MAX) != 0))
 }
 
 /// The engine's rack for `shape` (UI thread): one `TrackCtl` per track,
