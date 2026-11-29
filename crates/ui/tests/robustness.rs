@@ -44,6 +44,10 @@ fn count() -> usize {
     engine::env::var("CARTWAVE_FUZZ_N").and_then(|v| v.parse().ok()).unwrap_or(2000)
 }
 
+/// An input that takes longer than this hangs. Debug builds get more time (they
+/// are several times slower) but still check: hangs are bugs in both.
+const HANG: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 20 });
+
 /// Runs `f` on its own thread with a time budget. Returns a failure message
 /// for a panic or a hang.
 fn guarded(budget: Duration, f: impl FnOnce() + Send + 'static) -> Option<String> {
@@ -148,7 +152,7 @@ fn campaign(name: &str, seeds: &[Vec<u8>], magic: &[u8], seed: u64, check: fn(Ve
     });
     for (i, input) in inputs.chain(mutated.collect::<Vec<_>>()) {
         let copy = input.clone();
-        if let Some(msg) = guarded(Duration::from_secs(20), move || check(copy)) {
+        if let Some(msg) = guarded(HANG, move || check(copy)) {
             failures.push(format!("{name} input #{i} ({} bytes): {msg}", input.len()));
             if engine::env::var("CARTWAVE_FUZZ_DUMP").is_some() {
                 let _ = std::fs::write(format!("fuzz_{name}_{i}.bin"), &input);
@@ -381,7 +385,7 @@ fn project_loader_never_panics_or_hangs() {
     let mut failures = Vec::new();
     for (i, input) in json.into_iter().enumerate() {
         let copy = input.clone();
-        if let Some(msg) = guarded(Duration::from_secs(20), move || check_project(copy)) {
+        if let Some(msg) = guarded(HANG, move || check_project(copy)) {
             failures.push(format!("json-mutated #{i}: {msg}"));
             if engine::env::var("CARTWAVE_FUZZ_DUMP").is_some() {
                 let _ = std::fs::write(format!("fuzz_json_{i}.chipdaw"), &input);
