@@ -124,4 +124,214 @@ mod tests {
         assert_eq!(file::to_string(&p), before);
         assert!(tick(&p, &saved, &mut h));
     }
+
+    /// The model as the app drives it: Automation Mode and the lane commands
+    /// act on the arrangement, every step ends with the tick's commit, and
+    /// Save writes the file's text.
+    struct App {
+        p: Project,
+        saved: Saved,
+        h: History,
+        /// The file as last saved.
+        disk: String,
+    }
+
+    impl App {
+        /// A new project's four studio tracks, saved; with `lane`, the first
+        /// one's volume lane was shown and saved.
+        fn new(lane: bool) -> Self {
+            let mut p = Project::new_empty();
+            p.arrangement = Arrangement::new_project();
+            if lane {
+                let owner = AutoOwner::Track(p.arrangement.lanes[0].id);
+                p.arrangement.automation.shown.insert(owner, vec!["track.gain".into()]);
+            }
+            let saved = Saved::of(&p.arrangement, doc(&p), extras(&p));
+            let h = History::new(doc(&p));
+            let disk = file::to_string(&p);
+            Self { p, saved, h, disk }
+        }
+
+        fn a(&mut self) -> &mut Arrangement {
+            &mut self.p.arrangement
+        }
+
+        fn on(&mut self) {
+            self.a().set_auto_mode(true);
+            self.unsaved();
+        }
+
+        fn off(&mut self) {
+            self.a().set_auto_mode(false);
+            self.unsaved();
+        }
+
+        /// + on track 0's last lane header.
+        fn show(&mut self) {
+            self.a().auto_lane_add(0);
+            self.unsaved();
+        }
+
+        /// − on track 0's lane `k`.
+        fn hide(&mut self, k: usize) {
+            self.a().auto_lane_remove(0, k);
+            self.unsaved();
+        }
+
+        /// Parameter `id` in the chooser of track 0's lane `k`.
+        fn choose(&mut self, k: usize, id: &str) {
+            let owner = AutoOwner::Track(self.a().lanes[0].id);
+            let reg = crate::automation::registry_for(&self.a().lanes, owner).unwrap();
+            let n = reg.iter().position(|p| p.id == id).unwrap();
+            self.a().auto_lane_choose(0, k, n);
+            self.unsaved();
+        }
+
+        /// A breakpoint on track 0's parameter `id`.
+        fn automate(&mut self, id: &str) {
+            let owner = AutoOwner::Track(self.a().lanes[0].id);
+            self.a().automation.edit(&(owner, id.to_string())).add(0, 1.0);
+            self.unsaved();
+        }
+
+        /// Show Automated Parameters Only on track 0.
+        fn automated_only(&mut self) {
+            let owner = AutoOwner::Track(self.a().lanes[0].id);
+            let ids = self.a().automation.automated(owner);
+            self.a().auto_lanes_only(0, ids);
+            self.unsaved();
+        }
+
+        fn delete_track(&mut self, i: usize) {
+            assert!(self.a().delete_track(i));
+            self.unsaved();
+        }
+
+        fn undo(&mut self) {
+            let d = self.h.undo(doc(&self.p)).expect("an undo step");
+            d.apply_to(self.a());
+        }
+
+        fn save(&mut self) {
+            self.h.commit(doc(&self.p));
+            self.disk = file::to_string(&self.p);
+            self.saved = Saved::of(&self.p.arrangement, doc(&self.p), extras(&self.p));
+        }
+
+        /// Opens the file as last saved (a new session).
+        fn reopen(&mut self) {
+            self.p = file::from_str(&self.disk).unwrap();
+            self.h = History::new(doc(&self.p));
+            self.saved = Saved::of(&self.p.arrangement, doc(&self.p), extras(&self.p));
+        }
+
+        /// The unsaved mark after a tick.
+        fn unsaved(&mut self) -> bool {
+            !tick(&self.p, &self.saved, &mut self.h)
+        }
+
+        /// Whether Save would write other text than the file has.
+        fn file_differs(&self) -> bool {
+            file::to_string(&self.p) != self.disk
+        }
+    }
+
+    /// What, whether the file had a lane before, the steps, then (unsaved,
+    /// Save would change the file, the lanes track 0 shows now).
+    type Row = (&'static str, bool, fn(&mut App), (bool, bool, &'static [&'static str]));
+
+    /// Runs the rows; prints what marks the project unsaved as a table
+    /// (`--nocapture`).
+    fn check(rows: &[Row]) {
+        println!("| Steps | Lane in the file | Unsaved | Save changes the file | Track 1 shows |\n|---|---|---|---|---|");
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let mut wrong = Vec::new();
+        for (name, lane, steps, want) in rows {
+            let mut m = App::new(*lane);
+            steps(&mut m);
+            let (unsaved, differs, shows) = (m.unsaved(), m.file_differs(), m.p.arrangement.auto_lanes(0));
+            println!("| {name} | {} | {} | {} | {} |", yes(*lane), yes(unsaved), yes(differs), shows.join(", "));
+            if (unsaved, differs) != (want.0, want.1) || shows != want.2 {
+                wrong.push(format!("{name}: unsaved {unsaved}, file differs {differs}, shows {shows:?}; expected {want:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// Turning Automation Mode on or off is a view change (the owner's
+    /// decision, 2026-11-29): a track that showed no lane still gets its first
+    /// one, but the project stays clean and the file stays as it was.
+    #[test]
+    fn automation_mode_is_not_an_unsaved_change() {
+        check(&[
+            ("on", false, |m| m.on(), (false, false, &["track.gain"])),
+            ("on", true, |m| m.on(), (false, false, &["track.gain"])),
+            ("on, off", false, |m| { m.on(); m.off() }, (false, false, &[])),
+            ("on, off, on", false, |m| { m.on(); m.off(); m.on() }, (false, false, &["track.gain"])),
+            ("on, off, on", true, |m| { m.on(); m.off(); m.on() }, (false, false, &["track.gain"])),
+            ("on, save", false, |m| { m.on(); m.save() }, (false, false, &["track.gain"])),
+            ("on, save, off", false, |m| { m.on(); m.save(); m.off() }, (false, false, &[])),
+            ("on, save, reopen", false, |m| { m.on(); m.save(); m.reopen() }, (false, false, &[])),
+            ("on, save, reopen, on", false, |m| { m.on(); m.save(); m.reopen(); m.on() }, (false, false, &["track.gain"])),
+            ("on, Delete Track 4, undo", false, |m| { m.on(); m.delete_track(3); m.undo() }, (false, false, &["track.gain"])),
+            ("on, Delete Track 1, undo, off, on", false, |m| { m.on(); m.delete_track(0); m.undo(); m.off(); m.on() }, (false, false, &["track.gain"])),
+        ]);
+    }
+
+    /// Saving after the toggle writes what was there before it, byte for byte.
+    #[test]
+    fn a_save_after_the_toggle_writes_no_default_lanes() {
+        for lane in [false, true] {
+            let mut m = App::new(lane);
+            let before = m.disk.clone();
+            m.on();
+            m.save();
+            assert_eq!(m.disk, before, "lane in the file: {lane}");
+        }
+    }
+
+    /// An explicit lane command marks the project unsaved, on a lane the file
+    /// has and on one the mode added. Hiding the latter leaves the file's text
+    /// as it is (a track with no lane isn't written).
+    #[test]
+    fn a_lane_command_in_automation_mode_is_an_unsaved_change() {
+        check(&[
+            ("on, show", false, |m| { m.on(); m.show() }, (true, true, &["track.gain", "track.pan"])),
+            ("on, show", true, |m| { m.on(); m.show() }, (true, true, &["track.gain", "track.pan"])),
+            ("on, replace", false, |m| { m.on(); m.choose(0, "track.pan") }, (true, true, &["track.pan"])),
+            ("on, replace", true, |m| { m.on(); m.choose(0, "track.pan") }, (true, true, &["track.pan"])),
+            ("on, choose what it shows already", false, |m| { m.on(); m.choose(0, "track.gain") }, (false, false, &["track.gain"])),
+            ("on, show, save, reorder", false, |m| { m.on(); m.show(); m.save(); m.choose(0, "track.pan") }, (true, true, &["track.pan", "track.gain"])),
+            ("on, show, save, off, on", false, |m| { m.on(); m.show(); m.save(); m.off(); m.on() }, (false, false, &["track.gain", "track.pan"])),
+            ("on, show, save, reopen, on", false, |m| { m.on(); m.show(); m.save(); m.reopen(); m.on() }, (false, false, &["track.gain", "track.pan"])),
+            ("on, automated only", false, |m| { m.automate("track.pan"); m.save(); m.on(); m.automated_only() }, (false, false, &["track.pan"])),
+            ("on, automate pan, automated only", false, |m| { m.on(); m.automate("track.pan"); m.automated_only() }, (true, true, &["track.pan"])),
+            ("on, hide", true, |m| { m.on(); m.hide(0) }, (true, true, &[])),
+            ("on, hide", false, |m| { m.on(); m.hide(0) }, (true, false, &[])),
+            ("on, hide, off", false, |m| { m.on(); m.hide(0); m.off() }, (true, false, &[])),
+            ("on, hide, off, on", false, |m| { m.on(); m.hide(0); m.off(); m.on() }, (true, false, &["track.gain"])),
+            ("on, hide, save", false, |m| { m.on(); m.hide(0); m.save() }, (false, false, &[])),
+            ("on, hide, save, off, on", false, |m| { m.on(); m.hide(0); m.save(); m.off(); m.on() }, (false, false, &["track.gain"])),
+            ("on, hide, save, off, on, hide", false, |m| { m.on(); m.hide(0); m.save(); m.off(); m.on(); m.hide(0) }, (true, false, &[])),
+            ("on, Delete Track 1", false, |m| { m.on(); m.delete_track(0) }, (true, true, &["track.gain"])),
+            // Shown lanes aren't undoable: undo doesn't bring the deleted
+            // track's back, and the file would lose them.
+            ("on, Delete Track 1, undo", true, |m| { m.on(); m.delete_track(0); m.undo() }, (true, true, &[])),
+            ("on, add a breakpoint", false, |m| { m.on(); m.automate("track.gain") }, (true, true, &["track.gain"])),
+        ]);
+    }
+
+    /// The file's lanes that the track can't show now (it was locked since)
+    /// stay in the file through the toggle.
+    #[test]
+    fn automation_mode_keeps_lanes_a_locked_track_cannot_show() {
+        let (mut p, owner, saved, mut h) = saved_project();
+        assert!(p.arrangement.lanes[0].lock.is_some(), "a locked track has no volume lane");
+        let before = file::to_string(&p);
+        p.arrangement.set_auto_mode(true);
+        assert_eq!(p.arrangement.auto_lanes(0).len(), 1, "its first channel control is shown");
+        assert_eq!(p.arrangement.automation.shown[&owner], ["track.gain"]);
+        assert_eq!(file::to_string(&p), before);
+        assert!(tick(&p, &saved, &mut h));
+    }
 }

@@ -426,6 +426,65 @@ impl Automation {
     }
 }
 
+/// Automation Mode and the lane commands (the lane headers and the chooser).
+/// Shown lanes are saved, not undoable.
+impl crate::state::Arrangement {
+    /// Automation Mode (A) on or off.
+    pub fn set_auto_mode(&mut self, on: bool) {
+        self.auto_mode = on;
+        if on {
+            self.automation.default_lanes(&self.lanes);
+        }
+    }
+
+    /// The chooser of track `i`'s lane `k` picks the registry's parameter
+    /// `n` (one another lane shows: the two swap places).
+    pub fn auto_lane_choose(&mut self, i: usize, k: usize, n: usize) {
+        self.edit_auto_lanes(i, |reg, shown| {
+            let Some(p) = reg.get(n) else { return };
+            let id = p.id.to_string();
+            if let Some(j) = shown.iter().position(|x| *x == id) {
+                let last = shown.len() - 1;
+                shown.swap(j, k.min(last));
+            } else if k < shown.len() {
+                shown[k] = id;
+            } else {
+                shown.push(id);
+            }
+        });
+    }
+
+    /// Another lane under track `i`: the first parameter not shown.
+    pub fn auto_lane_add(&mut self, i: usize) {
+        self.edit_auto_lanes(i, |reg, shown| {
+            if let Some(p) = reg.iter().find(|p| !shown.iter().any(|x| x == p.id)) {
+                shown.push(p.id.to_string());
+            }
+        });
+    }
+
+    /// Hides track `i`'s lane `k` (its automation stays).
+    pub fn auto_lane_remove(&mut self, i: usize, k: usize) {
+        self.edit_auto_lanes(i, |_, shown| {
+            if k < shown.len() {
+                shown.remove(k);
+            }
+        });
+    }
+
+    /// Track `i` shows only the parameters `ids` (those it has now).
+    pub fn auto_lanes_only(&mut self, i: usize, ids: Vec<String>) {
+        self.edit_auto_lanes(i, |reg, shown| *shown = ids.into_iter().filter(|id| reg.iter().any(|p| p.id == id.as_str())).collect());
+    }
+
+    fn edit_auto_lanes(&mut self, i: usize, f: impl FnOnce(&[Param], &mut Vec<String>)) {
+        let Some(id) = self.lanes.get(i).map(|l| l.id) else { return };
+        let owner = AutoOwner::Track(id);
+        let reg = registry_for(&self.lanes, owner).unwrap_or_default();
+        f(&reg, self.automation.shown.entry(owner).or_default());
+    }
+}
+
 /// The registry id of a channel control.
 pub fn chip_param_id(p: ParamId) -> &'static str {
     match p {

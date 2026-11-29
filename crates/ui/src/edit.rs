@@ -997,37 +997,17 @@ impl AppState {
                 self.commit();
             }
             MenuAction::SetVoice(l, k) => self.set_voice_cmd(l, k),
-            MenuAction::AutoParam(lane, k, i) => self.auto_lanes_cmd(lane, |reg, shown| {
-                if let Some(p) = reg.get(i) {
-                    let id = p.id.to_string();
-                    if let Some(j) = shown.iter().position(|x| *x == id) {
-                        let last = shown.len() - 1;
-                        shown.swap(j, k.min(last));
-                    } else if k < shown.len() {
-                        shown[k] = id;
-                    } else {
-                        shown.push(id);
-                    }
-                }
-            }),
+            MenuAction::AutoParam(lane, k, i) => self.auto_lanes_cmd(lane, |a| a.auto_lane_choose(lane, k, i)),
             MenuAction::AutoShowAutomated(lane) => {
                 let automated = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| a.automation.automated(crate::automation::AutoOwner::Track(l.id))).unwrap_or_default());
                 if automated.is_empty() {
                     self.set_status("This track has no automation yet: its lanes stay as they are.".into());
                 } else {
-                    self.auto_lanes_cmd(lane, |reg, shown| *shown = automated.into_iter().filter(|id| reg.iter().any(|p| p.id == id.as_str())).collect());
+                    self.auto_lanes_cmd(lane, |a| a.auto_lanes_only(lane, automated));
                 }
             }
-            MenuAction::AutoLaneAdd(lane) => self.auto_lanes_cmd(lane, |reg, shown| {
-                if let Some(p) = reg.iter().find(|p| !shown.iter().any(|x| x == p.id)) {
-                    shown.push(p.id.to_string());
-                }
-            }),
-            MenuAction::AutoLaneRemove(lane, k) => self.auto_lanes_cmd(lane, |_, shown| {
-                if k < shown.len() {
-                    shown.remove(k);
-                }
-            }),
+            MenuAction::AutoLaneAdd(lane) => self.auto_lanes_cmd(lane, |a| a.auto_lane_add(lane)),
+            MenuAction::AutoLaneRemove(lane, k) => self.auto_lanes_cmd(lane, |a| a.auto_lane_remove(lane, k)),
             MenuAction::Collect(item, k) => {
                 crate::collections::toggle(&mut self.settings.collections, k as usize, item);
                 self.save_settings();
@@ -1250,16 +1230,10 @@ fn reveal(path: Option<std::path::PathBuf>) {
 // ───────────── Batch 5: automation lanes ─────────────
 
 impl AppState {
-    /// Changes which automation lanes track row `lane` shows (`f` gets its
-    /// registry and the shown ids). Shown lanes are saved, not undoable.
-    pub(crate) fn auto_lanes_cmd(&mut self, lane: usize, f: impl FnOnce(&[crate::params::Param], &mut Vec<String>)) {
-        self.s.arrangement.update(|a| {
-            let Some(id) = a.lanes.get(lane).map(|l| l.id) else { return };
-            let owner = crate::automation::AutoOwner::Track(id);
-            let reg = crate::automation::registry_for(&a.lanes, owner).unwrap_or_default();
-            let shown = a.automation.shown.entry(owner).or_default();
-            f(&reg, shown);
-        });
+    /// Changes which automation lanes track row `lane` shows (`f`: one of
+    /// the arrangement's lane commands).
+    pub(crate) fn auto_lanes_cmd(&mut self, lane: usize, f: impl FnOnce(&mut state::Arrangement)) {
+        self.s.arrangement.update(f);
         self.clamp_lane_scroll();
         if crate::dev::enabled() {
             let shown = self.s.arrangement.with_untracked(|a| a.auto_lanes(lane));

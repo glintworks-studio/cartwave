@@ -3676,13 +3676,7 @@ impl AppState {
     /// (Batch 5, R104). A track showing none gets its first one.
     fn toggle_automation_mode(&mut self) {
         let on = !self.s.arrangement.with_untracked(|a| a.auto_mode);
-        self.s.arrangement.update(|a| {
-            a.auto_mode = on;
-            if on {
-                let lanes = a.lanes.clone();
-                a.automation.default_lanes(&lanes);
-            }
-        });
+        self.s.arrangement.update(|a| a.set_auto_mode(on));
         self.clamp_lane_scroll();
         if crate::dev::enabled() {
             let n = self.s.arrangement.with_untracked(|a| (0..a.lanes.len()).map(|i| a.auto_lanes(i).len()).sum::<usize>());
