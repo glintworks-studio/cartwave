@@ -2,6 +2,9 @@
 //! whether the project now differs from it (F-01: the unsaved mark and the
 //! "Save changes?" prompts).
 
+use std::collections::BTreeMap;
+
+use crate::automation::AutoOwner;
 use crate::history::Doc;
 use crate::state::Arrangement;
 use crate::Extras;
@@ -10,20 +13,27 @@ use crate::Extras;
 pub(crate) struct Saved {
     pub(crate) doc: Doc,
     extras: Extras,
+    /// The automation lanes shown per track: in the file, not in undo.
+    shown: BTreeMap<AutoOwner, Vec<String>>,
 }
 
 impl Saved {
     /// `doc` and `extras` (both of `a`, as it is now) are what is saved.
-    pub(crate) fn of(_a: &Arrangement, doc: Doc, extras: Extras) -> Self {
-        Self { doc, extras }
+    pub(crate) fn of(a: &Arrangement, doc: Doc, extras: Extras) -> Self {
+        Self { doc, extras, shown: a.automation.shown.clone() }
     }
 
     /// The project is as saved: `current` is the last committed document, `a`
-    /// the live arrangement. Asked every tick: compared in place, nothing is
-    /// copied.
-    pub(crate) fn matches(&self, _a: &Arrangement, current: &Doc, extras: &Extras) -> bool {
-        current.same_as(&self.doc) && *extras == self.extras
+    /// the live arrangement. Asked every tick: the shown lanes are compared in
+    /// place, not copied.
+    pub(crate) fn matches(&self, a: &Arrangement, current: &Doc, extras: &Extras) -> bool {
+        current.same_as(&self.doc) && *extras == self.extras && same_shown(&self.shown, &a.automation.shown)
     }
+}
+
+/// The same lanes as the file has them: a track's empty list isn't written.
+fn same_shown(a: &BTreeMap<AutoOwner, Vec<String>>, b: &BTreeMap<AutoOwner, Vec<String>>) -> bool {
+    a.iter().filter(|(_, v)| !v.is_empty()).eq(b.iter().filter(|(_, v)| !v.is_empty()))
 }
 
 #[cfg(test)]
