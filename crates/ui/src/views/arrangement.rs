@@ -133,14 +133,16 @@ pub(crate) fn clip_range(a: &state::Arrangement, anchor: Option<u32>, id: u32) -
 /// The clips of `origins` were dropped where they are now: their automation
 /// goes with them.
 fn carry_moved(a: &mut state::Arrangement, origins: &[Origin]) {
-    for o in origins {
-        let Some(c) = a.clip(o.id) else { continue };
-        let (to_lane, to_start) = (c.lane, c.start_ticks);
-        let (Some(from), Some(to)) = (a.lanes.get(o.lane).map(|l| l.id), a.lanes.get(to_lane).map(|l| l.id)) else { continue };
-        let dt = to_start as i64 - o.start as i64;
-        use crate::automation::AutoOwner::Track;
-        a.automation.carry(Track(from), Track(to), o.start, o.len, dt);
-    }
+    use crate::automation::{AutoOwner::Track, Carry};
+    let moves: Vec<Carry> = origins
+        .iter()
+        .filter_map(|o| {
+            let c = a.clip(o.id)?;
+            let (from, to) = (Track(a.lanes.get(o.lane)?.id), Track(a.lanes.get(c.lane)?.id));
+            Some(Carry { from, to, start: o.start, len: o.len, dt: c.start_ticks as i64 - o.start as i64 })
+        })
+        .collect();
+    a.automation.carry_all(&moves);
 }
 
 pub struct Arrangement {
