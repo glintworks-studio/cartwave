@@ -68,12 +68,23 @@ fn unique_name(base: &str, user: &[UserPreset]) -> String {
     (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap_or_default()
 }
 
-/// Appends `inst` (made on `lane`) to the user presets file, atomically.
-/// Returns the name it was saved under.
-pub fn save(inst: &LaneInstrument, lane: usize) -> Result<String, String> {
-    save_to(&path().ok_or("There is no app-data folder to save presets in.")?, inst, lane)
+/// Saves the instrument the inspector shows for track `track` as a user
+/// preset. `None` if the track has no instrument; else the name it was saved
+/// under.
+pub fn save_track(a: &crate::state::Arrangement, track: usize) -> Option<Result<String, String>> {
+    match path() {
+        Some(p) => save_track_to(&p, a, track),
+        None => a.instruments.get(a.current_instrument(track)).map(|_| Err("There is no app-data folder to save presets in.".into())),
+    }
 }
 
+pub fn save_track_to(path: &std::path::Path, a: &crate::state::Arrangement, track: usize) -> Option<Result<String, String>> {
+    let inst = a.instruments.get(a.current_instrument(track))?;
+    Some(save_to(path, inst, track))
+}
+
+/// Appends `inst` (made on `lane`) to the user presets file, atomically.
+/// Returns the name it was saved under.
 pub fn save_to(path: &std::path::Path, inst: &LaneInstrument, lane: usize) -> Result<String, String> {
     let mut user = std::fs::read_to_string(path)
         .ok()
@@ -249,6 +260,47 @@ mod tests {
         // A damaged file is ignored, not fatal.
         std::fs::write(&path, "{ not json").unwrap();
         assert!(save_to(&path, &cello, 0).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// B2: a preset remembers the voice of the track it was saved from, not
+    /// the voice of the console channel with the track's index. Studio tracks
+    /// in an order unlike the console's, then a track locked to a channel.
+    #[test]
+    fn a_saved_preset_remembers_its_tracks_voice() {
+        let dir = std::env::temp_dir().join(format!("cartwave-presets-voice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join(FILE);
+        let mut a = crate::state::Arrangement::empty();
+        a.lanes.clear();
+        a.instruments.lanes.clear();
+        let colour = crate::theme::tokens::Rgba::hex(0x4FA8E0);
+        let order: Vec<VoiceKind> = VoiceKind::ALL.into_iter().rev().collect();
+        for (i, &v) in order.iter().enumerate() {
+            a.insert_track(i, v, colour);
+        }
+        let locked = a.insert_track(order.len(), VoiceKind::Triangle, colour);
+        a.lock_track(locked, 2);
+        for t in 0..a.lanes.len() {
+            save_track_to(&path, &a, t).expect("the track has an instrument").unwrap();
+        }
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let file: PresetFile = serde_json::from_str(&text).unwrap();
+        let user: Vec<UserPreset> = file
+            .presets
+            .into_iter()
+            .map(|e| {
+                let inst = crate::file::instrument_from_json(e.instrument).unwrap();
+                UserPreset { name: inst.name.clone(), kinds: e.kinds, inst }
+            })
+            .collect();
+        let saved: Vec<VoiceKind> = (0..user.len()).map(|i| view(crate::bank::len() + i, &user).unwrap().voice).collect();
+        let tracks: Vec<VoiceKind> = a.lanes.iter().map(|l| l.voice).collect();
+        assert_eq!(saved, tracks, "each preset has its own track's voice");
+        for (u, l) in user.iter().zip(&a.lanes) {
+            assert_eq!(u.kinds, lane_kind(l.chan()), "{}: the kind of its track's channel", u.name);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
