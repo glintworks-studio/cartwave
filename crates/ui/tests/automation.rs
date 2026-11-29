@@ -114,3 +114,103 @@ fn automated_renders_are_deterministic() {
     let b = export::render_channels(&p).0;
     assert_eq!(render::hash(&a), render::hash(&b));
 }
+
+// ───────────── Pan automation in exports ─────────────
+
+/// One held note on a studio Pulse track, its pan knob centred, with `pan` as
+/// its pan envelope (none if empty). Two bars.
+fn pan_project(pan: &[(u32, f32)]) -> file::Project {
+    use ui::notes::{Note, NoteFx};
+    use ui::state::{Clip, TICKS_PER_BAR};
+    let mut p = file::Project::new_empty();
+    p.loop_start_ticks = 0;
+    p.loop_end_ticks = 2 * TICKS_PER_BAR;
+    let n = p.arrangement.lanes.len();
+    let lane = p.arrangement.insert_track(n, chip::voice::VoiceKind::Pulse, ui::theme::tokens::Rgba::hex(0x4FA8E0));
+    let note = Note { id: 1, start: 0, len: 2 * TICKS_PER_BAR, pitch: 69, volume: None, fx: NoteFx::default() };
+    p.arrangement.clips.push(std::sync::Arc::new(Clip::new(1, lane, 0, 2 * TICKS_PER_BAR, "s".into(), vec![note])));
+    if !pan.is_empty() {
+        let id = p.arrangement.lanes[lane].id;
+        *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.pan".into())) = Envelope::new(pan.iter().map(|&(t, v)| Pt::new(t, v)).collect());
+    }
+    p
+}
+
+/// RMS of one side (0 left, 1 right) of interleaved stereo, frames `a .. b`.
+fn side_rms(x: &[f32], side: usize, a: usize, b: usize) -> f64 {
+    ((a..b).map(|i| (x[2 * i + side] as f64).powi(2)).sum::<f64>() / (b - a) as f64).sqrt()
+}
+
+/// A pan envelope alone (the knob centred) makes the export stereo: hard left
+/// in bar 1, hard right in bar 2, each silent on the other side.
+#[test]
+fn pan_automation_exports_in_stereo() {
+    let p = pan_project(&[(0, -50.0), (3840, -50.0), (3840, 50.0)]);
+    let (x, ch) = export::render_channels(&p);
+    assert_eq!(ch, 2, "a pan envelope off centre is a stereo export");
+    let bar = (4.0 * 60.0 / p.bpm as f64 * 48_000.0) as usize;
+    for (k, loud) in [(0, 0), (1, 1)] {
+        let (a, b) = (k * bar + bar / 8, k * bar + bar * 7 / 8);
+        let (on, off) = (side_rms(&x, loud, a, b), side_rms(&x, 1 - loud, a, b));
+        assert!(on > 0.01 && off < on * 0.01, "bar {}: {on} on its side, {off} on the other", k + 1);
+    }
+}
+
+/// A voice held hard to one side by its envelope is heard in the game export,
+/// whatever the range; every stem has the mix's channels.
+#[test]
+fn a_hard_panned_envelope_is_heard_in_the_game_export() {
+    let p = pan_project(&[(0, 50.0)]);
+    let n = p.arrangement.lanes.len();
+    for range in [Range::Loop, Range::Song, Range::Selection { start: 0, end: 3840 }] {
+        let (x, l) = gx::render_heard(&p, 48_000, &vec![true; n], range, 2, None).unwrap();
+        // The level first: a mono file would hold (almost) nothing.
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let body = |x: &[f32]| (x[9_600..48_000].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / 38_400.0).sqrt();
+        assert!(body(&x) > 0.01, "{range:?}: the voice is silent: rms {}, peak {peak}", body(&x));
+        assert_eq!((l.channels, x.len()), (2, 2 * l.total), "{range:?}");
+        let (left, right) = (side_rms(&x, 0, 9_600, 48_000), side_rms(&x, 1, 9_600, 48_000));
+        assert!(right > 0.01 && left < right * 0.01, "{range:?}: left {left}, right {right}");
+        let (_, stem) = gx::render_heard(&p, 48_000, &vec![false; n], range, 2, None).unwrap();
+        assert_eq!(stem.channels, 2, "{range:?}: a stem without it is stereo too");
+    }
+    // The files say stereo, and intro + loop x 3 is the continuous render.
+    let dir = tmp("pan-loop");
+    let rep = gx::export(&p, &Options { range: Range::Loop, ..Options::default() }, &dir, "song", &gx::Control::default()).unwrap();
+    let wav = std::fs::read(dir.join("song.wav")).unwrap();
+    assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 2, "fmt: two channels");
+    let (a, b) = rep.layout.unwrap().loop_.unwrap();
+    let read = |f: &str| gx::read_wav(&std::fs::read(dir.join(f)).unwrap()).unwrap().0;
+    let (intro, lp) = (read("song_intro.wav"), read("song_loop.wav"));
+    assert_eq!((intro.len(), lp.len()), (2 * a, 2 * (b - a)));
+    let (cont, _) = gx::render(&p, 48_000, 0, Range::Loop, 4, None).unwrap();
+    let cont: Vec<i32> = cont.iter().map(|&v| gx::quantize(v, 16)).collect();
+    let mut joined = intro;
+    for _ in 0..3 {
+        joined.extend_from_slice(&lp);
+    }
+    assert_eq!(joined.iter().zip(&cont).position(|(x, y)| x != y), None, "seamless in stereo");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What isn't heard off centre still exports in mono, the same samples as
+/// without it: an envelope that rounds to the centre, one overridden by hand
+/// (the centred knob plays), and one on a locked track (the console is mono).
+#[test]
+fn pan_automation_never_heard_off_centre_exports_in_mono() {
+    let plain = export::render_channels(&pan_project(&[]));
+    assert_eq!(plain.1, 1);
+    let centred = export::render_channels(&pan_project(&[(0, 0.0), (1920, 0.4), (3840, -0.4)]));
+    assert_eq!((centred.1, render::hash(&centred.0)), (1, render::hash(&plain.0)), "rounds to the centre");
+    let mut p = pan_project(&[(0, 50.0)]);
+    let id = p.arrangement.lanes.last().unwrap().id;
+    assert!(p.arrangement.automation.override_key(&(AutoOwner::Track(id), "track.pan".into())));
+    let over = export::render_channels(&p);
+    assert_eq!((over.1, render::hash(&over.0)), (1, render::hash(&plain.0)), "overridden: the knob plays");
+    let mut p = scale_test();
+    let locked = export::render_channels(&p);
+    let id = p.arrangement.lanes.iter().find(|l| l.lock.is_some()).unwrap().id;
+    *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.pan".into())) = Envelope::new(vec![Pt::new(0, 50.0)]);
+    let x = export::render_channels(&p);
+    assert_eq!((x.1, render::hash(&x.0)), (1, render::hash(&locked.0)), "a locked track has no pan");
+}
