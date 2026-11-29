@@ -25,6 +25,7 @@ pub mod notes;
 pub mod params;
 pub mod perf;
 pub mod render;
+mod saved;
 pub mod shortcuts;
 pub mod songs;
 pub mod state;
@@ -329,7 +330,7 @@ pub struct AppState {
     /// The editor that last had the mouse: Edit-menu commands act on it.
     editor: Ctx,
     /// The document and extras as last saved / opened / created (F-01).
-    saved: (Doc, Extras),
+    saved: saved::Saved,
     /// The window is closing (the user already answered the save prompt).
     quitting: bool,
     /// The window title last set.
@@ -2560,7 +2561,7 @@ pub fn build_ui(cx: &mut Context) {
         audition_lane: None,
         text_edit: None,
         editor: Ctx::Arrangement,
-        saved: (Doc::of(&s.arrangement.get_untracked(), 150.0, instruments::default_params()), Extras {
+        saved: s.arrangement.with_untracked(|a| saved::Saved::of(a, Doc::of(a, 150.0, instruments::default_params()), Extras {
             chip,
             filter: FilterMode::default_for(true),
             filter_auto: true,
@@ -2571,7 +2572,7 @@ pub fn build_ui(cx: &mut Context) {
             solo: tracks::TrackSet::default(),
             master_db: 0.0,
             format: (file::DEFAULT_PROJECT_RATE, file::DEFAULT_BIT_DEPTH),
-        }),
+        })),
         quitting: false,
         title: String::new(),
         settings,
@@ -4059,7 +4060,8 @@ impl AppState {
     fn mark_saved(&mut self) {
         let d = self.doc();
         self.history.commit(d.clone());
-        self.saved = (d, self.extras());
+        let extras = self.extras();
+        self.saved = self.s.arrangement.with_untracked(|a| saved::Saved::of(a, d, extras));
         self.update_dirty();
     }
 
@@ -4067,7 +4069,7 @@ impl AppState {
     /// made from a MIDI file).
     fn mark_unsaved(&mut self) {
         // No real document has a negative tempo.
-        self.saved.0 = Doc::of(&state::Arrangement::empty(), -1.0, instruments::default_params());
+        self.saved.doc = Doc::of(&state::Arrangement::empty(), -1.0, instruments::default_params());
         self.update_dirty();
     }
 
@@ -4075,7 +4077,8 @@ impl AppState {
     /// differ from the saved ones. Undoing back to the saved state is clean
     /// again (snapshots compare by content).
     fn update_dirty(&mut self) {
-        let dirty = !self.history.current().same_as(&self.saved.0) || self.extras() != self.saved.1;
+        let extras = self.extras();
+        let dirty = !self.s.arrangement.with_untracked(|a| self.saved.matches(a, self.history.current(), &extras));
         self.s.dirty.set_if_changed(dirty);
     }
 
