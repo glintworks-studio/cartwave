@@ -80,11 +80,14 @@ pub fn save_track(a: &crate::state::Arrangement, track: usize) -> Option<Result<
 
 pub fn save_track_to(path: &std::path::Path, a: &crate::state::Arrangement, track: usize) -> Option<Result<String, String>> {
     let inst = a.instruments.get(a.current_instrument(track))?;
-    Some(save_to(path, inst, track))
+    // The track's channel, not its index: they differ once tracks are added,
+    // moved or locked.
+    let chan = a.lanes.get(track).map_or(track, |l| l.chan());
+    Some(save_to(path, inst, chan))
 }
 
-/// Appends `inst` (made on `lane`) to the user presets file, atomically.
-/// Returns the name it was saved under.
+/// Appends `inst` (made on console lane `lane`, `Lane::chan`) to the user
+/// presets file, atomically. Returns the name it was saved under.
 pub fn save_to(path: &std::path::Path, inst: &LaneInstrument, lane: usize) -> Result<String, String> {
     let mut user = std::fs::read_to_string(path)
         .ok()
