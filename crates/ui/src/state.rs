@@ -1473,6 +1473,152 @@ mod edit_tests {
     }
 }
 
+/// B4: what moves time, clips or tracks moves their automation too.
+#[cfg(test)]
+mod auto_move_tests {
+    use super::*;
+    use crate::automation::{AutoKey, AutoOwner, Envelope, Pt};
+
+    const B: u32 = TICKS_PER_BAR;
+
+    fn key(a: &Arrangement, lane: usize) -> AutoKey {
+        (AutoOwner::Track(a.lanes[lane].id), "chip.volume".into())
+    }
+
+    fn main_key() -> AutoKey {
+        (AutoOwner::Main, "main.gain".into())
+    }
+
+    fn set(a: &mut Arrangement, k: &AutoKey, pts: &[(u32, f32)]) {
+        *a.automation.edit(k) = Envelope::new(pts.iter().map(|&(t, v)| Pt::new(t, v)).collect());
+    }
+
+    fn at(a: &Arrangement, k: &AutoKey, t: u32) -> f32 {
+        a.automation.get(k).expect("the envelope").value_at(t as f64).unwrap()
+    }
+
+    /// Full volume, with a dip to 3 in the middle of the fifth bar.
+    fn dip() -> Vec<(u32, f32)> {
+        vec![(0, 15.0), (4 * B, 15.0), (4 * B + B / 2, 3.0), (5 * B, 15.0)]
+    }
+
+    /// Insert Silence: the automation after it moves with the clips, on
+    /// every track and on Main; the inserted time holds the value there.
+    #[test]
+    fn b4_insert_time_moves_automation() {
+        let mut a = Arrangement::empty();
+        a.add_clip(0, 4 * B, B);
+        let (k0, k1, m) = (key(&a, 0), key(&a, 1), main_key());
+        for k in [&k0, &k1, &m] {
+            set(&mut a, k, &dip());
+        }
+        a.insert_time(2 * B, 2 * B);
+        assert_eq!(a.clips[0].start_ticks, 6 * B);
+        for k in [&k0, &k1, &m] {
+            assert_eq!(at(&a, k, 6 * B + B / 2), 3.0, "{k:?}: the dip moved with the time");
+            assert_eq!(at(&a, k, 4 * B + B / 2), 15.0, "{k:?}: and left its old place");
+        }
+        // Inside a ramp: the inserted time holds the value, the ramp goes on after it.
+        set(&mut a, &k0, &[(0, 0.0), (8 * B, 8.0)]);
+        a.insert_time(4 * B, 2 * B);
+        for (t, want) in [(2 * B, 2.0), (4 * B, 4.0), (5 * B, 4.0), (6 * B, 4.0), (8 * B, 6.0), (10 * B, 8.0)] {
+            assert_eq!(at(&a, &k0, t), want, "after {} bars", t / B);
+        }
+    }
+
+    /// Delete Time: the automation in it goes, the later automation closes
+    /// the gap with the clips.
+    #[test]
+    fn b4_delete_time_moves_automation() {
+        let mut a = Arrangement::empty();
+        a.add_clip(0, 4 * B, B);
+        let (k0, m) = (key(&a, 0), main_key());
+        for k in [&k0, &m] {
+            set(&mut a, k, &dip());
+        }
+        a.delete_time(B, 3 * B);
+        assert_eq!(a.clips[0].start_ticks, 2 * B);
+        for k in [&k0, &m] {
+            assert_eq!(at(&a, k, 2 * B + B / 2), 3.0, "{k:?}: the dip moved with the time");
+            assert_eq!(at(&a, k, 4 * B + B / 2), 15.0, "{k:?}: and left its old place");
+        }
+        // Inside a ramp: what was before stays, what was after follows it.
+        set(&mut a, &k0, &[(0, 0.0), (8 * B, 8.0)]);
+        a.delete_time(2 * B, 4 * B);
+        for (t, want) in [(B, 1.0), (2 * B, 4.0), (4 * B, 6.0), (6 * B, 8.0)] {
+            assert_eq!(at(&a, &k0, t), want, "after {} bars", t / B);
+        }
+        assert!(at(&a, &k0, 2 * B - 1) < 2.0, "up to the cut: unchanged");
+    }
+
+    /// ← → on a clip: its automation goes with it (as a drag's does), step
+    /// after step, and nothing outside its path changes.
+    #[test]
+    fn b4_nudge_moves_automation() {
+        for dir in [1i64, -1] {
+            let mut a = Arrangement::empty();
+            let id = a.add_clip(0, 4 * B, B);
+            let k = key(&a, 0);
+            set(&mut a, &k, &dip());
+            a.selection = vec![id];
+            for step in 1..=8 {
+                assert!(a.nudge_selected(dir * PPQ as i64));
+                let start = a.clip(id).unwrap().start_ticks;
+                assert_eq!(start as i64, 4 * B as i64 + dir * step * PPQ as i64);
+                assert_eq!(at(&a, &k, start + B / 2), 3.0, "step {step} of {dir}: the dip moved with the clip");
+                assert_eq!(at(&a, &k, start), 15.0);
+                assert_eq!(at(&a, &k, start + B), 15.0);
+                for t in [0, B, 8 * B] {
+                    assert_eq!(at(&a, &k, t), 15.0, "step {step} of {dir}: outside, after {} bars", t / B);
+                }
+            }
+            assert_eq!(at(&a, &k, 4 * B + B / 2), 15.0, "the old place has the outside's value");
+        }
+    }
+
+    /// Two clips side by side, each at its own level with jumps at their
+    /// edges: nudged together, both keep theirs.
+    #[test]
+    fn b4_nudge_moves_jumps_and_neighbours() {
+        for dir in [1i64, -1] {
+            let mut a = Arrangement::empty();
+            let ids = vec![a.add_clip(0, 4 * B, B), a.add_clip(0, 5 * B, B)];
+            let k = key(&a, 0);
+            set(&mut a, &k, &[(0, 15.0), (4 * B, 15.0), (4 * B, 5.0), (5 * B, 5.0), (5 * B, 9.0), (6 * B, 9.0), (6 * B, 15.0), (12 * B, 15.0)]);
+            a.selection = ids.clone();
+            for step in 1..=6 {
+                assert!(a.nudge_selected(dir * PPQ as i64));
+                let s = a.clip(ids[0]).unwrap().start_ticks;
+                for (t, want) in [(0, 15.0), (s - 1, 15.0), (s, 5.0), (s + B - 1, 5.0), (s + B, 9.0), (s + 2 * B - 1, 9.0), (s + 2 * B, 15.0), (10 * B, 15.0)] {
+                    assert_eq!(at(&a, &k, t), want, "{dir}, step {step}, tick {t} (clip at {s})");
+                }
+            }
+        }
+    }
+
+    /// Duplicate Track: the copy has the original's automation (and shows
+    /// the same lanes); the original and the other tracks keep theirs.
+    #[test]
+    fn b4_duplicate_track_copies_automation() {
+        let mut a = Arrangement::empty();
+        a.add_clip(0, 4 * B, B);
+        let (k0, k1) = (key(&a, 0), key(&a, 1));
+        set(&mut a, &k0, &dip());
+        set(&mut a, &k1, &[(0, 7.0)]);
+        a.automation.shown.insert(k0.0, vec!["chip.volume".into()]);
+        let (e0, e1) = (a.automation.get(&k0).cloned(), a.automation.get(&k1).cloned());
+        let i = a.duplicate_track(0).unwrap();
+        let copy = key(&a, i);
+        assert_eq!(a.automation.get(&copy).cloned(), e0, "the copy plays the original's envelope");
+        assert_eq!(a.automation.shown.get(&copy.0), a.automation.shown.get(&k0.0));
+        assert_eq!(a.automation.get(&k0).cloned(), e0);
+        assert_eq!(a.automation.get(&k1).cloned(), e1);
+        // Separate envelopes: an edit to the copy leaves the original alone.
+        a.automation.edit(&copy).add(9 * B, 1.0);
+        assert_eq!(a.automation.get(&k0).cloned(), e0);
+    }
+}
+
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transport {
