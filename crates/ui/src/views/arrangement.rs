@@ -94,12 +94,19 @@ struct Drag {
 }
 
 /// How many rows a drag moves its clips when the mouse has moved `want` rows.
-/// Clips can't be moved onto a dimmed track (F-04).
+/// Clips can't be moved onto a dimmed track (F-04), but a drag passes one to
+/// the open tracks beyond it (R53). Where a clip would land on a dimmed track
+/// or past the ends, the drag holds at the nearest rows on the way that fit
+/// them all (the reference's behaviour there is unverified).
 fn drag_rows(a: &state::Arrangement, chip: state::SoundChip, origins: &[Origin], want: i64) -> i64 {
-    let open_lanes = (0..a.lanes.len()).take_while(|&l| !state::lane_off(chip, a, l)).count();
-    let lanes = open_lanes.max(1) as i64;
-    let (lo, hi) = origins.iter().fold((i64::MAX, i64::MIN), |(lo, hi), o| (lo.min(o.lane as i64), hi.max(o.lane as i64)));
-    want.clamp(-lo, (lanes - 1 - hi).max(-lo))
+    let n = a.lanes.len() as i64;
+    let fits = |d: i64| {
+        origins.iter().all(|o| {
+            let l = o.lane as i64 + d;
+            (0..n).contains(&l) && !state::lane_off(chip, a, l as usize)
+        })
+    };
+    (0..want.abs().min(n)).rev().map(|i| (i + 1) * want.signum()).find(|&d| fits(d)).unwrap_or(0)
 }
 
 /// Shift-click's range (R28): every clip on the tracks from `anchor`'s to
