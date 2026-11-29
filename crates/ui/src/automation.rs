@@ -553,6 +553,13 @@ pub fn row_owner(lanes: &[Lane], i: usize) -> Option<AutoOwner> {
 }
 
 // ───────────── Moving time (B4): Insert / Delete / Paste Time, the nudge, Duplicate Track ─────────────
+//
+// A proposal (B4). The reference manual says moved clips take their automation
+// unless Lock Envelopes is on (R112, 26.9.2); that the arrow keys count as a
+// move is our reading. Unverified, the pages read don't say: that the …Time
+// commands and Insert Silence move automation (R46, R47: "every track"), the
+// value held in inserted time, and Duplicate Track (R87). Lock Envelopes does
+// not stop the …Time commands (R112 is about clips).
 
 /// A stretch of an envelope, from the value it leaves its start with to the
 /// value it reaches its end with (a jump on an edge belongs to the outside).
