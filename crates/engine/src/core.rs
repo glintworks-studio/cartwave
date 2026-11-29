@@ -775,6 +775,27 @@ mod tests {
         assert_eq!((p.position(), p.playing(), p.driver.mute), (1920.0, false, 2), "(position, playing, mute)");
     }
 
+    /// B9: an hour of edits with no device holds one of each command, not
+    /// every snapshot; the newest song is the one heard.
+    #[test]
+    fn held_commands_stay_bounded() {
+        let (mut e, mut c) = crate::Engine::detached();
+        fill(&mut e);
+        for i in 0..10_000u64 {
+            e.send_song(SongSnapshot::build([], i));
+            for lane in 0..2 {
+                e.send(Command::Param { lane, id: chip::driver::ParamId::Duty, value: (i % 4) as i8 });
+            }
+            e.send(Command::Seek(i as f64));
+        }
+        assert_eq!(e.held.len(), 4, "a song, two duties, a seek");
+        assert_eq!(e.pending(), 1024 + 4);
+        catch_up(&mut e, &mut c);
+        assert_eq!(c.shared.edits_applied.load(Ordering::Relaxed), 1);
+        assert_eq!((c.song.version, c.mix.player.position()), (9_999, 9_999.0));
+        assert_eq!(e.pending(), 0);
+    }
+
     #[test]
     fn detects_injected_stall_as_late_callback() {
         let (mut c, mut tx, _grx, shared) = core();

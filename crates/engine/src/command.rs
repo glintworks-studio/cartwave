@@ -53,3 +53,17 @@ pub enum Command {
     /// pseudo-random sequence that makes every stretch of output unique.
     TestMarker(bool),
 }
+
+impl Command {
+    /// Whether `self`, sent after `old` with neither applied yet, leaves
+    /// nothing for `old` to do: every command sets a state (of one lane's
+    /// control, or of the engine), so the same one sent later replaces it.
+    pub(crate) fn supersedes(&self, old: &Command) -> bool {
+        use Command::{Param, Preview};
+        match (self, old) {
+            (Param { lane: a, id: i, .. }, Param { lane: b, id: j, .. }) => a == b && i == j,
+            (Preview { lane: a, .. }, Preview { lane: b, .. }) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(old),
+        }
+    }
+}
