@@ -749,8 +749,7 @@ impl Arrangement {
             return Vec::new();
         }
         let Some(l) = self.lanes.get(i) else { return Vec::new() };
-        let owner = crate::automation::AutoOwner::Track(l.id);
-        self.automation.shown.get(&owner).map_or_else(Vec::new, |v| v.iter().filter(|id| crate::automation::valid_for(id, l.voice, l.lock.is_some())).cloned().collect())
+        self.automation.lanes_of(l).cloned().collect()
     }
 
     /// How many automation lanes row `i` shows (no allocation).
@@ -759,7 +758,7 @@ impl Arrangement {
             return 0;
         }
         let Some(l) = self.lanes.get(i) else { return 0 };
-        self.automation.shown.get(&crate::automation::AutoOwner::Track(l.id)).map_or(0, |v| v.iter().filter(|id| crate::automation::valid_for(id, l.voice, l.lock.is_some())).count())
+        self.automation.lanes_of(l).count()
     }
 
     /// Row `i`'s full pitch: the track's row plus its automation lanes (each

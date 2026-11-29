@@ -15,19 +15,22 @@ pub(crate) struct Saved {
     extras: Extras,
     /// The automation lanes shown per track: in the file, not in undo.
     shown: BTreeMap<AutoOwner, Vec<String>>,
+    /// Explicit hides the file can't tell (`Automation::hides`).
+    hides: u32,
 }
 
 impl Saved {
     /// `doc` and `extras` (both of `a`, as it is now) are what is saved.
     pub(crate) fn of(a: &Arrangement, doc: Doc, extras: Extras) -> Self {
-        Self { doc, extras, shown: a.automation.shown.clone() }
+        Self { doc, extras, shown: a.automation.shown.clone(), hides: a.automation.hides }
     }
 
     /// The project is as saved: `current` is the last committed document, `a`
     /// the live arrangement. Asked every tick: the shown lanes are compared in
-    /// place, not copied.
+    /// place, not copied. Automation Mode and the lanes it adds by default
+    /// are view state: not compared, not saved.
     pub(crate) fn matches(&self, a: &Arrangement, current: &Doc, extras: &Extras) -> bool {
-        current.same_as(&self.doc) && *extras == self.extras && same_shown(&self.shown, &a.automation.shown)
+        current.same_as(&self.doc) && *extras == self.extras && self.hides == a.automation.hides && same_shown(&self.shown, &a.automation.shown)
     }
 }
 
