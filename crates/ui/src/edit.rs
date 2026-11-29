@@ -368,10 +368,7 @@ impl AppState {
             Action::PasteTime => {
                 let Some(cb) = self.clip_board.clone() else { return self.set_status(WHY_EMPTY_CLIPBOARD.into()) };
                 let (at, lane) = self.s.arrangement.with_untracked(|a| a.insert);
-                self.s.arrangement.update(|a| {
-                    a.insert_time(at, cb.len);
-                    a.paste(&cb, at, lane, &open);
-                });
+                self.s.arrangement.update(|a| a.paste_time(&cb, at, lane, &open));
                 self.s.time_sel.set(Some(TimeSel { start: at, end: at + cb.len, lane0: 0, lane1: lanes - 1 }));
             }
             Action::InsertSilence => {
@@ -400,8 +397,7 @@ impl AppState {
                         // Duplicate Time: a copy of the range inserted after it.
                         self.s.arrangement.update(|a| {
                             let cb = a.copy_range(start, end, 0..=lanes - 1, true);
-                            a.insert_time(end, len);
-                            a.paste(&cb, end, 0, &open);
+                            a.paste_time(&cb, end, 0, &open);
                         });
                         self.s.time_sel.set(Some(TimeSel { start: end, end: end + len, lane0: 0, lane1: lanes - 1 }));
                     }
@@ -576,7 +572,8 @@ impl AppState {
         let g = self.s.arrangement.with_untracked(|a| a.grid().ticks) as i64;
         if self.s.arrangement.with_untracked(|a| !a.selection.is_empty()) {
             let mut moved = false;
-            self.s.arrangement.update(|a| moved = a.nudge_selected(dir * g));
+            let locked = self.s.settings.with_untracked(|st| st.lock_envelopes);
+            self.s.arrangement.update(|a| moved = if locked { a.nudge_selected_locked(dir * g) } else { a.nudge_selected(dir * g) });
             if moved {
                 self.commit();
             }

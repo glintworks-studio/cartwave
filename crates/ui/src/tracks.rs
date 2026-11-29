@@ -337,7 +337,7 @@ impl Arrangement {
         true
     }
 
-    /// Duplicate Track: a copy below, with copies of its clips; a copy of a
+    /// Duplicate Track: a copy below, with copies of its clips and automation; a copy of a
     /// locked track is a studio track (its channel is taken), sounding the
     /// same as an unlocked copy would. Returns the new index.
     pub fn duplicate_track(&mut self, i: usize) -> Option<usize> {
@@ -363,6 +363,8 @@ impl Arrangement {
             c.rev = crate::state::Rev::next();
             self.push_clip(c);
         }
+        use crate::automation::AutoOwner::Track;
+        self.automation.copy_owner(Track(src.id), Track(self.lanes[at].id));
         Some(at)
     }
 

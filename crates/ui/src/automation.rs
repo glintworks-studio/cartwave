@@ -552,6 +552,208 @@ pub fn row_owner(lanes: &[Lane], i: usize) -> Option<AutoOwner> {
     lanes.get(i).map(|l| AutoOwner::Track(l.id))
 }
 
+// ───────────── Moving time (B4): Insert / Delete / Paste Time, the nudge, Duplicate Track ─────────────
+
+/// A stretch of an envelope, from the value it leaves its start with to the
+/// value it reaches its end with (a jump on an edge belongs to the outside).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    /// Relative to the stretch's start.
+    pub pts: Vec<Pt>,
+    /// The first / last point is only the value there, not a breakpoint.
+    pin: (bool, bool),
+}
+
+impl Envelope {
+    /// Puts a point at `t` without changing what plays: a curved segment's
+    /// two halves are curves of the same family (`chip::auto::shape`), so the
+    /// split is exact. Returns whether a point was made.
+    fn split(&mut self, t: u32) -> bool {
+        if self.points.is_empty() || self.points.iter().any(|p| p.t == t) {
+            return false;
+        }
+        let v = self.value_at(t as f64).unwrap_or(0.0);
+        let i = self.points.partition_point(|p| p.t < t);
+        let mut new = Pt::new(t, v);
+        if i > 0 && i < self.points.len() && self.points[i - 1].c != 0.0 {
+            let (a, b) = (self.points[i - 1], self.points[i]);
+            let u = (t - a.t) as f32 / (b.t - a.t) as f32;
+            let k = (1.0 - a.c) / (1.0 + a.c);
+            let d = u + (1.0 - u) * k;
+            let curve = |k: f32| (1.0 - k) / (1.0 + k);
+            self.points[i - 1].c = curve(k / d);
+            new.c = curve(d);
+        }
+        self.points.insert(i, new);
+        true
+    }
+
+    /// Removes the point at `t` if it is alone there and what plays is the
+    /// same without it.
+    fn drop_redundant(&mut self, t: u32) {
+        let lo = self.points.partition_point(|p| p.t < t);
+        let hi = self.points.partition_point(|p| p.t <= t);
+        if hi != lo + 1 || self.points.len() < 2 {
+            return;
+        }
+        let p = self.points[lo];
+        let prev = lo.checked_sub(1).map(|i| self.points[i]);
+        let redundant = match (prev, self.points.get(hi)) {
+            (Some(a), Some(b)) if a.v == p.v && b.v == p.v => true,
+            (Some(a), Some(b)) => {
+                let x = (t - a.t) as f32 / (b.t - a.t) as f32;
+                a.c == 0.0 && p.c == 0.0 && (a.v + (b.v - a.v) * x - p.v).abs() < 1e-4
+            }
+            (Some(a), None) => a.v == p.v,
+            (None, Some(b)) => b.v == p.v,
+            (None, None) => false,
+        };
+        if redundant {
+            self.points.remove(lo);
+        }
+    }
+
+    /// The stretch `t0 .. t1`.
+    pub fn span(&self, t0: u32, t1: u32) -> Span {
+        let mut e = self.clone();
+        let pin = (e.split(t0), e.split(t1));
+        let lo = e.points.iter().rposition(|p| p.t == t0);
+        let hi = e.points.iter().position(|p| p.t == t1);
+        let pts = match (lo, hi) {
+            (Some(lo), Some(hi)) if lo <= hi => e.points[lo..=hi].iter().map(|p| Pt { t: p.t - t0, ..*p }).collect(),
+            _ => Vec::new(),
+        };
+        Span { pts, pin }
+    }
+
+    /// Puts `mid` (absolute ticks) in place of `t0 .. t1` and moves what
+    /// follows by `dt`. The values the outside reaches at both edges are kept
+    /// (a jump where `mid` differs); with no `mid`, they join.
+    fn splice(&mut self, t0: u32, t1: u32, mid: Vec<Pt>, dt: i64) {
+        if self.points.is_empty() {
+            self.points = mid;
+            return;
+        }
+        let made0 = self.split(t0);
+        let made1 = if t1 == t0 { made0 } else { self.split(t1) };
+        let lo = self.points.partition_point(|p| p.t < t0);
+        let hi = self.points.partition_point(|p| p.t <= t1) - 1;
+        let moved = |t: u32| (t as i64 + dt).clamp(0, crate::state::MAX_SONG_TICKS as i64) as u32;
+        let tidy = mid.is_empty();
+        let mut out = self.points[..lo].to_vec();
+        out.push(Pt { c: 0.0, ..self.points[lo] });
+        out.extend(mid);
+        out.extend(self.points[hi..].iter().map(|p| Pt { t: if dt == 0 { p.t } else { moved(p.t) }, ..*p }));
+        // Of two equal points the later one stays (its curve is the one heard).
+        out.dedup_by(|b, a| {
+            let same = a.t == b.t && a.v == b.v;
+            if same {
+                *a = *b;
+            }
+            same
+        });
+        self.points = out;
+        if tidy {
+            if made1 {
+                self.drop_redundant(if dt == 0 { t1 } else { moved(t1) });
+            }
+            if made0 || t0 == t1 {
+                self.drop_redundant(t0);
+            }
+        }
+    }
+
+    /// Puts `span` at `at .. at + len`, keeping the envelope outside it.
+    fn put(&mut self, at: u32, len: u32, span: &Span) {
+        let end = at.saturating_add(len);
+        self.splice(at, end, span.pts.iter().map(|p| Pt { t: p.t.saturating_add(at), ..*p }).collect(), 0);
+        if span.pin.1 {
+            self.drop_redundant(end);
+        }
+        if span.pin.0 {
+            self.drop_redundant(at);
+        }
+    }
+
+    /// `len` ticks of time inserted at `at`: the value there is held.
+    fn insert_time(&mut self, at: u32, len: u32) {
+        self.splice(at, at, Vec::new(), len as i64);
+    }
+
+    /// The time `t0 .. t1` goes and the gap closes.
+    fn delete_time(&mut self, t0: u32, t1: u32) {
+        self.splice(t0, t1, Vec::new(), t0 as i64 - t1 as i64);
+        // Nothing plays before the song's start.
+        while t0 == 0 && self.points.len() > 1 && self.points[1].t == 0 {
+            self.points.remove(0);
+        }
+    }
+
+    /// Moves the stretch `t0 .. t1` by `dt`, over what was there; its old
+    /// place runs straight between the outside's values.
+    fn move_span(&mut self, t0: u32, t1: u32, dt: i64) {
+        let span = self.span(t0, t1);
+        self.splice(t0, t1, Vec::new(), 0);
+        self.drop_redundant(t1);
+        self.drop_redundant(t0);
+        self.put((t0 as i64 + dt).max(0) as u32, t1 - t0, &span);
+    }
+}
+
+impl Automation {
+    /// `len` ticks inserted at `at` on every track and Main.
+    pub fn insert_time(&mut self, at: u32, len: u32) {
+        self.envs.values_mut().filter(|e| !e.is_empty()).for_each(|e| Arc::make_mut(e).insert_time(at, len));
+    }
+
+    /// `t0 .. t1` deleted on every track and Main; the gap closes.
+    pub fn delete_time(&mut self, t0: u32, t1: u32) {
+        self.envs.values_mut().filter(|e| !e.is_empty()).for_each(|e| Arc::make_mut(e).delete_time(t0, t1));
+    }
+
+    /// Puts `span` at `at` in `k`'s envelope.
+    pub fn put_span(&mut self, k: &AutoKey, at: u32, len: u32, span: &Span) {
+        if !span.pts.is_empty() {
+            self.edit(k).put(at, len, span);
+        }
+    }
+
+    /// Clips of one track covering `spans` (start, end) moved together by
+    /// `dt`: their automation goes with them. Clips that touch move as one,
+    /// and the first to move is the one nothing else has to pass.
+    pub fn move_spans(&mut self, owner: AutoOwner, mut spans: Vec<(u32, u32)>, dt: i64) {
+        spans.sort_unstable();
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for (s, e) in spans {
+            match runs.last_mut() {
+                Some(r) if s <= r.1 => r.1 = r.1.max(e),
+                _ => runs.push((s, e)),
+            }
+        }
+        if dt > 0 {
+            runs.reverse();
+        }
+        for (_, e) in self.envs.iter_mut().filter(|((o, _), e)| *o == owner && !e.is_empty()) {
+            let e = Arc::make_mut(e);
+            for &(t0, t1) in &runs {
+                e.move_span(t0, t1, dt);
+            }
+        }
+    }
+
+    /// Duplicate Track: `to` gets copies of `from`'s envelopes, its shown
+    /// lanes and its overrides (the copy plays what the original plays).
+    pub fn copy_owner(&mut self, from: AutoOwner, to: AutoOwner) {
+        let envs: Vec<_> = self.envs.iter().filter(|((o, _), _)| *o == from).map(|((_, id), e)| ((to, id.clone()), e.clone())).collect();
+        self.envs.extend(envs);
+        if let Some(shown) = self.shown.get(&from).cloned() {
+            self.shown.insert(to, shown);
+        }
+        let over: Vec<_> = self.overridden.iter().filter(|(o, _)| *o == from).map(|(_, id)| (to, id.clone())).collect();
+        self.overridden.extend(over);
+    }
+}
+
 /// The registry id of a channel control.
 pub fn chip_param_id(p: ParamId) -> &'static str {
     match p {
