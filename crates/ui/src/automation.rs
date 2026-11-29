@@ -278,6 +278,12 @@ pub struct Automation {
     /// Lanes shown under each track (registry ids, in order), and Main's:
     /// saved with the project (not undoable, as in the reference).
     pub shown: BTreeMap<AutoOwner, Vec<String>>,
+    /// The lane Automation Mode gave a track that showed none: view state,
+    /// never saved. A lane command on the track replaces it (`shown`).
+    by_default: BTreeMap<AutoOwner, String>,
+    /// Explicit hides of a track's default lane so far. The file says nothing
+    /// about them, but they are the user's change (`saved.rs` compares this).
+    pub(crate) hides: u32,
     /// Overridden by hand during playback (not saved): the manual value
     /// plays until Re-Enable Automation.
     pub overridden: BTreeSet<AutoKey>,
@@ -314,6 +320,7 @@ impl Automation {
     pub fn remove_owner(&mut self, owner: AutoOwner) {
         self.envs.retain(|(o, _), _| *o != owner);
         self.shown.remove(&owner);
+        self.by_default.remove(&owner);
         self.overridden.retain(|(o, _)| *o != owner);
     }
 
@@ -402,20 +409,30 @@ impl Automation {
         h.finish()
     }
 
+    /// The lanes track `l` shows in Automation Mode, in order: the project's,
+    /// or else its default lane; only parameters it has now. No allocation.
+    pub fn lanes_of<'a>(&'a self, l: &Lane) -> impl Iterator<Item = &'a String> + use<'a> {
+        let (owner, kind, locked) = (AutoOwner::Track(l.id), l.voice, l.lock.is_some());
+        let valid = move |id: &&String| valid_for(id, kind, locked);
+        let shown = self.shown.get(&owner).map_or(&[][..], Vec::as_slice);
+        let list = if shown.iter().any(|id| valid(&id)) { shown } else { self.by_default.get(&owner).map_or(&[][..], std::slice::from_ref) };
+        list.iter().filter(valid)
+    }
+
     /// Automation Mode's first look: a track showing no lane gets one, its
     /// first automated parameter, else its first parameter (the fader on a
-    /// studio track, a channel control on a locked one).
+    /// studio track, a channel control on a locked one). View state: the
+    /// saved lanes (`shown`) stay as they are.
     pub fn default_lanes(&mut self, lanes: &[Lane]) {
         for l in lanes {
+            if self.lanes_of(l).next().is_some() {
+                continue;
+            }
             let owner = AutoOwner::Track(l.id);
             let reg = registry_for(lanes, owner).unwrap_or_default();
-            let shown = self.shown.entry(owner).or_default();
-            shown.retain(|id| reg.iter().any(|p| p.id == id.as_str()));
-            if shown.is_empty() {
-                let auto: Vec<String> = self.envs.iter().filter(|((o, _), e)| *o == owner && !e.is_empty()).map(|((_, id), _)| id.clone()).filter(|id| reg.iter().any(|p| p.id == id.as_str())).collect();
-                if let Some(first) = auto.into_iter().next().or_else(|| reg.first().map(|p| p.id.to_string())) {
-                    self.shown.insert(owner, vec![first]);
-                }
+            let first = self.envs.iter().filter(|((o, _), e)| *o == owner && !e.is_empty()).map(|((_, id), _)| id.as_str()).find(|id| reg.iter().any(|p| p.id == *id));
+            if let Some(first) = first.or_else(|| reg.first().map(|p| p.id)).map(str::to_string) {
+                self.by_default.insert(owner, first);
             }
         }
     }
@@ -477,11 +494,24 @@ impl crate::state::Arrangement {
         self.edit_auto_lanes(i, |reg, shown| *shown = ids.into_iter().filter(|id| reg.iter().any(|p| p.id == id.as_str())).collect());
     }
 
+    /// `f` edits the lanes track `i` shows (given its registry). If it changed
+    /// them, they are the project's from here on.
     fn edit_auto_lanes(&mut self, i: usize, f: impl FnOnce(&[Param], &mut Vec<String>)) {
-        let Some(id) = self.lanes.get(i).map(|l| l.id) else { return };
-        let owner = AutoOwner::Track(id);
+        let Some(l) = self.lanes.get(i) else { return };
+        let owner = AutoOwner::Track(l.id);
         let reg = registry_for(&self.lanes, owner).unwrap_or_default();
-        f(&reg, self.automation.shown.entry(owner).or_default());
+        let before: Vec<String> = self.automation.lanes_of(l).cloned().collect();
+        let mut now = before.clone();
+        f(&reg, &mut now);
+        if now == before {
+            return;
+        }
+        let au = &mut self.automation;
+        au.by_default.remove(&owner);
+        if now.is_empty() && au.shown.get(&owner).is_none_or(Vec::is_empty) {
+            au.hides = au.hides.wrapping_add(1);
+        }
+        au.shown.insert(owner, now);
     }
 }
 
