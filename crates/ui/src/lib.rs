@@ -1656,10 +1656,10 @@ impl AppState {
     /// Saves the inspector's instrument as a user preset (app-data folder).
     fn save_user_preset(&mut self) {
         let lane = self.s.lane_sel.get_untracked();
-        let Some(inst) = self.s.arrangement.with_untracked(|a| a.instruments.get(a.current_instrument(lane)).cloned()) else {
+        let Some(saved) = self.s.arrangement.with_untracked(|a| crate::user_presets::save_track(a, lane)) else {
             return;
         };
-        let msg = match crate::user_presets::save(&inst, lane) {
+        let msg = match saved {
             Ok(name) => {
                 self.s.user_presets.set(crate::user_presets::load());
                 format!("Saved \"{name}\" to your presets.")
