@@ -760,6 +760,7 @@ impl Model for AppState {
                 }
             }
             AppEvent::EditMacro { inst, which, step, value } => {
+                let mut changed = false;
                 self.s.arrangement.update(|a| {
                     if let Some(i) = a.instruments.get_mut(*inst) {
                         let q = match which {
@@ -773,15 +774,21 @@ impl Model for AppState {
                             let neutral = views::device::NEUTRAL[*which.min(&3)];
                             *q = chip::instrument::Seq::new(&[neutral; views::device::NEW_SEQ_LEN], chip::instrument::NONE, chip::instrument::NONE);
                             i.edited = true;
+                            changed = true;
                         }
                         if *step < q.len as usize && q.data[*step] != *value {
                             q.data[*step] = *value;
                             i.edited = true;
+                            changed = true;
                         }
                     }
                 });
+                if changed {
+                    self.auto_touch_macro(*inst, *which);
+                }
             }
             AppEvent::EditMacroPoint { inst, which, release, at } => {
+                let mut changed = false;
                 self.s.arrangement.update(|a| {
                     if let Some(i) = a.instruments.get_mut(*inst) {
                         let q = match which {
@@ -795,11 +802,16 @@ impl Model for AppState {
                         if *slot != v {
                             *slot = v;
                             i.edited = true;
+                            changed = true;
                         }
                     }
                 });
+                if changed {
+                    self.auto_touch_macro(*inst, *which);
+                }
             }
             AppEvent::EditVibrato { inst, which, value } => {
+                let mut changed = false;
                 self.s.arrangement.update(|a| {
                     if let Some(i) = a.instruments.get_mut(*inst) {
                         let v = &mut i.inst.vibrato;
@@ -811,9 +823,17 @@ impl Model for AppState {
                         if *f != *value {
                             *f = *value;
                             i.edited = true;
+                            changed = true;
                         }
                     }
                 });
+                // The envelope drives the depth (cents, as the knob); the
+                // rate and the delay are heard whether it plays or not.
+                if changed && *which == 0 {
+                    if let Some(lane) = self.device_lane(*inst) {
+                        self.auto_touch_track(lane, "macro.vibrato", *value as f32);
+                    }
+                }
             }
             AppEvent::ToggleBrowser => {
                 self.s.browser_open.update(|o| *o = !*o);
@@ -1872,6 +1892,38 @@ impl AppState {
         }
     }
 
+    /// A typed value: a touch of its own, outside any gesture. Nothing of an
+    /// earlier touch carries into it, or from it into the next one (a
+    /// recording replaces what was there since its touch's last point).
+    fn auto_touch_typed(&mut self, lane: usize, id: &str, v: f32) {
+        self.auto_rec.clear();
+        self.auto_touch_track(lane, id, v);
+        self.auto_rec.clear();
+    }
+
+    /// The track whose device shows instrument `inst`: the selected one.
+    fn device_lane(&self, inst: instruments::InstId) -> Option<usize> {
+        let lane = self.s.lane_sel.get_untracked();
+        self.s.arrangement.with_untracked(|a| lane < a.lanes.len() && a.current_instrument(lane) == inst).then_some(lane)
+    }
+
+    /// Macro `which` of the device's instrument was edited by hand: it
+    /// overrides its automation, armed or not. An envelope replaces the whole
+    /// macro with one held value, so a step drawn in it is no value to record.
+    fn auto_touch_macro(&mut self, inst: instruments::InstId, which: usize) {
+        let Some(lane) = self.device_lane(inst) else { return };
+        let Some((tid, kind)) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.id, l.voice))) else { return };
+        let id = match which {
+            // The triangle's volume macro is its gate.
+            0 if kind == chip::voice::VoiceKind::Triangle => "macro.gate",
+            0 => "macro.volume",
+            1 => "macro.arpeggio",
+            2 => "macro.pitch",
+            _ => "macro.duty",
+        };
+        self.override_by_hand(automation::AutoOwner::Track(tid), id);
+    }
+
     /// Batch 5: a control moved by hand. **Armed** and playing: its
     /// automation is recorded while it's held (the reference's touch
     /// behaviour: from the gesture's start to now the envelope is replaced).
@@ -1879,8 +1931,7 @@ impl AppState {
     /// (the lane turns grey, Re-Enable Automation lights) until re-enabled.
     fn auto_touch(&mut self, owner: automation::AutoOwner, id: &str, v: f32) {
         let key: automation::AutoKey = (owner, id.to_string());
-        let (known, has, overridden) = self.s.arrangement.with_untracked(|a| (automation::Automation::param_of(&a.lanes, owner, id).is_some(), a.automation.has(owner, id), a.automation.overridden.contains(&key)));
-        if !known {
+        if self.s.arrangement.with_untracked(|a| automation::Automation::param_of(&a.lanes, owner, id).is_none()) {
             return;
         }
         let (playing, t) = self.s.transport.with_untracked(|tr| (tr.playing, tr.playhead_ticks.max(0.0) as u32));
@@ -1903,7 +1954,15 @@ impl AppState {
             }
             return;
         }
-        if has && !overridden {
+        self.override_by_hand(owner, id);
+    }
+
+    /// Overrides the automation of `owner`'s parameter `id`, if it has some
+    /// (and has the parameter now), and says so.
+    fn override_by_hand(&mut self, owner: automation::AutoOwner, id: &str) {
+        let key: automation::AutoKey = (owner, id.to_string());
+        let (known, has, overridden) = self.s.arrangement.with_untracked(|a| (automation::Automation::param_of(&a.lanes, owner, id).is_some(), a.automation.has(owner, id), a.automation.overridden.contains(&key)));
+        if known && has && !overridden {
             self.s.arrangement.update(|a| {
                 a.automation.override_key(&key);
             });

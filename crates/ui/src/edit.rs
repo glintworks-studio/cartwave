@@ -668,6 +668,7 @@ impl AppState {
                     let gain_was = self.s.arrangement.with_untracked(|a| a.lanes[l].vol_db);
                     if gain_was != db {
                         self.s.arrangement.update(|a| a.lanes[l].vol_db = db);
+                        self.auto_touch_typed(l, "track.gain", if db.is_finite() { db } else { crate::automation::DB_FLOOR });
                         self.commit();
                     }
                 }
@@ -677,6 +678,7 @@ impl AppState {
                 Some(p) => {
                     if self.s.arrangement.with_untracked(|a| a.lanes[l].pan) != p {
                         self.s.arrangement.update(|a| a.lanes[l].pan = p);
+                        self.auto_touch_typed(l, "track.pan", p as f32);
                         self.commit();
                     }
                 }
