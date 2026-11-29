@@ -35,6 +35,7 @@ pub use tempo::TempoMap;
 
 use host::CoreCell;
 use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -59,6 +60,8 @@ pub struct Engine {
     stop: Arc<AtomicBool>,
     host: Option<JoinHandle<()>>,
     info: Arc<Mutex<String>>,
+    /// Refused by the full queue, oldest first: they go in when it drains.
+    held: VecDeque<Command>,
     sent: u64,
     dropped: u64,
 }
@@ -95,6 +98,7 @@ impl Engine {
             stop,
             host: Some(host),
             info,
+            held: VecDeque::new(),
             sent: 0,
             dropped: 0,
         }
@@ -119,6 +123,7 @@ impl Engine {
             stop: Arc::default(),
             host: None,
             info: Arc::default(),
+            held: VecDeque::new(),
             sent: 0,
             dropped: 0,
             sample_rate: cfg.sample_rate,
@@ -160,18 +165,38 @@ impl Engine {
         self.epoch.elapsed().as_nanos() as u64
     }
 
-    /// Queues a command. Returns false (and drops it here, on the UI thread)
-    /// if the queue is full.
+    /// Queues a command. If the queue is full (no device drains it), the
+    /// command is held here, on the UI thread, replacing a held one it
+    /// supersedes, and queued in order by a later `send` or
+    /// `collect_garbage`. Returns whether it was queued at once; a caller may
+    /// ignore that, since nothing is lost.
     pub fn send(&mut self, cmd: Command) -> bool {
-        match self.tx.push(cmd) {
-            Ok(()) => {
-                self.sent += 1;
-                true
+        self.flush_held();
+        let cmd = if self.held.is_empty() {
+            match self.tx.push(cmd) {
+                Ok(()) => {
+                    self.sent += 1;
+                    return true;
+                }
+                Err(rtrb::PushError::Full(cmd)) => cmd,
             }
-            Err(_) => {
-                self.dropped += 1;
-                false
+        } else {
+            cmd
+        };
+        self.dropped += 1;
+        self.held.retain(|old| !cmd.supersedes(old));
+        self.held.push_back(cmd);
+        false
+    }
+
+    /// Queues held commands while there is room.
+    fn flush_held(&mut self) {
+        while let Some(cmd) = self.held.pop_front() {
+            if let Err(rtrb::PushError::Full(cmd)) = self.tx.push(cmd) {
+                self.held.push_front(cmd);
+                break;
             }
+            self.sent += 1;
         }
     }
 
@@ -181,8 +206,10 @@ impl Engine {
         self.send(Command::Song(Box::new(song)))
     }
 
-    /// Frees snapshots the audio thread has finished with. Call regularly.
+    /// Frees snapshots the audio thread has finished with, and queues the
+    /// commands a full queue refused. Call regularly.
     pub fn collect_garbage(&mut self) -> usize {
+        self.flush_held();
         let mut n = 0;
         while let Ok(s) = self.garbage.pop() {
             drop(s);
@@ -199,8 +226,10 @@ impl Engine {
     pub fn pending(&self) -> u64 {
         self.sent
             .saturating_sub(self.shared.commands.load(Ordering::Acquire))
+            + self.held.len() as u64
     }
 
+    /// Commands a full queue refused (held and sent later, or superseded).
     pub fn dropped_commands(&self) -> u64 {
         self.dropped
     }
