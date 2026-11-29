@@ -93,6 +93,15 @@ struct Drag {
     press_at: (u32, usize),
 }
 
+/// How many rows a drag moves its clips when the mouse has moved `want` rows.
+/// Clips can't be moved onto a dimmed track (F-04).
+fn drag_rows(a: &state::Arrangement, chip: state::SoundChip, origins: &[Origin], want: i64) -> i64 {
+    let open_lanes = (0..a.lanes.len()).take_while(|&l| !state::lane_off(chip, a, l)).count();
+    let lanes = open_lanes.max(1) as i64;
+    let (lo, hi) = origins.iter().fold((i64::MAX, i64::MIN), |(lo, hi), o| (lo.min(o.lane as i64), hi.max(o.lane as i64)));
+    want.clamp(-lo, (lanes - 1 - hi).max(-lo))
+}
+
 /// Shift-click's range (R28): every clip on the tracks from `anchor`'s to
 /// `id`'s that overlaps the time from the earlier start to the later end.
 /// Without an anchor, just `id`.
@@ -528,10 +537,7 @@ impl Arrangement {
             let Some(anchor) = drag.origins.iter().find(|o| o.id == drag.anchor) else {
                 return;
             };
-            // Clips can't be moved onto a dimmed track (F-04).
             let chip = self.s.chip.get_untracked();
-            let open_lanes = (0..a.lanes.len()).take_while(|&l| !crate::state::lane_off(chip, a, l)).count();
-            let lanes = open_lanes.max(1) as i64;
 
             match drag.mode {
                 DragMode::Move => {
@@ -545,14 +551,8 @@ impl Arrangement {
                         .unwrap_or(0);
                     delta = delta.max(-min_start);
                     // Whole rows: the row under the mouse against the row pressed.
-                    let mut dlane = a.lane_at_clamped(drag.press.1 + dy) as i64 - a.lane_at_clamped(drag.press.1) as i64;
-                    let (lo, hi) = drag
-                        .origins
-                        .iter()
-                        .fold((i64::MAX, i64::MIN), |(lo, hi), o| {
-                            (lo.min(o.lane as i64), hi.max(o.lane as i64))
-                        });
-                    dlane = dlane.clamp(-lo, (lanes - 1 - hi).max(-lo));
+                    let want = a.lane_at_clamped(drag.press.1 + dy) as i64 - a.lane_at_clamped(drag.press.1) as i64;
+                    let dlane = drag_rows(a, chip, &drag.origins, want);
                     for o in &drag.origins {
                         if let Some(c) = a.clip_mut(o.id) {
                             c.start_ticks = (o.start as i64 + delta) as u32;
@@ -1864,6 +1864,96 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
         .class("track-column")
         .width(s.header.map(|l| Pixels(l.row_w())))
         .bind(s.header, |mut h| h.needs_redraw())
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::{drag_rows, Origin};
+    use crate::state::{lane_off, Arrangement, SoundChip};
+
+    const CHIP: SoundChip = SoundChip::Base2A03;
+
+    /// Eight studio tracks, the `off` ones locked to a VRC6 channel the 2A03
+    /// profile doesn't have (dimmed, F-04).
+    fn tracks(off: &[usize]) -> Arrangement {
+        let mut a = Arrangement::empty();
+        assert_eq!(a.lanes.len(), 8);
+        for (i, l) in a.lanes.iter_mut().enumerate() {
+            l.lock = off.contains(&i).then_some(chip::driver::LANE_V1);
+        }
+        for i in 0..8 {
+            assert_eq!(lane_off(CHIP, &a, i), off.contains(&i), "track {i}");
+        }
+        a
+    }
+
+    /// The tracks that clips on `from` land on when the mouse moves `want` rows.
+    fn drag(off: &[usize], from: &[usize], want: i64) -> Vec<usize> {
+        let origins: Vec<Origin> = from
+            .iter()
+            .enumerate()
+            .map(|(i, &lane)| Origin { id: i as u32 + 1, lane, start: 0, len: 1, notes: Vec::new() })
+            .collect();
+        let d = drag_rows(&tracks(off), CHIP, &origins, want);
+        from.iter().map(|&l| (l as i64 + d) as usize).collect()
+    }
+
+    /// R53 (manual 6.7): a clip is dragged onto another track. A dimmed track
+    /// in between doesn't hide the open ones below it.
+    #[test]
+    fn a_drag_down_passes_a_dimmed_track() {
+        assert_eq!(drag(&[3], &[1], 3), [4], "just past it");
+        assert_eq!(drag(&[3], &[1], 6), [7], "to the last track");
+        assert_eq!(drag(&[3, 4], &[1], 4), [5], "past two");
+        assert_eq!(drag(&[3], &[1, 2], 3), [4, 5], "two clips");
+    }
+
+    /// A sideways drag of a clip below a dimmed track stays on its track.
+    #[test]
+    fn a_clip_below_a_dimmed_track_stays_on_its_track() {
+        assert_eq!(drag(&[3], &[5], 0), [5]);
+        assert_eq!(drag(&[0], &[5], 0), [5]);
+        assert_eq!(drag(&[3], &[5], 1), [6], "and it can go down");
+        assert_eq!(drag(&[3], &[5], -1), [4], "or up");
+    }
+
+    /// F-04: upward too, no clip lands on a dimmed track.
+    #[test]
+    fn a_drag_up_never_lands_on_a_dimmed_track() {
+        assert_eq!(drag(&[0], &[2], -2), [1]);
+        assert_eq!(drag(&[1], &[2], -1), [2]);
+        assert_eq!(drag(&[1], &[2], -2), [0], "past it");
+    }
+
+    /// Unchanged: dimmed tracks at the bottom, and the ends of the list, hold
+    /// the drag at the last tracks that fit.
+    #[test]
+    fn a_drag_stops_at_the_last_track_that_fits() {
+        assert_eq!(drag(&[5, 6, 7], &[3], 4), [4]);
+        assert_eq!(drag(&[5, 6, 7], &[2, 3], 4), [3, 4]);
+        assert_eq!(drag(&[], &[2], 100), [7]);
+        assert_eq!(drag(&[], &[2], -100), [0]);
+        assert_eq!(drag(&[], &[1, 3], -100), [0, 2]);
+        assert_eq!(drag(&[], &[1, 3], 100), [5, 7]);
+    }
+
+    /// Every set of dimmed tracks, every pair of open tracks, every distance:
+    /// no clip lands on a dimmed track or outside the list.
+    #[test]
+    fn no_drag_lands_on_a_dimmed_track() {
+        for mask in 0..256usize {
+            let off: Vec<usize> = (0..8).filter(|i| mask & (1 << i) != 0).collect();
+            let open: Vec<usize> = (0..8).filter(|i| !off.contains(i)).collect();
+            for &x in &open {
+                for &y in &open {
+                    for want in -8..=8 {
+                        let to = drag(&off, &[x, y], want);
+                        assert!(to.iter().all(|l| open.contains(l)), "dimmed {off:?}: {x}, {y} moved {want} → {to:?}");
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
