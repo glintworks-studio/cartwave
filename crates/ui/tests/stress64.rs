@@ -2,6 +2,7 @@
 //! made by docs/batch4a/tools/make_stress64.py) loads, every track is a studio track, its
 //! pools hold 8-note chords without stealing, and an offline render through the engine's
 //! `Mixdown` keeps up with real time by a wide margin (the live engine runs the same code).
+//! The time limit is asserted in release builds only.
 use std::time::Instant;
 use ui::{file, tracks};
 
@@ -31,5 +32,8 @@ fn stress64_renders_512_voices_faster_than_real_time() {
     assert_eq!(steals, 0, "the pools are big enough");
     assert!(sounding >= 500, "{sounding}");
     assert!(out.iter().any(|v| *v != 0.0));
-    assert!(took < secs * 0.5, "{took:.3} s for {secs} s");
+    // The speed limit is for optimised code; debug builds still run every check above.
+    if !cfg!(debug_assertions) {
+        assert!(took < secs * 0.5, "{took:.3} s for {secs} s");
+    }
 }
