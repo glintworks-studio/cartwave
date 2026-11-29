@@ -130,6 +130,19 @@ pub(crate) fn clip_range(a: &state::Arrangement, anchor: Option<u32>, id: u32) -
     v
 }
 
+/// The clips of `origins` were dropped where they are now: their automation
+/// goes with them.
+fn carry_moved(a: &mut state::Arrangement, origins: &[Origin]) {
+    for o in origins {
+        let Some(c) = a.clip(o.id) else { continue };
+        let (to_lane, to_start) = (c.lane, c.start_ticks);
+        let (Some(from), Some(to)) = (a.lanes.get(o.lane).map(|l| l.id), a.lanes.get(to_lane).map(|l| l.id)) else { continue };
+        let dt = to_start as i64 - o.start as i64;
+        use crate::automation::AutoOwner::Track;
+        a.automation.carry(Track(from), Track(to), o.start, o.len, dt);
+    }
+}
+
 pub struct Arrangement {
     s: Signals,
     drag: Option<Drag>,
@@ -630,16 +643,7 @@ impl Arrangement {
             // Batch 5: moved clips take their automation with them, unless
             // Lock Envelopes is on (manual 26.9.2).
             if drag.moved && drag.mode == DragMode::Move && !self.s.settings.with_untracked(|st| st.lock_envelopes) {
-                self.s.arrangement.update(|a| {
-                    for o in &drag.origins {
-                        let Some(c) = a.clip(o.id) else { continue };
-                        let (to_lane, to_start) = (c.lane, c.start_ticks);
-                        let (Some(from), Some(to)) = (a.lanes.get(o.lane).map(|l| l.id), a.lanes.get(to_lane).map(|l| l.id)) else { continue };
-                        let dt = to_start as i64 - o.start as i64;
-                        use crate::automation::AutoOwner::Track;
-                        a.automation.carry(Track(from), Track(to), o.start, o.len, dt);
-                    }
-                });
+                self.s.arrangement.update(|a| carry_moved(a, &drag.origins));
             }
             if !drag.moved {
                 if let Some(id) = drag.collapse_to {
@@ -1873,6 +1877,132 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
         .class("track-column")
         .width(s.header.map(|l| Pixels(l.row_w())))
         .bind(s.header, |mut h| h.needs_redraw())
+}
+
+/// AU-04 for a drag of several clips: each clip's automation goes with it,
+/// wherever the others land.
+#[cfg(test)]
+mod carry_tests {
+    use super::{carry_moved, Origin};
+    use crate::automation::{AutoKey, AutoOwner, Automation, Envelope, Pt};
+    use crate::state::{Arrangement, TICKS_PER_BAR};
+
+    const BAR: u32 = TICKS_PER_BAR;
+
+    fn key(a: &Arrangement, lane: usize) -> AutoKey {
+        (AutoOwner::Track(a.lanes[lane].id), "track.gain".to_string())
+    }
+
+    /// One-bar clips at (track, bar), the n-th one's envelope flat at its
+    /// level −(n + 1) dB over its bar; 0 dB everywhere else.
+    fn song(at: &[(usize, u32)]) -> (Arrangement, Vec<u32>) {
+        let mut a = Arrangement::empty();
+        let ids: Vec<u32> = at.iter().map(|&(lane, bar)| a.add_clip(lane, bar * BAR, BAR)).collect();
+        for lane in at.iter().map(|c| c.0) {
+            let k = key(&a, lane);
+            *a.automation.edit(&k) = Envelope::new(vec![Pt::new(0, 0.0), Pt::new(16 * BAR, 0.0)]);
+        }
+        for (n, &(lane, bar)) in at.iter().enumerate() {
+            let (k, v) = (key(&a, lane), level(n));
+            a.automation.edit(&k).paste(bar * BAR, BAR, &[Pt::new(0, v), Pt::new(BAR, v)]);
+        }
+        (a, ids)
+    }
+
+    fn level(n: usize) -> f32 {
+        -(n as f32 + 1.0)
+    }
+
+    /// Drags the clips `ids` (in this order) by `bars` and `rows`, and drops.
+    fn drag(a: &mut Arrangement, ids: &[u32], bars: i64, rows: usize) {
+        let origins: Vec<Origin> = ids
+            .iter()
+            .map(|id| {
+                let c = a.clip(*id).unwrap();
+                Origin { id: c.id, lane: c.lane, start: c.start_ticks, len: c.len_ticks, notes: c.notes.clone() }
+            })
+            .collect();
+        for o in &origins {
+            let c = a.clip_mut(o.id).unwrap();
+            c.start_ticks = (o.start as i64 + bars * BAR as i64) as u32;
+            c.lane = o.lane + rows;
+        }
+        a.resolve_overlaps(ids);
+        carry_moved(a, &origins);
+    }
+
+    /// The envelope's value in the middle of a bar.
+    fn mid(a: &Arrangement, lane: usize, bar: u32) -> Option<f32> {
+        a.automation.get(&key(a, lane))?.value_at((bar * BAR + BAR / 2) as f64)
+    }
+
+    /// The first clip lands on the second one's old place.
+    #[test]
+    fn b3_a_clip_landing_on_the_next_keeps_both_envelopes() {
+        for (bars, at) in [(1, [(0, 2), (0, 3)]), (-1, [(0, 2), (0, 3)]), (2, [(0, 2), (0, 4)]), (-2, [(0, 2), (0, 4)])] {
+            for reversed in [false, true] {
+                let (mut a, mut ids) = song(&at);
+                if reversed {
+                    ids.reverse();
+                }
+                drag(&mut a, &ids, bars, 0);
+                for (n, &(lane, bar)) in at.iter().enumerate() {
+                    let to = (bar as i64 + bars) as u32;
+                    assert_eq!(mid(&a, lane, to), Some(level(n)), "clip {n}, {bars} bars, reversed {reversed}");
+                }
+            }
+        }
+    }
+
+    /// The same between tracks: the first clip lands on the track and time
+    /// the second one leaves.
+    #[test]
+    fn b3_clips_moving_down_the_tracks_keep_their_envelopes() {
+        for bars in [0, 1, -1] {
+            for reversed in [false, true] {
+                // Each clip's target is the next one's old place.
+                let at = [(0, 4), (1, (4 + bars) as u32), (2, (4 + 2 * bars) as u32)];
+                let (mut a, mut ids) = song(&at);
+                if reversed {
+                    ids.reverse();
+                }
+                drag(&mut a, &ids, bars, 1);
+                for (n, &(lane, bar)) in at.iter().enumerate() {
+                    let to = (bar as i64 + bars) as u32;
+                    assert_eq!(mid(&a, lane + 1, to), Some(level(n)), "clip {n}, {bars} bars, reversed {reversed}");
+                }
+            }
+        }
+    }
+
+    /// A single clip's carry as it was before B3, written out.
+    fn single(a: &mut Automation, from: AutoOwner, to: AutoOwner, start: u32, len: u32, dt: i64) {
+        if dt == 0 && from == to {
+            return;
+        }
+        let keys: Vec<AutoKey> = a.envs.keys().filter(|(o, _)| *o == from).cloned().collect();
+        for k in keys {
+            let clip = a.edit(&k).copy_range(start, start + len);
+            a.edit(&k).delete_range(start, start + len);
+            a.edit(&(to, k.1.clone())).paste((start as i64 + dt).max(0) as u32, len, &clip);
+        }
+        a.prune();
+    }
+
+    /// A single clip's move is the same as before, point for point.
+    #[test]
+    fn b3_a_single_clip_moves_as_before() {
+        for (bars, rows) in [(0, 0), (1, 0), (-1, 0), (5, 0), (0, 1), (2, 1), (-2, 1)] {
+            let (mut a, ids) = song(&[(0, 4), (0, 5), (1, 4)]);
+            let k = key(&a, 0);
+            a.automation.edit(&k).set_curve(1, 0.5);
+            let mut want = a.automation.clone();
+            let (from, to) = (key(&a, 0).0, key(&a, rows).0);
+            single(&mut want, from, to, 4 * BAR, BAR, bars * BAR as i64);
+            drag(&mut a, &ids[..1], bars, rows);
+            assert_eq!(a.automation, want, "{bars} bars, {rows} rows");
+        }
+    }
 }
 
 #[cfg(test)]
