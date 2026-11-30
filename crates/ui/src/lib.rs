@@ -2121,7 +2121,7 @@ impl AppState {
         }
         // After the song that carries the audition instrument.
         if let Some((lane, pitch)) = self.pending_audition.take() {
-            e.send(Command::Preview { lane: lane as u8, note: Some((pitch, None)) });
+            e.send(Command::Audition { lane: lane as u8, pitch });
         }
         // Status: a few times a second is plenty.
         let now = Instant::now();
