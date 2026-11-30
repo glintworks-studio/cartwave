@@ -23,6 +23,7 @@ pub mod instruments;
 pub mod user_presets;
 pub mod input;
 pub mod lane_heads;
+pub mod lane_shapes;
 pub mod mock;
 pub mod notes;
 pub mod params;

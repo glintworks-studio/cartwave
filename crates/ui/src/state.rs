@@ -584,6 +584,8 @@ pub enum MenuAction {
     ReEnableParam(crate::automation::AutoOwner, &'static str),
     /// A lane's time selection, its envelope simplified.
     SimplifyEnvelope(crate::simplify::LaneTime),
+    /// An automation shape, inserted in a lane.
+    InsertShape(crate::lane_shapes::ShapeAt, crate::lane_shapes::Shape),
     /// Add a browser item to collection n, or take it out.
     Collect(crate::bank::Item, u8),
     /// The spectrum's style.

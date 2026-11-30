@@ -1095,6 +1095,7 @@ impl AppState {
                 }
                 self.set_status(crate::simplify::message(done));
             }
+            MenuAction::InsertShape(at, shape) => self.insert_shape(at, shape),
             MenuAction::Collect(item, k) => {
                 crate::collections::toggle(&mut self.settings.collections, k as usize, item);
                 self.save_settings();
