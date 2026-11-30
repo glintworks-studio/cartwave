@@ -289,7 +289,7 @@ pub static TABLE: &[Shortcut] = &[
     sc!(LockEnvelopes, "edit.lock_envelopes", "Lock Envelopes", "Edit", &[], &[], APP),
     sc!(AutomationArm, "transport.automation_arm", "Automation Arm", "Transport", &[], &[], APP),
     sc!(ReEnableAutomation, "transport.re_enable", "Re-Enable Automation", "Transport", &[], &[], APP),
-    sc!(DeleteAutomation, "edit.delete_automation", "Delete Automation", "Edit", &[], &[], ARR),
+    sc!(DeleteAutomation, "edit.delete_automation", "Delete Automation", "Edit", &[cmd(Code::Backspace), cmd(Code::Delete)], &[cmd(Code::Backspace), cmd(Code::Delete)], ARR),
     // The grid of the focused editor (R56–R59).
     sc!(GridNarrow, "grid.narrow", "Narrow Grid", "Grid", &[cmd(Code::Digit1)], &[cmd(Code::Digit1)], EDITORS),
     sc!(GridWiden, "grid.widen", "Widen Grid", "Grid", &[cmd(Code::Digit2)], &[cmd(Code::Digit2)], EDITORS),

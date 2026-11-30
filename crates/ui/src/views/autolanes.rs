@@ -782,10 +782,23 @@ impl AutoLaneHeaders {
             .width(Stretch(1.0))
             .bind(s.arrangement, |mut h| h.needs_redraw())
             .bind(s.transport, |mut h| h.needs_redraw())
+            .bind(s.lane_heads, |mut h| h.needs_redraw())
     }
 
     fn geos(&self) -> Vec<LaneGeo> {
         self.s.arrangement.with_untracked(|a| lanes(a).into_iter().filter(|g| g.track == self.lane).collect())
+    }
+
+    /// Selects the header under the mouse.
+    fn select(&self, cx: &EventContext, toggle: bool, range: bool) {
+        let y = (cx.mouse().cursor_y - cx.bounds().y) / cx.scale_factor();
+        let hit = self.s.arrangement.with_untracked(|a| {
+            let l = a.lanes.get(self.lane)?;
+            Some((crate::lane_heads::all(a), (AutoOwner::Track(l.id), (y / l.pitch()).max(0.0) as usize)))
+        });
+        if let Some((all, h)) = hit.filter(|(all, h)| all.contains(h)) {
+            self.s.lane_heads.update(|s| crate::lane_heads::click(s, &all, h, toggle, range));
+        }
     }
 
     /// (lane k, part) under the mouse.
@@ -832,12 +845,20 @@ impl View for AutoLaneHeaders {
             }
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let s = cx.scale_factor();
-                match self.at(cx) {
+                let mods = *cx.modifiers();
+                let (toggle, range) = (crate::input::command(&mods), mods.shift());
+                let at = self.at(cx);
+                // A press anywhere but the buttons selects (26.5.2).
+                if !matches!(at, Some((_, HeaderPart::Add | HeaderPart::Remove))) {
+                    self.select(cx, toggle, range);
+                }
+                match at {
+                    Some((_, HeaderPart::Chooser)) if toggle || range => {}
                     Some((k, HeaderPart::Chooser)) => {
                         cx.emit(crate::AppEvent::ContextMenu(crate::edit::MenuSite::AutoParam(self.lane, k), cx.mouse().cursor_x / s, cx.mouse().cursor_y / s));
                     }
-                    Some((_, HeaderPart::Add)) => cx.emit(crate::AppEvent::Menu(crate::state::MenuAction::AutoLaneAdd(self.lane))),
-                    Some((k, HeaderPart::Remove)) => cx.emit(crate::AppEvent::Menu(crate::state::MenuAction::AutoLaneRemove(self.lane, k))),
+                    Some((k, HeaderPart::Add)) => cx.emit(crate::AppEvent::Menu(crate::state::MenuAction::AutoLaneAdd(self.lane, k, crate::lane_heads::add_kind(&mods)))),
+                    Some((k, HeaderPart::Remove)) => cx.emit(crate::AppEvent::Menu(crate::state::MenuAction::AutoLaneRemove(self.lane, k, crate::input::bypass_snap(&mods)))),
                     None => {}
                 }
                 meta.consume();
@@ -868,6 +889,9 @@ impl View for AutoLaneHeaders {
             });
             let hover = self.hover.filter(|h| h.0 == k).map(|h| h.1);
             draw_header(canvas, g, value, r, s, k + 1 == geos.len(), hover);
+            if self.s.lane_heads.with_untracked(|h| h.sel.contains(&(g.key.0, g.k))) {
+                canvas.draw_rect(r, &gfx::fill(Rgba::white(0.05)));
+            }
             canvas.draw_rect(vg::Rect::from_ltrb(b.x, r.bottom, b.x + b.w, r.bottom + hl), &gfx::fill(LINE));
         }
     }
