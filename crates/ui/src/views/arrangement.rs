@@ -313,10 +313,17 @@ impl Arrangement {
         if self.s.arrangement.with_untracked(|a| self.auto.hover(a, &lanes, mx, my)) {
             cx.needs_redraw();
         }
+        let draw = self.s.piano.with_untracked(|p| p.draw);
+        let was_hot = self.auto.handles.hot;
+        if self.s.arrangement.with_untracked(|a| self.auto.hover_handles(a, &lanes, draw, mx, my)) {
+            cx.needs_redraw();
+        }
+        let hot = self.auto.handles.hot;
         let now = self.auto.hover.as_ref().map(|h| h.0.clone());
-        if now != was {
-            let draw = self.s.piano.with_untracked(|p| p.draw);
-            let text = now.and_then(|k| lanes.iter().find(|g| g.key == k)).map(|g| super::autolanes::help(g, draw, self.s.arrangement.with_untracked(|a| a.grid_opts.snap))).unwrap_or_default();
+        if hot != was_hot && hot.is_some() {
+            cx.emit(crate::AppEvent::HoverHelp(hot.map(super::lane_warp::help).unwrap_or_default()));
+        } else if now != was || hot != was_hot {
+            let text =now.and_then(|k| lanes.iter().find(|g| g.key == k)).map(|g| super::autolanes::help(g, draw, self.s.arrangement.with_untracked(|a| a.grid_opts.snap))).unwrap_or_default();
             cx.emit(crate::AppEvent::HoverHelp(text));
         }
     }
@@ -1039,6 +1046,7 @@ impl View for Arrangement {
             }
             WindowEvent::MouseLeave if self.drag.is_none() => {
                 self.hover = None;
+                self.s.arrangement.with_untracked(|a| self.auto.leave(a));
                 if self.sb_drag.is_none() {
                     self.sb_hover = None;
                 }
