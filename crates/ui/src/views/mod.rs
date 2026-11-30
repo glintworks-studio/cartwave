@@ -12,6 +12,7 @@ pub mod lane_draw;
 pub mod lane_gesture;
 pub mod lane_grid;
 pub mod lane_warp;
+pub mod lockkey;
 pub mod main_track;
 pub mod mixer;
 pub mod modal;
