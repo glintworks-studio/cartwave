@@ -365,7 +365,8 @@ import. Presets used:
 - **Tempo automation** (VISION.md "Automation") is not in this batch's list (the prompt's B1) and
   is not built.
 - **A touch recording** keeps every point the control sent (about 30 per second); the reference
-  thins them. A Simplify Envelope command (R115) would be the place.
+  thins them. Simplify Envelope (R115; `crates/ui/src/simplify.rs`) thins it: right-click a
+  lane's time selection.
 - **Overriding** happens on any hand move of an automated control while not armed, stopped or
   playing (the prompt says during playback; the manual says any change).
 - The first branch, `batch5/automation`, holds a 1.4 GB commit (B5-D5): deleting that remote branch

@@ -685,8 +685,11 @@ impl Arrangement {
         if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, a.lane_at_clamped(my))) {
             return;
         }
+        let in_lane = self.s.arrangement.with_untracked(|a| crate::simplify::selection_at(a, &super::autolanes::lanes(a), self.auto.sel.as_ref(), a.view.x_to_tick(mx as f64), my));
         let hit = self.s.arrangement.with_untracked(|a| Self::hit_test(a, mx, my));
-        let site = if let Some((id, _)) = hit {
+        let site = if let Some(at) = in_lane {
+            crate::edit::MenuSite::AutoTime(at)
+        } else if let Some((id, _)) = hit {
             self.s.arrangement.update(|a| {
                 if !a.is_selected(id) {
                     a.selection = vec![id];

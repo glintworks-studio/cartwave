@@ -312,6 +312,36 @@ fn a_parameter_that_is_gone_does_nothing() {
     assert_eq!(p.arrangement.automation.envs.values().next().unwrap().points, e.points);
 }
 
+/// The menu belongs to the selection: a right-click inside it, in its own
+/// lane, and nowhere else. Its command is off with fewer than three points.
+#[test]
+fn the_menu_is_the_selections() {
+    use ui::simplify::{menu, selection_at};
+    use ui::views::autolanes::{lanes, LaneSel};
+    let (mut p, at, e) = song(false);
+    let a = &mut p.arrangement;
+    a.set_auto_mode(true);
+    let i = a.lanes.len() - 1;
+    a.auto_lanes_only(i, vec!["track.gain".into(), "track.pan".into()]);
+    let g = lanes(a);
+    let (gain, pan) = (g.iter().find(|g| g.track == i && g.k == 0).unwrap(), g.iter().find(|g| g.track == i && g.k == 1).unwrap());
+    let sel = LaneSel { key: gain.key.clone(), t0: 960, t1: 3840 };
+    let hit = |t: f64, y: f32| selection_at(a, &g, Some(&sel), t, y);
+    let want = LaneTime { owner: at.owner, param: 0, t0: 960, t1: 3840 };
+    assert_eq!(hit(960.0, gain.top + 5.0), Some(want));
+    assert_eq!(hit(3839.0, gain.top + 5.0), Some(want));
+    assert_eq!(hit(3840.0, gain.top + 5.0), None, "past its end");
+    assert_eq!(hit(959.0, gain.top + 5.0), None, "before its start");
+    assert_eq!(hit(2000.0, pan.top + 5.0), None, "another lane");
+    assert_eq!(hit(2000.0, gain.top - 5.0), None, "the track's row");
+    assert_eq!(selection_at(a, &g, None, 2000.0, gain.top + 5.0), None, "no selection");
+    let m = menu(a, want);
+    assert!(m[0].label == "Simplify Envelope" && m[0].enabled);
+    let (t0, t1) = (e.points[10].t, e.points[11].t);
+    assert!(!menu(a, LaneTime { t0, t1, ..want })[0].enabled, "two points");
+    assert!(!menu(a, LaneTime { t0: 1, t1: 2, ..want })[0].enabled, "none");
+}
+
 /// What is heard: a recorded fader ride over a held note, rendered before and
 /// after. In 20 ms windows the level differs by no more than the tolerance
 /// (0.38 dB); a discrete parameter renders bit for bit.

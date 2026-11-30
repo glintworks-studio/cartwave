@@ -581,6 +581,8 @@ pub enum MenuAction {
     AutoLaneRemove(usize, usize),
     /// Re-Enable Automation for one parameter (manual 26.4, `reenable.rs`).
     ReEnableParam(crate::automation::AutoOwner, &'static str),
+    /// A lane's time selection, its envelope simplified.
+    SimplifyEnvelope(crate::simplify::LaneTime),
     /// Add a browser item to collection n, or take it out.
     Collect(crate::bank::Item, u8),
     /// The spectrum's style.
