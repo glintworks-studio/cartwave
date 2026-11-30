@@ -115,6 +115,112 @@ fn automated_renders_are_deterministic() {
     assert_eq!(render::hash(&a), render::hash(&b));
 }
 
+// ───────────── Commands that move time, heard (B4) ─────────────
+
+/// A studio Pulse track with one held note per bar (bars 0 … 3) and a fader
+/// envelope flat over each: 0, −12, −6 and −18 dB. Eight bars.
+fn levels_project() -> (file::Project, usize) {
+    use ui::notes::{Note, NoteFx};
+    use ui::state::{Clip, TICKS_PER_BAR};
+    let mut p = file::Project::new_empty();
+    p.loop_start_ticks = 0;
+    p.loop_end_ticks = 8 * TICKS_PER_BAR;
+    let n = p.arrangement.lanes.len();
+    let lane = p.arrangement.insert_track(n, chip::voice::VoiceKind::Pulse, ui::theme::tokens::Rgba::hex(0x4FA8E0));
+    let mut points = Vec::new();
+    for (bar, db) in [0.0, -12.0, -6.0, -18.0].into_iter().enumerate() {
+        let t = bar as u32 * TICKS_PER_BAR;
+        let note = Note { id: 1, start: 0, len: TICKS_PER_BAR, pitch: 69, volume: None, fx: NoteFx::default() };
+        let id = p.arrangement.next_id;
+        p.arrangement.next_id += 1;
+        p.arrangement.clips.push(std::sync::Arc::new(Clip::new(id, lane, t, TICKS_PER_BAR, "s".into(), vec![note])));
+        points.push(Pt::new(t, db));
+        points.push(Pt::new(t + TICKS_PER_BAR, db));
+    }
+    let id = p.arrangement.lanes[lane].id;
+    *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.gain".into())) = Envelope::new(points);
+    (p, lane)
+}
+
+/// The rendered level of each bar (dB, the middle three quarters of it) and
+/// whether the bar is silent, for eight bars.
+fn bar_levels(p: &file::Project) -> Vec<Option<f64>> {
+    let (x, ch) = export::render_channels(p);
+    let bar = (4.0 * 60.0 / p.bpm as f64 * 48_000.0) as usize;
+    let mut out = Vec::new();
+    for k in 0..8 {
+        let (a, b) = (k * bar + bar / 8, k * bar + bar * 7 / 8);
+        if b * ch as usize > x.len() {
+            out.push(None);
+            continue;
+        }
+        let n = (b - a) * ch as usize;
+        let rms = (x[a * ch as usize..b * ch as usize].iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / n as f64).sqrt();
+        out.push(if rms < 1e-5 { None } else { Some(20.0 * rms.log10()) });
+    }
+    out
+}
+
+/// What is heard after each command is the level of the time that is now
+/// there: bar by bar, in dB relative to the song's first bar, to 0.1 dB. Bars
+/// with no note are silent (`None`).
+#[test]
+fn b4_the_rendered_levels_follow_the_commands() {
+    use ui::automation::TimeEdit;
+    use ui::state::TICKS_PER_BAR as B;
+    let open = |_: usize| true;
+    let heard = |p: &file::Project, zero: f64| -> Vec<Option<f64>> { bar_levels(p).into_iter().map(|v| v.map(|v| v - zero)).collect() };
+    let (p, _) = levels_project();
+    let zero = bar_levels(&p)[0].expect("the first bar sounds");
+    let want: Vec<Option<f64>> = [Some(0.0), Some(-12.0), Some(-6.0), Some(-18.0), None, None, None, None].to_vec();
+    let check = |name: &str, got: Vec<Option<f64>>, want: &[Option<f64>]| {
+        println!("| {name} | {} |", got.iter().map(|v| v.map_or("silent".into(), |v| format!("{v:.2}"))).collect::<Vec<_>>().join(" | "));
+        for (k, (g, w)) in got.iter().zip(want).enumerate() {
+            match (g, w) {
+                (Some(g), Some(w)) => assert!((g - w).abs() < 0.1, "{name}: bar {k}: {g}, not {w}"),
+                (None, None) => {}
+                _ => panic!("{name}: bar {k}: {g:?}, not {w:?}"),
+            }
+        }
+    };
+    check("before", heard(&p, zero), &want);
+    // Insert Silence: two bars at 1, the rest moves; the inserted bars are silent.
+    let (mut q, _) = levels_project();
+    q.arrangement.time_edit(TimeEdit::Insert { at: B, len: 2 * B }, false, &open);
+    check("Insert Silence, 2 bars at 1", heard(&q, zero), &[Some(0.0), None, None, Some(-12.0), Some(-6.0), Some(-18.0), None, None]);
+    // Delete Time: bar 1 goes.
+    let (mut q, _) = levels_project();
+    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, false, &open);
+    check("Delete Time, bar 1", heard(&q, zero), &[Some(0.0), Some(-6.0), Some(-18.0), None, None, None, None, None]);
+    // Lock Envelopes: the clips move, the levels stay where they were.
+    let (mut q, _) = levels_project();
+    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, true, &open);
+    check("Delete Time, bar 1, Lock Envelopes on", heard(&q, zero), &[Some(0.0), Some(-12.0), Some(-6.0), None, None, None, None, None]);
+    // Duplicate Time: bars 0 and 1 again.
+    let (mut q, _) = levels_project();
+    q.arrangement.time_edit(TimeEdit::Duplicate { start: 0, end: 2 * B }, false, &open);
+    check("Duplicate Time, bars 0 to 2", heard(&q, zero), &[Some(0.0), Some(-12.0), Some(0.0), Some(-12.0), Some(-6.0), Some(-18.0), None, None]);
+    // Cut Time, Paste Time in another place.
+    let (mut q, _) = levels_project();
+    let cb = q.arrangement.copy_range(B, 2 * B, 0..=q.arrangement.lanes.len() - 1, true);
+    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, false, &open);
+    q.arrangement.time_edit(TimeEdit::Paste { cb: &cb, at: 2 * B, lane: 0 }, false, &open);
+    check("Cut Time bar 1, Paste Time at 2", heard(&q, zero), &[Some(0.0), Some(-6.0), Some(-12.0), Some(-18.0), None, None, None, None]);
+    // The arrow keys: every clip a bar on.
+    let (mut q, _) = levels_project();
+    q.arrangement.selection = q.arrangement.clips.iter().map(|c| c.id).collect();
+    assert!(q.arrangement.nudge_selected(B as i64));
+    check("Nudge all, 1 bar on", heard(&q, zero), &[None, Some(0.0), Some(-12.0), Some(-6.0), Some(-18.0), None, None, None]);
+    // Duplicate Track: the copy plays what the original does, so every bar is
+    // louder by the same amount (two equal voices: +6 dB if in phase).
+    let (mut q, lane) = levels_project();
+    q.arrangement.duplicate_track(lane).unwrap();
+    let got = heard(&q, zero);
+    let up = got[0].unwrap();
+    assert!(up > 2.0, "the copy sounds: {up}");
+    check("Duplicate Track", got, &[Some(up), Some(up - 12.0), Some(up - 6.0), Some(up - 18.0), None, None, None, None]);
+}
+
 // ───────────── Pan automation in exports ─────────────
 
 /// One held note on a studio Pulse track, its pan knob centred, with `pan` as
