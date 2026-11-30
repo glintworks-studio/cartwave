@@ -103,11 +103,14 @@ struct MainAuto {
     start: u64,
     /// Envelopes were playing at the last block.
     active: bool,
+    /// Nothing has been rendered since `start_master`: the first event is
+    /// the starting gain, not a ramp's end.
+    jump: bool,
 }
 
 impl MainAuto {
     fn new(sample_rate: f64) -> Self {
-        Self { ev: [(0, 0.0); 32], n: 0, sample_rate, from: 1.0, to: 1.0, start: 0, active: false }
+        Self { ev: [(0, 0.0); 32], n: 0, sample_rate, from: 1.0, to: 1.0, start: 0, active: false, jump: false }
     }
 
     /// The ramp length: a quarter of a frame (about 4 ms).
@@ -255,6 +258,15 @@ impl Mixdown {
         self.master = g.max(0.0);
     }
 
+    /// The master gain a render starts at (offline renders, before their
+    /// first block): there from the first sample, not ramped to. A Main
+    /// envelope's first value likewise.
+    pub fn start_master(&mut self, g: f32) {
+        self.set_master(g);
+        self.master_now = self.master;
+        self.main_auto.jump = true;
+    }
+
     pub fn master(&self) -> f32 {
         self.master
     }
@@ -397,7 +409,8 @@ impl Mixdown {
             for (i, v) in out.iter_mut().enumerate() {
                 let s = base + i as u64;
                 while k < m.n && m.ev[k].0 <= s {
-                    let now = m.at(s);
+                    let now = if m.jump { m.ev[k].1 } else { m.at(s) };
+                    m.jump = false;
                     m.from = now;
                     m.to = m.ev[k].1;
                     m.start = s;
@@ -418,6 +431,7 @@ impl Mixdown {
         if self.main_auto.active {
             self.main_auto.active = false;
         }
+        self.main_auto.jump = false;
         if self.master == 1.0 && self.master_now == 1.0 {
             return;
         }

@@ -371,7 +371,7 @@ const V7: &[(&str, u64, u64)] = &[
     // the old hashes are in docs/batch5/a3-rebaseline.md).
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe),
     ("v7_studio_fader_voices", 0x72d142f12825b6c2, 0x1e081445b8abe424),
-    ("v7_studio_showcase", 0xfab8c43558778610, 0x9fb5eecddcf833f6),
+    ("v7_studio_showcase", 0x50e2b5b2e0462ac9, 0x74b6da871ee4f25f),
 ];
 
 fn v7_dir() -> std::path::PathBuf {
@@ -475,7 +475,7 @@ const V8: &[(&str, u64, u64, u16)] = &[
     ("scale_test", 0x24a6182d8624e32d, 0x6fbb168621f8eeb7, 1),
     // Studio tracks: re-baselined in Batch 5 A3 (docs/batch5/a3-rebaseline.md).
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
-    ("v7_studio_showcase", 0xfab8c43558778610, 0x9fb5eecddcf833f6, 1),
+    ("v7_studio_showcase", 0x50e2b5b2e0462ac9, 0x74b6da871ee4f25f, 1),
     ("v8_studio_unison", 0x5885739af003e8d1, 0x3c8c18c309b815ab, 1),
     ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
     ("v8_arps", 0xded480c12067065a, 0x29648228a85c2936, 1),
