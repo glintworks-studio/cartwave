@@ -7,9 +7,9 @@
 //!   **steps**: the value quantised at each frame tick, what the chip plays.
 //! - **Editing** (the reference's breakpoint behaviour): a click on the line
 //!   adds a breakpoint; a click on a breakpoint deletes it (VISION.md, R108);
-//!   a drag moves one (snapped to the grid unless Alt, Shift for fine
-//!   vertical moves), never past its neighbours; Alt-drag on a segment bends
-//!   it; a drag elsewhere in the lane selects time (its envelope then moves,
+//!   a drag moves one (snapped unless bypassed), replacing the ones it passes
+//!   at the drop; a drag near a segment moves it and Alt-drag bends it
+//!   (`lane_gesture`); a drag elsewhere selects time (its envelope then moves,
 //!   copies, pastes and deletes); a double-click away from the line adds a
 //!   point (R106). In **Draw Mode** (B) a drag draws steps at the grid, or
 //!   freehand (`lane_draw`). Every gesture is one undo step (`GestureBegin` …
@@ -26,6 +26,7 @@ use vizia::vg;
 
 use super::gfx::{self, Face};
 use super::lane_draw::Stroke;
+use super::lane_gesture::{self, Drag, Grab};
 use crate::automation::{self as au, AutoKey, AutoOwner, Envelope, Pt};
 use crate::params::Param;
 use crate::state::{self, Arrangement};
@@ -390,12 +391,15 @@ pub struct LaneSel {
 #[derive(Clone, Debug)]
 enum Gesture {
     /// A press on breakpoint `i`: a click deletes it, a drag moves it.
-    Point { key: AutoKey, i: usize, press: (f32, f32), orig: (u32, f32), moved: bool },
+    Point { key: AutoKey, i: usize, drag: Drag, moved: bool },
+    /// A press near a segment, or with Shift on it: a drag moves it
+    /// (`click`: where a click puts the insert marker).
+    Segment { key: AutoKey, drag: Drag, click: Option<u32> },
     /// Alt-drag on the segment starting at `i`.
     Curve { key: AutoKey, i: usize, press_y: f32, orig: f32, rising: bool },
     /// A press on the line: a click adds a point there; a drag (it was
     /// added on press) moves it.
-    Added { key: AutoKey, i: usize, press: (f32, f32), orig: (u32, f32), moved: bool },
+    Added { key: AutoKey, i: usize, drag: Drag, moved: bool },
     /// Draw Mode: steps at the grid, or freehand, while dragging.
     Draw { key: AutoKey, stroke: Stroke },
     /// A drag selecting time in a lane.
@@ -455,14 +459,6 @@ impl Editor {
         best.map(|b| b.0)
     }
 
-    /// Whether (x, y) is on the envelope's line.
-    fn on_line(a: &Arrangement, g: &LaneGeo, env: &Envelope, x: f32, y: f32) -> bool {
-        let t = a.view.x_to_tick(x as f64).max(0.0);
-        let v = env.value_at(t).unwrap_or(g.param.default);
-        let v = if g.stepped { au::quantised(&g.param, v) } else { v };
-        (g.y_of(v) - y).abs() <= AUTO_HIT_LINE
-    }
-
     /// Hover: the lane and breakpoint under the mouse (redraw on change).
     pub fn hover(&mut self, a: &Arrangement, lanes: &[LaneGeo], x: f32, y: f32) -> bool {
         let now = lanes.iter().find(|g| g.contains(y)).map(|g| {
@@ -495,26 +491,35 @@ impl Editor {
         }
         let hit = env.as_ref().and_then(|e| s.arrangement.with_untracked(|a| Self::point_at(a, &g, e, x, y)));
         if let (Some(i), Some(e)) = (hit, env.as_ref()) {
-            let p = e.points[i];
             self.sel = None;
             cx.emit(crate::AppEvent::GestureBegin);
-            self.gesture = Some(Gesture::Point { key: g.key.clone(), i, press: (x, y), orig: (p.t, p.v), moved: false });
+            self.gesture = Some(Gesture::Point { key: g.key.clone(), i, drag: Drag::new(e.clone(), i, i, (x, y)), moved: false });
             return true;
         }
-        let on_line = env.as_ref().is_none_or(|e| s.arrangement.with_untracked(|a| Self::on_line(a, &g, e, x, y)));
-        // Alt-drag on a sloped segment bends it.
-        if mods.alt() && !g.stepped {
-            if let Some(e) = env.as_ref() {
-                let t = s.arrangement.with_untracked(|a| a.view.x_to_tick(x as f64));
-                if let Some(i) = e.segment_at(t) {
-                    let (p, n) = (e.points[i], e.points[i + 1]);
-                    if p.v != n.v {
-                        cx.emit(crate::AppEvent::GestureBegin);
-                        self.gesture = Some(Gesture::Curve { key: g.key.clone(), i, press_y: y, orig: p.c, rising: n.v > p.v });
-                        return true;
-                    }
-                }
+        let grab = s.arrangement.with_untracked(|a| {
+            let t = a.view.x_to_tick(x as f64);
+            let in_sel = self.sel.as_ref().is_some_and(|sl| sl.key == g.key && t >= sl.t0 as f64 && t < sl.t1 as f64);
+            lane_gesture::grab(a, &g, env.as_ref(), (x, y), (mods.shift(), mods.alt()), in_sel)
+        });
+        let on_line = grab == Grab::Line;
+        match (grab, env.as_ref()) {
+            // Alt-drag on a sloped segment bends it.
+            (Grab::Curve(i), Some(e)) => {
+                let (p, n) = (e.points[i], e.points[i + 1]);
+                cx.emit(crate::AppEvent::GestureBegin);
+                self.gesture = Some(Gesture::Curve { key: g.key.clone(), i, press_y: y, orig: p.c, rising: n.v > p.v });
+                return true;
             }
+            // Near a segment, or Shift on it: a drag moves it; a click near
+            // it is a click in the lane.
+            (Grab::Segment(i), Some(e)) => {
+                self.sel = None;
+                cx.emit(crate::AppEvent::GestureBegin);
+                let click = (!mods.shift()).then_some(snap_t);
+                self.gesture = Some(Gesture::Segment { key: g.key.clone(), drag: Drag::new(e.clone(), i, i + 1, (x, y)), click });
+                return true;
+            }
+            _ => {}
         }
         // Inside the lane's time selection: drag its envelope.
         if let Some(sel) = self.sel.clone().filter(|sl| sl.key == g.key) {
@@ -537,11 +542,14 @@ impl Editor {
             let v = if g.param.stepped { v.round() } else { v };
             cx.emit(crate::AppEvent::GestureBegin);
             let mut i = 0;
+            let mut base = Envelope::default();
             s.arrangement.update(|a| {
-                i = a.automation.edit(&g.key).add(snap_t, v);
+                let e = a.automation.edit(&g.key);
+                i = e.add(snap_t, v);
+                base = e.clone();
             });
             self.sel = None;
-            self.gesture = Some(Gesture::Added { key: g.key.clone(), i, press: (x, y), orig: (snap_t, v), moved: false });
+            self.gesture = Some(Gesture::Added { key: g.key.clone(), i, drag: Drag::new(base, i, i, (x, y)), moved: false });
             return true;
         }
         // Elsewhere: select time in this lane.
@@ -555,28 +563,20 @@ impl Editor {
         let mods = *cx.modifiers();
         let Some(gest) = self.gesture.as_mut() else { return };
         let key = match gest {
-            Gesture::Point { key, .. } | Gesture::Curve { key, .. } | Gesture::Added { key, .. } | Gesture::Draw { key, .. } |Gesture::Select { key, .. } | Gesture::MoveSel { key, .. } => key.clone(),
+            Gesture::Point { key, .. } | Gesture::Segment { key, .. } | Gesture::Curve { key, .. } | Gesture::Added { key, .. } | Gesture::Draw { key, .. } |Gesture::Select { key, .. } | Gesture::MoveSel { key, .. } => key.clone(),
         };
         let Some(g) = lanes.iter().find(|g| g.key == key).cloned() else { return };
         match gest {
-            Gesture::Point { i, press, orig, moved, .. } | Gesture::Added { i, press, orig, moved, .. } => {
-                if !*moved && (x - press.0).abs() < 3.0 && (y - press.1).abs() < 3.0 {
-                    return;
-                }
-                *moved = true;
-                // Shift: fine vertical moves (a tenth of the mouse's travel).
-                let dy = if mods.shift() { (y - press.1) * 0.1 } else { y - press.1 };
-                let v = g.v_of(g.y_of(orig.1) + dy);
-                let (i, orig, press) = (*i, *orig, *press);
-                let mut at = (orig.0, v);
+            Gesture::Point { i, drag, moved, .. } | Gesture::Added { i, drag, moved, .. } => {
                 s.arrangement.update(|a| {
-                    let dt = a.view.px_to_ticks((x - press.0) as f64);
-                    let t = (orig.0 as f64 + dt).max(0.0);
-                    let t = if mods.shift() { t.round() as i64 } else { a.step_held(crate::input::bypass_snap(&mods)).round(t.round() as i64) };
-                    at = a.automation.edit(&g.key).move_to(i, t.max(0) as u32, v);
+                    if let Some(at) = drag.drag(a, &g, (x, y), mods.shift(), crate::input::bypass_snap(&mods)) {
+                        (*i, *moved) = (at, true);
+                    }
                 });
-                let _ = at;
             }
+            Gesture::Segment { drag, .. } => s.arrangement.update(|a| {
+                drag.drag(a, &g, (x, y), mods.shift(), crate::input::bypass_snap(&mods));
+            }),
             Gesture::Curve { i, press_y, orig, rising, .. } => {
                 // Up bends a rising segment toward its end value early.
                 let d = (*press_y - y) / 60.0 * if *rising { 1.0 } else { -1.0 };
@@ -637,6 +637,13 @@ impl Editor {
                 });
                 cx.emit(crate::AppEvent::GestureEnd);
             }
+            Gesture::Segment { drag, click, .. } => {
+                if let Some(t0) = click.filter(|_| !drag.moved()) {
+                    let lane = s.arrangement.with_untracked(|a| a.insert.1);
+                    cx.emit(crate::AppEvent::SetInsert(t0, lane));
+                }
+                cx.emit(crate::AppEvent::GestureEnd);
+            }
             Gesture::Curve { .. } | Gesture::MoveSel { .. } => {
                 s.arrangement.update(|a| a.automation.prune());
                 cx.emit(crate::AppEvent::GestureEnd);
@@ -672,6 +679,15 @@ impl Editor {
         let on_point = s.arrangement.with_untracked(|a| a.automation.get(&g.key).and_then(|e| Self::point_at(a, &g, e, x, y)).is_some());
         if on_point {
             return true;
+        }
+        // Alt (Option) on a curved segment straightens it (manual 26.7.1).
+        if mods.alt() {
+            let mut done = false;
+            s.arrangement.update(|a| done = lane_gesture::straighten(a, &g, x, y));
+            if done {
+                cx.emit(crate::AppEvent::Commit);
+                return true;
+            }
         }
         let v = g.v_of(y);
         s.arrangement.update(|a| {
