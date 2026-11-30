@@ -358,7 +358,8 @@ import. Presets used:
 - **Copy / Paste of a lane's time selection** works from the keyboard (Ctrl+C / X / V, Delete) in
   the arrangement; the Edit menu's items still act on clips and the arrangement's own time
   selection. Main's lane has no keyboard selection commands.
-- **Clip duplication** (Ctrl-drag) doesn't copy automation; moves carry it (the prompt's B3.5).
+- **Clip duplication** (Ctrl-drag) copies the clip's automation, as a move carries it, unless Lock
+  Envelopes is on (T3). The manual says this of moving only (26.9.2); of a copied clip: unverified.
 - **Track On automation** and the M key are independent: the envelope switches the track, M mutes on
   top of it.
 - **Tempo automation** (VISION.md "Automation") is not in this batch's list (the prompt's B1) and
