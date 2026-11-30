@@ -1892,7 +1892,11 @@ impl AppState {
                 e.add(t, v);
                 a.automation.overridden.remove(&key);
             });
-            self.auto_rec.insert(key, t);
+            // Only a gesture's touch stays open (its end closes it): a reset,
+            // a wheel notch or a click is a touch of its own.
+            if self.gesture_depth > 0 {
+                self.auto_rec.insert(key, t);
+            }
             return;
         }
         if has && !overridden {
