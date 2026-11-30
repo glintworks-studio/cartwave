@@ -579,6 +579,8 @@ pub enum MenuAction {
     /// Batch 5: another lane (the next parameter), or this lane hidden.
     AutoLaneAdd(usize),
     AutoLaneRemove(usize, usize),
+    /// Re-Enable Automation for one parameter (manual 26.4, `reenable.rs`).
+    ReEnableParam(crate::automation::AutoOwner, &'static str),
     /// Add a browser item to collection n, or take it out.
     Collect(crate::bank::Item, u8),
     /// The spectrum's style.
