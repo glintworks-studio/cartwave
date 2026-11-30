@@ -154,7 +154,7 @@ impl Envelope {
     /// The segment containing tick `t`: the index of its first point.
     pub fn segment_at(&self, t: f64) -> Option<usize> {
         let i = self.points.partition_point(|p| (p.t as f64) <= t);
-        (i > 0 && i < self.points.len()).then_some(i - 1)
+        (i > 0 && i < self.points.len()).then(|| i - 1)
     }
 
     /// Makes the envelope hold its current values at `t0` and `t1` (points
