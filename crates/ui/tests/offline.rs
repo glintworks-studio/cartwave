@@ -260,6 +260,51 @@ fn the_game_export_reports_progress_and_cancels() {
     }
 }
 
+/// What `--render-demo` runs (`app::render_demo`), against its own loop.
+#[test]
+fn the_demo_render_is_its_own_loop() {
+    use ui::offline::{self, Console, Span, Start, Stop};
+    let song = ui::mock::demo_arrangement().song_snapshot(1);
+    for mode in [engine::FilterMode::Nes, engine::FilterMode::Famicom, engine::FilterMode::Off] {
+        let mut p = Box::new(Player::new(48_000.0));
+        p.set_bpm(150.0);
+        p.synth.set_filter(mode);
+        Start::default().play(&mut p);
+        let frames = (3.3 * 48_000.0) as usize;
+        let x = offline::render(&mut Console(&mut p, &song), Span { frames, block: 512, channels: 1, stop: Stop::Never });
+        let (want, note_ons) = old_demo(mode, 3.3);
+        same(&format!("{mode:?}"), &x, &want);
+        assert_eq!(p.driver.note_ons, note_ons);
+    }
+}
+
+/// The register log's loop (`examples/ab.rs`, which keeps its own because it
+/// reads the driver between samples) is the same policies at one-frame blocks.
+#[test]
+fn one_frame_blocks_are_the_register_logs_loop() {
+    use ui::offline::{self, Mix, Span, Start, Stop};
+    let p = short(song("scale_test"));
+    let (seconds, total) = {
+        let s = p.loop_end_ticks as f64 / PPQ as f64 * 60.0 / p.bpm as f64;
+        (s, ((s + 2.0) * 48_000.0) as usize)
+    };
+    let at = (seconds * 48_000.0) as usize;
+    let (mut m, snap) = tracks::offline_mixdown(&p, 48_000, &heard(&p), true);
+    m.player.set_loop_end(1.0e12);
+    m.player.play();
+    let mut want = vec![0f32; total];
+    for i in 0..total {
+        if i >= at && m.player.playing() {
+            m.player.stop();
+        }
+        m.render(&snap, &mut want[i..i + 1]);
+    }
+    let (mut m, snap) = offline::mixdown(&p, 48_000, &heard(&p), true);
+    Start { loop_end: Some(ui::NO_LOOP_TICKS), ..Default::default() }.play(&mut m.player);
+    let x = offline::render(&mut Mix(&mut m, &snap), Span { frames: total, block: 1, channels: 1, stop: Stop::BlockFrom(at) });
+    same("one-frame blocks", &x, &want);
+}
+
 /// A gate tool: the game export of every project file under `docs/` against
 /// the reference copy, and the bytes of every file the export writes for the
 /// five inputs of the identity gate (one line each, to compare two builds):

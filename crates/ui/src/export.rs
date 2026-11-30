@@ -5,8 +5,8 @@
 use std::io::Write;
 use std::path::Path;
 
-
 use crate::file::Project;
+use crate::offline::{self, Mix, Span, Start, Stop};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Silence-detection tail after the song end, so release tails ring out.
@@ -24,27 +24,20 @@ pub fn render(p: &Project) -> Vec<f32> {
 
 /// `render`, cut off after `max_seconds` (song and tail together).
 pub fn render_limited(p: &Project, max_seconds: f64) -> Vec<f32> {
+    song(p, 1, max_seconds)
+}
+
+/// The song and its tail, `channels` interleaved.
+fn song(p: &Project, channels: u16, max_seconds: f64) -> Vec<f32> {
     let heard = crate::tracks::audible(&p.arrangement, &p.mute, &p.solo);
-    let (mut m, snap) = crate::tracks::offline_mixdown(p, SAMPLE_RATE, &heard, true);
-    let end = p.loop_end_ticks as f64;
-    // Render past the end without wrapping.
-    m.player.set_loop_end(1.0e12);
-    let seconds = crate::tempo::seconds(p, end);
+    let (mut m, snap) = offline::mixdown(p, SAMPLE_RATE, &heard, true);
+    let seconds = crate::tempo::seconds(p, p.loop_end_ticks as f64);
     let frames = ((seconds + TAIL_SECONDS).min(max_seconds) * SAMPLE_RATE as f64) as usize;
-    let mut out = vec![0f32; frames];
-    m.player.play();
-    let song_frames = (seconds * SAMPLE_RATE as f64) as usize;
-    let mut done = 0;
-    while done < frames {
-        let n = BLOCK.min(frames - done);
-        if done >= song_frames && m.player.playing() {
-            // Song over: stop so held notes release and their tails play out.
-            m.player.stop();
-        }
-        m.render(&snap, &mut out[done..done + n]);
-        done += n;
-    }
-    out
+    // Song over: stop so held notes release and their tails play out.
+    let stop = Stop::BlockFrom((seconds * SAMPLE_RATE as f64) as usize);
+    // Render past the end without wrapping.
+    Start { loop_end: Some(crate::NO_LOOP_TICKS), ..Default::default() }.play(&mut m.player);
+    offline::render(&mut Mix(&mut m, &snap), Span { frames, block: BLOCK, channels, stop })
 }
 
 /// Whether a studio track's pan envelope takes it off centre: the engine's
@@ -80,29 +73,7 @@ pub(crate) fn pan_automated(a: &crate::state::Arrangement) -> bool {
 /// `render` exactly, one channel.
 pub fn render_channels(p: &Project) -> (Vec<f32>, u16) {
     let ch = crate::tracks::channels(&p.arrangement);
-    if ch == 1 {
-        return (render(p), 1);
-    }
-    let heard = crate::tracks::audible(&p.arrangement, &p.mute, &p.solo);
-    let (mut m, snap) = crate::tracks::offline_mixdown(p, SAMPLE_RATE, &heard, true);
-    m.player.set_loop_end(1.0e12);
-    let seconds = crate::tempo::seconds(p, p.loop_end_ticks as f64);
-    let frames = ((seconds + TAIL_SECONDS).min(MAX_SECONDS) * SAMPLE_RATE as f64) as usize;
-    let song_frames = (seconds * SAMPLE_RATE as f64) as usize;
-    let mut out = Vec::with_capacity(frames * 2);
-    let (mut l, mut r) = (vec![0f32; BLOCK], vec![0f32; BLOCK]);
-    m.player.play();
-    let mut done = 0;
-    while done < frames {
-        let n = BLOCK.min(frames - done);
-        if done >= song_frames && m.player.playing() {
-            m.player.stop();
-        }
-        m.render_stereo(&snap, &mut l[..n], &mut r[..n]);
-        out.extend(l[..n].iter().zip(&r[..n]).flat_map(|(a, b)| [*a, *b]));
-        done += n;
-    }
-    (out, 2)
+    (song(p, ch, MAX_SECONDS), ch)
 }
 
 /// Writes 16-bit PCM, `channels` interleaved.
