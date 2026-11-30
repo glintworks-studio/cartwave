@@ -687,16 +687,17 @@ impl Arrangement {
         }
         let in_lane = self.s.arrangement.with_untracked(|a| crate::simplify::selection_at(a, &super::autolanes::lanes(a), self.auto.sel.as_ref(), a.view.x_to_tick(mx as f64), my));
         let hit = self.s.arrangement.with_untracked(|a| Self::hit_test(a, mx, my));
-        let site = if let Some(at) = in_lane {
-            crate::edit::MenuSite::AutoTime(at)
-        } else if let Some((id, _)) = hit {
+        let site = if let Some((id, _)) = hit {
             self.s.arrangement.update(|a| {
                 if !a.is_selected(id) {
                     a.selection = vec![id];
                 }
             });
             self.s.time_sel.set(None);
-            crate::edit::MenuSite::Clip(id)
+            match in_lane {
+                Some(at) => crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Clip(id)),
+                None => crate::edit::MenuSite::Clip(id),
+            }
         } else {
             let tick = self.s.arrangement.with_untracked(|a| a.view.x_to_tick(mx as f64));
             let (_, lane) = self.tick_lane_at(mx, my, false);
@@ -708,7 +709,10 @@ impl Arrangement {
                 self.s.arrangement.update(|a| a.selection.clear());
                 cx.emit(crate::AppEvent::SetInsert(start, lane));
             }
-            crate::edit::MenuSite::Empty
+            match in_lane {
+                Some(at) => crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Empty),
+                None => crate::edit::MenuSite::Empty,
+            }
         };
         let s = cx.scale_factor();
         cx.emit(crate::AppEvent::ContextMenu(site, cx.mouse().cursor_x / s, cx.mouse().cursor_y / s));
