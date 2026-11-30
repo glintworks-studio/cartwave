@@ -9,24 +9,30 @@
 //! two bottom corners had two values, by whether the magnifier happened to be
 //! repainted in the same flush.
 //!
-//! The body is filled with `SrcATop`. Over an opaque background, which the
-//! browser's always is, that is the same arithmetic as `SrcOver`; but it is
-//! a different pipeline state, so the body never shares a batch with a line.
+//! On a GPU canvas the body is filled with `SrcATop`: over an opaque
+//! background, which the browser's always is, its pixels equal `SrcOver`'s
+//! (measured at every interface scale), but it is a different pipeline state,
+//! so the body never shares a batch with a line. Without a GPU there are no
+//! batches, and `SrcATop` rounds differently there, so it isn't used.
 
 use vizia::vg;
 
 use super::gfx;
 use crate::theme::tokens::Rgba;
 
-/// The body's paint: never in one batch with the interface's `SrcOver` lines.
+/// The body's paint on a GPU canvas: never in one batch with the interface's
+/// `SrcOver` lines.
 fn body_paint(ink: Rgba) -> vg::Paint {
-    gfx::fill(ink)
+    let mut p = gfx::fill(ink);
+    p.set_blend_mode(vg::BlendMode::SrcATop);
+    p
 }
 
 /// [`super::device::lock_glyph`] for the browser's sidebar, over its opaque
 /// background only.
 pub fn lock_glyph(c: &vg::Canvas, o: (f32, f32), s: f32, ink: Rgba) {
-    c.draw_path(&gfx::svg_path("M1 4H7V8.5H1Z", o, s), &body_paint(ink));
+    let body = if c.recording_context().is_some() { body_paint(ink) } else { gfx::fill(ink) };
+    c.draw_path(&gfx::svg_path("M1 4H7V8.5H1Z", o, s), &body);
     c.draw_path(&gfx::svg_path("M2 4V2.8a2 2 0 0 1 4 0V4", o, s), &gfx::stroke(ink, 1.2 * s));
 }
 
