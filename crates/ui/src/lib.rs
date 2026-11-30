@@ -24,6 +24,7 @@ pub mod mock;
 pub mod notes;
 pub mod params;
 pub mod perf;
+pub mod reenable;
 pub mod render;
 mod saved;
 pub mod shortcuts;
