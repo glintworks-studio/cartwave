@@ -38,6 +38,8 @@ pub mod track_ui;
 pub mod warn;
 pub mod tap;
 pub mod testing;
+#[cfg(test)]
+mod audition_tests;
 pub mod theme;
 pub mod views;
 
