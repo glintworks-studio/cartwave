@@ -32,6 +32,8 @@ use chip::driver::ParamId;
 use crate::params::{self, Owner, Param};
 use crate::state::Lane;
 
+mod edges;
+
 /// Who an envelope belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AutoOwner {
@@ -157,7 +159,7 @@ impl Envelope {
 
     /// Makes the envelope hold its current values at `t0` and `t1` (points
     /// added there if missing), so an edit between them leaves the outside
-    /// unchanged.
+    /// unchanged. A curve cut there keeps its shape.
     fn pin(&mut self, t0: u32, t1: u32) {
         if self.points.is_empty() {
             return;
@@ -165,27 +167,27 @@ impl Envelope {
         for t in [t0, t1] {
             if !self.points.iter().any(|p| p.t == t) {
                 let v = self.value_at(t as f64).unwrap_or(0.0);
-                self.add(t, v);
+                let cut = edges::cut(&self.points, t);
+                let i = self.add(t, v);
+                if let Some((a, left, right)) = cut {
+                    self.points[a].c = left;
+                    self.points[i].c = right;
+                }
             }
         }
     }
 
     /// Removes the points strictly inside `t0 .. t1`, keeping the values at
-    /// both edges (the envelope runs straight between them).
+    /// both edges (the envelope runs straight between them) and both sides of
+    /// a jump on one: what is outside doesn't change (T32).
     pub fn delete_range(&mut self, t0: u32, t1: u32) {
         if t1 <= t0 {
             return;
         }
         self.pin(t0, t1);
-        // Keep the last point on t0 and the first on t1.
-        let first_t0 = self.points.iter().rposition(|p| p.t == t0);
-        let last_t1 = self.points.iter().position(|p| p.t == t1);
-        let mut k = 0;
-        self.points.retain(|p| {
-            let keep = p.t < t0 || p.t > t1 || (p.t == t0 && Some(k) == first_t0) || (p.t == t1 && Some(k) == last_t1);
-            k += 1;
-            keep
-        });
+        self.points.retain(|p| p.t <= t0 || p.t >= t1);
+        edges::thin(&mut self.points, t0);
+        edges::thin(&mut self.points, t1);
         // A straight segment between the edges.
         if let Some(i) = self.points.iter().rposition(|p| p.t == t0) {
             self.points[i].c = 0.0;
@@ -211,20 +213,27 @@ impl Envelope {
         }
         let end = at.saturating_add(len);
         // The values the outside reaches at each edge, read before anything is
-        // removed (a jump on an edge: its left value in, its right value out).
+        // removed (a jump on an edge: its left value in, its right value out),
+        // and the curves that meet them, cut where an edge crosses one.
         let (lo, hi) = (self.points.partition_point(|p| p.t < at), self.points.partition_point(|p| p.t <= end));
         let edge_in = self.points.get(lo).filter(|p| p.t == at).map(|p| p.v).or_else(|| self.value_at(at as f64));
         let last = if hi > lo { self.points.get(hi - 1) } else { None };
-        let edge_out = last.filter(|p| p.t == end).map(|p| p.v).or_else(|| self.value_at(end as f64));
+        let curve_out = edges::cut(&self.points, end).map_or(0.0, |c| c.2);
+        let edge_out = last.filter(|p| p.t == end).copied().or_else(|| self.value_at(end as f64).map(|v| Pt { t: end, v, c: curve_out }));
+        if let Some((i, left, _)) = edges::cut(&self.points, at) {
+            self.points[i].c = left;
+        }
         // The pasted values meet them with a jump at each edge.
         let mid: Vec<Pt> = edge_in
             .map(|v| Pt::new(at, v))
             .into_iter()
             .chain(clip.iter().map(|p| Pt { t: p.t.saturating_add(at), ..*p }))
-            .chain(edge_out.map(|v| Pt::new(end, v)))
+            .chain(edge_out)
             .collect();
         self.points.splice(lo..hi, mid);
         self.sort();
+        edges::thin(&mut self.points, at);
+        edges::thin(&mut self.points, end);
         self.dedup();
     }
 
@@ -260,9 +269,16 @@ impl Envelope {
         self.paste(at, t1 - t0, &clip);
     }
 
-    /// Drops repeated identical points (same tick and value).
+    /// Drops repeated identical points (same tick and value). The curve that
+    /// stays is the last one's: it is the one that plays.
     fn dedup(&mut self) {
-        self.points.dedup_by(|b, a| a.t == b.t && a.v == b.v);
+        self.points.dedup_by(|b, a| {
+            let same = a.t == b.t && a.v == b.v;
+            if same {
+                a.c = b.c;
+            }
+            same
+        });
     }
 
     pub fn len(&self) -> usize {

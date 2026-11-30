@@ -215,6 +215,46 @@ fn re_enabling_one_parameter_plays_its_envelope_and_no_other() {
     assert_eq!(hash(&p), all, "both envelopes play");
 }
 
+/// T32, heard: dragging a clip changes nothing before it or after it. A held
+/// note under a gain envelope, rendered before and after the automation of
+/// bar 1.25 to 1.5 goes to bar 9; what a drag did before the fix is the
+/// control (far from silent, so the null means something).
+#[test]
+fn t32_a_drag_is_silent_outside_the_clip() {
+    const BAR: u32 = ui::state::TICKS_PER_BAR;
+    let (s, e) = (BAR * 5 / 4, BAR * 3 / 2);
+    let pt = |t, v, c| Pt { t, v, c };
+    let end = Pt::new(16 * BAR, 0.0);
+    let jumps = vec![Pt::new(0, 0.0), Pt::new(s, 0.0), Pt::new(s, -12.0), Pt::new(e, -12.0), Pt::new(e, 0.0), end];
+    let jumps_old = vec![Pt::new(0, 0.0), Pt::new(s, -12.0), Pt::new(e, -12.0), end];
+    let curves = vec![pt(0, 0.0, 0.8), pt(BAR * 11 / 8, -30.0, -0.8), Pt::new(2 * BAR, 0.0), end];
+    let cut = |t: u32| Pt::new(t, Envelope { points: curves.clone() }.value_at(t as f64).unwrap());
+    let curves_old = vec![pt(0, 0.0, 0.8), cut(s), cut(e), Pt::new(2 * BAR, 0.0), end];
+    let render = |pts: &[Pt], drag: bool| {
+        let mut p = pan_project(&[]);
+        let owner = AutoOwner::Track(p.arrangement.lanes.last().unwrap().id);
+        *p.arrangement.automation.edit(&(owner, "track.gain".into())) = Envelope::new(pts.to_vec());
+        if drag {
+            p.arrangement.automation.carry(owner, owner, s, e - s, 8 * BAR as i64);
+        }
+        (export::render_channels(&p).0, 4.0 * 60.0 / p.bpm as f64 * 48_000.0)
+    };
+    // The peak difference outside the clip, dBFS (20 ms after it: the fader's ramp).
+    let off = |a: &[f32], b: &[f32], bar: f64| {
+        let (s, e) = ((bar * 1.25) as usize, (bar * 1.5) as usize + 960);
+        assert!(a.len() == b.len() && a.len() > e + 9_600);
+        let d = (0..a.len()).filter(|&i| i < s || i >= e).fold(0f32, |m, i| m.max((a[i] - b[i]).abs()));
+        20.0 * d.max(1e-9).log10()
+    };
+    for (name, pts, old) in [("jumps", &jumps, &jumps_old), ("curves", &curves, &curves_old)] {
+        let (before, bar) = render(pts, false);
+        let (after, control) = (off(&before, &render(pts, true).0, bar), off(&before, &render(old, false).0, bar));
+        println!("{name}: {after:.1} dBFS outside the clip; before the fix {control:.1}");
+        assert!(after < -90.0, "{name}: {after} dBFS outside the clip");
+        assert!(control > -40.0, "{name}: the control is {control} dBFS");
+    }
+}
+
 /// What isn't heard off centre still exports in mono, the same samples as
 /// without it: an envelope that rounds to the centre, one overridden by hand
 /// (the centred knob plays), and one on a locked track (the console is mono).
