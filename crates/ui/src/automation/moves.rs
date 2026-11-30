@@ -1,13 +1,27 @@
 //! What moves time, clips or tracks moves their automation (B4): the …Time
 //! commands, the arrow-key nudge, Duplicate Track.
 //!
+//! What the reference says (Live 12 manual; docs/ux-audit/manual-refs.md):
+//! moved clips take their automation unless Lock Envelopes is on (R112,
+//! 26.9.2), and the …Time commands act on every track (R46, R47, 6.11). The
+//! manual doesn't say the rest; what other sources say is in brackets:
+//!
+//! * the arrow keys count as a move (the maker's support staff: Lock
+//!   Envelopes decides, asked about the cursor keys);
+//! * Duplicate Track copies automation (staff: the one automatic way);
+//! * Lock Envelopes stops the …Time commands from moving automation (users'
+//!   reports, most of them of Cut / Paste Time; one, of Insert Time, doesn't
+//!   mention it). **Unverified** for Insert Silence and Delete Time;
+//! * inserted time holds the value reached there. **Unverified**: no source
+//!   says what it holds.
+//!
 //! A module of its own, cold, in plain loops: the drawing code has nothing to
 //! do with it.
 
 use std::sync::Arc;
 
 use super::{AutoKey, AutoOwner, Automation, Envelope, Pt};
-use crate::state::{Arrangement, ClipBoard};
+use crate::state::{Arrangement, ClipBoard, Lane, MAX_SONG_TICKS};
 
 /// A stretch of an envelope, from the value it leaves its start with to the
 /// value it reaches its end with (a jump on an edge belongs to the outside).
@@ -130,43 +144,71 @@ impl Envelope {
         }
     }
 
-    /// `len` ticks of time inserted at `at`: the value there is held.
+    /// Of several points on the song's first tick only the last one plays.
+    fn trim_start(&mut self) {
+        while self.points.len() > 1 && self.points[1].t == 0 {
+            self.points.remove(0);
+        }
+    }
+
+    /// `len` ticks of time inserted at `at`: the value reached there is held.
+    /// A jump at `at` stays with what follows it.
     fn insert_time(&mut self, at: u32, len: u32) {
-        self.splice(at, at, Vec::new(), len as i64);
+        if at == 0 {
+            self.trim_start();
+        }
+        let lo = self.points.partition_point(|p| p.t < at);
+        let hi = self.points.partition_point(|p| p.t <= at);
+        let mut mid = Vec::new();
+        if hi > lo + 1 {
+            mid.push(Pt::new(at.saturating_add(len).min(MAX_SONG_TICKS), self.points[lo].v));
+        }
+        self.splice(at, at, mid, len as i64);
     }
 
     /// The time `t0 .. t1` goes and the gap closes.
     fn delete_time(&mut self, t0: u32, t1: u32) {
         self.splice(t0, t1, Vec::new(), t0 as i64 - t1 as i64);
-        // Nothing plays before the song's start.
-        while t0 == 0 && self.points.len() > 1 && self.points[1].t == 0 {
-            self.points.remove(0);
+        if t0 == 0 {
+            self.trim_start();
         }
     }
 
-    /// Moves the stretch `t0 .. t1` by `dt`, over what was there; its old
-    /// place runs straight between the outside's values.
-    fn move_span(&mut self, t0: u32, t1: u32, dt: i64) {
-        let span = self.span(t0, t1);
+    /// Clears the stretch `t0 .. t1`: it runs straight between the outside's
+    /// values.
+    fn clear(&mut self, t0: u32, t1: u32) {
         self.splice(t0, t1, Vec::new(), 0);
         self.drop_redundant(t1);
         self.drop_redundant(t0);
-        self.put((t0 as i64 + dt).max(0) as u32, t1 - t0, &span);
     }
 }
 
 impl Automation {
     /// `len` ticks inserted at `at` on every track and Main.
+    #[cold]
+    #[inline(never)]
     pub fn insert_time(&mut self, at: u32, len: u32) {
-        self.envs.values_mut().filter(|e| !e.is_empty()).for_each(|e| Arc::make_mut(e).insert_time(at, len));
+        for e in self.envs.values_mut() {
+            if !e.is_empty() {
+                Arc::make_mut(e).insert_time(at, len);
+            }
+        }
     }
 
     /// `t0 .. t1` deleted on every track and Main; the gap closes.
+    #[cold]
+    #[inline(never)]
     pub fn delete_time(&mut self, t0: u32, t1: u32) {
-        self.envs.values_mut().filter(|e| !e.is_empty()).for_each(|e| Arc::make_mut(e).delete_time(t0, t1));
+        for e in self.envs.values_mut() {
+            if !e.is_empty() {
+                Arc::make_mut(e).delete_time(t0, t1);
+            }
+        }
     }
 
     /// Puts `span` at `at` in `k`'s envelope.
+    #[cold]
+    #[inline(never)]
     pub fn put_span(&mut self, k: &AutoKey, at: u32, len: u32, span: &Span) {
         if !span.pts.is_empty() {
             self.edit(k).put(at, len, span);
@@ -174,8 +216,11 @@ impl Automation {
     }
 
     /// Clips of one track covering `spans` (start, end) moved together by
-    /// `dt`: their automation goes with them. Clips that touch move as one,
-    /// and the first to move is the one nothing else has to pass.
+    /// `dt`: their automation goes with them. Clips that touch move as one;
+    /// every range is read before any is cleared, and cleared before any is
+    /// written (as a drag of several clips, B3).
+    #[cold]
+    #[inline(never)]
     pub fn move_spans(&mut self, owner: AutoOwner, mut spans: Vec<(u32, u32)>, dt: i64) {
         spans.sort_unstable();
         let mut runs: Vec<(u32, u32)> = Vec::new();
@@ -185,27 +230,73 @@ impl Automation {
                 _ => runs.push((s, e)),
             }
         }
-        if dt > 0 {
-            runs.reverse();
-        }
-        for (_, e) in self.envs.iter_mut().filter(|((o, _), e)| *o == owner && !e.is_empty()) {
+        for (k, e) in self.envs.iter_mut() {
+            if k.0 != owner || e.is_empty() {
+                continue;
+            }
             let e = Arc::make_mut(e);
+            let mut read = Vec::new();
             for &(t0, t1) in &runs {
-                e.move_span(t0, t1, dt);
+                read.push(e.span(t0, t1));
+            }
+            for &(t0, t1) in &runs {
+                e.clear(t0, t1);
+            }
+            for (&(t0, t1), span) in runs.iter().zip(&read) {
+                e.put((t0 as i64 + dt).max(0) as u32, t1 - t0, span);
             }
         }
     }
 
-    /// Duplicate Track: `to` gets copies of `from`'s envelopes, its shown
-    /// lanes and its overrides (the copy plays what the original plays).
+    /// Duplicate Track: `to` gets copies of `from`'s envelopes, the lanes it
+    /// shows (the project's, or Automation Mode's own, which isn't saved) and
+    /// its overrides: the copy plays and shows what the original does.
+    #[cold]
+    #[inline(never)]
     pub fn copy_owner(&mut self, from: AutoOwner, to: AutoOwner) {
-        let envs: Vec<_> = self.envs.iter().filter(|((o, _), _)| *o == from).map(|((_, id), e)| ((to, id.clone()), e.clone())).collect();
-        self.envs.extend(envs);
+        let mut envs = Vec::new();
+        for ((o, id), e) in &self.envs {
+            if *o == from {
+                envs.push(((to, id.clone()), e.clone()));
+            }
+        }
+        for (k, e) in envs {
+            self.envs.insert(k, e);
+        }
         if let Some(shown) = self.shown.get(&from).cloned() {
             self.shown.insert(to, shown);
         }
-        let over: Vec<_> = self.overridden.iter().filter(|(o, _)| *o == from).map(|(_, id)| (to, id.clone())).collect();
-        self.overridden.extend(over);
+        if let Some(lane) = self.by_default.get(&from).cloned() {
+            self.by_default.insert(to, lane);
+        }
+        let mut over = Vec::new();
+        for (o, id) in &self.overridden {
+            if *o == from {
+                over.push((to, id.clone()));
+            }
+        }
+        for k in over {
+            self.overridden.insert(k);
+        }
+    }
+
+    /// Forgets the lanes of tracks that `lanes` doesn't have: an undo took
+    /// them away, and a new track may get the same id.
+    #[cold]
+    #[inline(never)]
+    pub fn drop_gone(&mut self, lanes: &[Lane]) {
+        let mut gone = Vec::new();
+        for o in self.shown.keys().chain(self.by_default.keys()) {
+            if let AutoOwner::Track(id) = *o {
+                if !lanes.iter().any(|l| l.id == id) {
+                    gone.push(*o);
+                }
+            }
+        }
+        for o in gone {
+            self.shown.remove(&o);
+            self.by_default.remove(&o);
+        }
     }
 }
 
@@ -223,10 +314,12 @@ pub enum TimeEdit<'a> {
 }
 
 impl Arrangement {
-    /// Runs a …Time command. `_locked`: Lock Envelopes is on.
+    /// Runs a …Time command. `locked`: Lock Envelopes is on, and every
+    /// envelope stays at its song position while the clips move.
     #[cold]
     #[inline(never)]
-    pub fn time_edit(&mut self, e: TimeEdit, _locked: bool, open: &dyn Fn(usize) -> bool) {
+    pub fn time_edit(&mut self, e: TimeEdit, locked: bool, open: &dyn Fn(usize) -> bool) {
+        let held = if locked { Some(self.automation.envs.clone()) } else { None };
         match e {
             TimeEdit::Insert { at, len } => self.insert_time(at, len),
             TimeEdit::Delete { start, end } => self.delete_time(start, end),
@@ -236,6 +329,9 @@ impl Arrangement {
                 self.paste_time(&cb, end, 0, open);
             }
         }
+        if let Some(envs) = held {
+            self.automation.envs = envs;
+        }
     }
 }
 
@@ -244,7 +340,7 @@ mod tests {
     use super::*;
     use crate::file::{self, Project};
     use crate::history::{Doc, History, SongState};
-    use crate::state::{MAX_SONG_TICKS, PPQ, TICKS_PER_BAR};
+    use crate::state::{PPQ, TICKS_PER_BAR};
 
     const B: u32 = TICKS_PER_BAR;
     const VOL: &str = "chip.volume";
