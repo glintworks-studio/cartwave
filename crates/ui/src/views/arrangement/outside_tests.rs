@@ -69,16 +69,19 @@ fn worst_outside(before: &Envelope, after: &Envelope, holes: &[(u32, u32)]) -> (
             continue;
         }
         let (x, y) = (at(before, t as f64), at(after, t as f64));
-        if !((x - y).abs() <= (worst.1 - worst.2 as f32).abs()) {
+        assert!(x.is_finite() && y.is_finite(), "{x}, {y} at {t}");
+        if (x - y).abs() > f32::abs(worst.1 - worst.2) {
             worst = (t as f64, x, y);
         }
     }
     worst
 }
 
+type Case = (&'static str, Vec<(f32, f32, f32)>);
+
 /// What a clip at bar 4 may have round it (flat 0 dB, jumps and curves on its
 /// edges), and what it may land on from bar 6 on.
-fn sources() -> Vec<(&'static str, Vec<(f32, f32, f32)>)> {
+fn sources() -> Vec<Case> {
     vec![
         ("jumps", vec![(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, -1.0, 0.0), (5.0, -1.0, 0.0), (5.0, 0.0, 0.0), (6.0, 0.0, 0.0)]),
         ("jumps, the first and last points", vec![(4.0, 0.0, 0.0), (4.0, -9.0, 0.0), (5.0, -3.0, 0.0), (5.0, 2.0, 0.0)]),
@@ -94,7 +97,7 @@ fn sources() -> Vec<(&'static str, Vec<(f32, f32, f32)>)> {
     ]
 }
 
-fn landings() -> Vec<(&'static str, Vec<(f32, f32, f32)>)> {
+fn landings() -> Vec<Case> {
     vec![
         ("flat", vec![(12.0, 0.0, 0.0)]),
         ("jumps", vec![(8.0, -4.0, 0.0), (8.0, -6.0, 0.0), (9.0, -6.0, 0.0), (9.0, -8.0, 0.0), (12.0, -8.0, 0.0)]),
@@ -127,7 +130,7 @@ fn table(only: &str, bars: &[u32], dts: &[f32], copied: bool, rows: &[usize]) {
                         let after = a.automation.get(&key(&a, lane)).expect("kept");
                         let (t, x, y) = worst_outside(&e, after, holes);
                         checked += 1;
-                        if !((x - y).abs() <= EPS) {
+                        if (x - y).abs() > EPS {
                             bad.push(format!("{from} onto {to}, {b} bars, {r} rows, track {lane}: at bar {:.3} {x} dB became {y}", t / BAR as f64));
                         }
                     }
