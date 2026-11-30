@@ -49,7 +49,7 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
         let rack = build_rack(&shape, &mut ctls, a, heard);
         m.adopt_rack(rack);
     }
-    m.set_master(db_to_gain(master_db));
+    m.start_master(db_to_gain(master_db));
     (m, snap)
 }
 
