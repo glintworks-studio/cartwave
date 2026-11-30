@@ -1538,6 +1538,8 @@ impl AppState {
 
     fn audition(&mut self, preset: Option<usize>) {
         self.audition_until = None;
+        // A note the tick hasn't sent yet would start after its release.
+        self.pending_audition = None;
         if let Some(lane) = self.audition_lane.take() {
             self.send(Command::Preview { lane: lane as u8, note: None });
         }
