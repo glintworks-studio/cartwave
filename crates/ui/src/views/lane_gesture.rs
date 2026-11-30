@@ -1,5 +1,20 @@
 //! Breakpoint and segment gestures in an automation lane (Live 12 manual
 //! 26.7.1): what a press grabs, and how a drag moves it.
+//!
+//! - A drag near a segment moves it, and so does a drag that began with Shift
+//!   on the line. Shift keeps a drag on one axis (verticals are finer). Points
+//!   dragged over come back until the drop: every move starts from the
+//!   envelope at the press.
+//! - **Alt** on Windows is both the grid bypass (6.10, 26.7.1) and the curve
+//!   key (26.7.1). What is grabbed decides: pressed on a breakpoint, or away
+//!   from the line, it bypasses the grid; pressed on or near a sloped segment
+//!   it bends it (double-click: straightens). Pressed after a segment was
+//!   grabbed, it bypasses.
+//!
+//! Ours, where the manual says nothing: "near" is within 12 px; only between
+//! two breakpoints; inside a time selection the press is the selection's;
+//! Shift picks the axis the mouse has moved furthest on; a drop on another
+//! breakpoint's tick makes a jump.
 
 use super::autolanes::LaneGeo;
 use crate::automation::{self as au, Envelope};
@@ -39,24 +54,58 @@ fn sloped(a: &Arrangement, env: &Envelope, x: f32) -> Option<usize> {
 /// What a press at lane-space (`x`, `y`) grabs. `in_sel`: it is inside the
 /// lane's time selection.
 pub fn grab(a: &Arrangement, g: &LaneGeo, env: Option<&Envelope>, (x, y): (f32, f32), (shift, alt): (bool, bool), in_sel: bool) -> Grab {
-    let _ = (shift, in_sel);
     let Some(e) = env else { return Grab::Line };
+    let off = off_line(a, g, e, x, y);
+    if off > NEAR {
+        return Grab::Elsewhere;
+    }
     if alt && !g.stepped {
         if let Some(i) = sloped(a, e, x) {
             return Grab::Curve(i);
         }
     }
-    if off_line(a, g, e, x, y) <= AUTO_HIT_LINE {
-        return Grab::Line;
+    let on_line = off <= AUTO_HIT_LINE;
+    match e.segment_at(a.view.x_to_tick(x as f64)) {
+        Some(i) if if on_line { shift } else { !in_sel } => Grab::Segment(i),
+        _ if on_line => Grab::Line,
+        _ => Grab::Elsewhere,
     }
-    Grab::Elsewhere
 }
 
 /// Alt double-click: straightens the curved segment at (`x`, `y`). Returns
 /// whether one was there.
 pub fn straighten(a: &mut Arrangement, g: &LaneGeo, x: f32, y: f32) -> bool {
-    let _ = (a, g, x, y, AUTO_INSET);
-    false
+    let curved = |e: &Envelope| match grab(a, g, Some(e), (x, y), (false, true), false) {
+        Grab::Curve(i) if e.points[i].c != 0.0 => Some(i),
+        _ => None,
+    };
+    let Some(i) = a.automation.get(&g.key).and_then(curved) else { return false };
+    a.automation.edit(&g.key).set_curve(i, 0.0);
+    true
+}
+
+/// `base` with its points `first ..= last` moved by `dt` ticks and given the
+/// values `v`. The points they pass over are gone; a tick never keeps more
+/// than two (a jump). Also returns where `first` is now.
+fn moved(base: &Envelope, first: usize, last: usize, dt: i64, v: &[f32]) -> (Envelope, usize) {
+    let dt = dt.max(-(base.points[first].t as i64));
+    let mut block = base.points[first..=last].to_vec();
+    for (p, v) in block.iter_mut().zip(v) {
+        (p.t, p.v) = ((p.t as i64 + dt) as u32, *v);
+    }
+    let (lo, hi) = (block[0].t, block[block.len() - 1].t);
+    let (mut left, mut right) = (&base.points[..first], &base.points[last + 1..]);
+    if dt != 0 {
+        left = &left[..left.partition_point(|p| p.t <= lo)];
+        right = &right[right.partition_point(|p| p.t < hi)..];
+        // On an existing jump's tick only its far side stays.
+        let at_lo = left.partition_point(|p| p.t < lo);
+        left = &left[..left.len().min(at_lo + 1)];
+        let at_hi = right.partition_point(|p| p.t <= hi);
+        right = &right[at_hi.saturating_sub(1)..];
+    }
+    let at = left.len();
+    (Envelope { points: [left, block.as_slice(), right].concat() }, at)
 }
 
 /// A drag of the breakpoints `first ..= last` (one, or a segment's two).
@@ -67,11 +116,13 @@ pub struct Drag {
     last: usize,
     press: (f32, f32),
     moved: bool,
+    /// Shift held: whether the drag's one axis is time.
+    sideways: Option<bool>,
 }
 
 impl Drag {
     pub fn new(base: Envelope, first: usize, last: usize, press: (f32, f32)) -> Self {
-        Self { base, first, last, press, moved: false }
+        Self { base, first, last, press, moved: false, sideways: None }
     }
 
     pub fn moved(&self) -> bool {
@@ -86,14 +137,34 @@ impl Drag {
             return None;
         }
         self.moved = true;
-        let dy = if shift { dy * 0.1 } else { dy };
-        let _ = self.last;
-        let p = self.base.points[self.first];
-        let t = (p.t as f64 + a.view.px_to_ticks(dx as f64)).max(0.0).round() as i64;
-        let t = if shift { t } else { a.step_held(key).round(t) };
-        let v = g.v_of(g.y_of(p.v) + dy);
-        a.automation.edit(&g.key).move_to(self.first, t.max(0) as u32, v);
-        Some(self.first)
+        // Shift: one axis, chosen when it is first seen held; verticals at a
+        // tenth of the mouse's travel.
+        self.sideways = shift.then(|| self.sideways.unwrap_or(dx.abs() >= dy.abs()));
+        let (dx, dy) = match self.sideways {
+            Some(true) => (dx, 0.0),
+            Some(false) => (0.0, dy * 0.1),
+            None => (dx, dy),
+        };
+        let pts = &self.base.points[self.first..=self.last];
+        // A breakpoint lands on grid lines; a segment moves by whole steps.
+        let t0 = pts[0].t as i64;
+        let dt = if dx == 0.0 {
+            0
+        } else if self.first == self.last {
+            let t = (t0 as f64 + a.view.px_to_ticks(dx as f64)).max(0.0).round() as i64;
+            a.step_held(key).round(t).max(0) - t0
+        } else {
+            a.snap_delta(dx, key)
+        };
+        // The lane's edges stop all of them together.
+        let ys = pts.iter().map(|p| g.y_of(p.v));
+        let up = g.top + AUTO_INSET - ys.clone().fold(f32::INFINITY, f32::min);
+        let down = g.top + g.h - AUTO_INSET - 1.0 - ys.fold(f32::NEG_INFINITY, f32::max);
+        let dy = dy.clamp(up.min(0.0), down.max(0.0));
+        let v: Vec<f32> = pts.iter().map(|p| if dy == 0.0 { p.v } else { g.v_of(g.y_of(p.v) + dy) }).collect();
+        let (env, at) = moved(&self.base, self.first, self.last, dt, &v);
+        *a.automation.edit(&g.key) = env;
+        Some(at)
     }
 }
 
@@ -169,7 +240,8 @@ mod tests {
         let (mut a, g) = lane(&three());
         let mut d = one(&a, &g, 1);
         let w = grid(&a) * 1.3 / a.view.px_to_ticks(1.0) as f32;
-        drag(&mut a, &g, &mut d, w, 9.0, true, SNAP);
+        assert!(w > 4.0, "mostly horizontal: {w} px");
+        drag(&mut a, &g, &mut d, w, 4.0, true, SNAP);
         assert_eq!(vals(&a, &g)[1], -20.0);
         let t = ticks(&a, &g)[1];
         assert_eq!(t, 2 * BAR + a.grid().ticks, "snapped");
