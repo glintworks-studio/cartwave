@@ -43,8 +43,7 @@ pub fn all(a: &Arrangement) -> Vec<Head> {
 }
 
 /// A press on header `h` (26.5.2): alone, Ctrl [Cmd] toggles it, Shift
-/// extends from the last one pressed (the manual doesn't say how Shift picks;
-/// the usual list behaviour).
+/// takes every one from the last pressed without Shift to this one.
 pub fn click(s: &mut Heads, all: &[Head], h: Head, toggle: bool, range: bool) {
     let at = |x: Head| all.iter().position(|y| *y == x);
     if let (true, Some(p), Some(q)) = (range, s.anchor.and_then(at), at(h)) {
@@ -62,8 +61,8 @@ pub fn click(s: &mut Heads, all: &[Head], h: Head, toggle: bool, range: bool) {
 }
 
 /// Add on track `i`'s lane `k` (26.5.2). A duplicate shows lane `k`'s
-/// parameter again, until the parameter has two lanes (a track has no main
-/// lane here, so the lane itself is one of the two).
+/// parameter again, until it has two duplicates besides the lane itself (the
+/// manual's figure shows the main lane and its two).
 pub fn add(a: &mut Arrangement, i: usize, k: usize, kind: Add) {
     let Some(o) = a.lanes.get(i).map(|l| AutoOwner::Track(l.id)) else { return };
     let mut ids = a.auto_lanes(i);
@@ -71,7 +70,7 @@ pub fn add(a: &mut Arrangement, i: usize, k: usize, kind: Add) {
         Add::One => return a.auto_lane_add(i),
         Add::Duplicate => {
             let Some(id) = ids.get(k).cloned() else { return };
-            if ids.iter().filter(|x| **x == id).count() < 2 {
+            if ids.iter().filter(|x| **x == id).count() < 3 {
                 ids.insert(k + 1, id);
             }
         }
