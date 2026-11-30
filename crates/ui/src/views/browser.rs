@@ -820,7 +820,7 @@ impl View for LibraryView {
                         x += 16.0 * s;
                     }
                     if *sec == Section::Hardware {
-                        super::device::lock_glyph(canvas, (x.round(), (base - 8.0 * s).round()), s, Rgba::hex(0x9A9A9A));
+                        super::steady_lock::lock_glyph(canvas, (x.round(), (base - 8.0 * s).round()), s, Rgba::hex(0x9A9A9A));
                         x += 12.0 * s;
                     }
                     gfx::draw_text(canvas, sec.label(), x.round(), base.round(), &fside, if selected { TEXT_HI } else { Rgba::hex(0xB0B0B0) });
