@@ -305,14 +305,47 @@ fn one_frame_blocks_are_the_register_logs_loop() {
     same("one-frame blocks", &x, &want);
 }
 
-/// A gate tool: the game export of every project file under `docs/` against
-/// the reference copy, and the bytes of every file the export writes for the
-/// five inputs of the identity gate (one line each, to compare two builds):
-/// `cargo test --release -p ui --test offline -- --ignored --nocapture`
+/// One corpus file's game export, loop and song, against the reference copy;
+/// the song's samples.
+fn corpus_file(name: &str, p: &Project) -> Vec<f32> {
+    let h = heard(p);
+    let mut song = Vec::new();
+    for range in [Range::Loop, Range::Song] {
+        let (x, _) = gx::render_heard(p, 44_100, &h, range, 2, None).unwrap();
+        same(&format!("{name} {range:?}"), &x, &old_game(p, 44_100, &h, range, 2));
+        println!("corpus {name} {range:?}\t{:#018x}", render::hash(&x));
+        song = x;
+    }
+    song
+}
+
+/// The corpus files an ordinary `cargo test` compares, uncut, from five format
+/// versions.
+const CORPUS_SUBSET: [&str; 5] = [
+    "songs/v2/layout_0.chipdaw",
+    "songs/v5/saw_rate_50_inexact.chipdaw",
+    "songs/v7/v7_studio_panned.chipdaw",
+    "songs/v8/v8_arps.chipdaw",
+    "songs/v9/v9_vrc6_presets.chipdaw",
+];
+
+/// The game export of project files under `docs/` against the reference copy:
+/// `CORPUS_SUBSET` in an ordinary run. The full comparison is run by hand (it
+/// takes minutes): every project file that opens, and then the bytes of every
+/// file the export writes for the five inputs of the identity gate (one line
+/// each, to compare two builds; nothing asserts them):
+/// `CARTWAVE_OFFLINE_CORPUS=all cargo test --release -p ui --test offline corpus -- --nocapture`
 #[test]
-#[ignore = "minutes; a gate tool"]
 fn the_corpus_game_exports_are_their_own_loop() {
     let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    if engine::env::var("CARTWAVE_OFFLINE_CORPUS").as_deref() != Some("all") {
+        for name in CORPUS_SUBSET {
+            let p = file::load(&docs.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let x = corpus_file(name, &p);
+            assert!(x.iter().any(|v| v.abs() > 0.01), "{name} is silent: it proves nothing");
+        }
+        return;
+    }
     let mut dirs = vec![docs.clone()];
     let mut files = Vec::new();
     while let Some(d) = dirs.pop() {
@@ -329,13 +362,7 @@ fn the_corpus_game_exports_are_their_own_loop() {
     let mut n = 0;
     for f in &files {
         let Ok(p) = file::load(f) else { continue };
-        let h = heard(&p);
-        for range in [Range::Loop, Range::Song] {
-            let what = format!("{} {range:?}", f.strip_prefix(&docs).unwrap().display());
-            let (x, _) = gx::render_heard(&p, 44_100, &h, range, 2, None).unwrap();
-            same(&what, &x, &old_game(&p, 44_100, &h, range, 2));
-            println!("corpus {what}\t{:#018x}", render::hash(&x));
-        }
+        corpus_file(&f.strip_prefix(&docs).unwrap().display().to_string(), &p);
         n += 1;
     }
     println!("corpus: {n} of {} project files", files.len());
