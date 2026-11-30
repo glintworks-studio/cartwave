@@ -11,7 +11,7 @@ use crate::state::Arrangement;
 
 /// How the clip of `o` was moved: from and to which track, and by how many
 /// ticks. `None`: it is where it was, or gone.
-fn moved(a: &Arrangement, o: &Origin) -> Option<(AutoOwner, AutoOwner, i64)> {
+pub(super) fn moved(a: &Arrangement, o: &Origin) -> Option<(AutoOwner, AutoOwner, i64)> {
     let c = a.clip(o.id)?;
     let from = AutoOwner::Track(a.lanes.get(o.lane)?.id);
     let to = AutoOwner::Track(a.lanes.get(c.lane)?.id);

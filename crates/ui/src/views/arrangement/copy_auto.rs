@@ -3,7 +3,7 @@
 //!
 //! In a module of its own, cold, for the same reason as `carry`.
 
-use super::carry::carry_moved;
+use super::carry::{carry_moved, moved};
 use super::Origin;
 use crate::state::Arrangement;
 
@@ -12,8 +12,22 @@ use crate::state::Arrangement;
 #[cold]
 #[inline(never)]
 pub(super) fn dropped(a: &mut Arrangement, origins: &[Origin], copied: bool) {
-    let _ = copied;
-    carry_moved(a, origins);
+    if !copied {
+        return carry_moved(a, origins);
+    }
+    // Every range is read as it was before any is written, as in `carry`: a
+    // copy may land on another's original.
+    let before = a.automation.envs.clone();
+    for o in origins {
+        let Some((from, to, dt)) = moved(a, o) else { continue };
+        let at = (o.start as i64 + dt).max(0) as u32;
+        for (k, e) in &before {
+            if k.0 == from && !e.is_empty() {
+                let clip = e.copy_range(o.start, o.start.saturating_add(o.len));
+                a.automation.edit(&(to, k.1.clone())).paste(at, o.len, &clip);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
