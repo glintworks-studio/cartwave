@@ -429,6 +429,9 @@ fn preview(p: &mut chip::player::Player, serial: &mut u32, lane: u8, note: Optio
 }
 
 #[cfg(test)]
+mod queue_stress;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::song::ClipInput;
