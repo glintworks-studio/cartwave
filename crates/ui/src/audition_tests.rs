@@ -2,7 +2,8 @@
 //! and no audio device, sent the events the browser sends.
 //!
 //! The model reads its folders from the environment, so it runs in a process
-//! of its own: this test binary again, on the `#[ignore]`d test.
+//! of its own: this test binary again, on the child test, which returns at
+//! once unless its environment variable is set.
 
 use vizia::events::EventManager;
 use vizia::prelude::*;
@@ -17,7 +18,7 @@ fn a_release_before_the_tick_leaves_no_note_to_start() {
     let dir = std::env::temp_dir().join(format!("cartwave-audition-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", MODEL, "--ignored", "--nocapture"])
+        .args(["--exact", MODEL, "--nocapture"])
         .env("CARTWAVE_DATA_DIR", &dir)
         .env("CARTWAVE_AUDIO", "0")
         .env(CHILD, "1")
@@ -29,7 +30,6 @@ fn a_release_before_the_tick_leaves_no_note_to_start() {
 }
 
 #[test]
-#[ignore = "run by a_release_before_the_tick_leaves_no_note_to_start, in a process of its own"]
 fn model_in_its_own_process() {
     // Never on the user's folders, nor on their audio device.
     if std::env::var_os(CHILD).is_none() {
