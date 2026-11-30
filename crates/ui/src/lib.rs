@@ -330,6 +330,8 @@ pub struct AppState {
     export_job: Option<ExportJob>,
     /// The text field being edited (F-03: shortcuts don't fire while typing).
     text_edit: Option<Entity>,
+    /// The Draw Mode key while it is held.
+    draw_hold: draw_hold::DrawHold,
     /// The editor that last had the mouse: Edit-menu commands act on it.
     editor: Ctx,
     /// The document and extras as last saved / opened / created (F-01).
@@ -1045,7 +1047,10 @@ impl Model for AppState {
                     self.send(Command::Preview { lane: chan as u8, note: *note });
                 }
             }
-            AppEvent::GestureBegin => self.gesture_depth += 1,
+            AppEvent::GestureBegin => {
+                self.gesture_depth += 1;
+                self.draw_hold.gesture();
+            }
             AppEvent::GestureEnd => {
                 self.gesture_depth = self.gesture_depth.saturating_sub(1);
                 if self.gesture_depth == 0 {
@@ -1263,7 +1268,9 @@ impl Model for AppState {
                 } else {
                     Ctx::Arrangement
                 };
-                if let Some(a) = shortcuts::lookup(*code, &mods, ctx) {
+                if self.draw_key(we, ctx, &mods) {
+                    meta.consume();
+                } else if let Some(a) = shortcuts::lookup(*code, &mods, ctx) {
                     if self.run_action(cx, a, false) {
                         meta.consume();
                     }
@@ -1271,6 +1278,8 @@ impl Model for AppState {
                 if ctx == Ctx::Modal {
                     meta.consume();
                 }
+            } else {
+                self.draw_key(we, Ctx::Arrangement, cx.modifiers());
             }
         });
 
@@ -2563,6 +2572,7 @@ pub fn build_ui(cx: &mut Context) {
         export_job: None,
         audition_lane: None,
         text_edit: None,
+        draw_hold: draw_hold::DrawHold::default(),
         editor: Ctx::Arrangement,
         saved: s.arrangement.with_untracked(|a| saved::Saved::of(a, Doc::of(a, 150.0, instruments::default_params()), Extras {
             chip,

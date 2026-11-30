@@ -16,6 +16,8 @@ use crate::theme::tokens::AUTO_INSET;
 /// One press-drag-release in Draw Mode.
 #[derive(Clone, Debug, Default)]
 pub struct Stroke {
+    /// Where the last step was drawn (tick, y); `None` while freehand.
+    stepped: Option<(f64, f32)>,
     /// Where the freehand line is (tick, value); `None` while drawing steps.
     last: Option<(u32, f32)>,
     /// The pixel column ahead of `last` a click or a vertical move drew, and
@@ -34,10 +36,23 @@ impl Stroke {
         let step = a.step_held(key);
         if step.on {
             (self.last, self.col) = (None, (u32::MAX, 0));
-            let t = a.view.x_to_tick(x as f64).max(0.0) as u32;
-            a.automation.edit(&g.key).draw_steps(t, t + 1, step.ticks, |_| v);
+            let t = a.view.x_to_tick(x as f64).max(0.0);
+            let (t0, y0) = self.stepped.replace((t, y)).unwrap_or((t, y));
+            let cell = t as u32 / step.ticks * step.ticks;
+            // The cells between two moves get what the straight line between
+            // them leaves each with, as a slow drag does (ours: 26.6.2 says
+            // nothing of it).
+            let value = |c: u32| {
+                if c == cell {
+                    return v;
+                }
+                let leave = if t > t0 { c + step.ticks } else { c } as f64;
+                g.v_of(y0 + (y - y0) * ((leave - t0) / (t - t0)) as f32)
+            };
+            a.automation.edit(&g.key).draw_steps(t.min(t0) as u32, t.max(t0) as u32 + 1, step.ticks, value);
             return;
         }
+        self.stepped = None;
         let range = au::denorm(&g.param, 1.0) - au::denorm(&g.param, 0.0);
         self.half_px = 0.5 * range / (g.h - 2.0 * AUTO_INSET - 1.0).max(1.0);
         let t = a.view.x_to_tick(x as f64).max(0.0).round() as u32;

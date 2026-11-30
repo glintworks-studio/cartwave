@@ -166,9 +166,8 @@ impl AppState {
             Action::ZoomIn | Action::ZoomOut | Action::ZoomToSelection | Action::ZoomBack | Action::ZoomToFit | Action::FitSong => self.zoom(a),
             Action::GridNarrow | Action::GridWiden | Action::GridTriplet | Action::GridSnap | Action::GridAdaptive => self.grid_cmd(a),
             Action::DrawMode => {
-                self.s.piano.update(|p| p.draw = !p.draw);
-                let on = self.s.piano.with_untracked(|p| p.draw);
-                self.set_status(if on { "Draw Mode on: a click in the piano roll draws a note." } else { "Draw Mode off: click selects, drag selects several, double-click adds or deletes a note." }.into());
+                self.draw_hold = Default::default();
+                self.set_draw(!self.s.piano.with_untracked(|p| p.draw));
             }
             Action::MarkerLeft | Action::MarkerRight => self.marker_step(if a == Action::MarkerLeft { -1 } else { 1 }),
             Action::TrackUp | Action::TrackDown => self.track_step(if a == Action::TrackUp { -1 } else { 1 }),
