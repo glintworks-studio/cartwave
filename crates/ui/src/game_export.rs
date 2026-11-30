@@ -23,8 +23,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-
 use crate::file::Project;
+use crate::offline::{self, Mix, Span, Start, Stop};
 use crate::state::{PPQ, TICKS_PER_BAR};
 
 /// Release tail after a song or selection export (not after a loop: its
@@ -150,7 +150,7 @@ pub fn render(p: &Project, rate: u32, solo: u8, range: Range, passes: usize, ctl
 
 /// `render` with the tracks heard given one by one (a stem per track).
 pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>) -> Result<(Vec<f32>, Layout), String> {
-    let (mut m, snap) = crate::tracks::offline_mixdown(p, rate, heard, true);
+    let (mut m, snap) = offline::mixdown(p, rate, heard, true);
     // Stereo once a studio track is panned (the mix and every stem alike, so
     // stems still line up with the mix); mono otherwise, exactly as before.
     let channels = crate::tracks::channels(&p.arrangement);
@@ -165,23 +165,8 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
         }
         Ok(())
     };
-    let run = |pl: &mut engine::Mixdown, out: &mut Vec<f32>, n: usize, base: usize, total: usize| -> Result<(), String> {
-        let mut done = 0;
-        let (mut l, mut r) = (vec![0f32; CHUNK], vec![0f32; CHUNK]);
-        while done < n {
-            let k = CHUNK.min(n - done);
-            if channels == 1 {
-                let at = out.len();
-                out.resize(at + k, 0.0);
-                pl.render(&snap, &mut out[at..]);
-            } else {
-                pl.render_stereo(&snap, &mut l[..k], &mut r[..k]);
-                out.extend(l[..k].iter().zip(&r[..k]).flat_map(|(a, b)| [*a, *b]));
-            }
-            done += k;
-            report(base + done, total)?;
-        }
-        Ok(())
+    let run = |pl: &mut engine::Mixdown, out: &mut Vec<f32>, frames: usize, stop: Stop, base: usize, total: usize| {
+        offline::run(&mut Mix(pl, &snap), Span { frames, block: CHUNK, channels, stop }, out, |done| report(base + done, total))
     };
     match range {
         Range::Loop => {
@@ -190,17 +175,15 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
             let len = crate::tempo::samples(p, ls as f64, le as f64, rate).max(1);
             let passes = passes.max(2);
             let total = intro + passes * len;
-            m.player.set_loop_start(ls as f64);
-            m.player.set_loop_end(le as f64);
-            m.player.play();
+            Start { loop_start: Some(ls as f64), loop_end: Some(le as f64), seek: None }.play(&mut m.player);
             let mut out = Vec::with_capacity(total * channels as usize);
-            run(&mut m, &mut out, intro + len, 0, total)?;
+            run(&mut m, &mut out, intro + len, Stop::Never, 0, total)?;
             // The latch: the whole emulator (console, studio voices, Main) at
             // the start of the second pass.
             let latch = m.clone();
             for k in 1..passes {
                 let mut q = latch.clone();
-                run(&mut q, &mut out, len, intro + k * len, total)?;
+                run(&mut q, &mut out, len, Stop::Never, intro + k * len, total)?;
             }
             Ok((out, Layout { total, loop_: Some((intro + len, intro + 2 * len)), musical_loop_start: intro, channels }))
         }
@@ -212,14 +195,10 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
             let body = crate::tempo::samples(p, start as f64, end as f64, rate);
             let tail = (TAIL_SECONDS * rate as f64) as usize;
             let total = body + tail;
-            m.player.set_loop_end(1.0e12);
-            m.player.seek(start as f64);
-            m.player.play();
+            Start { loop_start: None, loop_end: Some(crate::NO_LOOP_TICKS), seek: Some(start as f64) }.play(&mut m.player);
             let mut out = Vec::with_capacity(total * channels as usize);
-            run(&mut m, &mut out, body, 0, total)?;
             // Stop so held notes release and their tails ring out.
-            m.player.stop();
-            run(&mut m, &mut out, tail, body, total)?;
+            run(&mut m, &mut out, total, Stop::At(body), 0, total)?;
             Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels }))
         }
     }

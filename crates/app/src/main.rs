@@ -62,6 +62,7 @@ fn write_wav(path: &std::path::Path, x: &[f32], sr: u32) -> std::io::Result<()> 
 /// Offline render of the demo set through the same Player the engine uses.
 fn render_demo(dir: &str, secs: f64) {
     use engine::chip::player::Player;
+    use ui::offline::{self, Console, Span, Start, Stop};
     let song = ui::mock::demo_arrangement().song_snapshot(1);
     let dir = std::path::Path::new(dir);
     std::fs::create_dir_all(dir).expect("output dir");
@@ -73,12 +74,9 @@ fn render_demo(dir: &str, secs: f64) {
         let mut p = Box::new(Player::new(48_000.0));
         p.set_bpm(150.0);
         p.synth.set_filter(mode);
-        p.play();
-        let n = (secs * 48_000.0) as usize;
-        let mut out = vec![0f32; n];
-        for chunk in out.chunks_mut(512) {
-            p.render(&song.view(), chunk);
-        }
+        Start::default().play(&mut p);
+        let frames = (secs * 48_000.0) as usize;
+        let out = offline::render(&mut Console(&mut p, &song), Span { frames, block: 512, channels: 1, stop: Stop::Never });
         let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
         let path = dir.join(format!("demo_excerpt_{suffix}.wav"));
         write_wav(&path, &out, 48_000).expect("write wav");

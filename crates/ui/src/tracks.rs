@@ -690,38 +690,8 @@ pub struct CtlSent {
     params: crate::state::TrackParams,
 }
 
-/// The offline mixdown of a project (renders and every export): the
-/// console set up from the locked tracks, a rack for the studio tracks,
-/// `heard` applied (the project's mute and solo: `audible`), the project's
-/// profile, filter, tempo and Main gain. `samples: false` leaves imported
-/// samples out of the ROM (the golden render never loaded them).
-pub fn offline_mixdown(p: &crate::file::Project, rate: u32, heard: &[bool], samples: bool) -> (Box<engine::Mixdown>, SongSnapshot) {
-    let (a, profile, filter, bpm, master_db) = (&p.arrangement, p.chip, p.filter, p.bpm as f64, p.master_db);
-    let mut m = Box::new(engine::Mixdown::new(rate as f64));
-    m.player.set_bpm(bpm);
-    m.player.set_vrc6(profile.vrc6());
-    m.set_filter(filter);
-    // The track volumes (polish 2 §3): a post-chip gain per locked track.
-    m.player.synth.set_gains(a.gains());
-    m.player.driver.params = a.console_params();
-    m.player.driver.mute = console_mute(a, heard);
-    m.player.driver.solo = 0;
-    let snap = a.song_snapshot(0);
-    // Imported samples into the ROM, as the engine does (the golden render
-    // never loaded them: `samples: false` keeps its hashes).
-    if samples {
-        m.player.synth.rom[chip::samples::USER_BASE..].copy_from_slice(&snap.dpcm.data);
-        m.set_user_samples(snap.dpcm.refs);
-    }
-    let shape = a.rack_shape();
-    if !shape.is_empty() {
-        let mut ctls = Vec::new();
-        let rack = build_rack(&shape, &mut ctls, a, heard);
-        m.adopt_rack(rack);
-    }
-    m.set_master(db_to_gain(master_db));
-    (m, snap)
-}
+/// The offline mixdown of a project: `offline::mixdown`.
+pub use crate::offline::mixdown as offline_mixdown;
 
 #[cfg(test)]
 mod tests {
