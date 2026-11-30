@@ -7,7 +7,11 @@
 
 use std::time::{Duration, Instant};
 
+use vizia::prelude::*;
+
+use crate::shortcuts::{self, Action, Ctx};
 use crate::state::PianoState;
+use crate::AppState;
 
 /// A press at least this long is a hold.
 pub const HOLD: Duration = Duration::from_millis(400);
@@ -28,24 +32,79 @@ struct Down {
 impl DrawHold {
     /// The key came down, or repeats. Returns whether Draw Mode changed.
     pub fn press(&mut self, p: &mut PianoState, now: Instant) -> bool {
-        let _ = now;
+        if self.0.is_some() {
+            return false;
+        }
+        self.0 = Some(Down { at: now, was: p.draw, used: false });
         p.draw = !p.draw;
         true
     }
 
     /// A mouse gesture began.
-    pub fn gesture(&mut self) {}
+    pub fn gesture(&mut self) {
+        if let Some(d) = &mut self.0 {
+            d.used = true;
+        }
+    }
 
     /// The key came up. Returns whether Draw Mode changed.
     pub fn release(&mut self, p: &mut PianoState, now: Instant) -> bool {
-        let _ = (p, now);
-        false
+        match self.0.take() {
+            Some(d) if d.used || now.duration_since(d.at) >= HOLD => back(p, d.was),
+            _ => false,
+        }
     }
 
     /// The window lost the keyboard: the release will never be seen.
     pub fn focus_lost(&mut self, p: &mut PianoState) -> bool {
-        let _ = p;
-        false
+        self.0.take().is_some_and(|d| back(p, d.was))
+    }
+}
+
+/// Draw Mode as it was before the press. Returns whether that changed it.
+fn back(p: &mut PianoState, was: bool) -> bool {
+    std::mem::replace(&mut p.draw, was) != was
+}
+
+impl AppState {
+    /// The Draw Mode key's own events. Returns whether `we` was one of them
+    /// (the key coming down, or repeating): nothing else handles it.
+    pub(crate) fn draw_key(&mut self, we: &WindowEvent, ctx: Ctx, mods: &Modifiers) -> bool {
+        if !matches!(we, WindowEvent::KeyDown(..) | WindowEvent::KeyUp(..) | WindowEvent::WindowFocused(false)) {
+            return false;
+        }
+        let is_key = |code: Code, mods: &Modifiers| shortcuts::lookup(code, mods, ctx) == Some(Action::DrawMode);
+        let mut h = self.draw_hold;
+        let mut changed = false;
+        let now = Instant::now();
+        let mut p = self.s.piano.with_untracked(|p| PianoState { draw: p.draw, ..Default::default() });
+        let taken = match we {
+            WindowEvent::KeyDown(code, _) if is_key(*code, mods) => {
+                changed = h.press(&mut p, now);
+                true
+            }
+            // The key alone: a modifier pressed while it was held (the bypass
+            // key, say) must not hide its release.
+            WindowEvent::KeyUp(code, _) if h.0.is_some() && shortcuts::get(Action::DrawMode).keys().iter().any(|c| c.code == *code) => {
+                changed = h.release(&mut p, now);
+                false
+            }
+            WindowEvent::WindowFocused(false) => {
+                changed = h.focus_lost(&mut p);
+                false
+            }
+            _ => false,
+        };
+        self.draw_hold = h;
+        if changed {
+            self.set_draw(p.draw);
+        }
+        taken
+    }
+
+    pub(crate) fn set_draw(&mut self, on: bool) {
+        self.s.piano.update(|p| p.draw = on);
+        self.set_status(if on { "Draw Mode on: a click in the piano roll draws a note." } else { "Draw Mode off: click selects, drag selects several, double-click adds or deletes a note." }.into());
     }
 }
 
