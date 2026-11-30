@@ -20,6 +20,7 @@ pub mod piano_roll;
 pub mod picker;
 pub mod rename;
 pub mod statusbar;
+pub mod steady_lock;
 pub mod ruler;
 pub mod topbar;
 pub mod visualizer;
