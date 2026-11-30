@@ -185,6 +185,26 @@ fn discrete_parameters_keep_their_steps() {
     }
 }
 
+/// Running it again measures from what the first run left: each run is within
+/// the tolerance of the curve it was given, and it stops.
+#[test]
+fn run_again_until_it_stops() {
+    let p = param("track.gain");
+    let (mut most, mut worst, mut grew) = (0, 0.0f64, 0);
+    for seed in 1..=12 {
+        let first = recording(&mut Rng(seed * 7919), &p, 240);
+        let (mut e, mut runs) = (first.clone(), 0);
+        while let Some(s) = simplify(&e, &p, 0, u32::MAX) {
+            assert!(s.len() < e.len() && deviation(&e, &s) / range(&p) <= TOLERANCE);
+            (e, runs) = (s, runs + 1);
+        }
+        most = most.max(runs);
+        grew += (runs > 1) as u32;
+        worst = worst.max(deviation(&first, &e) / range(&p));
+    }
+    println!("at most {most} runs, {grew} of 12 went past one; from the recording {:.4} % at most", worst * 100.0);
+}
+
 /// The shortest answer: on small envelopes, no smaller set of points (tried
 /// exhaustively, with straight segments) is within the tolerance.
 #[test]

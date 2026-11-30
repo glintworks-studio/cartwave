@@ -20,7 +20,8 @@
 //! **How.** A shortest path over the points: from each one, the points up to
 //! [`WINDOW`] ahead that one segment can reach within the tolerance; fewest
 //! segments win, then fewest curved ones. Repeated over what is left until
-//! nothing more goes, always measured against the original, so a hold longer
+//! nothing more goes, always measured against the envelope as it was when the
+//! command ran (a second command may move the curve by as much again), so a hold longer
 //! than the window ends as two points too. All of it is off the audio thread
 //! and only when asked for.
 
