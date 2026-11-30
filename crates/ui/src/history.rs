@@ -99,6 +99,7 @@ impl Doc {
         a.lanes = self.lanes.clone();
         a.automation.envs = self.auto.clone();
         a.automation.prune();
+        a.automation.drop_gone(&a.lanes);
         a.editing.clear();
         a.editing_notes = None;
         let ids: Vec<u32> = a.clips.iter().map(|c| c.id).collect();
