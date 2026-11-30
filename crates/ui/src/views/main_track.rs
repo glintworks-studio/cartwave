@@ -326,14 +326,23 @@ impl View for MainLane {
                 }
                 let help = match lanes.first() {
                     Some(g) => {
-                        if s.arrangement.with_untracked(|a| self.ed.hover(a, &lanes, x, y)) {
+                        let draw = s.piano.with_untracked(|p| p.draw);
+                        if s.arrangement.with_untracked(|a| self.ed.hover(a, &lanes, x, y) | self.ed.hover_handles(a, &lanes, draw, x, y)) {
                             cx.needs_redraw();
                         }
-                        super::autolanes::help(g, s.piano.with_untracked(|p| p.draw), s.arrangement.with_untracked(|a| a.grid_opts.snap))
+                        match self.ed.handles.hot {
+                            Some(h) => super::lane_warp::help(h),
+                            None => super::autolanes::help(g, draw, s.arrangement.with_untracked(|a| a.grid_opts.snap)),
+                        }
                     }
                     None => "Main's lane: its gain's automation shows here in Automation Mode (A)".into(),
                 };
                 cx.emit(AppEvent::HoverHelp(help));
+            }
+            WindowEvent::MouseLeave => {
+                if s.arrangement.with_untracked(|a| self.ed.leave(a)) {
+                    cx.needs_redraw();
+                }
             }
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let lanes = self.lanes();
