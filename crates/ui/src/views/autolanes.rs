@@ -11,8 +11,12 @@
 //!   vertical moves), never past its neighbours; Alt-drag on a segment bends
 //!   it; a drag elsewhere in the lane selects time (its envelope then moves,
 //!   copies, pastes and deletes); a double-click away from the line adds a
-//!   point (R106). In **Draw Mode** (B) a drag draws steps at the grid. Every
-//!   gesture is one undo step (`GestureBegin` … `GestureEnd`, or a `Commit`).
+//!   point (R106). In **Draw Mode** (B) a drag draws steps at the grid, or
+//!   freehand (`lane_draw`). Every gesture is one undo step (`GestureBegin` …
+//!   `GestureEnd`, or a `Commit`).
+//! - **Snap to Grid** (Cmd+4; manual 6.10, 26.6.2): on, the lanes show the
+//!   rows' grid lines (`lane_grid`) and times snap; off, no lines and no
+//!   snapping. The bypass key inverts it while held (`snap`).
 //! - **Text**: Inter only (">"-style "›" separators; the chevron is drawn).
 //! - **Colours**: the warm white line and dots, grey when overridden, a
 //!   neutral selection; never lime, never the track colour.
@@ -352,15 +356,17 @@ pub fn header_part(w: f32, x: f32, y: f32, last: bool) -> Option<HeaderPart> {
     (x >= 10.0 && x < w - 52.0 && y < 26.0).then_some(HeaderPart::Chooser)
 }
 
-/// The hover help for a lane (status bar).
-pub fn help(g: &LaneGeo, draw: bool) -> String {
-    let mut t = if draw {
-        format!("{}: Draw Mode draws steps at the grid (B turns it off)", lane_label(&g.param))
-    } else {
-        format!(
-            "{}: click the line to add a breakpoint · click a breakpoint to delete it · drag to move it (Shift: fine, Alt: off the grid) · Alt-drag a segment to curve it · drag in the lane to select time",
-            lane_label(&g.param)
-        )
+/// The hover help for a lane (status bar). `snap`: Snap to Grid is on.
+pub fn help(g: &LaneGeo, draw: bool, snap: bool) -> String {
+    let key = if crate::shortcuts::MACOS { "Cmd" } else { "Alt" };
+    let label = lane_label(&g.param);
+    let mut t = match (draw, snap) {
+        (true, true) => format!("{label}: Draw Mode draws steps at the grid ({key}: freehand, B turns it off)"),
+        (true, false) => format!("{label}: Draw Mode draws freehand, Snap to Grid is off ({key}: steps at the grid, B turns it off)"),
+        (false, _) => format!(
+            "{label}: click the line to add a breakpoint · click a breakpoint to delete it · drag to move it (Shift: fine, {key}: {} the grid) · Alt-drag a segment to curve it · drag in the lane to select time",
+            if snap { "off" } else { "on" }
+        ),
     };
     if g.stepped {
         t.push_str(" · locked: plays per frame at the chip's steps");

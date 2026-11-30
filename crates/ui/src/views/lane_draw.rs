@@ -2,28 +2,119 @@
 //! wide as the grid while Snap to Grid is on, freehand while it is off. The
 //! bypass key inverts that for as long as it is held (manual 6.10), also in
 //! the middle of a stroke.
+//!
+//! Ours, where the manual says nothing: a freehand click draws one pixel
+//! column; a discrete parameter holds each value until the next (26.6.1: no
+//! diagonals); the release drops the points that move the line less than half
+//! a pixel.
 
 use super::autolanes::LaneGeo;
+use crate::automation::{self as au, AutoKey, Envelope, Pt};
 use crate::state::Arrangement;
+use crate::theme::tokens::AUTO_INSET;
 
 /// One press-drag-release in Draw Mode.
 #[derive(Clone, Debug, Default)]
-pub struct Stroke {}
+pub struct Stroke {
+    /// Where the freehand line is (tick, value); `None` while drawing steps.
+    last: Option<(u32, f32)>,
+    /// The pixel column ahead of `last` a click or a vertical move drew, and
+    /// whether the mouse last moved left.
+    col: (u32, u32),
+    left: bool,
+    /// The ticks drawn freehand so far, and half a pixel in values.
+    drawn: Option<(u32, u32)>,
+    half_px: f32,
+}
 
 impl Stroke {
     /// The mouse is at lane-space (`x`, `y`) with the button down.
     pub fn draw(&mut self, a: &mut Arrangement, g: &LaneGeo, x: f32, y: f32, key: bool) {
-        let _ = key;
         let v = g.v_of(y);
-        let t = a.view.x_to_tick(x as f64).max(0.0) as u32;
-        let grid = a.grid().ticks.max(1);
-        a.automation.edit(&g.key).draw_steps(t, t + 1, grid, |_| v);
+        let step = a.step_held(key);
+        if step.on {
+            (self.last, self.col) = (None, (u32::MAX, 0));
+            let t = a.view.x_to_tick(x as f64).max(0.0) as u32;
+            a.automation.edit(&g.key).draw_steps(t, t + 1, step.ticks, |_| v);
+            return;
+        }
+        let range = au::denorm(&g.param, 1.0) - au::denorm(&g.param, 0.0);
+        self.half_px = 0.5 * range / (g.h - 2.0 * AUTO_INSET - 1.0).max(1.0);
+        let t = a.view.x_to_tick(x as f64).max(0.0).round() as u32;
+        let px = (a.view.px_to_ticks(1.0).round() as u32).max(1);
+        let hold = g.param.stepped;
+        // The stroke's new piece: its points (absolute ticks), in time order.
+        // It also covers a column it only got part of the way through.
+        let pts = match self.last {
+            Some((lt, lv)) if t > lt => {
+                self.left = false;
+                let end = if hold { t.saturating_add(px) } else { t }.max(self.col.1);
+                vec![Pt::new(lt, lv), Pt::new(t, if hold { lv } else { v }), Pt::new(t, v), Pt::new(end, v)]
+            }
+            Some((lt, lv)) if t < lt => {
+                self.left = true;
+                let start = t.min(self.col.0);
+                vec![Pt::new(start, v), Pt::new(t, v), Pt::new(lt, if hold { v } else { lv })]
+            }
+            _ => {
+                self.col = if self.left { (t.saturating_sub(px), t) } else { (t, t.saturating_add(px)) };
+                vec![Pt::new(self.col.0, v), Pt::new(self.col.1, v)]
+            }
+        };
+        self.last = Some((t, v));
+        let (lo, hi) = (pts[0].t, pts[pts.len() - 1].t);
+        if t < self.col.0 || t > self.col.1 {
+            self.col = (u32::MAX, 0);
+        }
+        let clip: Vec<Pt> = pts.into_iter().map(|p| Pt { t: p.t - lo, ..p }).collect();
+        a.automation.edit(&g.key).paste(lo, hi - lo, &clip);
+        let (a0, a1) = self.drawn.unwrap_or((lo, hi));
+        self.drawn = Some((a0.min(lo), a1.max(hi)));
     }
 
     /// The button came up.
-    pub fn finish(self, a: &mut Arrangement, key: &crate::automation::AutoKey) {
-        let _ = (a, key);
+    pub fn finish(self, a: &mut Arrangement, key: &AutoKey) {
+        if let Some((t0, t1)) = self.drawn {
+            thin(a.automation.edit(key), t0, t1, self.half_px);
+        }
     }
+}
+
+/// Drops the points of `t0 ..= t1` the straight lines between the others stay
+/// within `tol` of (Ramer-Douglas-Peucker on the value, in each run between
+/// two jumps), and the points inside a jump (three on one tick).
+fn thin(env: &mut Envelope, t0: u32, t1: u32, tol: f32) {
+    let lo = env.points.partition_point(|p| p.t < t0);
+    let hi = env.points.partition_point(|p| p.t <= t1);
+    let pts = &env.points[lo..hi];
+    let mut keep = vec![false; pts.len()];
+    let mut i = 0;
+    while i < pts.len() {
+        let mut j = i;
+        while j + 1 < pts.len() && pts[j + 1].t > pts[j].t && pts[j].c == 0.0 {
+            j += 1;
+        }
+        // A point alone on a tick between two others of it plays nothing.
+        let inside = i == j && i > 0 && j + 1 < pts.len() && pts[i - 1].t == pts[i].t && pts[j + 1].t == pts[i].t;
+        keep[i] = !inside;
+        keep[j] = !inside;
+        let mut todo = vec![(i, j)];
+        while let Some((i, j)) = todo.pop() {
+            let (p, q) = (pts[i], pts[j]);
+            let off = |k: usize| (p.v + (q.v - p.v) * ((pts[k].t - p.t) as f32 / (q.t - p.t) as f32) - pts[k].v).abs();
+            if let Some(k) = (i + 1..j).max_by(|a, b| off(*a).total_cmp(&off(*b))).filter(|k| off(*k) > tol) {
+                keep[k] = true;
+                todo.push((i, k));
+                todo.push((k, j));
+            }
+        }
+        i = j + 1;
+    }
+    let mut k = 0usize;
+    env.points.retain(|_| {
+        k += 1;
+        (k - 1).checked_sub(lo).and_then(|m| keep.get(m)).copied().unwrap_or(true)
+    });
 }
 
 #[cfg(test)]

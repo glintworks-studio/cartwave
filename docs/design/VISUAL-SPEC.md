@@ -266,6 +266,7 @@ reviewed from `docs/screens/batch5/`.
 | No envelope | the control's value as a dashed line, `#D6D0C4` at 35 % (6 px dashes, 4 px gaps) | Click it to start an envelope. |
 | Locked lanes | the frame-quantised staircase (one sample per frame tick at least, per pixel when zoomed out) | What the chip plays. |
 | Lane band | `#111111`, a step under the rows (`#171717` / `#141414`), with the row hairline `#1A1A1A` | One row height per lane (the header's). |
+| Lane grid lines | the rows' (§5): bars `#262626`, beats `#1D1D1D` from 48 px per bar, sixteenths white 1 % from 160 px per bar; 1 px, the band's full height, stopping at its hairline. Main's row: its own bar colour, with beats and sixteenths, in Automation Mode | Snap to Grid off: none in the lanes (the track rows keep theirs). |
 | Lane time selection | white at 6 %, edges white at 18 % | As the arrangement's time selection. |
 | Lane header label / value | `#A8A8A8` on `#111111` (7.9 : 1); value in JetBrains Mono 10 | "Device › Parameter" and a drawn 6 × 3.5 px chevron (Inter has no ▸ / ▾). |
 | Automated-control marker | a 4 px dot `#F2F2F2`; `#5A5A5A` while overridden | The reference's LED is red; ours is neither red nor lime. |
