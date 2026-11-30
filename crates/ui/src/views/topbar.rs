@@ -58,6 +58,8 @@ pub enum Icon {
     /// return arrow (Re-Enable Automation).
     AutoArm,
     ReEnable,
+    /// An envelope beside a padlock (`lockkey`).
+    LockEnvelopes,
 }
 
 impl Icon {
@@ -71,6 +73,7 @@ impl Icon {
             Icon::Loop => (18.0, 14.0),
             Icon::AutoArm => (18.0, 14.0),
             Icon::ReEnable => (18.0, 14.0),
+            Icon::LockEnvelopes => (18.0, 14.0),
         }
     }
 
@@ -151,6 +154,7 @@ impl Icon {
                 stroke(&p("M13 12.5a4 4 0 1 0-1-7.2"), 1.6, ink);
                 stroke(&p("M10.2 3.6L12 5.4L14.2 4"), 1.6, ink);
             }
+            Icon::LockEnvelopes => super::lockkey::draw(canvas, o, s, ink, glow_c.map(|c| glow(c, ICON_GLOW_R * s))),
         }
     }
 }
@@ -171,6 +175,8 @@ pub enum TopKey {
     /// momentary button, lit while a control is overridden).
     AutoArm,
     ReEnable,
+    /// Lock Envelopes (a toggle; manual 26.9.2).
+    LockEnvelopes,
 }
 
 impl TopKey {
@@ -197,6 +203,7 @@ impl TopKey {
             TopKey::Loop => Icon::Loop,
             TopKey::AutoArm => Icon::AutoArm,
             TopKey::ReEnable => Icon::ReEnable,
+            TopKey::LockEnvelopes => Icon::LockEnvelopes,
             TopKey::Tap => return None,
         })
     }
@@ -212,6 +219,7 @@ impl TopKey {
             TopKey::Tap => "key-tap",
             TopKey::AutoArm => "key-auto-arm",
             TopKey::ReEnable => "key-re-enable",
+            TopKey::LockEnvelopes => "key-lock-envelopes",
         }
     }
 }
