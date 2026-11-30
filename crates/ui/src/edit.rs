@@ -107,9 +107,17 @@ fn place_menu(under: Under, f: &Facts) -> Vec<MenuItem> {
     }
 }
 
-/// The menu in a lane's time selection.
-fn lane_time_menu(_under: Under, _f: &Facts, a: &state::Arrangement, at: crate::simplify::LaneTime) -> Vec<MenuItem> {
-    crate::simplify::menu(a, at)
+/// The menu in a lane's time selection: the place's own, and Simplify
+/// Envelope first in the group that edits what is there (a clip's Split
+/// group; empty space's first group).
+fn lane_time_menu(under: Under, f: &Facts, a: &state::Arrangement, at: crate::simplify::LaneTime) -> Vec<MenuItem> {
+    let mut m = place_menu(under, f);
+    let i = match under {
+        Under::Clip(_) => m.iter().position(|i| i.action == MenuAction::Cmd(Action::Split)).unwrap_or(0),
+        Under::Empty | Under::Main => 0,
+    };
+    m.splice(i..i, crate::simplify::menu(a, at));
+    m
 }
 
 /// What an in-place rename edits.

@@ -292,15 +292,12 @@ pub fn selection_at(a: &Arrangement, lanes: &[LaneGeo], sel: Option<&LaneSel>, t
 
 const WHY_FEW: &str = "Fewer than three breakpoints in the selection: there is nothing to leave out.";
 
-/// The context menu of a lane's time selection.
+/// What a lane's time selection adds to the context menu of its place
+/// (`edit.rs`).
 #[cold]
 pub fn menu(a: &Arrangement, at: LaneTime) -> Vec<MenuItem> {
     let n = at.lane(a).and_then(|(_, k)| a.automation.get(&k).map(|e| within(e, at.t0, at.t1).len())).unwrap_or(0);
-    vec![
-        MenuItem::new(crate::state::MenuAction::SimplifyEnvelope(at), "Simplify Envelope").off_if(n < 3, WHY_FEW),
-        MenuItem::sep(),
-        MenuItem::new(crate::state::MenuAction::Sub(crate::state::SubMenu::Grid), format!("Grid ({})", a.grid_label())),
-    ]
+    vec![MenuItem::new(crate::state::MenuAction::SimplifyEnvelope(at), "Simplify Envelope").off_if(n < 3, WHY_FEW)]
 }
 
 /// What the command did, for the status bar.
