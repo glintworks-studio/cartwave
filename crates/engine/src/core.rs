@@ -186,20 +186,8 @@ impl Core {
                 Command::Bpm(b) => mix.player.set_bpm(b),
                 Command::LoopEnd(t) => mix.player.set_loop_end(t),
                 Command::LoopStart(t) => mix.player.set_loop_start(t),
-                Command::Preview { lane, note } => {
-                    let p = &mut mix.player;
-                    if let Some(slot) = p.driver.preview.get_mut(lane as usize) {
-                        self.preview_serial = self.preview_serial.wrapping_add(1);
-                        let serial = self.preview_serial;
-                        *slot = note.map(|(pitch, volume)| chip::driver::Note {
-                            start: serial,
-                            end: u32::MAX,
-                            pitch,
-                            volume,
-                            inst: chip::instrument::NONE,
-                        });
-                    }
-                }
+                Command::Preview { lane, note } => preview(&mut mix.player, &mut self.preview_serial, lane, note),
+                Command::Audition { lane, pitch } => preview(&mut mix.player, &mut self.preview_serial, lane, Some((pitch, None))),
                 Command::Mute(m) => mix.player.driver.mute = m,
                 Command::Solo(m) => mix.player.driver.solo = m,
                 Command::Param { lane, id, value } => {
@@ -428,10 +416,109 @@ impl Core {
     }
 }
 
+/// Puts `note` in `lane`'s preview slot (`None` releases).
+fn preview(p: &mut chip::player::Player, serial: &mut u32, lane: u8, note: Option<(u8, Option<u8>)>) {
+    if let Some(slot) = p.driver.preview.get_mut(lane as usize) {
+        *serial = serial.wrapping_add(1);
+        let start = *serial;
+        *slot = note.map(|(pitch, volume)| chip::driver::Note { start, end: u32::MAX, pitch, volume, inst: chip::instrument::NONE });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::song::ClipInput;
+
+    const LANE_PRESET: &str = "Snare";
+    const AUDITIONED: &str = "Flute";
+
+    /// Renders `blocks` callbacks of 512 frames (left channel).
+    fn pull(c: &mut Core, blocks: usize) -> Vec<f32> {
+        let mut out = vec![0f32; 512 * 2];
+        let mut all = Vec::new();
+        for _ in 0..blocks {
+            c.process(&mut out, 2, 30_000_000);
+            all.extend(out.iter().step_by(2));
+        }
+        all
+    }
+
+    /// A song with nothing in it but instruments: the factory presets `lane`
+    /// (on every channel) and `audition` (the browser's, if any).
+    fn bank_song(lane: &str, audition: Option<&str>) -> Command {
+        let find = |n: &str| chip::presets::find(n).unwrap().inst;
+        let bank = [Some(find(lane)), audition.map(find)].into_iter().flatten().collect();
+        let idx = if audition.is_some() { 1 } else { chip::instrument::NONE };
+        let song = SongSnapshot::build(std::iter::empty::<ClipInput>(), 1);
+        Command::Song(Box::new(song.with_instruments(bank, [0; LANES], idx)))
+    }
+
+    /// The sound of `cmds`, sent before the first callback, from a new core.
+    fn sound(cmds: Vec<Command>) -> Vec<f32> {
+        let (mut c, mut tx, _grx, _) = core();
+        for cmd in cmds {
+            tx.push(cmd).ok().unwrap();
+        }
+        pull(&mut c, 40)
+    }
+
+    fn key(lane: u8, pitch: u8) -> Command {
+        Command::Preview { lane, note: Some((pitch, None)) }
+    }
+
+    /// T20: the song keeps the preset auditioned last; a track's own preview
+    /// (a piano-roll key) plays the track's instrument all the same.
+    #[test]
+    fn a_preview_after_an_audition_plays_the_lanes_instrument() {
+        for lane in [0u8, 1, 2, 3] {
+            let want = sound(vec![bank_song(LANE_PRESET, None), key(lane, 60)]);
+            let got = sound(vec![bank_song(LANE_PRESET, Some(AUDITIONED)), key(lane, 60)]);
+            assert!(want.iter().any(|&v| v != 0.0));
+            assert!(got == want, "lane {lane}: the preview plays the auditioned preset");
+        }
+    }
+
+    /// T20: the whole gesture. An audition, its release, then a key: bit for
+    /// bit what the key sounds like when the preset is taken out in between.
+    /// With the key while the audition is still held, too.
+    #[test]
+    fn the_audition_gesture_then_a_key() {
+        for held in [false, true] {
+            let run = |take_out: bool| {
+                let (mut c, mut tx, _grx, _) = core();
+                let mut send = |cmd| tx.push(cmd).ok().unwrap();
+                send(bank_song(LANE_PRESET, Some(AUDITIONED)));
+                send(Command::Audition { lane: 0, pitch: 60 });
+                pull(&mut c, 40);
+                if !held {
+                    send(Command::Preview { lane: 0, note: None });
+                    pull(&mut c, 40);
+                }
+                if take_out {
+                    send(bank_song(LANE_PRESET, None));
+                }
+                send(key(0, 64));
+                pull(&mut c, 40)
+            };
+            let want = run(true);
+            assert!(want.iter().any(|&v| v != 0.0));
+            assert!(run(false) == want, "held {held}: the key plays the auditioned preset");
+        }
+    }
+
+    /// T20: the audition itself plays the preset, as before.
+    #[test]
+    fn an_audition_plays_the_preset() {
+        for lane in [0u8, 1] {
+            let got = sound(vec![bank_song(LANE_PRESET, Some(AUDITIONED)), Command::Audition { lane, pitch: 60 }]);
+            assert!(got == sound(vec![bank_song(AUDITIONED, None), key(lane, 60)]), "lane {lane}");
+            assert!(got != sound(vec![bank_song(LANE_PRESET, None), key(lane, 60)]), "lane {lane}");
+        }
+        // No preset in the bank (it didn't fit): the lane's instrument.
+        let got = sound(vec![bank_song(LANE_PRESET, None), Command::Audition { lane: 0, pitch: 60 }]);
+        assert!(got == sound(vec![bank_song(LANE_PRESET, None), key(0, 60)]));
+    }
 
     fn core() -> (Box<Core>, Producer<Command>, Consumer<Garbage>, Arc<Shared>) {
         let (tx, rx) = rtrb::RingBuffer::new(64);

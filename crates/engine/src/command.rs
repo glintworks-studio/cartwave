@@ -21,6 +21,9 @@ pub enum Command {
     /// transport is stopped, until the next `Preview` for that lane; `None`
     /// releases it. Ignored while playing; `Play` clears it.
     Preview { lane: u8, note: Option<(u8, Option<u8>)> },
+    /// A browser audition on `lane`: `Preview`'s rules, with the song's
+    /// preview instrument (`Song::preview_inst`) instead of the lane's.
+    Audition { lane: u8, pitch: u8 },
     /// Bit per lane.
     Mute(u8),
     Solo(u8),
