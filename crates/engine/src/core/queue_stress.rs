@@ -52,6 +52,7 @@ const HELD_BOUND: usize = 256;
 struct Parts {
     banks: Vec<Arc<DpcmBank>>,
     ctl: Arc<TrackCtl>,
+    samples: [chip::samples::SampleRef; chip::samples::SAMPLE_COUNT],
 }
 
 impl Parts {
@@ -60,6 +61,7 @@ impl Parts {
         Self {
             banks: (1..=3).map(bank).collect(),
             ctl: Arc::new(TrackCtl::new(1.0, true, 0, chip::driver::Params::default().values[0])),
+            samples: chip::samples::build(&mut [0u8; chip::dmc::ROM_SIZE]),
         }
     }
 
@@ -72,8 +74,7 @@ impl Parts {
         match op {
             Op::Song(v) => Command::Song(Box::new(SongSnapshot::build([], v).with_dpcm(self.banks[v as usize % self.banks.len()].clone()))),
             Op::Rack(n) => {
-                let samples = chip::samples::build(&mut [0u8; chip::dmc::ROM_SIZE]);
-                let track = |id, voices| StudioTrack::new(id, VoiceKind::Pulse, self.ctl.clone(), voices, samples);
+                let track = |id, voices| StudioTrack::new(id, VoiceKind::Pulse, self.ctl.clone(), voices, self.samples);
                 // Track 1 stays (its voices carry over); the other one says which rack it is.
                 Command::Rack(Box::new(Rack::new(vec![track(1, 1 + n as usize % 3), track(n + 100, 1)])))
             }
@@ -303,11 +304,11 @@ fn drain_all(e: &mut Engine, c: &mut Core) {
 }
 
 /// The state after a full drain is the state with no queue, transport and
-/// auditions included: 60 device losses, up to 4,000 commands in each, the
+/// auditions included: 600 device losses, up to 4,000 commands in each, the
 /// transport frozen so that even the position must match exactly.
 #[test]
 fn final_state_equals_no_queue() {
-    for seed in 0..6u64 {
+    for seed in 0..60u64 {
         let parts = Parts::new();
         let (mut e, mut c) = Engine::detached();
         let mut direct = Direct::new();
@@ -330,7 +331,8 @@ fn final_state_equals_no_queue() {
             drain_all(&mut e, &mut c);
             assert_eq!(state(&c), state(&direct.core), "seed {seed}, round {round}: queued, then the same with no queue");
         }
-        assert!(e.dropped_commands() > 5_000, "the queue was full: {}", e.dropped_commands());
+        // Proof that the queue was full: it refused at least a whole queue's worth.
+        assert!(e.dropped_commands() > 1_024, "the queue was full: {}", e.dropped_commands());
         assert!((10..=HELD_BOUND).contains(&held_max), "held: {held_max}");
     }
 }
@@ -421,10 +423,19 @@ fn nothing_reordered_nothing_lost() {
                 None => panic!("seed {seed}, round {round}: arrival {i} of {} ({g:?}) is out of order, repeated or never sent", got.len()),
             }
         }
-        // Every control's last value arrived last.
+        // Every control's last value arrived last. (Not an audition's with a
+        // later Play: that clears it, so it need not arrive; what is then
+        // sounding is `final_state_equals_no_queue`'s to check.)
         let last = |v: &[Op]| v.iter().map(|o| (key(o), *o)).collect::<HashMap<_, _>>();
         let (s, g) = (last(&sent[first..]), last(got));
+        let cleared = |op: &Op| {
+            let at = |o: &Op| sent.iter().rposition(|s| s == o);
+            matches!(op, Op::Preview(..)) && at(op) < at(&Op::Play)
+        };
         for (k, want) in s {
+            if cleared(&want) {
+                continue;
+            }
             assert_eq!(g.get(&k), Some(&want), "seed {seed}, round {round}: the last one sent");
         }
     }
@@ -435,7 +446,7 @@ fn nothing_reordered_nothing_lost() {
 /// (another sample rate each time) with commands sent in between.
 #[test]
 fn under_load_through_device_changes() {
-    for seed in 0..3u64 {
+    for seed in 0..6u64 {
         let parts = Parts::new();
         let (mut e, mut c) = Engine::detached();
         let mut direct = Direct::new();

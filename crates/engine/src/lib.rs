@@ -166,9 +166,9 @@ impl Engine {
     }
 
     /// Queues a command. If the queue is full (no device drains it), the
-    /// command is held here, on the UI thread, replacing a held one it
-    /// supersedes, and queued in order by a later `send` or
-    /// `collect_garbage`. Returns whether it was queued at once; a caller may
+    /// command is held here, on the UI thread, without the held ones it
+    /// leaves nothing to do (`command::hold`), and queued in order by a later
+    /// `send` or `collect_garbage`. Returns whether it was queued at once; a caller may
     /// ignore that, since nothing is lost.
     pub fn send(&mut self, cmd: Command) -> bool {
         self.flush_held();
@@ -184,8 +184,7 @@ impl Engine {
             cmd
         };
         self.dropped += 1;
-        self.held.retain(|old| !cmd.supersedes(old));
-        self.held.push_back(cmd);
+        command::hold(&mut self.held, cmd);
         false
     }
 
