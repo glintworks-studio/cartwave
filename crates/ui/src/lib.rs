@@ -831,7 +831,13 @@ impl Model for AppState {
                 // rate and the delay are heard whether it plays or not.
                 if changed && *which == 0 {
                     if let Some(lane) = self.device_lane(*inst) {
-                        self.auto_touch_track(lane, "macro.vibrato", *value as f32);
+                        // A drag is one touch; a double-click's reset is
+                        // outside any gesture, a touch of its own.
+                        if self.gesture_depth > 0 {
+                            self.auto_touch_track(lane, "macro.vibrato", *value as f32);
+                        } else {
+                            self.auto_touch_typed(lane, "macro.vibrato", *value as f32);
+                        }
                     }
                 }
             }
@@ -1892,9 +1898,9 @@ impl AppState {
         }
     }
 
-    /// A typed value: a touch of its own, outside any gesture. Nothing of an
-    /// earlier touch carries into it, or from it into the next one (a
-    /// recording replaces what was there since its touch's last point).
+    /// A typed or reset value: a touch of its own, outside any gesture.
+    /// Nothing of an earlier touch carries into it, or from it into the next
+    /// one (a recording replaces what was there since its touch's last point).
     fn auto_touch_typed(&mut self, lane: usize, id: &str, v: f32) {
         self.auto_rec.clear();
         self.auto_touch_track(lane, id, v);
