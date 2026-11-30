@@ -9,6 +9,7 @@
 
 use vizia::prelude::*;
 
+use crate::automation::TimeEdit;
 use crate::shortcuts::{self, Action, Ctx};
 use crate::state::{self, ContextMenuSpec, MenuAction, MenuItem, SubMenu, TimeSel, TICKS_PER_BAR};
 use crate::theme::tokens::Rgba;
@@ -364,17 +365,18 @@ impl AppState {
     fn time_cmd(&mut self, a: Action) {
         let lanes = self.s.arrangement.with_untracked(|a| a.lanes.len());
         let open = self.lane_open();
+        let locked = self.s.settings.with_untracked(|st| st.lock_envelopes);
         match a {
             Action::PasteTime => {
                 let Some(cb) = self.clip_board.clone() else { return self.set_status(WHY_EMPTY_CLIPBOARD.into()) };
                 let (at, lane) = self.s.arrangement.with_untracked(|a| a.insert);
-                self.s.arrangement.update(|a| a.paste_time(&cb, at, lane, &open));
+                self.s.arrangement.update(|a| a.time_edit(TimeEdit::Paste { cb: &cb, at, lane }, locked, &open));
                 self.s.time_sel.set(Some(TimeSel { start: at, end: at + cb.len, lane0: 0, lane1: lanes - 1 }));
             }
             Action::InsertSilence => {
                 // At the time selection, as long as it is (R47).
                 let Some(t) = self.s.time_sel.get_untracked() else { return self.set_status(format!("{WHY_NO_TIMESEL} Insert Silence inserts that much empty time there.")) };
-                self.s.arrangement.update(|a| a.insert_time(t.start, t.end - t.start));
+                self.s.arrangement.update(|a| a.time_edit(TimeEdit::Insert { at: t.start, len: t.end - t.start }, locked, &open));
             }
             _ => {
                 let Some((start, end)) = self.time_range() else { return self.set_status(WHY_NO_RANGE.into()) };
@@ -386,19 +388,16 @@ impl AppState {
                     }
                     Action::CutTime => {
                         self.clip_board = Some(self.s.arrangement.with_untracked(|a| a.copy_range(start, end, 0..=lanes - 1, true)));
-                        self.s.arrangement.update(|a| a.delete_time(start, end));
+                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Delete { start, end }, locked, &open));
                         self.s.time_sel.set(None);
                     }
                     Action::DeleteTime => {
-                        self.s.arrangement.update(|a| a.delete_time(start, end));
+                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Delete { start, end }, locked, &open));
                         self.s.time_sel.set(None);
                     }
                     _ => {
                         // Duplicate Time: a copy of the range inserted after it.
-                        self.s.arrangement.update(|a| {
-                            let cb = a.copy_range(start, end, 0..=lanes - 1, true);
-                            a.paste_time(&cb, end, 0, &open);
-                        });
+                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Duplicate { start, end }, locked, &open));
                         self.s.time_sel.set(Some(TimeSel { start: end, end: end + len, lane0: 0, lane1: lanes - 1 }));
                     }
                 }
