@@ -664,6 +664,22 @@ mod tests {
         e.points.iter().map(|p| (p.t, p.v)).collect()
     }
 
+    /// Left of the first breakpoint, right of the last, and with fewer than
+    /// two, there is no segment (and no panic with overflow checks on).
+    #[test]
+    fn segment_at_outside_the_breakpoints_is_none() {
+        let e = env(&[(480, 0.0), (960, 10.0)]);
+        assert_eq!(e.segment_at(-1.0), None);
+        assert_eq!(e.segment_at(0.0), None);
+        assert_eq!(e.segment_at(479.9), None);
+        assert_eq!(e.segment_at(480.0), Some(0));
+        assert_eq!(e.segment_at(959.9), Some(0));
+        assert_eq!(e.segment_at(960.0), None);
+        assert_eq!(env(&[]).segment_at(0.0), None);
+        assert_eq!(env(&[(480, 1.0)]).segment_at(0.0), None);
+        assert_eq!(env(&[(480, 1.0)]).segment_at(500.0), None);
+    }
+
     /// AU-01: add, move, delete and curve breakpoints.
     #[test]
     fn au01_add_move_delete_and_curve() {
