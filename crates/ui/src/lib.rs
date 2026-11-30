@@ -31,6 +31,7 @@ pub mod render;
 mod saved;
 pub mod snap;
 pub mod shortcuts;
+pub mod simplify;
 pub mod songs;
 pub mod state;
 pub mod tracks;
