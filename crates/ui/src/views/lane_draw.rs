@@ -163,6 +163,84 @@ mod tests {
         assert!(on_grid(&a, &g), "{:?}", pts(&a, &g));
     }
 
+    /// Manual 26.6.2: a click's step is one cell of the grid in effect, at every
+    /// size and zoom, straight and triplet.
+    #[test]
+    fn a_step_is_as_wide_as_the_grid() {
+        use crate::state::{Snap, TICKS_PER_BAR};
+        for ppb in [24.0, 48.0, 92.0, 160.0, 320.0, 640.0] {
+            for adaptive in [false, true] {
+                for triplet in [false, true] {
+                    for snap in Snap::ALL {
+                        let (mut a, g) = lane("track.gain", true);
+                        a.view.px_per_tick = ppb / TICKS_PER_BAR as f64;
+                        a.snap = snap;
+                        a.grid_opts.adaptive = adaptive;
+                        a.grid_opts.triplet = triplet;
+                        a.automation.edit(&g.key).add(0, -30.0);
+                        let grid = a.grid().ticks;
+                        stroke(&mut a, &g, std::iter::once(333.0), |_| g.top + 12.0, false);
+                        let cell = a.view.x_to_tick(333.0) as u32 / grid * grid;
+                        let v = g.v_of(g.top + 12.0);
+                        let drawn: Vec<u32> = pts(&a, &g).iter().filter(|p| p.v == v).map(|p| p.t).collect();
+                        assert_eq!(drawn, [cell, cell + grid], "{ppb} px per bar, {snap:?}, adaptive {adaptive}, triplet {triplet}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A fast drag (four cells between moves) draws every cell it crosses, and
+    /// what a slow drag along the same line draws.
+    #[test]
+    fn a_fast_drag_skips_no_cell() {
+        for id in ["track.gain", "voice.unison"] {
+            for dir in [1, -1] {
+                let run = |dx: f32| {
+                    let (mut a, g) = lane(id, true);
+                    let n = (300.0 / dx) as i32;
+                    let xs = (0..=n).map(|i| if dir > 0 { 50.0 + dx * i as f32 } else { 350.0 - dx * i as f32 });
+                    stroke(&mut a, &g, xs, |x| mid(&g) + (x - 200.0) * 0.1, false);
+                    (a, g)
+                };
+                let ((fast, g), (slow, _)) = (run(25.0), run(0.25));
+                let (f, s) = (fast.automation.get(&g.key).unwrap(), slow.automation.get(&g.key).unwrap());
+                let grid = fast.grid().ticks;
+                let cells = (fast.view.x_to_tick(50.0) as u32 / grid)..=(fast.view.x_to_tick(350.0) as u32 / grid);
+                for c in cells {
+                    let t = (c * grid) as f64 + grid as f64 / 2.0;
+                    let (vf, vs) = (f.value_at(t).unwrap(), s.value_at(t).unwrap());
+                    let d = (g.y_of(vf) - g.y_of(vs)).abs();
+                    if g.param.stepped {
+                        assert_eq!(vf, vf.round(), "{id}: a whole step");
+                    }
+                    let step = (g.y_of(1.0) - g.y_of(2.0)).abs();
+                    let tol = if g.param.stepped { step + 0.01 } else { 0.2 };
+                    assert!(d <= tol, "{id}, direction {dir}, cell {c}: {d} px off");
+                }
+                assert!(on_grid(&fast, &g) && pts(&fast, &g).windows(2).all(|w| w[0].t == w[1].t || w[1].t - w[0].t == grid), "{id}: each cell its own step");
+            }
+        }
+    }
+
+    /// Alt held for part of a stroke: the freehand piece isn't overdrawn, and
+    /// the steps start again at the mouse (no line across the gap).
+    #[test]
+    fn steps_after_a_bypass_start_at_the_mouse() {
+        let (mut a, g) = lane("track.gain", true);
+        a.automation.edit(&g.key).add(0, -30.0);
+        let mut s = Stroke::default();
+        let (hi, lo) = (g.top + 12.0, g.top + g.h - 12.0);
+        s.draw(&mut a, &g, 50.0, hi, false);
+        s.draw(&mut a, &g, 60.0, lo, true);
+        s.draw(&mut a, &g, 200.0, lo, true);
+        s.draw(&mut a, &g, 300.0, hi, false);
+        s.finish(&mut a, &g.key);
+        let at = |x: f32| a.automation.get(&g.key).unwrap().value_at(a.view.x_to_tick(x as f64)).unwrap();
+        assert!((g.y_of(at(130.0)) - lo).abs() < 1.0, "the freehand piece stays");
+        assert!((g.y_of(at(250.0)) - hi).abs() > 10.0, "nothing drawn in between");
+    }
+
     /// Off: the envelope follows the mouse within a pixel, at every column,
     /// with no step edges on grid lines.
     #[test]

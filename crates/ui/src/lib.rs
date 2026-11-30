@@ -6,6 +6,7 @@ pub mod bank;
 pub mod collections;
 pub mod dev;
 pub mod preset_ui;
+pub mod draw_hold;
 pub mod edit;
 pub mod file;
 pub mod dpcm;
