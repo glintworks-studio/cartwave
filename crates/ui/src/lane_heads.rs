@@ -96,6 +96,11 @@ pub fn remove(a: &mut Arrangement, sel: &[Head], i: usize, k: usize, below: bool
     }
 }
 
+/// A selected header: a plain, even wash over the header `r`.
+pub fn draw_selected(canvas: &vizia::vg::Canvas, r: vizia::vg::Rect) {
+    canvas.draw_rect(r, &crate::views::gfx::fill(crate::theme::tokens::Rgba::white(0.05)));
+}
+
 /// The selected lanes' automated parameters.
 pub fn keys(a: &Arrangement, sel: &[Head]) -> Vec<AutoKey> {
     let mut v: Vec<AutoKey> = Vec::new();
@@ -246,6 +251,48 @@ mod tests {
         h.undo(doc(&a)).expect("a step").apply_to(&mut a);
         assert_eq!(a.lanes[0].vol_db, -9.0);
         assert!(a.automation.has(o, "track.gain"), "one step");
+    }
+
+    /// The wash covers exactly the header, is neutral, moves nothing under it,
+    /// and the label keeps its 4.5 : 1.
+    #[test]
+    fn a_selected_header_is_an_even_wash_over_the_same_header() {
+        use crate::views::autolanes::{draw_header, lanes};
+        use vizia::vg::{self, Contains};
+        let (a, _) = song();
+        let g = lanes(&a).into_iter().next().unwrap();
+        for s in [1.0f32, 1.5, 2.0] {
+            let (w, h) = (300, 160);
+            let r = vg::Rect::from_xywh(10.0, 4.0, (240.0 * s).min(280.0), (72.0 * s).round());
+            let shot = |selected: bool| {
+                let mut surface = vg::surfaces::raster_n32_premul((w, h)).unwrap();
+                draw_header(surface.canvas(), &g, -6.0, r, s, true, None);
+                if selected {
+                    draw_selected(surface.canvas(), r);
+                }
+                let img = surface.image_snapshot();
+                let px = img.peek_pixels().unwrap();
+                let v: Vec<_> = (0..w * h).map(|i| { let c = px.get_color((i % w, i / w)); (c.r(), c.g(), c.b(), c.a()) }).collect();
+                v
+            };
+            let (plain, sel) = (shot(false), shot(true));
+            for i in 0..w * h {
+                let (p, q) = (plain[i as usize], sel[i as usize]);
+                let inside = r.contains(vg::Point::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5));
+                if !inside {
+                    assert_eq!(p, q, "scale {s}: ({}, {}) is outside the header", i % w, i / w);
+                    continue;
+                }
+                for (x, y) in [(p.0, q.0), (p.1, q.1), (p.2, q.2)] {
+                    let want = x as f32 + (255.0 - x as f32) * 0.05;
+                    assert!((y as f32 - want).abs() <= 1.5, "scale {s}: {x} -> {y}, expected {want}");
+                }
+            }
+            let lum = |v: f32| { let c = v / 255.0; if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
+            let over = |v: f32| v + (255.0 - v) * 0.05;
+            let ratio = (lum(over(168.0)) + 0.05) / (lum(over(17.0)) + 0.05);
+            assert!(ratio >= 4.5, "label contrast {ratio}");
+        }
     }
 
     #[test]
