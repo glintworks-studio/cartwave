@@ -890,7 +890,7 @@ impl View for AutoLaneHeaders {
             let hover = self.hover.filter(|h| h.0 == k).map(|h| h.1);
             draw_header(canvas, g, value, r, s, k + 1 == geos.len(), hover);
             if self.s.lane_heads.with_untracked(|h| h.sel.contains(&(g.key.0, g.k))) {
-                canvas.draw_rect(r, &gfx::fill(Rgba::white(0.05)));
+                crate::lane_heads::draw_selected(canvas, r);
             }
             canvas.draw_rect(vg::Rect::from_ltrb(b.x, r.bottom, b.x + b.w, r.bottom + hl), &gfx::fill(LINE));
         }
