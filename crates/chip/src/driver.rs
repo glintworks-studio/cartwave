@@ -298,6 +298,10 @@ pub struct Driver {
     /// transport is stopped, regardless of mute/solo. `start` is a serial
     /// number: a new serial retriggers even on the same pitch.
     pub preview: [Option<Note>; LANES],
+    /// Bit per lane: its `preview` note is a browser audition and plays the
+    /// song's preview instrument. Any other preview plays the lane's, even
+    /// though the song still carries the preset auditioned last (T20).
+    pub auditions: u8,
     /// A fixed pitch offset per lane in semitones, added to the instrument's
     /// fine pitch: a studio voice's unison detune and drift (Batch 4b §5).
     /// 0.0 everywhere on the console, so its periods are unchanged.
@@ -322,6 +326,7 @@ impl Driver {
             sounding: 0,
             ticks: 0,
             preview: [None; LANES],
+            auditions: 0,
             detune: [0.0; LANES],
             auto: [LaneAuto::default(); LANES],
         }
@@ -411,7 +416,8 @@ impl Driver {
                 let base = n.map_or(NONE, |n| n.inst);
                 (n, if base != NONE { base } else { song.lane_inst[lane] })
             } else if !playing && chip_present {
-                let base = if song.preview_inst != NONE { song.preview_inst } else { song.lane_inst[lane] };
+                let audition = self.auditions & (1 << lane) != 0 && song.preview_inst != NONE;
+                let base = if audition { song.preview_inst } else { song.lane_inst[lane] };
                 (self.preview[lane], base)
             } else {
                 (None, NONE)
