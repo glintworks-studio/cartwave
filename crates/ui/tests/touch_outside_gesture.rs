@@ -6,7 +6,7 @@
 //!
 //! The real app model without a window: `build_ui` in a bare vizia context,
 //! no audio device, its own data folder, driven by the events the views send.
-//! The vibrato depth and typed values have their tests elsewhere.
+//! The vibrato depth and typed values aren't covered here.
 
 use std::sync::Once;
 
