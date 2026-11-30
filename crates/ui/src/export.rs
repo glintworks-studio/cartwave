@@ -47,6 +47,34 @@ pub fn render_limited(p: &Project, max_seconds: f64) -> Vec<f32> {
     out
 }
 
+/// Whether a studio track's pan envelope takes it off centre: the engine's
+/// own envelopes (so not an overridden one), in the engine's pan steps.
+/// Between two points an envelope never leaves their values, so the points
+/// are enough. Plain loops, cold, and here rather than in `tracks`: more code
+/// there makes the compiler split the crate differently, which recompiles the
+/// drawing code this has nothing to do with.
+#[cold]
+#[inline(never)]
+pub(crate) fn pan_automated(a: &crate::state::Arrangement) -> bool {
+    const MAX: i32 = engine::studio::PAN_MAX as i32;
+    for l in &a.lanes {
+        if l.lock.is_some() {
+            continue;
+        }
+        let (envs, pts) = a.automation.engine_track(l);
+        for e in &envs {
+            if e.target == chip::auto::AutoTarget::Pan {
+                for p in e.points(&pts) {
+                    if chip::auto::quantise(p.value, -MAX, MAX) != 0 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// `render` with both channels: (interleaved samples, channels). A project
 /// with no panned studio track is mono (`tracks::channels`): then this is
 /// `render` exactly, one channel.
