@@ -854,6 +854,18 @@ impl View for Strip {
                 self.hover = None;
                 cx.emit(AppEvent::HoverHelp(String::new()));
             }
+            // A control's own menu, while its parameter is overridden (manual 26.4).
+            WindowEvent::MouseDown(MouseButton::Right) => {
+                let p = local(cx);
+                let id = match self.part_at((p.0 - INSET, p.1 - INSET)) {
+                    Part::Fader | Part::Readout => Some(crate::reenable::volume_id(self.lane)),
+                    Part::Knob | Part::PanValue => Some("track.pan"),
+                    _ => None,
+                };
+                if id.is_some_and(|id| crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), id)) {
+                    meta.consume();
+                }
+            }
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let p = local(cx);
                 let p = (p.0 - INSET, p.1 - INSET);
