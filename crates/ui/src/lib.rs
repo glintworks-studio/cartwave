@@ -2,6 +2,7 @@
 //! inside a plugin window (baseview) as well as the standalone app.
 
 pub mod automation;
+mod autosave;
 pub mod bank;
 pub mod collections;
 pub mod dev;
@@ -310,8 +311,7 @@ pub struct AppState {
     clipboard: Vec<Note>,
     recovery: Option<Recovery>,
     last_autosave: Instant,
-    /// The document last written to the recovery file.
-    autosaved: Option<Doc>,
+    autosave: autosave::Autosave,
     status_until: Option<Instant>,
     /// Loop end to restore when "loop this clip" is switched off.
     loop_end_saved: f64,
@@ -2562,7 +2562,7 @@ pub fn build_ui(cx: &mut Context) {
         clipboard: Vec::new(),
         recovery: Recovery::new(),
         last_autosave: Instant::now(),
-        autosaved: None,
+        autosave: Default::default(),
         status_until: None,
         loop_end_saved: (32 * TICKS_PER_BAR) as f64,
         loop_start_saved: 0.0,
@@ -3954,17 +3954,10 @@ impl AppState {
         let every = Duration::from_secs(self.settings.autosave_secs as u64);
         if self.settings.autosave_secs > 0 && now - self.last_autosave >= every && !self.s.recovery_offer.get_untracked() {
             self.last_autosave = now;
-            let d = self.doc();
-            if self.autosaved.as_ref().is_none_or(|a| !a.same_as(&d)) {
-                self.autosaved = Some(d);
-                if let Some(path) = self.recovery.as_ref().map(|r| r.file()) {
-                    // Serialising a big song takes milliseconds: off the UI thread.
-                    let p = self.project();
-                    std::thread::spawn(move || {
-                        let _ = file::save(&p, &path);
-                    });
-                }
-            }
+            let (d, path) = (self.doc(), self.recovery.as_ref().map(|r| r.file()));
+            let mut autosave = std::mem::take(&mut self.autosave);
+            autosave.due(d, path, || self.project());
+            self.autosave = autosave;
         }
     }
 
