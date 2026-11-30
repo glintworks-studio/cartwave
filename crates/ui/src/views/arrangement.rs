@@ -16,7 +16,9 @@ use super::gfx::{self, Face};
 use super::chrome::TrackRow;
 
 mod carry;
+#[cfg(test)]
 use carry::carry_moved;
+mod copy_auto;
 
 thread_local! {
     /// The arrangement's left and right edges and scale as last drawn
@@ -91,6 +93,8 @@ struct Drag {
     /// Ctrl-drag (Option-drag on macOS) copies: the copies are made when the
     /// drag starts moving, so a Ctrl-click alone copies nothing.
     duplicate: bool,
+    /// The copies were made: `origins` are the copies, at the originals' places.
+    copied: bool,
     /// The snapped tick and the track under the press: a click without a
     /// drag puts the insert marker there (A1, R38: Split acts on it).
     press_at: (u32, usize),
@@ -462,6 +466,7 @@ impl Arrangement {
             collapse_to,
             toggle_off,
             duplicate,
+            copied: false,
             press_at,
         });
         cx.capture();
@@ -514,6 +519,7 @@ impl Arrangement {
             // The copies take the originals' places in the drag; the
             // originals stay where they are.
             let d = &mut *drag;
+            d.copied = true;
             self.s.arrangement.update(|a| {
                 let mut new_sel = Vec::new();
                 for o in d.origins.iter_mut() {
@@ -633,7 +639,7 @@ impl Arrangement {
             // Batch 5: moved clips take their automation with them, unless
             // Lock Envelopes is on (manual 26.9.2).
             if drag.moved && drag.mode == DragMode::Move && !self.s.settings.with_untracked(|st| st.lock_envelopes) {
-                self.s.arrangement.update(|a| carry_moved(a, &drag.origins));
+                self.s.arrangement.update(|a| copy_auto::dropped(a, &drag.origins, drag.copied));
             }
             if !drag.moved {
                 if let Some(id) = drag.collapse_to {
