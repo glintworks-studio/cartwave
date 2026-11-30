@@ -10,7 +10,7 @@ impl Arrangement {
     /// turns it on while it is off (manual 6.10).
     pub fn step_held(&self, key: bool) -> Step {
         let g = self.grid();
-        Step { on: g.on && !key, ..g }
+        Step { on: g.on != key, ..g }
     }
 
     /// The tick a gesture at `x` (lane-local logical px) means.
@@ -23,10 +23,11 @@ impl Arrangement {
     /// steps while the grid is on.
     pub fn snap_delta(&self, dx: f32, key: bool) -> i64 {
         let d = self.view.px_to_ticks(dx as f64);
-        if key {
+        let step = self.step_held(key);
+        if !step.on {
             return d as i64;
         }
-        let g = self.grid().ticks as i64;
+        let g = step.ticks as i64;
         (d / g as f64).round() as i64 * g
     }
 
@@ -35,6 +36,7 @@ impl Arrangement {
     pub fn keep_view(&mut self, cur: &Arrangement) {
         self.view = cur.view;
         self.snap = cur.snap;
+        self.grid_opts = cur.grid_opts;
     }
 }
 

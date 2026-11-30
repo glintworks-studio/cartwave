@@ -20,7 +20,7 @@ use vizia::vg;
 
 use super::chrome::{VolumeFader, MAIN};
 use super::gfx::{self, Face};
-use crate::state::TICKS_PER_BAR;
+use super::lane_grid::{self, Line, MainLines};
 use crate::theme::palette;
 use crate::theme::tokens::*;
 use crate::{AppEvent, Signals};
@@ -252,8 +252,8 @@ fn local(cx: &EventContext) -> (f32, f32) {
 }
 
 /// What the Main lane's cached image shows: (scroll ticks, px per bar, w,
-/// h, scale), the floats as bits.
-type LaneKey = (u64, u64, i32, i32, u32);
+/// h, scale), the floats as bits, and the lines it shows.
+type LaneKey = (u64, u64, i32, i32, u32, MainLines);
 
 /// The Main track's lane: `#0D0D0D`, the grid and the playhead only.
 pub struct MainLane {
@@ -294,7 +294,7 @@ impl MainLane {
                 }
             })
             // Batch 5: the Main envelope (Automation Mode, its edits).
-            .bind(Memo::new(move |_| s.arrangement.with(|a| (a.auto_mode, a.automation.content_hash()))), |mut h| h.needs_redraw())
+            .bind(Memo::new(move |_| s.arrangement.with(|a| (a.auto_mode, a.grid_opts.snap, a.automation.content_hash()))), |mut h| h.needs_redraw())
             // The playhead: redraw only when its pixel column moves (not on
             // every transport update while playing).
             .bind(s.transport, move |mut h| {
@@ -329,7 +329,7 @@ impl View for MainLane {
                         if s.arrangement.with_untracked(|a| self.ed.hover(a, &lanes, x, y)) {
                             cx.needs_redraw();
                         }
-                        super::autolanes::help(g, s.piano.with_untracked(|p| p.draw))
+                        super::autolanes::help(g, s.piano.with_untracked(|p| p.draw), s.arrangement.with_untracked(|a| a.grid_opts.snap))
                     }
                     None => "Main's lane: its gain's automation shows here in Automation Mode (A)".into(),
                 };
@@ -370,7 +370,8 @@ impl View for MainLane {
         let body = vg::Rect::from_ltrb(r.left, r.top + hl, r.right, r.bottom);
         let (view, playhead) = (self.s.arrangement.with_untracked(|a| a.view), self.s.transport.with_untracked(|t| t.playhead_ticks));
         let (w, h) = (r.width().round() as i32, r.height().round() as i32);
-        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), w, h, s.to_bits());
+        let lines = self.s.arrangement.with_untracked(|a| lane_grid::main_lines(a.auto_mode, a.grid_opts.snap));
+        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), w, h, s.to_bits(), lines);
         {
             let mut layer = self.layer.borrow_mut();
             if layer.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -382,14 +383,17 @@ impl View for MainLane {
                     c.draw_rect(vg::Rect::from_xywh(lr.left, lr.top, lr.width(), hl), &gfx::fill(MAIN_DIVIDER));
                     let lb = vg::Rect::from_ltrb(lr.left, lr.top + hl, lr.right, lr.bottom);
                     c.draw_rect(lb, &gfx::fill(MAIN_LANE));
-                    let x_of = |t: f64| lr.left + view.tick_to_x(t) as f32 * s;
-                    let ppb = view.px_per_bar() as f32;
-                    let first_bar = (view.scroll_ticks / TICKS_PER_BAR as f64).floor() as i64;
-                    let nbars = (lr.width() / s / ppb).ceil() as i64 + 2;
-                    // Bar lines only (the board's lane: no beat lines).
-                    for bar in first_bar.max(0)..first_bar + nbars {
-                        let bx = x_of((bar as u32 * TICKS_PER_BAR) as f64);
-                        c.draw_rect(vg::Rect::from_xywh(bx.round(), lb.top, hl, lb.height()), &gfx::fill(MAIN_GRID));
+                    // Bar lines only (the board's lane: no beat lines); in
+                    // Automation Mode the lanes' lines (`lane_grid`).
+                    if lines != MainLines::None {
+                        lane_grid::each_line(&view, lr.left, lr.width(), s, |x, line| {
+                            let col = match line {
+                                Line::Bar => MAIN_GRID,
+                                _ if lines == MainLines::Bars => return,
+                                line => line.color(),
+                            };
+                            c.draw_rect(vg::Rect::from_xywh(x, lb.top, hl, lb.height()), &gfx::fill(col));
+                        });
                     }
                     (key, surface.image_snapshot())
                 });

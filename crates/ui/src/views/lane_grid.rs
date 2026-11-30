@@ -63,8 +63,11 @@ pub enum MainLines {
 }
 
 pub fn main_lines(auto_mode: bool, snap: bool) -> MainLines {
-    let _ = (auto_mode, snap);
-    MainLines::Bars
+    match (auto_mode, snap) {
+        (false, _) => MainLines::Bars,
+        (true, true) => MainLines::All,
+        (true, false) => MainLines::None,
+    }
 }
 
 /// The strip's key: (scroll, px per bar, left, width, scale) as bits.
@@ -80,8 +83,29 @@ impl Strip {
     /// Fills `band` (its left and right are the view's) with the lane's
     /// background and, when `lines`, the grid lines over it.
     pub fn draw(&self, canvas: &vg::Canvas, view: &Viewport, band: vg::Rect, s: f32, lines: bool) {
-        let _ = (view, s, lines);
-        canvas.draw_rect(band, &gfx::fill(AUTO_LANE_BG));
+        let mut cache = self.0.borrow_mut();
+        let w = band.width().ceil() as i32;
+        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), band.left.to_bits(), w, s.to_bits());
+        if lines && cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            *cache = vg::surfaces::raster_n32_premul((w.max(1), 1)).map(|mut surface| {
+                let c = surface.canvas();
+                c.draw_rect(vg::Rect::from_wh(w as f32, 1.0), &gfx::fill(AUTO_LANE_BG));
+                let hl = gfx::hairline(s);
+                each_line(view, band.left, band.width(), s, |x, line| {
+                    c.draw_rect(vg::Rect::from_xywh(x - band.left, 0.0, hl, 1.0), &gfx::fill(line.color()));
+                });
+                (key, surface.image_snapshot())
+            });
+        }
+        match cache.as_ref().filter(|_| lines) {
+            Some((_, img)) => {
+                let dst = vg::Rect::from_xywh(band.left, band.top, w as f32, band.height());
+                canvas.draw_image_rect(img, None, dst, &vg::Paint::default());
+            }
+            None => {
+                canvas.draw_rect(band, &gfx::fill(AUTO_LANE_BG));
+            }
+        }
     }
 }
 

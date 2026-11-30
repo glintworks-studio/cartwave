@@ -310,7 +310,7 @@ impl Arrangement {
         let now = self.auto.hover.as_ref().map(|h| h.0.clone());
         if now != was {
             let draw = self.s.piano.with_untracked(|p| p.draw);
-            let text = now.and_then(|k| lanes.iter().find(|g| g.key == k)).map(|g| super::autolanes::help(g, draw)).unwrap_or_default();
+            let text = now.and_then(|k| lanes.iter().find(|g| g.key == k)).map(|g| super::autolanes::help(g, draw, self.s.arrangement.with_untracked(|a| a.grid_opts.snap))).unwrap_or_default();
             cx.emit(crate::AppEvent::HoverHelp(text));
         }
     }
