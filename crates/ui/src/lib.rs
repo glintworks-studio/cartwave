@@ -108,6 +108,8 @@ pub struct Signals {
     /// Batch 5: the transport's Automation Arm (touch recording while the
     /// song plays). Not saved, as in the reference.
     pub auto_arm: Signal<bool>,
+    /// The top bar has room for the Lock Envelopes key (`views::lockkey`).
+    pub lock_key: Signal<bool>,
     /// The output device's name ("No output" without one): the Main track's
     /// OUT badge.
     pub out_device: Signal<String>,
@@ -1346,6 +1348,7 @@ impl AppState {
         self.scale = cx.scale_factor();
         let win = cx.cache.get_bounds(Entity::root());
         self.window_logical = (win.w / self.scale, win.h / self.scale);
+        self.s.lock_key.set_if_changed(views::lockkey::fits(self.window_logical.0.round()));
         // The lane viewport follows the window and the inspector.
         self.clamp_lane_scroll();
         self.tests.maybe_stall();
@@ -2541,6 +2544,7 @@ pub fn build_ui(cx: &mut Context) {
         mixer_scroll: Signal::new(0.0),
         mixer_detail: Signal::new(false),
         auto_arm: Signal::new(false),
+        lock_key: Signal::new(false),
         track_drag: Signal::new(None),
         out_device: Signal::new("No output".into()),
         audio: Signal::new(AudioStats::default()),
@@ -3060,6 +3064,9 @@ fn top_bar(cx: &mut Context, s: Signals) {
                 HStack::new(cx, |cx| {
                     TopKeyView::new(cx, s, TopKey::AutoArm).help("Automation Arm: while it's on and the song plays, moving a control records its automation (while you hold it)");
                     TopKeyView::new(cx, s, TopKey::ReEnable).help("Re-Enable Automation: lit (orange) when you moved an automated control by hand; a click puts every overridden control back under its automation");
+                    TopKeyView::new(cx, s, TopKey::LockEnvelopes)
+                        .display(s.lock_key.map(|on| if *on { Display::Flex } else { Display::None }))
+                        .help("Lock Envelopes: while it's on, automation stays at its song position when clips move (also in the Edit menu)");
                 })
                 .class("key-group");
             }

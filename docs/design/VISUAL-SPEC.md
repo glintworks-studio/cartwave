@@ -275,4 +275,5 @@ reviewed from `docs/screens/batch5/`.
 | Song Tempo's range boxes | two, 64 × 16 at x 16 and 88, y 44 in the header; radius 4, white at 5 % (12 % hovered), "Min 40" / "Max 300" in JetBrains Mono 10 `#A8A8A8`, centred | The − / + keys' style. |
 | Automated-control marker | a 4 px dot `#F2F2F2`; `#5A5A5A` while overridden | The reference's LED is red; ours is neither red nor lime. |
 | Automation Arm, on | the envelope icon in `#D6D0C4` with a 65 % glow of it | A toggle, but automation never uses lime (B6 over the lime-for-toggles rule). |
+| Lock Envelopes, on | the envelope-and-padlock icon (18 × 14) in `#D6D0C4` with a 65 % glow of it | 40 × 40, 8 px after Re-Enable; as Automation Arm's states. Windows ≥ 1430 px. |
 | Re-Enable Automation, lit | `#FF8A1F` (the meter's orange) with a 65 % glow | A momentary button: lit only while a control is overridden. |

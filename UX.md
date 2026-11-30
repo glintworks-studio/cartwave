@@ -209,6 +209,7 @@ See [docs/design/VISUAL-SPEC.md](docs/design/VISUAL-SPEC.md) §2.
 | TB3 | The display | Read-only: indicators (playing, looping, the project's rate and bit depth, lime while active), TIME, POSITION, START and LENGTH (the time selection or the selected clips' span), BPM. **BPM**: drag (Shift: finer) or wheel; double-click to type | M | done |
 | TB4 | TAP (key **T**, ours) | Each tap sets BPM from the average of the last 4 intervals; taps more than 2 s apart start over; one sequence is one undo step | S | done |
 | TB5 | The spectrum | The mix; right-click: Bars, LED Segments, Line, Peak Dots (remembered in settings.json) | S | done |
+| TB7 | Lock Envelopes key | After Automation Arm and Re-Enable (manual 26.9.2, R112): the same toggle as Edit ▸ Lock Envelopes (a setting: not in undo, never an unsaved change), lit warm white while on. Shown in windows ≥ 1430 px wide, where the bar has room; the menu item is always there. Test: `views::lockkey::tests` | S | done |
 | TB6 | CPU / MEM | The audio callback's load (OFF without output); the process's private memory | S | done |
 
 **Text-size exception (design pass, CEO-approved mockup):** the display's labels (TIME,
