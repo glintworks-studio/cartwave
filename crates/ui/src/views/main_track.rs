@@ -349,7 +349,7 @@ impl View for MainLane {
                 let lanes = self.lanes();
                 if let Some(at) = s.arrangement.with_untracked(|a| crate::simplify::selection_at(a, &lanes, self.ed.sel.as_ref(), a.view.x_to_tick(x as f64), y)) {
                     let k = cx.scale_factor();
-                    cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::AutoTime(at), cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
+                    cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Main), cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
                     meta.consume();
                 }
             }

@@ -42,11 +42,74 @@ pub enum MenuSite {
     AutoParam(usize, usize),
     /// A parameter's control: its own menu (`reenable.rs`).
     Param(crate::automation::AutoOwner, &'static str),
-    /// An automation lane's time selection.
-    AutoTime(crate::simplify::LaneTime),
+    /// An automation lane's time selection, over what is there without it.
+    AutoTime(crate::simplify::LaneTime, Under),
     /// An item in the browser: its collections (and a user preset's Rename,
     /// Delete, Show in Explorer).
     BrowserItem(crate::bank::Item),
+}
+
+/// What a right-click in an automation lane's time selection is on: the
+/// place's own menu stays, with the lane's command added.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Under {
+    Clip(u32),
+    Empty,
+    /// The Main lane, which has no menu of its own.
+    Main,
+}
+
+/// What the arrangement's clip and empty-space menus depend on.
+struct Facts {
+    has_cb: bool,
+    time_sel: bool,
+    /// How many clips are selected, and whether two share a track.
+    sel: usize,
+    multi: bool,
+    marker_in: bool,
+    unique_off: bool,
+    lane_off: bool,
+    grid: String,
+}
+
+/// The menu of a clip (A18), of empty space (A19), or none (Main).
+fn place_menu(under: Under, f: &Facts) -> Vec<MenuItem> {
+    use Action as A;
+    match under {
+        Under::Clip(_) => vec![
+            MenuItem::cmd(A::Cut),
+            MenuItem::cmd(A::Copy),
+            MenuItem::cmd(A::Paste).off_if(!f.has_cb, WHY_EMPTY_CLIPBOARD),
+            MenuItem::cmd(A::Duplicate),
+            MenuItem::cmd(A::Delete),
+            MenuItem::sep(),
+            MenuItem::cmd(A::Split).off_if(!f.marker_in, "Click inside the clip where it should split (that puts the insert marker there)."),
+            MenuItem::cmd(A::Consolidate).off_if(!f.multi, WHY_ONE_CLIP),
+            MenuItem::cmd(A::Rename).off_if(f.sel != 1, "Rename works on one clip at a time."),
+            MenuItem::new(MenuAction::Sub(SubMenu::ClipColor), "Colour"),
+            MenuItem::sep(),
+            MenuItem::new(MenuAction::LoopClips, "Loop Clip").key(shortcuts::label(A::LoopSelection)),
+            MenuItem::sep(),
+            MenuItem::new(MenuAction::MakeUnique, "Make Instrument Unique").off_if(f.unique_off, WHY_NOT_UNIQUE),
+            MenuItem::new(MenuAction::LaneInstrument, "Use Track Instrument").off_if(f.lane_off, WHY_TRACK_INST),
+            MenuItem::new(MenuAction::SavePreset, "Save Instrument as Preset"),
+        ],
+        Under::Empty => vec![
+            MenuItem::cmd(A::Paste).off_if(!f.has_cb, WHY_EMPTY_CLIPBOARD),
+            MenuItem::cmd(A::InsertClip).key(shortcuts::label(A::InsertClip)).off_if(!f.time_sel, WHY_NO_TIMESEL),
+            MenuItem::cmd(A::LoopSelection).off_if(!f.time_sel, WHY_NO_TIMESEL),
+            MenuItem::cmd(A::InsertSilence).off_if(!f.time_sel, WHY_NO_TIMESEL),
+            MenuItem::cmd(A::DeleteTime).off_if(!f.time_sel, WHY_NO_TIMESEL),
+            MenuItem::sep(),
+            MenuItem::new(MenuAction::Sub(SubMenu::Grid), format!("Grid ({})", f.grid)),
+        ],
+        Under::Main => Vec::new(),
+    }
+}
+
+/// The menu in a lane's time selection.
+fn lane_time_menu(_under: Under, _f: &Facts, a: &state::Arrangement, at: crate::simplify::LaneTime) -> Vec<MenuItem> {
+    crate::simplify::menu(a, at)
 }
 
 /// What an in-place rename edits.
@@ -719,8 +782,6 @@ impl AppState {
     /// Builds the menu for a right-click at (x, y) (window logical px).
     pub(crate) fn open_context_menu(&mut self, site: MenuSite, x: f32, y: f32) {
         use Action as A;
-        let has_cb = self.clip_board.is_some();
-        let ts = self.s.time_sel.get_untracked();
         let (sel, multi_lane_pairs) = self.s.arrangement.with_untracked(|a| {
             let n = a.selection.len();
             let mut lanes: Vec<usize> = a.selection.iter().filter_map(|id| a.clip(*id)).map(|c| c.lane).collect();
@@ -730,36 +791,24 @@ impl AppState {
             (n, total > lanes.len())
         });
         let items: Vec<MenuItem> = match site {
-            MenuSite::Clip(_) => {
+            MenuSite::Clip(_) | MenuSite::Empty | MenuSite::AutoTime(..) => {
                 let (unique_off, lane_off) = self.instrument_menu_state();
-                vec![
-                    MenuItem::cmd(A::Cut),
-                    MenuItem::cmd(A::Copy),
-                    MenuItem::cmd(A::Paste).off_if(!has_cb, WHY_EMPTY_CLIPBOARD),
-                    MenuItem::cmd(A::Duplicate),
-                    MenuItem::cmd(A::Delete),
-                    MenuItem::sep(),
-                    MenuItem::cmd(A::Split).off_if(!self.marker_in_selection(), "Click inside the clip where it should split (that puts the insert marker there)."),
-                    MenuItem::cmd(A::Consolidate).off_if(!multi_lane_pairs, WHY_ONE_CLIP),
-                    MenuItem::cmd(A::Rename).off_if(sel != 1, "Rename works on one clip at a time."),
-                    MenuItem::new(MenuAction::Sub(SubMenu::ClipColor), "Colour"),
-                    MenuItem::sep(),
-                    MenuItem::new(MenuAction::LoopClips, "Loop Clip").key(shortcuts::label(A::LoopSelection)),
-                    MenuItem::sep(),
-                    MenuItem::new(MenuAction::MakeUnique, "Make Instrument Unique").off_if(unique_off, WHY_NOT_UNIQUE),
-                    MenuItem::new(MenuAction::LaneInstrument, "Use Track Instrument").off_if(lane_off, WHY_TRACK_INST),
-                    MenuItem::new(MenuAction::SavePreset, "Save Instrument as Preset"),
-                ]
+                let f = Facts {
+                    has_cb: self.clip_board.is_some(),
+                    time_sel: self.s.time_sel.get_untracked().is_some(),
+                    sel,
+                    multi: multi_lane_pairs,
+                    marker_in: self.marker_in_selection(),
+                    unique_off,
+                    lane_off,
+                    grid: self.s.arrangement.with_untracked(|a| a.grid_label()),
+                };
+                match site {
+                    MenuSite::AutoTime(at, under) => self.s.arrangement.with_untracked(|a| lane_time_menu(under, &f, a, at)),
+                    MenuSite::Clip(id) => place_menu(Under::Clip(id), &f),
+                    _ => place_menu(Under::Empty, &f),
+                }
             }
-            MenuSite::Empty => vec![
-                MenuItem::cmd(A::Paste).off_if(!has_cb, WHY_EMPTY_CLIPBOARD),
-                MenuItem::cmd(A::InsertClip).key(shortcuts::label(A::InsertClip)).off_if(ts.is_none(), WHY_NO_TIMESEL),
-                MenuItem::cmd(A::LoopSelection).off_if(ts.is_none(), WHY_NO_TIMESEL),
-                MenuItem::cmd(A::InsertSilence).off_if(ts.is_none(), WHY_NO_TIMESEL),
-                MenuItem::cmd(A::DeleteTime).off_if(ts.is_none(), WHY_NO_TIMESEL),
-                MenuItem::sep(),
-                MenuItem::new(MenuAction::Sub(SubMenu::Grid), format!("Grid ({})", self.s.arrangement.with_untracked(|a| a.grid_label()))),
-            ],
             MenuSite::Ruler => vec![
                 MenuItem::new(MenuAction::Cmd(A::LoopSelection), "Set Loop to Selection").key(shortcuts::label(A::LoopSelection)).off_if(self.time_range().is_none(), WHY_NO_RANGE),
                 MenuItem::cmd(A::ZoomToFit).key("Double-click"),
@@ -818,7 +867,6 @@ impl AppState {
                     .map(|st| MenuItem::new(MenuAction::SpectrumStyle(*st), st.label()).checked(*st == cur))
                     .collect()
             }
-            MenuSite::AutoTime(at) => self.s.arrangement.with_untracked(|a| crate::simplify::menu(a, at)),
             MenuSite::AutoParam(lane, k) => {
                 let (reg, cur) = self.s.arrangement.with_untracked(|a| {
                     let owner = a.lanes.get(lane).map(|l| crate::automation::AutoOwner::Track(l.id));
@@ -1262,6 +1310,52 @@ impl AppState {
         if crate::dev::enabled() {
             let shown = self.s.arrangement.with_untracked(|a| a.auto_lanes(lane));
             eprintln!("dev: automation lanes track {lane} {shown:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod lane_time_menu_tests {
+    use super::*;
+
+    const CLIP: [&str; 16] = [
+        "Cut", "Copy", "Paste", "Duplicate", "Delete", "", "Split", "Consolidate", "Rename", "Colour", "", "Loop Clip", "",
+        "Make Instrument Unique", "Use Track Instrument", "Save Instrument as Preset",
+    ];
+    const EMPTY: [&str; 7] = ["Paste", "Insert MIDI Clip", "Loop Selection", "Insert Silence", "Delete Time", "", "Grid (1/16)"];
+    const NEW: &str = "Simplify Envelope";
+
+    fn facts(bits: u32) -> Facts {
+        let on = |k: u32| bits >> k & 1 == 1;
+        let grid = "1/16".to_string();
+        Facts { has_cb: on(0), time_sel: on(1), sel: 1 + on(2) as usize, multi: on(3), marker_in: on(4), unique_off: on(5), lane_off: on(6), grid }
+    }
+
+    /// The lists above, written out, are the two places' menus.
+    #[test]
+    fn the_places_own_menus() {
+        let labels = |u| place_menu(u, &facts(0)).into_iter().map(|m| m.label).collect::<Vec<_>>();
+        assert_eq!(labels(Under::Clip(1)), CLIP);
+        assert_eq!(labels(Under::Empty), EMPTY);
+        assert!(labels(Under::Main).is_empty());
+    }
+
+    /// In a lane's time selection every item of the place's own menu is
+    /// there, in order, with the same action, key, state and reason; Simplify
+    /// Envelope is the only new one, first in its group.
+    #[test]
+    fn a_lanes_time_selection_keeps_the_places_menu() {
+        let a = crate::mock::demo_arrangement();
+        let at = crate::simplify::LaneTime { owner: crate::automation::AutoOwner::Main, param: 0, t0: 0, t1: 960 };
+        for (under, place) in [(Under::Clip(1), 6), (Under::Empty, 0), (Under::Main, 0)] {
+            for bits in 0..128 {
+                let f = facts(bits);
+                let mut m = lane_time_menu(under, &f, &a, at);
+                assert_eq!(m.iter().position(|i| i.label == NEW), Some(place), "{under:?}");
+                let new = m.remove(place);
+                assert_eq!(new.action, MenuAction::SimplifyEnvelope(at));
+                assert_eq!(m, place_menu(under, &f), "{under:?} {bits}");
+            }
         }
     }
 }
