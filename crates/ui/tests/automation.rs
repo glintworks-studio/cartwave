@@ -193,6 +193,28 @@ fn a_hard_panned_envelope_is_heard_in_the_game_export() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Re-Enable Automation for one parameter (manual 26.4): the render is
+/// sample-identical to the song with that parameter never overridden and the
+/// other still overridden, and the override was audible before it.
+#[test]
+fn re_enabling_one_parameter_plays_its_envelope_and_no_other() {
+    let mut p = pan_project(&[(0, 50.0)]);
+    let owner = AutoOwner::Track(p.arrangement.lanes.last().unwrap().id);
+    *p.arrangement.automation.edit(&(owner, "track.gain".into())) = Envelope::new(vec![Pt::new(0, -12.0)]);
+    let hash = |p: &file::Project| render::hash(&export::render_channels(p).0);
+    let (gain, pan) = ((owner, "track.gain".to_string()), (owner, "track.pan".to_string()));
+    let all = hash(&p);
+    assert!(p.arrangement.automation.override_key(&pan));
+    let want = hash(&p);
+    assert!(p.arrangement.automation.override_key(&gain));
+    let both = hash(&p);
+    assert!(all != want && want != both && all != both, "each override is heard");
+    assert!(ui::reenable::re_enable(&mut p.arrangement.automation, owner, "track.gain"));
+    assert_eq!(hash(&p), want, "the gain's envelope plays, the pan stays overridden");
+    assert!(ui::reenable::re_enable(&mut p.arrangement.automation, owner, "track.pan"));
+    assert_eq!(hash(&p), all, "both envelopes play");
+}
+
 /// What isn't heard off centre still exports in mono, the same samples as
 /// without it: an envelope that rounds to the centre, one overridden by hand
 /// (the centred knob plays), and one on a locked track (the console is mono).
