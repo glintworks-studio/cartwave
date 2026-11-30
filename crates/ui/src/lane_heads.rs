@@ -27,8 +27,14 @@ pub enum Add {
 
 /// 26.5.2: Ctrl [Option] + Add duplicates; Alt [Cmd] + Add shows every
 /// automated parameter.
-pub fn add_kind(_m: &Modifiers) -> Add {
-    Add::One
+pub fn add_kind(m: &Modifiers) -> Add {
+    if crate::input::bypass_snap(m) {
+        Add::Automated
+    } else if crate::input::duplicate_drag(m) {
+        Add::Duplicate
+    } else {
+        Add::One
+    }
 }
 
 /// Every lane shown, top to bottom.
@@ -36,22 +42,118 @@ pub fn all(a: &Arrangement) -> Vec<Head> {
     (0..a.lanes.len()).flat_map(|i| (0..a.auto_lanes(i).len()).map(move |k| (AutoOwner::Track(a.lanes[i].id), k))).collect()
 }
 
-/// A press on header `h`.
-pub fn click(_s: &mut Heads, _all: &[Head], _h: Head, _toggle: bool, _range: bool) {}
-
-/// Add on track `i`'s lane `k`.
-pub fn add(_a: &mut Arrangement, _i: usize, _k: usize, _kind: Add) {}
-
-/// Remove on track `i`'s lane `k`; `below`: and every lane under it.
-pub fn remove(_a: &mut Arrangement, _sel: &[Head], _i: usize, _k: usize, _below: bool) {}
-
-/// The selected lanes' automated parameters.
-pub fn keys(_a: &Arrangement, _sel: &[Head]) -> Vec<AutoKey> {
-    Vec::new()
+/// A press on header `h` (26.5.2): alone, Ctrl [Cmd] toggles it, Shift
+/// extends from the last one pressed (the manual doesn't say how Shift picks;
+/// the usual list behaviour).
+pub fn click(s: &mut Heads, all: &[Head], h: Head, toggle: bool, range: bool) {
+    let at = |x: Head| all.iter().position(|y| *y == x);
+    if let (true, Some(p), Some(q)) = (range, s.anchor.and_then(at), at(h)) {
+        s.sel = all[p.min(q)..=p.max(q)].to_vec();
+        return;
+    }
+    s.anchor = Some(h);
+    if !toggle {
+        s.sel = vec![h];
+    } else if s.sel.contains(&h) {
+        s.sel.retain(|x| *x != h);
+    } else {
+        s.sel.push(h);
+    }
 }
 
-/// Deletes the envelopes `keys`.
-pub fn delete(_a: &mut Arrangement, _keys: &[AutoKey]) {}
+/// Add on track `i`'s lane `k` (26.5.2). A duplicate shows lane `k`'s
+/// parameter again, until the parameter has two lanes (a track has no main
+/// lane here, so the lane itself is one of the two).
+pub fn add(a: &mut Arrangement, i: usize, k: usize, kind: Add) {
+    let Some(o) = a.lanes.get(i).map(|l| AutoOwner::Track(l.id)) else { return };
+    let mut ids = a.auto_lanes(i);
+    match kind {
+        Add::One => return a.auto_lane_add(i),
+        Add::Duplicate => {
+            let Some(id) = ids.get(k).cloned() else { return };
+            if ids.iter().filter(|x| **x == id).count() < 2 {
+                ids.insert(k + 1, id);
+            }
+        }
+        Add::Automated => ids.extend(a.automation.automated(o).into_iter().filter(|x| !a.auto_lanes(i).contains(x))),
+    }
+    a.auto_lanes_only(i, ids);
+}
+
+/// Remove on track `i`'s lane `k` (26.5.2): that lane, or every selected one
+/// if it is selected; `below`: it and the track's lanes under it. The
+/// automation stays.
+pub fn remove(a: &mut Arrangement, sel: &[Head], i: usize, k: usize, below: bool) {
+    let Some(here) = a.lanes.get(i).map(|l| (AutoOwner::Track(l.id), k)) else { return };
+    let many = !below && sel.contains(&here);
+    for t in 0..a.lanes.len() {
+        let o = AutoOwner::Track(a.lanes[t].id);
+        let gone = |j: usize| if many { sel.contains(&(o, j)) } else { o == here.0 && (j == k || (below && j > k)) };
+        let ids = a.auto_lanes(t);
+        let kept: Vec<String> = ids.iter().enumerate().filter(|(j, _)| !gone(*j)).map(|(_, id)| id.clone()).collect();
+        if kept.len() != ids.len() {
+            a.auto_lanes_only(t, kept);
+        }
+    }
+}
+
+/// The selected lanes' automated parameters.
+pub fn keys(a: &Arrangement, sel: &[Head]) -> Vec<AutoKey> {
+    let mut v: Vec<AutoKey> = Vec::new();
+    for (i, l) in a.lanes.iter().enumerate() {
+        let o = AutoOwner::Track(l.id);
+        for (k, id) in a.auto_lanes(i).into_iter().enumerate() {
+            let key = (o, id);
+            if sel.contains(&(o, k)) && a.automation.get(&key).is_some() && !v.contains(&key) {
+                v.push(key);
+            }
+        }
+    }
+    v
+}
+
+/// Deletes the envelopes `keys`; their parameters return to their defaults
+/// (26.8).
+pub fn delete(a: &mut Arrangement, keys: &[AutoKey]) {
+    for (o, id) in keys {
+        let p = Automation::param_of(&a.lanes, *o, id);
+        a.automation.envs.remove(&(*o, id.clone()));
+        let (Some(p), Some(l)) = (p, a.lanes.iter_mut().find(|l| AutoOwner::Track(l.id) == *o)) else { continue };
+        match p.id {
+            "track.gain" => l.vol_db = p.default,
+            "track.pan" => l.pan = p.default as i8,
+            "voice.unison" => l.unison.voices = p.default as _,
+            "voice.detune" => l.unison.detune = p.default as _,
+            "voice.drift" => l.unison.drift = p.default as _,
+            pid => {
+                if let Some(chip::auto::AutoTarget::Chip(c)) = crate::automation::target_of(pid, l.voice) {
+                    l.params[c as usize] = p.default as _;
+                }
+            }
+        }
+    }
+    a.automation.prune();
+}
+
+impl crate::AppState {
+    /// Delete Automation (26.8) on the selected lane headers: one undo step.
+    pub(crate) fn delete_automation(&mut self) -> bool {
+        let sel = self.s.lane_heads.get_untracked().sel;
+        let keys = self.s.arrangement.with_untracked(|a| keys(a, &sel));
+        if keys.is_empty() {
+            self.set_status("Delete Automation: select a lane header with automation first.".into());
+            return true;
+        }
+        self.s.arrangement.update(|a| delete(a, &keys));
+        let lane = self.s.lane_sel.get_untracked();
+        self.s.dials.set(self.dial_values(lane));
+        self.sync_piano_lane_volume();
+        self.sync_tracks();
+        self.commit();
+        self.set_status("Automation deleted: the parameter is back at its default value.".into());
+        true
+    }
+}
 
 #[cfg(test)]
 mod tests {

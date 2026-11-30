@@ -82,6 +82,8 @@ pub struct Signals {
     pub dial_state: Signal<[state::DialState; MAX_DIALS]>,
     /// Lane whose hardware controls the device panel shows.
     pub lane_sel: Signal<usize>,
+    /// The selected automation lane headers (`lane_heads.rs`).
+    pub lane_heads: Signal<lane_heads::Heads>,
     /// Muted and soloed tracks (by track id: they follow a track that moves).
     pub mute: Signal<tracks::TrackSet>,
     pub solo: Signal<tracks::TrackSet>,
@@ -2513,6 +2515,7 @@ pub fn build_ui(cx: &mut Context) {
         dials: Signal::new([0.0; MAX_DIALS]),
         dial_state: Signal::new([state::DialState::default(); MAX_DIALS]),
         lane_sel: Signal::new(usize::MAX),
+        lane_heads: Signal::new(Default::default()),
         mute: Signal::new(tracks::TrackSet::default()),
         solo: Signal::new(tracks::TrackSet::default()),
         master_db: Signal::new(0.0),
@@ -4573,7 +4576,7 @@ impl AppState {
                 }
                 self.set_status(if any { "Automation re-enabled: every overridden control follows its envelope again." } else { "Nothing to re-enable: no control is overridden." }.into());
             }
-            Action::DeleteAutomation => return false,
+            Action::DeleteAutomation => return self.delete_automation(),
             Action::DevStats => cx.emit(AppEvent::ToggleStats),
             Action::DevStress => cx.emit(AppEvent::ToggleStress),
             Action::DevReloadStyles => cx.emit(WindowEvent::ReloadStyles),

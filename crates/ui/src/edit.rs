@@ -1076,8 +1076,15 @@ impl AppState {
                     self.auto_lanes_cmd(lane, |a| a.auto_lanes_only(lane, automated));
                 }
             }
-            MenuAction::AutoLaneAdd(lane) => self.auto_lanes_cmd(lane, |a| a.auto_lane_add(lane)),
-            MenuAction::AutoLaneRemove(lane, k) => self.auto_lanes_cmd(lane, |a| a.auto_lane_remove(lane, k)),
+            MenuAction::AutoLaneAdd(lane, k, kind) => {
+                self.s.lane_heads.set(Default::default());
+                self.auto_lanes_cmd(lane, |a| crate::lane_heads::add(a, lane, k, kind));
+            }
+            MenuAction::AutoLaneRemove(lane, k, below) => {
+                let sel = self.s.lane_heads.get_untracked().sel;
+                self.s.lane_heads.set(Default::default());
+                self.auto_lanes_cmd(lane, |a| crate::lane_heads::remove(a, &sel, lane, k, below));
+            }
             MenuAction::ReEnableParam(owner, id) => self.re_enable_param(owner, id),
             MenuAction::SimplifyEnvelope(at) => {
                 let mut done = None;
