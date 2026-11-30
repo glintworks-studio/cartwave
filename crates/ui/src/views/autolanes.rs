@@ -21,6 +21,7 @@ use vizia::prelude::*;
 use vizia::vg;
 
 use super::gfx::{self, Face};
+use super::lane_draw::Stroke;
 use crate::automation::{self as au, AutoKey, AutoOwner, Envelope, Pt};
 use crate::params::Param;
 use crate::state::{self, Arrangement};
@@ -151,7 +152,7 @@ pub fn draw(canvas: &vg::Canvas, a: &Arrangement, (master_db, bpm): (f32, f32), 
             continue;
         }
         if g.track != usize::MAX {
-            canvas.draw_rect(band, &gfx::fill(AUTO_LANE_BG));
+            ed.grid.draw(canvas, &view, band, s, a.grid_opts.snap);
             canvas.draw_rect(vg::Rect::from_ltrb(rect.left, band.bottom, rect.right, band.bottom + hl), &gfx::fill(LINE));
         }
         // The lane's time selection: a neutral wash.
@@ -389,8 +390,8 @@ enum Gesture {
     /// A press on the line: a click adds a point there; a drag (it was
     /// added on press) moves it.
     Added { key: AutoKey, i: usize, press: (f32, f32), orig: (u32, f32), moved: bool },
-    /// Draw Mode: steps at the grid while dragging.
-    Draw { key: AutoKey },
+    /// Draw Mode: steps at the grid, or freehand, while dragging.
+    Draw { key: AutoKey, stroke: Stroke },
     /// A drag selecting time in a lane.
     Select { key: AutoKey, t0: u32, press: (f32, f32), moved: bool },
     /// Dragging the selected time's envelope.
@@ -407,6 +408,8 @@ pub struct Editor {
     pub hover: Option<(AutoKey, Option<usize>)>,
     /// The breakpoint last pressed (drawn selected).
     pub picked: Option<(AutoKey, usize)>,
+    /// The lanes' band with the grid lines.
+    grid: super::lane_grid::Strip,
     /// Each lane's line and dots as paths in band-local coordinates, rebuilt
     /// only when the envelope, the view or the geometry changes: the
     /// arrangement redraws every frame while it plays, and rebuilt paths cost
@@ -472,17 +475,16 @@ impl Editor {
         let mods = *cx.modifiers();
         let draw = s.piano.with_untracked(|p| p.draw);
         let (snap_t, env) = s.arrangement.with_untracked(|a| {
-            let t = a.view.x_to_tick(x as f64).max(0.0);
-            let t = if crate::input::bypass_snap(&mods) { t.round() as i64 } else { a.grid().round(t.round() as i64) };
-            (t.max(0) as u32, a.automation.get(&g.key).cloned())
+            (a.snap_x(x, crate::input::bypass_snap(&mods)), a.automation.get(&g.key).cloned())
         });
         cx.emit(crate::AppEvent::EditorFocus(crate::shortcuts::Ctx::Arrangement));
         self.picked = None;
         if draw {
             self.sel = None;
             cx.emit(crate::AppEvent::GestureBegin);
-            self.gesture = Some(Gesture::Draw { key: g.key.clone() });
-            self.draw_at(s, &g, x, y);
+            let mut stroke = Stroke::default();
+            s.arrangement.update(|a| stroke.draw(a, &g, x, y, crate::input::bypass_snap(&mods)));
+            self.gesture = Some(Gesture::Draw { key: g.key.clone(), stroke });
             return true;
         }
         let hit = env.as_ref().and_then(|e| s.arrangement.with_untracked(|a| Self::point_at(a, &g, e, x, y)));
@@ -542,21 +544,12 @@ impl Editor {
         true
     }
 
-    fn draw_at(&mut self, s: &Signals, g: &LaneGeo, x: f32, y: f32) {
-        let v = g.v_of(y);
-        s.arrangement.update(|a| {
-            let t = a.view.x_to_tick(x as f64).max(0.0) as u32;
-            let grid = a.grid().ticks.max(1);
-            a.automation.edit(&g.key).draw_steps(t, t + 1, grid, |_| v);
-        });
-    }
-
     /// The mouse moved with the button down.
     pub fn drag(&mut self, cx: &mut EventContext, s: &Signals, lanes: &[LaneGeo], x: f32, y: f32) {
         let mods = *cx.modifiers();
         let Some(gest) = self.gesture.as_mut() else { return };
         let key = match gest {
-            Gesture::Point { key, .. } | Gesture::Curve { key, .. } | Gesture::Added { key, .. } | Gesture::Draw { key } | Gesture::Select { key, .. } | Gesture::MoveSel { key, .. } => key.clone(),
+            Gesture::Point { key, .. } | Gesture::Curve { key, .. } | Gesture::Added { key, .. } | Gesture::Draw { key, .. } |Gesture::Select { key, .. } | Gesture::MoveSel { key, .. } => key.clone(),
         };
         let Some(g) = lanes.iter().find(|g| g.key == key).cloned() else { return };
         match gest {
@@ -573,7 +566,7 @@ impl Editor {
                 s.arrangement.update(|a| {
                     let dt = a.view.px_to_ticks((x - press.0) as f64);
                     let t = (orig.0 as f64 + dt).max(0.0);
-                    let t = if crate::input::bypass_snap(&mods) || mods.shift() { t.round() as i64 } else { a.grid().round(t.round() as i64) };
+                    let t = if mods.shift() { t.round() as i64 } else { a.step_held(crate::input::bypass_snap(&mods)).round(t.round() as i64) };
                     at = a.automation.edit(&g.key).move_to(i, t.max(0) as u32, v);
                 });
                 let _ = at;
@@ -585,27 +578,20 @@ impl Editor {
                 let i = *i;
                 s.arrangement.update(|a| a.automation.edit(&g.key).set_curve(i, c));
             }
-            Gesture::Draw { .. } => self.draw_at(s, &g, x, y),
+            Gesture::Draw { stroke, .. } => s.arrangement.update(|a| stroke.draw(a, &g, x, y, crate::input::bypass_snap(&mods))),
             Gesture::Select { t0, press, moved, .. } => {
                 if !*moved && (x - press.0).abs() < 3.0 {
                     return;
                 }
                 *moved = true;
                 let t0 = *t0;
-                let t = s.arrangement.with_untracked(|a| {
-                    let t = a.view.x_to_tick(x as f64).max(0.0) as i64;
-                    a.grid().round(t).max(0) as u32
-                });
+                let t = s.arrangement.with_untracked(|a| a.snap_x(x, crate::input::bypass_snap(&mods)));
                 let (a0, a1) = (t0.min(t), t0.max(t));
                 self.sel = (a1 > a0).then(|| LaneSel { key: g.key.clone(), t0: a0, t1: a1 });
             }
             Gesture::MoveSel { sel, press_x, base, .. } => {
                 let (sel, press_x, base) = (*sel, *press_x, base.clone());
-                let dt = s.arrangement.with_untracked(|a| {
-                    let d = a.view.px_to_ticks((x - press_x) as f64) as i64;
-                    let g = a.grid().ticks as i64;
-                    if crate::input::bypass_snap(&mods) { d } else { (d as f64 / g as f64).round() as i64 * g }
-                });
+                let dt = s.arrangement.with_untracked(|a| a.snap_delta(x - press_x, crate::input::bypass_snap(&mods)));
                 let dt = dt.max(-(sel.0 as i64));
                 s.arrangement.update(|a| {
                     let e = a.automation.edit(&g.key);
@@ -638,7 +624,14 @@ impl Editor {
                 self.picked = Some((key, i));
                 cx.emit(crate::AppEvent::GestureEnd);
             }
-            Gesture::Curve { .. } | Gesture::Draw { .. } | Gesture::MoveSel { .. } => {
+            Gesture::Draw { key, stroke } => {
+                s.arrangement.update(|a| {
+                    stroke.finish(a, &key);
+                    a.automation.prune();
+                });
+                cx.emit(crate::AppEvent::GestureEnd);
+            }
+            Gesture::Curve { .. } | Gesture::MoveSel { .. } => {
                 s.arrangement.update(|a| a.automation.prune());
                 cx.emit(crate::AppEvent::GestureEnd);
             }
@@ -676,9 +669,8 @@ impl Editor {
         }
         let v = g.v_of(y);
         s.arrangement.update(|a| {
-            let t = a.view.x_to_tick(x as f64).max(0.0);
-            let t = if crate::input::bypass_snap(&mods) { t.round() as i64 } else { a.grid().round(t.round() as i64) };
-            a.automation.edit(&g.key).add(t.max(0) as u32, v);
+            let t = a.snap_x(x, crate::input::bypass_snap(&mods));
+            a.automation.edit(&g.key).add(t, v);
         });
         cx.emit(crate::AppEvent::Commit);
         true

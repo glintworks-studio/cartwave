@@ -27,6 +27,7 @@ pub mod perf;
 pub mod reenable;
 pub mod render;
 mod saved;
+pub mod snap;
 pub mod shortcuts;
 pub mod songs;
 pub mod state;
@@ -3268,8 +3269,7 @@ impl AppState {
         self.send(Command::Stop);
         self.send(Command::Seek(0.0));
         let mut a = p.arrangement;
-        a.view = self.s.arrangement.with_untracked(|cur| cur.view);
-        a.snap = self.s.arrangement.with_untracked(|cur| cur.snap);
+        self.s.arrangement.with_untracked(|cur| a.keep_view(cur));
         self.s.arrangement.set(a);
         self.s.stress.set(false);
         self.s.transport.update(|t| {

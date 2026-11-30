@@ -324,6 +324,29 @@ mod tests {
         ]);
     }
 
+    /// Snap to Grid is a view setting: on or off, the project stays as saved,
+    /// the file keeps its text, and undo has no step for it. (A guard.)
+    #[test]
+    fn snap_to_grid_is_not_an_unsaved_change() {
+        for lane in [false, true] {
+            let mut m = App::new(lane);
+            m.on();
+            for on in [false, true] {
+                m.a().grid_opts.snap = on;
+                assert_eq!((m.unsaved(), m.file_differs(), m.h.steps()), (false, false, (0, 0)), "snap {on}");
+                let before = m.disk.clone();
+                m.save();
+                assert_eq!(m.disk, before, "snap {on}");
+            }
+            // An undo of an edit leaves the setting alone.
+            m.automate("track.gain");
+            m.a().grid_opts.snap = false;
+            m.undo();
+            assert!(!m.a().grid_opts.snap, "undo put the grid back on");
+            assert!(!m.unsaved(), "undone: as saved");
+        }
+    }
+
     /// The file's lanes that the track can't show now (it was locked since)
     /// stay in the file through the toggle.
     #[test]
