@@ -396,6 +396,7 @@ The rows below keep their numbers; where the new browser changed one, it says so
 | L6 | Locked track | Values quantised to register steps, applied on the frame tick (VISION) | L | ✓ |
 | L7 | Cmd+4 (Snap to Grid) | On: the lanes show the rows' grid lines, times snap and Draw Mode draws steps. Off: no lines in the lanes, no snapping, Draw Mode draws freehand. Alt (Cmd on macOS) held inverts it (R7, R49, R58). A view setting | L | built, not marked |
 | L8 | Drag a handle of a lane's time selection | Top / bottom: stretch vertically (Shift: fine). Left / right: stretch horizontally, snapped (Alt, Cmd on macOS, bypasses). Corners: skew. Alt (Option) mirrors the opposite handle. Points passed go, at the drop; one undo step. A handle goes before a breakpoint under it. On a handle, the outline shows what earlier drags did (manual 26.7.2; tests in `lane_warp.rs`, `tests/lane_handles.rs`) | L | built, not marked |
+| L9 | Right-click a lane ▸ Insert Shape | Sine, triangle, sawtooth, inverse sawtooth, square; ramps up or down from the value before or to the value after; ADSR. Into the time selection, else one grid step at the insert marker, over the parameter's range; a discrete parameter takes only the square. One undo step (R19; `lane_shapes.rs`) | L | built, not marked |
 
 ### 5.7 Export
 | # | Action | Result | Pri | CEO |

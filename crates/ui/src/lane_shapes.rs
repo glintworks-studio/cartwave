@@ -17,17 +17,12 @@
 //! the selection and the insert marker stay as they are. Outside the shape
 //! the envelope keeps its values, also in the middle of a curved segment.
 
-use vizia::prelude::{SignalGet, SignalUpdate};
+use vizia::prelude::*;
 
-#[cfg(test)]
-use crate::automation::{self as au, Envelope, Pt};
-use crate::automation::{AutoKey, AutoOwner};
-use crate::state::{Arrangement, MenuItem, TimeSel};
-#[cfg(test)]
-use crate::state::{MenuAction, MAX_SONG_TICKS};
-#[cfg(test)]
-use crate::views::autolanes;
-use crate::views::autolanes::{LaneGeo, LaneSel};
+use crate::automation::{self as au, AutoKey, AutoOwner, Envelope, Pt};
+use crate::params::Param;
+use crate::state::{Arrangement, MenuAction, MenuItem, SubMenu, TimeSel, MAX_SONG_TICKS};
+use crate::views::autolanes::{self, LaneGeo, LaneSel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -85,28 +80,158 @@ pub struct ShapeAt {
 }
 
 impl ShapeAt {
-    pub fn key(&self, a: &Arrangement) -> Option<AutoKey> {
-        let p = crate::automation::registry_for(&a.lanes, self.owner)?.into_iter().nth(self.param)?;
-        Some((self.owner, p.id.to_string()))
+    /// The lane's parameter and key (`None`: gone since the menu opened).
+    fn lane(&self, a: &Arrangement) -> Option<(Param, AutoKey)> {
+        let p = au::registry_for(&a.lanes, self.owner)?.into_iter().nth(self.param)?;
+        let k = (self.owner, p.id.to_string());
+        Some((p, k))
     }
 }
 
 /// Why a discrete parameter doesn't take the other shapes.
 pub const WHY_DISCRETE: &str = "Discrete steps: only the square fits.";
 
-/// Where a right-click at lane-space `y` inserts (`None`: not in a lane).
-pub fn site_at(_a: &Arrangement, _lanes: &[LaneGeo], _sel: Option<&LaneSel>, _time: Option<TimeSel>, _y: f32) -> Option<ShapeAt> {
-    None
+/// Where a right-click at lane-space `y` inserts (`None`: not in a lane): the
+/// lane's time selection, else the clips' where it covers the track, else one
+/// grid step at the insert marker.
+pub fn site_at(a: &Arrangement, lanes: &[LaneGeo], sel: Option<&LaneSel>, time: Option<TimeSel>, y: f32) -> Option<ShapeAt> {
+    let g = lanes.iter().find(|g| g.contains(y))?;
+    let param = au::registry_for(&a.lanes, g.key.0)?.iter().position(|p| p.id == g.param.id)?;
+    let own = sel.filter(|s| s.key == g.key).map(|s| (s.t0, s.t1));
+    let clips = time.filter(|t| (t.lane0..=t.lane1).contains(&g.track)).map(|t| (t.start, t.end));
+    let (t0, t1) = own.or(clips).unwrap_or_else(|| {
+        let step = a.grid().ticks;
+        let t = if a.insert.0 < MAX_SONG_TICKS { a.insert.0 } else { MAX_SONG_TICKS - step };
+        (t, (t + step).min(MAX_SONG_TICKS))
+    });
+    (t1 > t0).then_some(ShapeAt { owner: g.key.0, param, t0, t1 })
 }
 
-/// The shapes as menu items.
-pub fn menu(_a: &Arrangement, _at: ShapeAt) -> Vec<MenuItem> {
-    Vec::new()
+/// The shapes as menu items; a discrete parameter's others are off (26.6.3).
+pub fn menu(a: &Arrangement, at: ShapeAt) -> Vec<MenuItem> {
+    let discrete = at.lane(a).is_some_and(|(p, _)| p.stepped);
+    let mut v: Vec<MenuItem> = Shape::ALL
+        .into_iter()
+        .map(|s| MenuItem::new(MenuAction::InsertShape(at, s), s.name()).off_if(discrete && s != Shape::Square, WHY_DISCRETE))
+        .collect();
+    v.insert(5, MenuItem::sep());
+    v
 }
 
-/// Inserts `shape`. Returns whether it did.
-pub fn apply(_a: &mut Arrangement, _master_db: f32, _at: ShapeAt, _shape: Shape) -> bool {
-    false
+/// A right-click's menu in a lane: Insert Shape ▸ above the empty space's
+/// items (`rest`); Main's lane keeps the grid's alone of those (it has no
+/// clips).
+pub fn lane_menu(at: ShapeAt, mut rest: Vec<MenuItem>) -> Vec<MenuItem> {
+    if at.owner == AutoOwner::Main {
+        rest.drain(..rest.len() - 1);
+    }
+    let mut v = vec![MenuItem::new(MenuAction::Sub(SubMenu::Shapes(at)), "Insert Shape"), MenuItem::sep()];
+    v.append(&mut rest);
+    v
+}
+
+/// A right-click in a lane: opens its menu. Returns whether one was there.
+pub fn press(cx: &mut EventContext, s: &crate::Signals, lanes: &[LaneGeo], sel: Option<&LaneSel>, y: f32) -> bool {
+    let time = s.time_sel.get_untracked();
+    let Some(at) = s.arrangement.with_untracked(|a| site_at(a, lanes, sel, time, y)) else { return false };
+    let k = cx.scale_factor();
+    cx.emit(crate::AppEvent::ContextMenu(crate::edit::MenuSite::AutoLane(at), cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
+    true
+}
+
+/// The curve a segment needs to go through `r` of its way halfway along.
+fn through(r: f64) -> f32 {
+    (2.0 * r - 1.0) as f32
+}
+
+/// The shape's points over `len` ticks, from 0. `before`, `after`: the
+/// envelope's values beside it.
+fn points(shape: Shape, p: &Param, len: u32, before: f32, after: f32) -> Vec<Pt> {
+    let at = |n: u32, of: u32| (len as u64 * n as u64 / of as u64) as u32;
+    let v = |x: f32| au::denorm(p, x);
+    let (lo, hi) = (v(0.0), v(1.0));
+    let pt = |n: u32, of: u32, v: f32| Pt::new(at(n, of), v);
+    let line = |a: f32, b: f32| vec![Pt::new(0, a), Pt::new(len, b)];
+    match shape {
+        Shape::Sine => {
+            // Curved pieces, each through the sine halfway along.
+            const N: u32 = 16;
+            let s = |i: f64| (i / N as f64 * std::f64::consts::TAU).sin();
+            (0..=N)
+                .map(|i| {
+                    let x = i as f64;
+                    let c = if i == N { 0.0 } else { through((s(x + 0.5) - s(x)) / (s(x + 1.0) - s(x))) };
+                    Pt { c, ..pt(i, N,v((0.5 + 0.5 * s(x)) as f32)) }
+                })
+                .collect()
+        }
+        Shape::Triangle => vec![pt(0, 2, lo), pt(1, 2, hi), pt(2, 2, lo)],
+        Shape::Sawtooth => line(lo, hi),
+        Shape::InverseSawtooth => line(hi, lo),
+        Shape::Square => vec![pt(0, 2, hi), pt(1, 2, hi), pt(1, 2, lo), pt(2, 2, lo)],
+        Shape::RampUpFrom => line(before, hi),
+        Shape::RampDownFrom => line(before, lo),
+        Shape::RampUpTo => line(lo, after),
+        Shape::RampDownTo => line(hi, after),
+        Shape::Adsr => vec![pt(0, 4, lo), pt(1, 4, hi), pt(2, 4, v(0.5)), pt(3, 4, v(0.5)), pt(4, 4, lo)],
+    }
+}
+
+/// A point at `t` inside a segment, which keeps its course: the two pieces of
+/// a curve `x / (x + (1 − x) k)` are such curves too, their k the ratios of
+/// the denominator at the split and at its ends.
+fn split(e: &mut Envelope, t: u32) {
+    // (`segment_at` is only for ticks from the first point on.)
+    if e.points.first().is_none_or(|p| p.t >= t) {
+        return;
+    }
+    let Some(i) = e.segment_at(t as f64).filter(|i| e.points[*i].t < t) else { return };
+    let (a, b) = (e.points[i], e.points[i + 1]);
+    let Some(v) = e.value_at(t as f64) else { return };
+    let c = (a.c as f64).clamp(-0.98, 0.98);
+    let k = (1.0 - c) / (1.0 + c);
+    let x = (t - a.t) as f64 / (b.t - a.t) as f64;
+    let d = x + (1.0 - x) * k;
+    let curve = |k: f64| ((1.0 - k) / (1.0 + k)) as f32;
+    e.points[i].c = curve(k / d);
+    e.points.insert(i + 1, Pt { t, v, c: curve(d) });
+}
+
+/// Inserts `shape`. Returns whether it did (a discrete parameter takes only
+/// the square; the lane may be gone).
+pub fn apply(a: &mut Arrangement, master_db: f32, at: ShapeAt, shape: Shape) -> bool {
+    let Some((p, key)) = at.lane(a) else { return false };
+    if (p.stepped && shape != Shape::Square) || at.t1 <= at.t0 {
+        return false;
+    }
+    let (t0, t1) = (at.t0, at.t1);
+    let flat = match a.automation.get(&key) {
+        Some(_) => None,
+        None => {
+            let track = a.lanes.iter().position(|l| AutoOwner::Track(l.id) == at.owner).unwrap_or(usize::MAX);
+            let g = LaneGeo { track, k: 0, key: key.clone(), param: p.clone(), top: 0.0, h: 0.0, stepped: false, overridden: false };
+            Some(autolanes::static_value(a, master_db, &g))
+        }
+    };
+    let e = a.automation.edit(&key);
+    if let Some(v) = flat {
+        *e = Envelope::new(vec![Pt::new(t0, v), Pt::new(t1, v)]);
+    }
+    split(e, t0);
+    split(e, t1);
+    // The values just outside, and the curve that leaves the far edge.
+    let first = e.points.partition_point(|q| q.t < t0);
+    let last = e.points.partition_point(|q| q.t <= t1);
+    let before = e.points.get(first).filter(|q| q.t == t0).map(|q| q.v).or_else(|| e.value_at(t0 as f64));
+    let end = last.checked_sub(1).map(|i| e.points[i]).filter(|q| q.t == t1);
+    let after = end.map(|q| q.v).or_else(|| e.value_at(t1 as f64));
+    let (Some(before), Some(after)) = (before, after) else { return false };
+    let clip = points(shape, &p, t1 - t0, before, after);
+    e.paste(t0, t1 - t0, &clip);
+    if let Some(i) = e.points.iter().rposition(|q| q.t == t1) {
+        e.points[i].c = end.map_or(0.0, |q| q.c);
+    }
+    true
 }
 
 impl crate::AppState {

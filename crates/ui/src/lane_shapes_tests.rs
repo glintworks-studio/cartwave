@@ -191,6 +191,20 @@ fn the_menu_lists_the_shapes() {
     assert_eq!(w % 4.0, 0.0);
 }
 
+/// Every label and the disabled reason fit the 240 px menu (12 px in from
+/// the rows, 4 px in from the edge; 12 and 11 px text) on one line.
+#[test]
+fn the_texts_fit_the_menu() {
+    use crate::views::gfx::{self, Face};
+    let room = 240.0 - 2.0 * (4.0 + 12.0);
+    let label = gfx::font(Face::Medium, 12.0);
+    let reason = gfx::font(Face::Medium, 11.0);
+    let widest = Shape::ALL.iter().map(|s| gfx::text_width(&label, s.name())).fold(0.0, f32::max);
+    let why = gfx::text_width(&reason, WHY_DISCRETE);
+    println!("widest label {widest:.1} px, reason {why:.1} px, room {room} px");
+    assert!(widest > 0.0 && widest <= room && why > 0.0 && why <= room);
+}
+
 /// Without a selection: at the marker, one grid step, at any grid.
 #[test]
 fn at_the_marker_it_is_one_grid_step() {
@@ -225,7 +239,20 @@ fn the_site_is_the_selection_or_the_marker() {
     assert_eq!(get(None, Some(ts)), Some((0, 3840)));
     assert_eq!(get(None, Some(TimeSel { lane0: 1, lane1: 2, ..ts })), Some(marker));
     assert_eq!(site_at(&a, l, None, None, g.top - 1.0), None);
-    assert_eq!(site_at(&a, l, None, None, y).unwrap().key(&a), Some(g.key.clone()));
+    assert_eq!(site_at(&a, l, None, None, y).unwrap().lane(&a).unwrap().1, g.key);
+}
+
+/// The lane's menu: Insert Shape first; Main's has the grid's item besides.
+#[test]
+fn the_lane_menu() {
+    for (id, n) in [("track.pan", 5), ("main.gain", 3)] {
+        let (a, g) = setup(id, &[]);
+        let at = site(&a, &g, None);
+        let rest = ["a", "b", "grid"].map(|l| MenuItem::new(MenuAction::Info, l)).to_vec();
+        let m = lane_menu(at, rest);
+        assert_eq!((m[0].action, m[1].action), (MenuAction::Sub(SubMenu::Shapes(at)), MenuAction::Separator));
+        assert_eq!((m.len(), m.last().unwrap().label.as_str()), (n, "grid"), "{id}");
+    }
 }
 
 /// The song's last cell: the shape ends with the song; and the first one.
