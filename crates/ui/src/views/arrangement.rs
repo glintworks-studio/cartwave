@@ -15,6 +15,9 @@ use super::clip::{self, ClipAnim, ClipPaint};
 use super::gfx::{self, Face};
 use super::chrome::TrackRow;
 
+mod carry;
+use carry::carry_moved;
+
 thread_local! {
     /// The arrangement's left and right edges and scale as last drawn
     /// (physical px), so a browser drag can find the clip under the pointer.
@@ -128,21 +131,6 @@ pub(crate) fn clip_range(a: &state::Arrangement, anchor: Option<u32>, id: u32) -
     // The anchor stays the range's start (a second Shift-click re-ranges from it).
     v.insert(0, x.id);
     v
-}
-
-/// The clips of `origins` were dropped where they are now: their automation
-/// goes with them.
-fn carry_moved(a: &mut state::Arrangement, origins: &[Origin]) {
-    use crate::automation::{AutoOwner::Track, Carry};
-    let moves: Vec<Carry> = origins
-        .iter()
-        .filter_map(|o| {
-            let c = a.clip(o.id)?;
-            let (from, to) = (Track(a.lanes.get(o.lane)?.id), Track(a.lanes.get(c.lane)?.id));
-            Some(Carry { from, to, start: o.start, len: o.len, dt: c.start_ticks as i64 - o.start as i64 })
-        })
-        .collect();
-    a.automation.carry_all(&moves);
 }
 
 pub struct Arrangement {
