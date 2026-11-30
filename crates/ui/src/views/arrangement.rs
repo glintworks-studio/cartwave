@@ -19,6 +19,8 @@ mod carry;
 #[cfg(test)]
 use carry::carry_moved;
 mod copy_auto;
+#[cfg(test)]
+mod outside_tests;
 
 thread_local! {
     /// The arrangement's left and right edges and scale as last drawn
