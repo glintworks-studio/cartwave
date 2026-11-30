@@ -42,6 +42,8 @@ pub enum MenuSite {
     AutoParam(usize, usize),
     /// A parameter's control: its own menu (`reenable.rs`).
     Param(crate::automation::AutoOwner, &'static str),
+    /// An automation lane's time selection.
+    AutoTime(crate::simplify::LaneTime),
     /// An item in the browser: its collections (and a user preset's Rename,
     /// Delete, Show in Explorer).
     BrowserItem(crate::bank::Item),
@@ -816,6 +818,7 @@ impl AppState {
                     .map(|st| MenuItem::new(MenuAction::SpectrumStyle(*st), st.label()).checked(*st == cur))
                     .collect()
             }
+            MenuSite::AutoTime(at) => self.s.arrangement.with_untracked(|a| crate::simplify::menu(a, at)),
             MenuSite::AutoParam(lane, k) => {
                 let (reg, cur) = self.s.arrangement.with_untracked(|a| {
                     let owner = a.lanes.get(lane).map(|l| crate::automation::AutoOwner::Track(l.id));
@@ -1020,6 +1023,15 @@ impl AppState {
             MenuAction::AutoLaneAdd(lane) => self.auto_lanes_cmd(lane, |a| a.auto_lane_add(lane)),
             MenuAction::AutoLaneRemove(lane, k) => self.auto_lanes_cmd(lane, |a| a.auto_lane_remove(lane, k)),
             MenuAction::ReEnableParam(owner, id) => self.re_enable_param(owner, id),
+            MenuAction::SimplifyEnvelope(at) => {
+                let mut done = None;
+                self.s.arrangement.update(|a| done = crate::simplify::apply(a, at));
+                self.commit();
+                if crate::dev::enabled() {
+                    eprintln!("dev: simplify envelope {done:?}");
+                }
+                self.set_status(crate::simplify::message(done));
+            }
             MenuAction::Collect(item, k) => {
                 crate::collections::toggle(&mut self.settings.collections, k as usize, item);
                 self.save_settings();
