@@ -97,7 +97,9 @@ struct Drag {
 /// Clips can't be moved onto a dimmed track (F-04), but a drag passes one to
 /// the open tracks beyond it (R53). Where a clip would land on a dimmed track
 /// or past the ends, the drag holds at the nearest rows on the way that fit
-/// them all (the reference's behaviour there is unverified).
+/// them all. The reference manual says only that a clip is dragged to another
+/// track (6.7); on a track that can't take the clip it is silent (unverified),
+/// so F-04 decides.
 fn drag_rows(a: &state::Arrangement, chip: state::SoundChip, origins: &[Origin], want: i64) -> i64 {
     let n = a.lanes.len() as i64;
     let fits = |d: i64| {
@@ -1959,6 +1961,82 @@ mod drag_tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The specification, over every song of 1 to 6 tracks, every set of dimmed
+    /// tracks, every set of tracks with a dragged clip (dimmed ones too) and
+    /// every distance, past both ends:
+    ///  1. the clips move towards the mouse, never further than it went;
+    ///  2. if they move, every clip lands on a track, and not a dimmed one;
+    ///  3. no distance between theirs and the mouse's would do (so they stay
+    ///     only if none would).
+    ///
+    /// `dimmed` is a plain array: the check asks nothing of the code under test.
+    #[test]
+    fn every_drag_over_up_to_six_tracks_follows_the_specification() {
+        let full = tracks(&[]);
+        let (mut cases, mut moved, mut held, mut passed) = (0u32, 0u32, 0u32, 0u32);
+        for n in 1..=6usize {
+            for dim in 0..1u32 << n {
+                let dimmed: Vec<bool> = (0..n).map(|i| dim >> i & 1 == 1).collect();
+                let mut a = full.clone();
+                a.lanes.truncate(n);
+                for (l, &d) in a.lanes.iter_mut().zip(&dimmed) {
+                    l.lock = d.then_some(chip::driver::LANE_V1);
+                }
+                for set in 1..1u32 << n {
+                    let from: Vec<usize> = (0..n).filter(|i| set >> i & 1 == 1).collect();
+                    let origins: Vec<Origin> = from
+                        .iter()
+                        .map(|&lane| Origin { id: lane as u32 + 1, lane, start: 0, len: 1, notes: Vec::new() })
+                        .collect();
+                    let lands = |d: i64| from.iter().all(|&l| usize::try_from(l as i64 + d).is_ok_and(|to| to < n && !dimmed[to]));
+                    for want in -(n as i64) - 1..=n as i64 + 1 {
+                        let d = drag_rows(&a, CHIP, &origins, want);
+                        let case = || format!("{n} tracks, dimmed {dimmed:?}, clips on {from:?}, mouse {want}: moved {d}");
+                        assert!(d == 0 || (d.signum() == want.signum() && d.abs() <= want.abs()), "1. {}", case());
+                        assert!(d == 0 || lands(d), "2. {}", case());
+                        for further in d.abs() + 1..=want.abs() {
+                            assert!(!lands(further * want.signum()), "3. {further} rows would do: {}", case());
+                        }
+                        cases += 1;
+                        moved += (d != 0) as u32;
+                        held += (d != want) as u32;
+                        passed += from.iter().any(|&l| (1..d.abs()).any(|i| dimmed[(l as i64 + i * d.signum()) as usize])) as u32;
+                    }
+                }
+            }
+        }
+        println!("drag_rows: {cases} cases; {moved} moved, {held} stopped short, {passed} passed a dimmed track");
+        // Every case ran: n tracks have 2^n dimmed sets, 2^n - 1 clip sets, 2n + 3 distances.
+        assert_eq!(cases, (1..=6u32).map(|n| (1 << n) * ((1 << n) - 1) * (2 * n + 3)).sum::<u32>());
+        assert!(moved > 0 && held > 0 && passed > 0);
+    }
+
+    /// 64 tracks and 1024 dragged clips, in the slowest case (the last clip
+    /// alone doesn't fit, so most distances are tried in full), is a small part
+    /// of a frame.
+    #[test]
+    fn a_drag_over_64_tracks_is_fast() {
+        let mut a = tracks(&[]);
+        a.lanes = vec![a.lanes[0].clone(); 64];
+        a.lanes[63].lock = Some(chip::driver::LANE_V1);
+        let one = |lane: usize| Origin { id: 1, lane, start: 0, len: 1, notes: Vec::new() };
+        // All on the first track but the last clip, on the one above the
+        // dimmed bottom track: it has nowhere to go down.
+        let mut origins: Vec<Origin> = (0..1023).map(|_| one(0)).collect();
+        origins.push(one(62));
+        const N: u32 = 200;
+        let t0 = std::time::Instant::now();
+        for _ in 0..N {
+            assert_eq!(std::hint::black_box(drag_rows(&a, CHIP, std::hint::black_box(&origins), 63)), 0);
+        }
+        let us = t0.elapsed().as_secs_f64() * 1e6 / N as f64;
+        println!("drag_rows: 64 tracks, 1024 clips, slowest case: {us:.2} us");
+        // The speed limit is for optimised code; debug builds still run the rest.
+        if !cfg!(debug_assertions) {
+            assert!(us < 1000.0, "{us:.2} us");
         }
     }
 }
