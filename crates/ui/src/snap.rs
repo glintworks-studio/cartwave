@@ -1,0 +1,93 @@
+//! Snap to Grid (Ctrl+4 / Cmd+4) in the arrangement and its automation lanes
+//! (Live 12 manual 6.10 and 26.6.2): a view setting, never in the file, in
+//! undo or in the unsaved mark.
+
+use crate::state::{Arrangement, Step};
+
+impl Arrangement {
+    /// The grid for one gesture. `key`: the bypass key (Alt, Cmd on macOS;
+    /// `input::bypass_snap`) is held: it suspends the grid while it is on and
+    /// turns it on while it is off (manual 6.10).
+    pub fn step_held(&self, key: bool) -> Step {
+        let g = self.grid();
+        Step { on: g.on && !key, ..g }
+    }
+
+    /// The tick a gesture at `x` (lane-local logical px) means.
+    pub fn snap_x(&self, x: f32, key: bool) -> u32 {
+        let t = self.view.x_to_tick(x as f64).max(0.0).round() as i64;
+        self.step_held(key).round(t).max(0) as u32
+    }
+
+    /// How far a drag of `dx` logical px moves something in time: whole grid
+    /// steps while the grid is on.
+    pub fn snap_delta(&self, dx: f32, key: bool) -> i64 {
+        let d = self.view.px_to_ticks(dx as f64);
+        if key {
+            return d as i64;
+        }
+        let g = self.grid().ticks as i64;
+        (d / g as f64).round() as i64 * g
+    }
+
+    /// Another project replaces `cur`: what belongs to the view, not to the
+    /// project, stays (the zoom and the grid).
+    pub fn keep_view(&mut self, cur: &Arrangement) {
+        self.view = cur.view;
+        self.snap = cur.snap;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{Arrangement, GridOpts, Snap, PPQ};
+
+    fn arr(on: bool) -> Arrangement {
+        let mut a = Arrangement::new_project();
+        a.grid_opts.snap = on;
+        a
+    }
+
+    /// Manual 6.10: the key suspends the grid while it is on, and turns it on
+    /// while it is off.
+    #[test]
+    fn the_key_inverts_snap_to_grid() {
+        for (on, key, want) in [(true, false, true), (true, true, false), (false, false, false), (false, true, true)] {
+            assert_eq!(arr(on).step_held(key).on, want, "snap {on}, key {key}");
+        }
+        assert_eq!(arr(false).step_held(true).ticks, PPQ / 4, "the grid's own size");
+    }
+
+    #[test]
+    fn a_position_snaps_only_while_the_grid_is_on() {
+        for (on, key, snapped) in [(true, false, true), (true, true, false), (false, false, false), (false, true, true)] {
+            let a = arr(on);
+            let x = a.view.tick_to_x(1000.0) as f32;
+            assert_eq!(a.snap_x(x, key), if snapped { 960 } else { 1000 }, "snap {on}, key {key}");
+        }
+        assert_eq!(arr(true).snap_x(-50.0, false), 0, "never before the song's start");
+    }
+
+    /// A time selection's envelope drags by whole steps only while the grid is on.
+    #[test]
+    fn a_drag_moves_by_steps_only_while_the_grid_is_on() {
+        for (on, key, want) in [(true, false, 240), (true, true, 300), (false, false, 300), (false, true, 240)] {
+            let a = arr(on);
+            let d = a.snap_delta((300.0 * a.view.px_per_tick) as f32, key);
+            assert!((d - want).abs() <= 1, "snap {on}, key {key}: moved {d}, expected {want}");
+        }
+    }
+
+    /// Opening a project keeps the view's settings, Snap to Grid with them.
+    #[test]
+    fn opening_a_project_keeps_the_grid() {
+        let mut cur = arr(false);
+        cur.snap = Snap::Quarter;
+        cur.grid_opts.adaptive = true;
+        cur.view.scroll_ticks = 960.0;
+        let mut a = Arrangement::new_project();
+        assert_eq!(a.grid_opts, GridOpts::default());
+        a.keep_view(&cur);
+        assert_eq!((a.grid_opts, a.snap, a.view), (cur.grid_opts, cur.snap, cur.view));
+    }
+}
