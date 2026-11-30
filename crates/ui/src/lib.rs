@@ -22,6 +22,7 @@ pub mod midi_drop;
 pub mod instruments;
 pub mod user_presets;
 pub mod input;
+pub mod lane_heads;
 pub mod mock;
 pub mod notes;
 pub mod params;
@@ -4572,6 +4573,7 @@ impl AppState {
                 }
                 self.set_status(if any { "Automation re-enabled: every overridden control follows its envelope again." } else { "Nothing to re-enable: no control is overridden." }.into());
             }
+            Action::DeleteAutomation => return false,
             Action::DevStats => cx.emit(AppEvent::ToggleStats),
             Action::DevStress => cx.emit(AppEvent::ToggleStress),
             Action::DevReloadStyles => cx.emit(WindowEvent::ReloadStyles),
