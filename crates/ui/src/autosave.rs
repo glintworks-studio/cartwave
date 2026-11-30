@@ -12,14 +12,26 @@ use crate::history::Doc;
 pub(crate) struct Autosave {
     /// The document last written to the recovery file.
     written: Option<Doc>,
-    /// The write in progress.
-    writing: Option<JoinHandle<Result<(), String>>>,
+    /// The write in progress, or ended since the last interval, and its
+    /// document: written only once the write has succeeded.
+    writing: Option<(Doc, JoinHandle<Result<(), String>>)>,
 }
 
 impl Autosave {
     /// An autosave is due: write `project` (whose document is `d`) to `path`
-    /// on a thread, unless the recovery file has `d` already.
+    /// on a thread, unless the recovery file has `d` already. A write that
+    /// failed left the file as it was, so `d` is tried again here. A write
+    /// still in progress is left to end (two would share the temporary file).
     pub(crate) fn due(&mut self, d: Doc, path: Option<PathBuf>, project: impl FnOnce() -> Project) {
+        if self.writing.as_ref().is_some_and(|(_, w)| !w.is_finished()) {
+            return;
+        }
+        if let Some((doc, w)) = self.writing.take() {
+            // A write that panicked failed too.
+            if matches!(w.join(), Ok(Ok(()))) {
+                self.written = Some(doc);
+            }
+        }
         if self.written.as_ref().is_some_and(|w| w.same_as(&d)) {
             return;
         }
@@ -31,8 +43,7 @@ impl Autosave {
 
     /// Starts the write of `d`.
     fn begin(&mut self, d: Doc, write: impl FnOnce() -> Result<(), String> + Send + 'static) {
-        self.written = Some(d);
-        self.writing = Some(std::thread::spawn(write));
+        self.writing = Some((d, std::thread::spawn(write)));
     }
 }
 
@@ -82,7 +93,7 @@ mod tests {
                 *tries += 1;
                 p
             });
-            if let Some(w) = &self.a.writing {
+            if let Some((_, w)) = &self.a.writing {
                 while !w.is_finished() {
                     std::thread::yield_now();
                 }
@@ -165,7 +176,7 @@ mod tests {
         });
         go.send(()).unwrap();
         assert!(!second, "a second write started during the first");
-        while r.a.writing.as_ref().is_some_and(|w| !w.is_finished()) {
+        while r.a.writing.as_ref().is_some_and(|(_, w)| !w.is_finished()) {
             std::thread::yield_now();
         }
         r.interval();
