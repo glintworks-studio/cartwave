@@ -224,11 +224,12 @@ mod tests {
         a.auto_lanes_only(0, vec!["track.gain".into()]);
         add(&mut a, 0, 0, Add::Duplicate);
         add(&mut a, 0, 0, Add::Duplicate);
-        assert_eq!(a.auto_lanes(0), ["track.gain", "track.gain"], "at most two");
+        add(&mut a, 0, 0, Add::Duplicate);
+        assert_eq!(a.auto_lanes(0), ["track.gain"; 3], "the lane and at most two duplicates");
         add(&mut a, 0, 0, Add::Automated);
-        assert_eq!(a.auto_lanes(0), ["track.gain", "track.gain", "track.pan"]);
+        assert_eq!(a.auto_lanes(0), ["track.gain", "track.gain", "track.gain", "track.pan"]);
         add(&mut a, 0, 0, Add::One);
-        assert_eq!(a.auto_lanes(0).len(), 4);
+        assert_eq!(a.auto_lanes(0).len(), 5);
     }
 
     #[test]
