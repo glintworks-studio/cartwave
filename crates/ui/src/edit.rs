@@ -40,6 +40,8 @@ pub enum MenuSite {
     Voice(usize),
     /// Batch 5: an automation lane's parameter chooser (track row, lane).
     AutoParam(usize, usize),
+    /// An automation lane (`lane_shapes.rs`).
+    AutoLane(crate::lane_shapes::ShapeAt),
     /// A parameter's control: its own menu (`reenable.rs`).
     Param(crate::automation::AutoOwner, &'static str),
     /// An automation lane's time selection, over what is there without it.
@@ -799,7 +801,7 @@ impl AppState {
             (n, total > lanes.len())
         });
         let items: Vec<MenuItem> = match site {
-            MenuSite::Clip(_) | MenuSite::Empty | MenuSite::AutoTime(..) => {
+            MenuSite::Clip(_) | MenuSite::Empty | MenuSite::AutoTime(..) | MenuSite::AutoLane(_) => {
                 let (unique_off, lane_off) = self.instrument_menu_state();
                 let f = Facts {
                     has_cb: self.clip_board.is_some(),
@@ -932,6 +934,7 @@ impl AppState {
                 ]
             }
         };
+        let items = if let MenuSite::AutoLane(at) = site { crate::lane_shapes::lane_menu(at, items) } else { items };
         if crate::dev::enabled() {
             // The harness checks the items (UX.md §5); "-" marks a disabled one.
             let list: Vec<String> = items.iter().filter(|i| i.action != MenuAction::Separator).map(|i| format!("{}{}", if i.enabled { "" } else { "-" }, i.label)).collect();
@@ -978,6 +981,7 @@ impl AppState {
                 colour_grid(cur, move |c| MenuAction::TrackColor(lane, c))
             }
             SubMenu::InsertTrack => chip::voice::VoiceKind::ALL.iter().map(|&k| MenuItem::new(MenuAction::InsertTrack(k), crate::tracks::kind_name(k))).collect(),
+            SubMenu::Shapes(at) => self.s.arrangement.with_untracked(|a| crate::lane_shapes::menu(a, at)),
             SubMenu::Lock(lane) => self.lock_menu_items(lane),
             SubMenu::Voices(lane) => {
                 let cur = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(0, |l| l.voices));

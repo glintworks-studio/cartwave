@@ -611,6 +611,8 @@ pub enum SubMenu {
     Lock(usize),
     /// Voices ▸ (a studio track's polyphony cap).
     Voices(usize),
+    /// Insert Shape ▸ (an automation lane).
+    Shapes(crate::lane_shapes::ShapeAt),
 }
 
 /// One row of a context menu.

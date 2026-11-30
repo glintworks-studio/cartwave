@@ -360,6 +360,8 @@ impl View for MainLane {
                     let k = cx.scale_factor();
                     cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Main), cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
                     meta.consume();
+                } else if crate::lane_shapes::press(cx, &s, &lanes, self.ed.sel.as_ref(), y) {
+                    meta.consume();
                 }
             }
             WindowEvent::MouseUp(MouseButton::Left) if self.ed.busy() => {

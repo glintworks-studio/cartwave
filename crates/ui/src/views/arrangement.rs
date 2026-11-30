@@ -705,6 +705,8 @@ impl Arrangement {
                 Some(at) => crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Clip(id)),
                 None => crate::edit::MenuSite::Clip(id),
             }
+        } else if in_lane.is_none() && crate::lane_shapes::press(cx, &self.s, &self.s.arrangement.with_untracked(super::autolanes::lanes), self.auto.sel.as_ref(), my) {
+            return;
         } else {
             let tick = self.s.arrangement.with_untracked(|a| a.view.x_to_tick(mx as f64));
             let (_, lane) = self.tick_lane_at(mx, my, false);
