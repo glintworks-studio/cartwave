@@ -186,8 +186,8 @@ impl Core {
                 Command::Bpm(b) => mix.player.set_bpm(b),
                 Command::LoopEnd(t) => mix.player.set_loop_end(t),
                 Command::LoopStart(t) => mix.player.set_loop_start(t),
-                Command::Preview { lane, note } => preview(&mut mix.player, &mut self.preview_serial, lane, note),
-                Command::Audition { lane, pitch } => preview(&mut mix.player, &mut self.preview_serial, lane, Some((pitch, None))),
+                Command::Preview { lane, note } => preview(&mut mix.player, &mut self.preview_serial, lane, note, false),
+                Command::Audition { lane, pitch } => preview(&mut mix.player, &mut self.preview_serial, lane, Some((pitch, None)), true),
                 Command::Mute(m) => mix.player.driver.mute = m,
                 Command::Solo(m) => mix.player.driver.solo = m,
                 Command::Param { lane, id, value } => {
@@ -416,9 +416,11 @@ impl Core {
     }
 }
 
-/// Puts `note` in `lane`'s preview slot (`None` releases).
-fn preview(p: &mut chip::player::Player, serial: &mut u32, lane: u8, note: Option<(u8, Option<u8>)>) {
+/// Puts `note` in `lane`'s preview slot (`None` releases). `audition`: it
+/// plays the song's preview instrument.
+fn preview(p: &mut chip::player::Player, serial: &mut u32, lane: u8, note: Option<(u8, Option<u8>)>, audition: bool) {
     if let Some(slot) = p.driver.preview.get_mut(lane as usize) {
+        p.driver.auditions = p.driver.auditions & !(1 << lane) | (audition as u8) << lane;
         *serial = serial.wrapping_add(1);
         let start = *serial;
         *slot = note.map(|(pitch, volume)| chip::driver::Note { start, end: u32::MAX, pitch, volume, inst: chip::instrument::NONE });
