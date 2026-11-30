@@ -273,9 +273,10 @@ the RF modulator path is not modelled.
 
 - **Commands:** song snapshots, play/stop/seek, BPM, loop end, mute/solo masks, per-lane
   parameters, VRC6 on/off, filter, gain. Test-only commands: stall, pilot tone, click.
-  - A command the full queue (1024) refuses is held on the UI thread, in order, the newest of each
-    kind only (per lane, per control), and queued by the next `send` or pump tick (B9). The log's
-    "dropped commands" counts these refusals; nothing is lost.
+  - A command the full queue (1024) refuses is held on the UI thread, in order, without the held
+    ones it leaves nothing to do (`command::hold`: the newest per lane and control; the transport's
+    only where the result is the same), and queued by the next `send` or pump tick (B9). At most
+    about 240 are held. The log's "dropped commands" counts these refusals; nothing is lost.
 - **Snapshots.**
   - The UI hashes the audible content each pump tick. On a change it builds a `SongSnapshot` and
     sends it. That is at most one per pump tick (4 ms while active), so up to 250 a second; test B

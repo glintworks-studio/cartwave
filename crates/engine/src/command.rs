@@ -4,6 +4,7 @@ use crate::song::SongSnapshot;
 use crate::studio::Rack;
 use chip::driver::ParamId;
 use chip::filter::FilterMode;
+use std::collections::VecDeque;
 
 pub enum Command {
     /// Replace the song. The old snapshot is returned to the UI thread to be
@@ -54,16 +55,102 @@ pub enum Command {
     TestMarker(bool),
 }
 
-impl Command {
-    /// Whether `self`, sent after `old` with neither applied yet, leaves
-    /// nothing for `old` to do: every command sets a state (of one lane's
-    /// control, or of the engine), so the same one sent later replaces it.
-    pub(crate) fn supersedes(&self, old: &Command) -> bool {
-        use Command::{Param, Preview};
-        match (self, old) {
-            (Param { lane: a, id: i, .. }, Param { lane: b, id: j, .. }) => a == b && i == j,
-            (Preview { lane: a, .. }, Preview { lane: b, .. }) => a == b,
-            _ => std::mem::discriminant(self) == std::mem::discriminant(old),
+/// Adds `cmd` to the commands waiting for room in the queue (oldest first),
+/// leaving out those that no longer change anything: the state after the rest
+/// is the state after all of them, and none of them moves. The list stays
+/// short whatever is sent (about 240 commands at most: one per control, plus
+/// `LOOP_ENDS`).
+///
+/// Most commands set a state nothing else reads, so the newest replaces the
+/// one before it. The transport's don't: `Play` clears the auditions, but
+/// only from a stop; a seek and a loop end wrap the position by the loop as it
+/// is then.
+pub(crate) fn hold(held: &mut VecDeque<Command>, cmd: Command) {
+    use Command::{LoopEnd, LoopStart, Param, Play, Preview, Seek, Stop};
+    let playing = held.iter().rev().find_map(|c| match c {
+        Play => Some(true),
+        Stop => Some(false),
+        _ => None,
+    });
+    match cmd {
+        // It is playing (or stopped) already.
+        Play if playing == Some(true) => return,
+        Stop if playing == Some(false) => return,
+        // From a stop: this one clears every audition before it, and starts
+        // whatever an earlier one had started. The first stop stays, so that
+        // it is from a stop.
+        Play if playing == Some(false) => {
+            let mut first = true;
+            held.retain(|c| match c {
+                Play | Preview { .. } => false,
+                Stop => std::mem::take(&mut first),
+                _ => true,
+            });
         }
+        Play | Stop | Seek(_) | LoopStart(_) | LoopEnd(_) => {}
+        _ => held.retain(|old| match (&cmd, old) {
+            (Param { lane: a, id: i, .. }, Param { lane: b, id: j, .. }) => a != b || i != j,
+            (Preview { lane: a, .. }, Preview { lane: b, .. }) => a != b,
+            _ => std::mem::discriminant(&cmd) != std::mem::discriminant(old),
+        }),
     }
+    let position = matches!(cmd, Seek(_) | LoopStart(_) | LoopEnd(_));
+    held.push_back(cmd);
+    if position {
+        drop_dead_seeks(held);
+    }
+}
+
+/// The most held loop ends that each wrap the position. Past it (a loop end
+/// dragged down and down, no seek, no device) the oldest go: the loop is
+/// still the newest, but the position may be wrapped to another place in it.
+const LOOP_ENDS: usize = 64;
+
+/// Drops the held seeks, loop starts and loop ends that change nothing in the
+/// end. The last seek replaces the position; a loop end wraps it only if it
+/// is lower than the ones since (the position is below those); a loop start
+/// matters to the next command that wraps.
+fn drop_dead_seeks(held: &mut VecDeque<Command>) {
+    let last_seek = held.iter().rposition(|c| matches!(c, Command::Seek(_)));
+    let after_seek = |i: usize| last_seek.is_none_or(|s| i > s);
+    // Which loop ends wrap: lower than the loop the position is in.
+    let mut end = f64::INFINITY;
+    let wraps: Vec<bool> = held
+        .iter()
+        .enumerate()
+        .map(|(i, c)| match c {
+            Command::LoopEnd(t) => {
+                let lower = after_seek(i) && *t < end;
+                if lower || !after_seek(i) {
+                    end = *t;
+                }
+                lower
+            }
+            _ => false,
+        })
+        .collect();
+    // Backwards: what is read later (or is the final value) stays.
+    let (mut start_read, mut end_read, mut n) = (true, true, 0);
+    let mut keep: Vec<bool> = held
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, c)| match c {
+            Command::Seek(_) => {
+                let last = Some(i) == last_seek;
+                start_read |= last;
+                end_read |= last;
+                last
+            }
+            Command::LoopStart(_) => std::mem::take(&mut start_read),
+            Command::LoopEnd(_) => {
+                let wrap = wraps[i] && n < LOOP_ENDS;
+                n += wrap as usize;
+                start_read |= wrap;
+                std::mem::take(&mut end_read) || wrap
+            }
+            _ => true,
+        })
+        .collect();
+    held.retain(|_| keep.pop().unwrap_or(true));
 }
