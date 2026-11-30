@@ -242,8 +242,14 @@ pub struct TopKeyView {
 impl TopKeyView {
     pub fn new(cx: &mut Context, s: Signals, key: TopKey) -> Handle<'_, Self> {
         let size = key.size();
-        Self { s, key, pressed: false, hover: false }
-            .build(cx, |_| {})
+        let h = Self { s, key, pressed: false, hover: false }.build(cx, |_| {});
+        // Only the Lock Envelopes key follows the settings.
+        let h = if key == TopKey::LockEnvelopes {
+            h.bind(Memo::new(move |_| s.settings.with(super::lockkey::lit)), |mut h| h.needs_redraw())
+        } else {
+            h
+        };
+        h
             .class("top-key")
             .id(key.id())
             .width(Pixels(size))
@@ -289,6 +295,7 @@ impl View for TopKeyView {
                         TopKey::Mixer => cx.emit(AppEvent::ShowMixer(true)),
                         TopKey::AutoArm => cx.emit(AppEvent::Run(crate::shortcuts::Action::AutomationArm)),
                         TopKey::ReEnable => cx.emit(AppEvent::Run(crate::shortcuts::Action::ReEnableAutomation)),
+                        TopKey::LockEnvelopes => cx.emit(AppEvent::Run(super::lockkey::ACTION)),
                         _ => {}
                     }
                 }
@@ -336,6 +343,7 @@ impl View for TopKeyView {
                 // (warm white armed; orange while a control is overridden).
                 let lit = match self.key {
                     TopKey::AutoArm if self.s.auto_arm.get_untracked() => Some(AUTO_LINE),
+                    TopKey::LockEnvelopes if self.s.settings.with_untracked(super::lockkey::lit) => Some(AUTO_LINE),
                     TopKey::ReEnable if self.s.arrangement.with_untracked(|a| !a.automation.overridden.is_empty()) => Some(AUTO_REENABLE),
                     _ => None,
                 };

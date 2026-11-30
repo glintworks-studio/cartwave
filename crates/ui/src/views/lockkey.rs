@@ -15,21 +15,42 @@ use crate::theme::tokens::*;
 pub const ACTION: Action = Action::LockEnvelopes;
 
 /// The key is lit (in the automation keys' warm white, never lime).
-pub fn lit(_st: &Settings) -> bool {
-    false
+pub fn lit(st: &Settings) -> bool {
+    st.lock_envelopes
 }
 
-/// The narrowest window (logical px) whose top bar has room for the key.
-pub const MIN_W: f32 = 0.0;
+/// The narrowest window (logical px) whose top bar has room for the key:
+/// keys 458 + display and TAP 628 + spectrum and CPU/MEM 312 + 2 × 16.
+pub const MIN_W: f32 = 1430.0;
 
 /// The key is shown in a window `w` logical px wide. Narrower ones keep the
 /// bar they had; the command is always in the Edit menu.
-pub fn fits(_w: f32) -> bool {
-    false
+pub fn fits(w: f32) -> bool {
+    w >= MIN_W
 }
 
 /// An envelope beside a padlock, in the automation keys' 18 × 14 box.
-pub fn draw(_c: &vg::Canvas, _o: (f32, f32), _s: f32, _ink: Rgba, _glow: Option<vg::Paint>) {}
+pub fn draw(c: &vg::Canvas, o: (f32, f32), s: f32, ink: Rgba, glow: Option<vg::Paint>) {
+    let round = |mut p: vg::Paint, w: f32| {
+        p.set_style(vg::PaintStyle::Stroke);
+        p.set_stroke_width(w * s);
+        p.set_stroke_cap(vg::PaintCap::Round);
+        p.set_stroke_join(vg::PaintJoin::Round);
+        p
+    };
+    for (d, w) in [("M1.5 11L4.5 4.5L7.5 8.5", 1.6), ("M11.7 7V4.6a1.8 1.8 0 0 1 3.6 0V7", 1.4)] {
+        let path = gfx::svg_path(d, o, s);
+        if let Some(g) = &glow {
+            c.draw_path(&path, &round(g.clone(), w));
+        }
+        c.draw_path(&path, &round(gfx::fill(ink), w));
+    }
+    let body = gfx::svg_path("M10 7H17V12.5H10Z", o, s);
+    if let Some(g) = &glow {
+        c.draw_path(&body, g);
+    }
+    c.draw_path(&body, &gfx::fill(ink));
+}
 
 #[cfg(test)]
 mod tests {
