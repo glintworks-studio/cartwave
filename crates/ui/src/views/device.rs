@@ -351,6 +351,17 @@ enum Part {
     Import,
 }
 
+/// The automation parameter a part of the device controls.
+fn param_id(part: Part) -> Option<&'static str> {
+    Some(match part {
+        Part::Knob(Ctl::Param(p)) => crate::automation::chip_param_id(p),
+        Part::Knob(Ctl::Uni(k)) => ["voice.unison", "voice.detune", "voice.drift"][k.min(2)],
+        Part::Sample(_) => crate::automation::chip_param_id(ParamId::Sample),
+        Part::Loop => crate::automation::chip_param_id(ParamId::Loop),
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Drag {
     Knob { ctl: Ctl, y0: f32, v0: i32, fine: bool },
@@ -633,6 +644,13 @@ impl View for DeviceView {
                     self.hover = Part::None;
                     cx.emit(AppEvent::HoverHelp(String::new()));
                     cx.needs_redraw();
+                }
+            }
+            // A control's own menu, while its parameter is overridden (manual 26.4).
+            WindowEvent::MouseDown(MouseButton::Right) => {
+                let id = param_id(self.part_at(&d, Self::local(cx), s));
+                if id.is_some_and(|id| crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, d.lane), id)) {
+                    meta.consume();
                 }
             }
             WindowEvent::MouseDown(MouseButton::Left) => {
@@ -1334,6 +1352,28 @@ mod tests {
             states: Default::default(),
             marks: Vec::new(),
         }
+    }
+
+    /// Each control's menu acts on the parameter that control moves (T27):
+    /// on every voice, an id the track's registry has.
+    #[test]
+    fn a_controls_menu_is_its_own_parameters() {
+        for v in VoiceKind::ALL {
+            let d = dev(v, None);
+            for k in knobs(&d) {
+                match (k.ctl, param_id(Part::Knob(k.ctl))) {
+                    (Ctl::Vib(_) | Ctl::ArpSpeed, id) => assert_eq!(id, None, "{}: not automatable", k.label),
+                    (Ctl::Param(p), id) => {
+                        let id = id.expect("a chip parameter");
+                        assert_eq!(crate::automation::target_of(id, v), Some(chip::auto::AutoTarget::Chip(p)), "{}", k.label);
+                    }
+                    (Ctl::Uni(_), id) => assert!(crate::automation::valid_for(id.expect("a studio parameter"), v, false), "{}", k.label),
+                }
+            }
+        }
+        assert_eq!(param_id(Part::Sample(0)), Some("chip.sample"));
+        assert_eq!(param_id(Part::Loop), Some("chip.loop"));
+        assert_eq!(param_id(Part::Graph), None);
     }
 
     fn labels(d: &Dev) -> Vec<&'static str> {

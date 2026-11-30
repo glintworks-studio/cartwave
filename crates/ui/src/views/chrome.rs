@@ -1394,6 +1394,14 @@ impl View for TrackRow {
                 }
                 // T3: its menu.
                 WindowEvent::MouseDown(MouseButton::Right) => {
+                    // On a value: its parameter's own menu, while overridden.
+                    let (x, y) = local_mouse(cx);
+                    let l = self.s.header.get_untracked();
+                    let value = [(db_value_rect(&l, self.row_h()), "track.gain"), (pan_value_rect(&l), "track.pan")].into_iter().find(|(r, _)| inside(*r, x, y));
+                    if value.is_some_and(|(_, id)| crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), id)) {
+                        meta.consume();
+                        return;
+                    }
                     cx.emit(AppEvent::SelectTrack(self.lane, false));
                     let s = cx.scale_factor();
                     cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::Track(self.lane), cx.mouse().cursor_x / s, cx.mouse().cursor_y / s));
@@ -1869,6 +1877,8 @@ impl View for VolumeFader {
                 };
                 cx.emit(AppEvent::HoverHelp(help));
             }
+            // Its parameter's own menu, while overridden (manual 26.4).
+            WindowEvent::MouseDown(MouseButton::Right) if crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), crate::reenable::volume_id(self.lane)) => meta.consume(),
             WindowEvent::MouseDown(_) | WindowEvent::MouseScroll(..) | WindowEvent::MouseDoubleClick(_) if lock.is_some() => meta.consume(),
             WindowEvent::MouseDown(MouseButton::Left) => {
                 self.drag = Some((local_mouse(cx).1, self.db()));
@@ -2001,6 +2011,8 @@ impl View for PanSlider {
             WindowEvent::MouseEnter if lock.is_some() => {
                 cx.emit(AppEvent::HoverHelp(format!("Pan: centred while locked to the {} (the console's output is mono)", crate::tracks::channel_name(lock.unwrap_or(0)))));
             }
+            // Its parameter's own menu, while overridden (manual 26.4).
+            WindowEvent::MouseDown(MouseButton::Right) if crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), "track.pan") => meta.consume(),
             WindowEvent::MouseDown(_) | WindowEvent::MouseScroll(..) if lock.is_some() => meta.consume(),
             WindowEvent::MouseDown(MouseButton::Left) => {
                 self.drag = true;

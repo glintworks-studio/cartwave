@@ -12,7 +12,7 @@ use crate::state::{Arrangement, MenuAction, MenuItem};
 /// A parameter's own context menu: Re-Enable Automation while it is
 /// overridden, else nothing.
 pub fn menu(a: &Arrangement, owner: AutoOwner, id: &'static str) -> Vec<MenuItem> {
-    if !offered(a, owner, id) || true {
+    if !offered(a, owner, id) {
         return Vec::new();
     }
     // The transport key's name, from the one command table.
@@ -52,21 +52,23 @@ pub fn volume_id(lane: usize) -> &'static str {
 /// `owner`'s parameter `id` follows its envelope again; the others stay as
 /// they are. Returns whether it was overridden.
 pub fn re_enable(a: &mut Automation, owner: AutoOwner, id: &str) -> bool {
-    false && a.overridden.remove(&(owner, id.to_string()))
+    a.overridden.remove(&(owner, id.to_string()))
 }
 
 impl crate::AppState {
     /// The menu item was chosen. Not an undo step, as the transport's.
     pub(crate) fn re_enable_param(&mut self, owner: AutoOwner, id: &'static str) {
-        let was = self.s.arrangement.with_untracked(|a| a.automation.overridden.contains(&(owner, id.to_string())));
-        if was {
-            self.s.arrangement.update(|a| {
-                re_enable(&mut a.automation, owner, id);
-            });
-        }
+        let was = self.s.arrangement.with_untracked(|a| offered(a, owner, id));
         if crate::dev::enabled() {
             eprintln!("dev: re-enable automation of {id} ({was})");
         }
+        // Re-enabled by other means while the menu was open.
+        if !was {
+            return;
+        }
+        self.s.arrangement.update(|a| {
+            re_enable(&mut a.automation, owner, id);
+        });
         let name = self.s.arrangement.with_untracked(|a| Automation::param_of(&a.lanes, owner, id).map_or(id.to_string(), |p| p.name.to_string()));
         self.set_status(format!("{name}: its automation is re-enabled; other overridden controls stay as they are."));
     }
@@ -124,6 +126,16 @@ mod tests {
         assert_ne!(a.automation.content_hash(), before, "the engine's song is rebuilt");
         assert!(menu(&a, owner, "track.gain").is_empty(), "the item goes");
         assert!(!re_enable(&mut a.automation, owner, "track.gain"), "nothing left to do");
+    }
+
+    /// The menu is the existing one-row menu, on the 4 px grid.
+    #[test]
+    fn the_menu_has_the_one_row_size() {
+        let (mut a, owner) = song();
+        assert!(a.automation.override_key(&key(owner, "track.gain")));
+        let size = crate::views::chrome::menu_size_of(&menu(&a, owner, "track.gain"));
+        assert_eq!(size, (240.0, 36.0));
+        assert_eq!((size.0 % 4.0, size.1 % 4.0), (0.0, 0.0));
     }
 
     /// Main's gain has the item too.
