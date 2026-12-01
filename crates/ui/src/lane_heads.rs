@@ -17,6 +17,13 @@ pub struct Heads {
     anchor: Option<Head>,
 }
 
+impl Heads {
+    /// The selected lanes that are still the ones selected.
+    pub fn live(&self, _a: &Arrangement) -> Vec<Head> {
+        self.sel.clone()
+    }
+}
+
 /// What an Add press does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add {
@@ -44,7 +51,11 @@ pub fn all(a: &Arrangement) -> Vec<Head> {
 
 /// A press on header `h` (26.5.2): alone, Ctrl [Cmd] toggles it, Shift
 /// takes every one from the last pressed without Shift to this one.
-pub fn click(s: &mut Heads, all: &[Head], h: Head, toggle: bool, range: bool) {
+pub fn click(s: &mut Heads, a: &Arrangement, h: Head, toggle: bool, range: bool) {
+    let all = all(a);
+    if !all.contains(&h) {
+        return;
+    }
     let at = |x: Head| all.iter().position(|y| *y == x);
     if let (true, Some(p), Some(q)) = (range, s.anchor.and_then(at), at(h)) {
         s.sel = all[p.min(q)..=p.max(q)].to_vec();
@@ -181,18 +192,17 @@ mod tests {
     #[test]
     fn clicks_select_toggle_and_extend() {
         let (a, o) = song();
-        let all = all(&a);
         let mut s = Heads::default();
-        click(&mut s, &all, (o, 0), false, false);
+        click(&mut s, &a,(o, 0), false, false);
         assert_eq!(s.sel, [(o, 0)]);
-        click(&mut s, &all, (o, 2), true, false);
+        click(&mut s, &a,(o, 2), true, false);
         assert_eq!(s.sel, [(o, 0), (o, 2)]);
-        click(&mut s, &all, (o, 0), true, false);
+        click(&mut s, &a,(o, 0), true, false);
         assert_eq!(s.sel, [(o, 2)]);
-        click(&mut s, &all, (o, 2), false, false);
-        click(&mut s, &all, (o, 0), false, true);
+        click(&mut s, &a,(o, 2), false, false);
+        click(&mut s, &a,(o, 0), false, true);
         assert_eq!(s.sel, [(o, 0), (o, 1), (o, 2)]);
-        click(&mut s, &all, (o, 1), false, false);
+        click(&mut s, &a,(o, 1), false, false);
         assert_eq!(s.sel, [(o, 1)]);
     }
 

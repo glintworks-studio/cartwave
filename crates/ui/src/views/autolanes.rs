@@ -792,13 +792,11 @@ impl AutoLaneHeaders {
     /// Selects the header under the mouse.
     fn select(&self, cx: &EventContext, toggle: bool, range: bool) {
         let y = (cx.mouse().cursor_y - cx.bounds().y) / cx.scale_factor();
-        let hit = self.s.arrangement.with_untracked(|a| {
-            let l = a.lanes.get(self.lane)?;
-            Some((crate::lane_heads::all(a), (AutoOwner::Track(l.id), (y / l.pitch()).max(0.0) as usize)))
+        self.s.arrangement.with_untracked(|a| {
+            let Some(l) = a.lanes.get(self.lane) else { return };
+            let h = (AutoOwner::Track(l.id), (y / l.pitch()).max(0.0) as usize);
+            self.s.lane_heads.update(|s| crate::lane_heads::click(s, a, h, toggle, range));
         });
-        if let Some((all, h)) = hit.filter(|(all, h)| all.contains(h)) {
-            self.s.lane_heads.update(|s| crate::lane_heads::click(s, &all, h, toggle, range));
-        }
     }
 
     /// (lane k, part) under the mouse.
