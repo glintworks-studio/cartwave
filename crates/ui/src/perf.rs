@@ -197,6 +197,12 @@ fn gl_info() -> Option<String> {
         #[link(name = "OpenGL", kind = "framework")]
         unsafe extern "C" {
             fn glGetString(name: u32) -> *const std::ffi::c_char;
+            fn CGLGetCurrentContext() -> *const std::ffi::c_void;
+        }
+        // Drawn without a window (a test's raster surface): no context.
+        // SAFETY: takes nothing, returns the thread's context or null.
+        if unsafe { CGLGetCurrentContext() }.is_null() {
+            return None;
         }
         const GL_VENDOR: u32 = 0x1F00;
         const GL_RENDERER: u32 = 0x1F01;

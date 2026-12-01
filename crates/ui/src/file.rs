@@ -1736,9 +1736,9 @@ mod tests {
 
     #[test]
     fn newer_version_fails_with_a_clear_message() {
-        let text = to_string(&sample_project()).replacen("\"version\": 10,", "\"version\": 11,", 1);
+        let text = to_string(&sample_project()).replacen("\"version\": 10,", "\"version\": 12,", 1);
         let err = from_str(&text).unwrap_err();
-        assert!(err.contains("newer Cartwave") && err.contains("version 11"), "{err}");
+        assert!(err.contains("newer Cartwave") && err.contains("version 12"), "{err}");
         // A future file with effects on a note is refused by version first;
         // and even with version 1, unknown note fields are rejected.
         let fx = to_string(&sample_project()).replacen("\"volume\": 7 }", "\"volume\": 7, \"fx\": { \"arp\": [0, 4, 7] } }", 1);

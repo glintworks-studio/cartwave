@@ -90,15 +90,41 @@ pub fn lanes(a: &Arrangement) -> Vec<LaneGeo> {
     out
 }
 
-/// The Main gain's lane, drawn over the Main row (`top`, `h`: the row).
-pub fn main_lane(a: &Arrangement, top: f32, h: f32) -> Option<LaneGeo> {
-    if !a.auto_mode {
-        return None;
+/// Main's lanes, below its row (manual 26.5.2, 26.9.1), one row height each:
+/// tops from the Main row's top. Song Tempo's lane shows its range.
+pub fn main_lanes(a: &Arrangement) -> Vec<LaneGeo> {
+    let reg = crate::params::registry(crate::params::Owner::Main);
+    let mut out = Vec::new();
+    for (k, id) in a.auto_lanes(usize::MAX).into_iter().enumerate() {
+        let Some(mut param) = reg.iter().find(|p| p.id == id).cloned() else { continue };
+        if param.id == crate::tempo::ID {
+            (param.min, param.max) = crate::tempo::range(a);
+        }
+        let key = (AutoOwner::Main, id);
+        let overridden = a.automation.overridden.contains(&key);
+        let top = super::main_track::MAIN_TOTAL_H + super::main_track::MAIN_LANE_PITCH * k as f32;
+        out.push(LaneGeo { track: usize::MAX, k, key, param, top, h: super::main_track::MAIN_ROW_H, stepped: false, overridden });
     }
-    let param = crate::tempo::main_param(a)?;
-    let key = (AutoOwner::Main, param.id.to_string());
-    let overridden = a.automation.overridden.contains(&key);
-    Some(LaneGeo { track: usize::MAX, k: 0, key, param, top, h, stepped: false, overridden })
+    out
+}
+
+/// The menu of lane `k` of `row` (`usize::MAX`: Main): what it can show, then
+/// "Show Automated Parameters Only" (the reference has it at the list's
+/// bottom: manual 26.5.2).
+pub fn chooser_menu(a: &Arrangement, row: usize, k: usize) -> Vec<state::MenuItem> {
+    use state::{MenuAction, MenuItem};
+    let owner = au::row_owner(&a.lanes, row);
+    let reg = owner.and_then(|o| au::registry_for(&a.lanes, o)).unwrap_or_default();
+    let cur = a.auto_lanes(row).get(k).cloned();
+    let item = |(i, p): (usize, &Param)| {
+        // An automated parameter is marked (the dot, as on its control).
+        let label = format!("{}{}", lane_label(p), if owner.is_some_and(|o| a.automation.has(o, p.id)) { " (automated)" } else { "" });
+        MenuItem::new(MenuAction::AutoParam(row, k, i), label).checked(cur.as_deref() == Some(p.id))
+    };
+    let mut v: Vec<MenuItem> = reg.iter().enumerate().map(item).collect();
+    v.push(MenuItem::sep());
+    v.push(MenuItem::new(MenuAction::AutoShowAutomated(row), "Show Automated Parameters Only"));
+    v
 }
 
 /// The value the parameter has without automation (the dashed line).
@@ -124,6 +150,17 @@ pub fn static_value(a: &Arrangement, (master_db, bpm): (f32, f32), g: &LaneGeo) 
             Some(p) => l.params[p as usize] as f32,
             None => g.param.default,
         },
+    }
+}
+
+/// The value the lane's header shows at `tick`.
+fn value_at(a: &Arrangement, (master_db, bpm): (f32, f32), g: &LaneGeo, tick: f64) -> f32 {
+    match a.automation.get(&g.key) {
+        Some(e) if !g.overridden => {
+            let v = e.value_at(tick).unwrap_or(0.0);
+            if g.stepped { au::quantised(&g.param, v) } else { v }
+        }
+        _ => static_value(a, (master_db, bpm), g),
     }
 }
 
@@ -161,10 +198,8 @@ pub fn draw(canvas: &vg::Canvas, a: &Arrangement, (master_db, bpm): (f32, f32), 
         if band.bottom < rect.top || band.top > rect.bottom {
             continue;
         }
-        if g.track != usize::MAX {
-            ed.grid.draw(canvas, &view, band, s, a.grid_opts.snap);
-            canvas.draw_rect(vg::Rect::from_ltrb(rect.left, band.bottom, rect.right, band.bottom + hl), &gfx::fill(LINE));
-        }
+        ed.grid.draw(canvas, &view, band, s, a.grid_opts.snap);
+        canvas.draw_rect(vg::Rect::from_ltrb(rect.left, band.bottom, rect.right, band.bottom + hl), &gfx::fill(LINE));
         // The lane's time selection: a neutral wash.
         if let Some(sel) = ed.sel.as_ref().filter(|s| s.key == g.key) {
             let r = vg::Rect::from_ltrb(x_of(sel.t0 as f64).round(), band.top, x_of(sel.t1 as f64).round(), band.bottom);
@@ -346,6 +381,33 @@ pub fn draw_header(canvas: &vg::Canvas, g: &LaneGeo, value: f32, r: vg::Rect, s:
         let gw = gfx::text_width(&f, glyph);
         gfx::draw_text(canvas, glyph, (b.center_x() - gw * 0.5).round(), gfx::baseline_for_center(&f, b.center_y()).round(), &f, if hot { TEXT_HI } else { AUTO_LABEL });
     }
+    // Song Tempo: the two ends of the range its lane shows (manual 26.9.1).
+    if g.param.id == crate::tempo::ID {
+        for (part, text, x) in [(HeaderPart::RangeMin, format!("Min {:.0}", g.param.min), RANGE_X.0), (HeaderPart::RangeMax, format!("Max {:.0}", g.param.max), RANGE_X.1)] {
+            let b = vg::Rect::from_xywh(r.left + x * s, r.top + RANGE_Y * s, RANGE_W * s, RANGE_H * s);
+            let hot = hover == Some(part);
+            canvas.draw_rrect(gfx::rrect(b, 4.0 * s), &gfx::fill(Rgba::white(if hot { 0.12 } else { 0.05 })));
+            let tw = gfx::text_width(&fv, &text);
+            gfx::draw_text(canvas, &text, (b.center_x() - tw * 0.5).round(), gfx::baseline_for_center(&fv, b.center_y()).round(), &fv, if hot { TEXT_HI } else { AUTO_LABEL });
+        }
+    }
+}
+
+/// The range boxes in Song Tempo's lane header (logical px, on the 4 px grid):
+/// the lefts of the two, their top and size.
+const RANGE_X: (f32, f32) = (16.0, 88.0);
+const RANGE_Y: f32 = 44.0;
+const RANGE_W: f32 = 64.0;
+const RANGE_H: f32 = 16.0;
+
+/// The range box at `(x, y)` (header-local logical px).
+fn range_part(x: f32, y: f32) -> Option<HeaderPart> {
+    let over = |left: f32| (left..left + RANGE_W).contains(&x) && (RANGE_Y..RANGE_Y + RANGE_H).contains(&y);
+    match () {
+        _ if over(RANGE_X.0) => Some(HeaderPart::RangeMin),
+        _ if over(RANGE_X.1) => Some(HeaderPart::RangeMax),
+        _ => None,
+    }
 }
 
 /// The parts of a lane header.
@@ -354,6 +416,9 @@ pub enum HeaderPart {
     Chooser,
     Add,
     Remove,
+    /// Song Tempo's range: its lower and upper end.
+    RangeMin,
+    RangeMax,
 }
 
 /// Which part of a header `(x, y)` (header-local logical px) is on.
@@ -774,25 +839,53 @@ impl Editor {
 
 /// A track's automation lane headers, under its row in the header column:
 /// the parameter chooser ("Device ▸ Parameter"), the value at the playhead,
-/// − (hide the lane) and, on the last one, + (another parameter).
+/// − (hide the lane) and, on the last one, + (another parameter). Main's
+/// (`usize::MAX`) are the same, below its row.
 pub struct AutoLaneHeaders {
     s: Signals,
     lane: usize,
     hover: Option<(usize, HeaderPart)>,
+    /// A drag on a range box: which, the press's y and its value then.
+    range_drag: Option<(HeaderPart, f32, f32)>,
 }
 
 impl AutoLaneHeaders {
     pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {
-        Self { s, lane, hover: None }
+        let h = Self { s, lane, hover: None, range_drag: None }
             .build(cx, |_| {})
             .width(Stretch(1.0))
             .bind(s.arrangement, |mut h| h.needs_redraw())
-            .bind(s.transport, |mut h| h.needs_redraw())
-            .bind(s.lane_heads, |mut h| h.needs_redraw())
+            .bind(s.lane_heads, |mut h| h.needs_redraw());
+        if lane != usize::MAX {
+            return h.bind(s.transport, |mut h| h.needs_redraw());
+        }
+        // Main's: only when a value it shows changes (the arrangement's own
+        // changes redraw it above).
+        let values = Memo::new(move |_| {
+            let t = s.transport.with(|t| (t.playhead_ticks, t.bpm));
+            let master = s.master_db.get();
+            s.arrangement.with(|a| main_lanes(a).iter().map(|g| value_text(&g.param, value_at(a, (master, t.1), g, t.0))).collect::<Vec<_>>())
+        });
+        h.bind(values, |mut h| h.needs_redraw())
     }
 
     fn geos(&self) -> Vec<LaneGeo> {
-        self.s.arrangement.with_untracked(|a| lanes(a).into_iter().filter(|g| g.track == self.lane).collect())
+        self.s.arrangement.with_untracked(|a| if self.lane == usize::MAX { main_lanes(a) } else { lanes(a).into_iter().filter(|g| g.track == self.lane).collect() })
+    }
+
+    /// From one lane header to the next.
+    fn pitch(&self) -> f32 {
+        if self.lane == usize::MAX {
+            return super::main_track::MAIN_LANE_PITCH;
+        }
+        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(1.0, |l| l.pitch()))
+    }
+
+    /// Drags a range box: up is faster, as on the tempo field (Shift: fine).
+    fn drag_range(&self, cx: &EventContext, (part, y0, v0): (HeaderPart, f32, f32)) {
+        let dy = y0 - cx.mouse().cursor_y / cx.scale_factor();
+        let v = v0 + dy * super::topbar::BPM_PER_PX * if cx.modifiers().shift() { 0.1 } else { 1.0 };
+        self.s.arrangement.update(|a| crate::tempo::set_range(a, part == HeaderPart::RangeMin, v));
     }
 
     /// Selects the header under the mouse.
@@ -811,11 +904,13 @@ impl AutoLaneHeaders {
         let s = cx.scale_factor();
         let (x, y) = ((cx.mouse().cursor_x - b.x) / s, (cx.mouse().cursor_y - b.y) / s);
         let geos = self.geos();
-        let pitch = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(1.0, |l| l.pitch()));
+        let pitch = self.pitch();
         let k = (y / pitch).floor().max(0.0) as usize;
         let last = k + 1 == geos.len();
-        geos.get(k)?;
-        header_part(b.w / s, x, y - k as f32 * pitch, last).map(|p| (k, p))
+        let g = geos.get(k)?;
+        let y = y - k as f32 * pitch;
+        let range = if g.param.id == crate::tempo::ID { range_part(x, y) } else { None };
+        range.or_else(|| header_part(b.w / s, x, y, last)).map(|p| (k, p))
     }
 }
 
@@ -826,6 +921,12 @@ impl View for AutoLaneHeaders {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
+            WindowEvent::MouseMove(..) if self.range_drag.is_some() => {
+                if let Some(d) = self.range_drag {
+                    self.drag_range(cx, d);
+                }
+            }
+            WindowEvent::MouseUp(MouseButton::Left) if self.range_drag.take().is_some() => cx.release(),
             WindowEvent::MouseMove(..) => {
                 let now = self.at(cx);
                 if now != self.hover {
@@ -836,6 +937,8 @@ impl View for AutoLaneHeaders {
                         Some((k, HeaderPart::Chooser)) => geos.get(k).map(|g| format!("{}: choose the parameter this lane shows (Show Automated Parameters Only is in the list)", lane_label(&g.param))),
                         Some((_, HeaderPart::Add)) => Some("Show another parameter in a new lane".into()),
                         Some((_, HeaderPart::Remove)) => Some("Hide this lane (its automation stays)".into()),
+                        Some((_, HeaderPart::RangeMin)) => Some("The lowest tempo this lane shows: drag up or down (Shift: fine) · it changes no breakpoint".into()),
+                        Some((_, HeaderPart::RangeMax)) => Some("The highest tempo this lane shows: drag up or down (Shift: fine) · it changes no breakpoint".into()),
                         None => geos.first().map(|_| "An automation lane: its parameter and the value at the playhead".into()),
                     };
                     cx.emit(crate::AppEvent::HoverHelp(help.unwrap_or_default()));
@@ -863,6 +966,11 @@ impl View for AutoLaneHeaders {
                     }
                     Some((k, HeaderPart::Add)) => cx.emit(crate::AppEvent::Menu(crate::state::MenuAction::AutoLaneAdd(self.lane, k, crate::lane_heads::add_kind(&mods)))),
                     Some((k, HeaderPart::Remove)) => cx.emit(crate::AppEvent::Menu(crate::state::MenuAction::AutoLaneRemove(self.lane, k, crate::input::bypass_snap(&mods)))),
+                    Some((_, part @ (HeaderPart::RangeMin | HeaderPart::RangeMax))) => {
+                        let (lo, hi) = self.s.arrangement.with_untracked(crate::tempo::range);
+                        self.range_drag = Some((part, cx.mouse().cursor_y / s, if part == HeaderPart::RangeMin { lo } else { hi }));
+                        cx.capture();
+                    }
                     None => {}
                 }
                 meta.consume();
@@ -878,21 +986,15 @@ impl View for AutoLaneHeaders {
         }
         let s = cx.scale_factor();
         let geos = self.geos();
-        let (pitch, playhead) = (self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(1.0, |l| l.pitch())), self.s.transport.with_untracked(|t| t.playhead_ticks));
+        let pitch = self.pitch();
+        let (playhead, bpm) = self.s.transport.with_untracked(|t| (t.playhead_ticks, t.bpm));
         let master = self.s.master_db.get_untracked();
         let hl = gfx::hairline(s);
         let selected = self.s.arrangement.with_untracked(|a| self.s.lane_heads.with_untracked(|h| h.live(a)));
         for (k, g) in geos.iter().enumerate() {
             let top = b.y + k as f32 * pitch * s;
             let r = vg::Rect::from_xywh(b.x, top.round(), b.w, (g.h * s).round());
-            let value = self.s.arrangement.with_untracked(|a| match a.automation.get(&g.key) {
-                Some(e) if !g.overridden => {
-                    let v = e.value_at(playhead).unwrap_or(0.0);
-                    if g.stepped { crate::automation::quantised(&g.param, v) } else { v }
-                }
-                // (Main has no header: the tempo isn't asked here.)
-                _ => static_value(a, (master, 0.0), g),
-            });
+            let value = self.s.arrangement.with_untracked(|a| value_at(a, (master, bpm), g, playhead));
             let hover = self.hover.filter(|h| h.0 == k).map(|h| h.1);
             draw_header(canvas, g, value, r, s, k + 1 == geos.len(), hover, selected.contains(&(g.key.0, g.k)));
             canvas.draw_rect(vg::Rect::from_ltrb(b.x, r.bottom, b.x + b.w, r.bottom + hl), &gfx::fill(LINE));

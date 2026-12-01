@@ -11,7 +11,8 @@
 //! it) and the master fader (the tracks' dB meter-fader, −inf … +6 dB). It
 //! follows the header layouts (side, strip order, width): every position
 //! comes from `HeaderLayout`. The lane: darker (`#0D0D0D`), the grid and
-//! the playhead only (Batch 5 puts master automation there).
+//! the playhead only. In Automation Mode Main's automation lanes (its gain,
+//! the song's tempo) are below the row, as a track's (manual 26.5.2, 26.9.1).
 
 use std::cell::RefCell;
 
@@ -32,6 +33,14 @@ pub const MAIN_DIVIDER: Rgba = Rgba::hex(0x2E2E2E);
 pub const MAIN_LANE: Rgba = Rgba::hex(0x0D0D0D);
 /// The Main row's total height (divider + row).
 pub const MAIN_TOTAL_H: f32 = MAIN_ROW_H + 1.0;
+/// From one of Main's automation lanes to the next: a row and its hairline.
+pub const MAIN_LANE_PITCH: f32 = MAIN_ROW_H + crate::state::ROW_HAIRLINE;
+
+/// Everything pinned at the bottom: the row, and in Automation Mode Main's
+/// lanes below it.
+pub fn total_h(a: &crate::state::Arrangement) -> f32 {
+    MAIN_TOTAL_H + MAIN_LANE_PITCH * a.main_lane_count() as f32
+}
 
 const NAME_PX: f32 = 14.0;
 const NAME_TOP: f32 = 14.5;
@@ -268,9 +277,9 @@ pub struct MainLane {
 }
 
 impl MainLane {
-    /// The Main gain's lane (view-local logical px), in Automation Mode.
+    /// Main's lanes (view-local logical px), in Automation Mode.
     fn lanes(&self) -> Vec<super::autolanes::LaneGeo> {
-        self.s.arrangement.with_untracked(|a| super::autolanes::main_lane(a, 2.0, MAIN_TOTAL_H - 2.0)).into_iter().collect()
+        self.s.arrangement.with_untracked(super::autolanes::main_lanes)
     }
 
     fn local(cx: &EventContext) -> (f32, f32) {
@@ -285,7 +294,7 @@ impl MainLane {
         Self { s, layer: RefCell::new(None), ed: Default::default() }
             .build(cx, |_| {})
             .class("main-lane")
-            .height(Pixels(MAIN_TOTAL_H))
+            .height(Memo::new(move |_| Pixels(s.arrangement.with(total_h))))
             .bind(s.arrangement, move |mut h| {
                 let v = s.arrangement.with_untracked(|a| (a.view.scroll_ticks, a.view.px_per_bar(), last.get().2));
                 if v.0 != last.get().0 || v.1 != last.get().1 {
@@ -293,8 +302,17 @@ impl MainLane {
                     h.needs_redraw();
                 }
             })
-            // Batch 5: the Main envelope (Automation Mode, its edits).
-            .bind(Memo::new(move |_| s.arrangement.with(|a| (a.auto_mode, a.grid_opts.snap, a.automation.content_hash(), a.automation.shown.get(&crate::automation::AutoOwner::Main).cloned()))), |mut h| h.needs_redraw())
+            // Batch 5: Main's envelopes (Automation Mode, their edits, the
+            // lanes shown, the tempo's range).
+            .bind(
+                Memo::new(move |_| {
+                    let shown = s.arrangement.with(|a| (a.grid_opts.snap, a.automation.content_hash(), a.auto_lanes(usize::MAX), a.automation.tempo_range));
+                    // The dashed line of a lane without automation.
+                    let controls = (!shown.2.is_empty()).then(|| (s.master_db.get(), s.transport.with(|t| t.bpm)));
+                    (shown, controls)
+                }),
+                |mut h| h.needs_redraw(),
+            )
             // The playhead: redraw only when its pixel column moves (not on
             // every transport update while playing).
             .bind(s.transport, move |mut h| {
@@ -324,18 +342,16 @@ impl View for MainLane {
                     cx.needs_redraw();
                     return;
                 }
-                let help = match lanes.first() {
-                    Some(g) => {
-                        let draw = s.piano.with_untracked(|p| p.draw);
-                        if s.arrangement.with_untracked(|a| self.ed.hover(a, &lanes, x, y) | self.ed.hover_handles(a, &lanes, draw, x, y)) {
-                            cx.needs_redraw();
-                        }
-                        match self.ed.handles.hot {
-                            Some(h) => super::lane_warp::help(h),
-                            None => super::autolanes::help(g, draw, s.arrangement.with_untracked(|a| a.grid_opts.snap)),
-                        }
-                    }
-                    None => "Main's lane: its gain's automation shows here in Automation Mode (A)".into(),
+                let draw = s.piano.with_untracked(|p| p.draw);
+                if s.arrangement.with_untracked(|a| self.ed.hover(a, &lanes, x, y) | self.ed.hover_handles(a, &lanes, draw, x, y)) {
+                    cx.needs_redraw();
+                }
+                let help = match lanes.iter().find(|g| g.contains(y)) {
+                    Some(g) => match self.ed.handles.hot {
+                        Some(h) => super::lane_warp::help(h),
+                        None => super::autolanes::help(g, draw, s.arrangement.with_untracked(|a| a.grid_opts.snap)),
+                    },
+                    None => "Main: the automation of its gain and of the song's tempo shows below this row in Automation Mode (A)".into(),
                 };
                 cx.emit(AppEvent::HoverHelp(help));
             }
@@ -388,7 +404,9 @@ impl View for MainLane {
         let hl = gfx::hairline(s);
         let body = vg::Rect::from_ltrb(r.left, r.top + hl, r.right, r.bottom);
         let (view, playhead) = (self.s.arrangement.with_untracked(|a| a.view), self.s.transport.with_untracked(|t| t.playhead_ticks));
-        let (w, h) = (r.width().round() as i32, r.height().round() as i32);
+        // The row; its lanes are below it.
+        let row_h = if self.s.arrangement.with_untracked(|a| a.main_lane_count()) == 0 { r.height() } else { (MAIN_TOTAL_H * s).round() };
+        let (w, h) = (r.width().round() as i32, row_h.round() as i32);
         let lines = self.s.arrangement.with_untracked(|a| lane_grid::main_lines(a.auto_mode, a.grid_opts.snap));
         let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), w, h, s.to_bits(), lines);
         {
@@ -421,7 +439,7 @@ impl View for MainLane {
                 canvas.draw_image(img, (r.left, r.top), None);
             }
         }
-        // Batch 5: the Main gain's envelope over the row (Automation Mode).
+        // Batch 5: Main's lanes below the row (Automation Mode).
         let lanes = self.lanes();
         if !lanes.is_empty() {
             let bpm = self.s.transport.with_untracked(|t| t.bpm);
@@ -442,6 +460,11 @@ pub struct MainShadow;
 impl MainShadow {
     pub fn new(cx: &mut Context) -> Handle<'_, Self> {
         Self.build(cx, |_| {}).height(Pixels(SHADOW_H)).hoverable(false)
+    }
+
+    /// Just above the Main row (and its lanes), at its column's bottom.
+    pub fn pinned(cx: &mut Context, s: Signals) {
+        Self::new(cx).position_type(PositionType::Absolute).bottom(Memo::new(move |_| Pixels(s.arrangement.with(total_h)))).width(Stretch(1.0));
     }
 }
 
