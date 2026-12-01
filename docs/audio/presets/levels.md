@@ -24,6 +24,14 @@ Level matching: a category's target is fixed from the first pass at the 35th per
 | Sounds / Leads | -25.1 |
 | Sounds / Pads | -26.1 |
 
+Delicate presets have their own target (decided 2026-11-30): a thin pulse with a fast decay, at its voice's maximum since Batch 5 A2. Closing the gap to the category's target would change the sound's character (duty or decay), so the target is lowered to the measured level instead; the sound is unchanged (Mika, 2026-11-30).
+
+| Delicate preset | Target (LUFS) |
+|---|---|
+| Menu Blip | -33.9 |
+| Music Box | -30.3 |
+| Pizzicato | -31.6 |
+
 | Preset | Category | Bank | Loudness (LUFS) | vs target (LU) | True peak | Sample peak | Clips | Authentic on a studio voice |
 |---|---|---|---|---|---|---|---|---|
 | Bright Square Lead | Sounds / Leads | new | -25.5 | -0.4 | -13.5 | -13.6 | no | – |
@@ -181,7 +189,7 @@ Level matching: a category's target is fixed from the first pass at the 35th per
 | Slap Bass | Sounds / Basses | classic | -31.6 | -6.5 | -20.5 | -20.7 | no | – |
 | Cello | Sounds / Leads | classic | -26.4 | -1.3 | -18.1 | -18.5 | no | – |
 | Violin | Sounds / Leads | classic | -27.9 | -2.8 | -17.7 | -17.7 | no | – |
-| Pizzicato | Sounds / Bells & Keys | classic | -31.6 | -5.3 | -17.6 | -17.6 | no | – |
+| Pizzicato | Sounds / Bells & Keys | classic | -31.6 | -0.0 | -17.6 | -17.6 | no | – |
 | String Pad | Sounds / Pads | classic | -28.6 | -2.5 | -21.2 | -21.4 | no | – |
 | Flute | Sounds / Leads | classic | -25.5 | -0.4 | -21.0 | -21.1 | no | – |
 | Clarinet | Sounds / Leads | classic | -26.2 | -1.1 | -20.3 | -20.3 | no | – |
@@ -195,7 +203,7 @@ Level matching: a category's target is fixed from the first pass at the 35th per
 | Harpsichord | Sounds / Bells & Keys | classic | -31.5 | -5.2 | -18.0 | -18.1 | no | – |
 | Bell | Sounds / Bells & Keys | classic | -27.4 | -1.1 | -18.9 | -18.9 | no | – |
 | Marimba | Sounds / Bells & Keys | classic | -31.2 | -4.9 | -21.7 | -21.8 | no | – |
-| Music Box | Sounds / Bells & Keys | classic | -30.3 | -4.0 | -16.2 | -16.2 | no | – |
+| Music Box | Sounds / Bells & Keys | classic | -30.3 | +0.0 | -16.2 | -16.2 | no | – |
 | Major Arp | Sounds / Arps | classic | -26.8 | -1.0 | -15.9 | -16.1 | no | – |
 | Minor Arp | Sounds / Arps | classic | -26.8 | -1.0 | -16.0 | -16.1 | no | – |
 | Octave Arp | Sounds / Arps | classic | -26.5 | -0.7 | -19.0 | -19.2 | no | – |
@@ -225,6 +233,6 @@ Level matching: a category's target is fixed from the first pass at the 35th per
 | Jump | Sounds / Game Sounds | classic | -32.5 | -2.4 | -19.9 | -20.0 | no | – |
 | Power Up | Sounds / Game Sounds | classic | -28.7 | +1.4 | -19.9 | -19.9 | no | – |
 | 1-Up | Sounds / Game Sounds | classic | -27.1 | +3.0 | -22.6 | -22.8 | no | – |
-| Menu Blip | Sounds / Game Sounds | classic | -33.9 | -3.8 | -17.6 | -17.6 | no | – |
+| Menu Blip | Sounds / Game Sounds | classic | -33.9 | -0.0 | -17.6 | -17.6 | no | – |
 | Siren | Sounds / FX | classic | -26.5 | +0.1 | -23.0 | -23.2 | no | – |
 | Fall | Sounds / FX | classic | -30.2 | -3.6 | -23.1 | -23.3 | no | – |
