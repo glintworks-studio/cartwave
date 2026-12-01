@@ -218,11 +218,9 @@ pub fn clock_string(secs: f64) -> String {
 // ───────────────────────────── Spectrum well ─────────────────────────────
 
 /// The spectrum well (VISUAL-SPEC.md §2.2): 24 square bars, 4 px wide on an
-/// 8 px pitch, 12 px side padding, 8 px bottom padding.
-const SPECTRUM_BARS: usize = 24;
-const SPECTRUM_BAR_W: f32 = 4.0;
-const SPECTRUM_PITCH: f32 = 8.0;
-const SPECTRUM_PAD_X: f32 = 12.0;
+/// 8 px pitch, 12 px side padding, 8 px bottom padding. A narrower well
+/// shows fewer bars (`barfit`).
+use super::barfit::{SPECTRUM_BARS, SPECTRUM_BAR_W, SPECTRUM_PAD_X, STEP as SPECTRUM_PITCH};
 const SPECTRUM_PAD_BOTTOM: f32 = 8.0;
 /// The peak mark: 2 px, 4 px above its bar.
 const PEAK_H: f32 = 2.0;
@@ -429,10 +427,14 @@ impl View for SpectrumBox {
         };
         let peak = gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA));
         let mut line = vg::PathBuilder::new();
-        for k in 0..SPECTRUM_BARS {
+        // A narrow well shows fewer bars, each the tallest of its bands.
+        let n_bars = super::barfit::bars(r.width() / s + 0.5);
+        let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| v[super::barfit::bands(k, n_bars)].iter().copied().fold(0.0, f32::max);
+        for k in 0..n_bars {
             let x = x_of(k);
-            let h = (st.bars[k] * full).round();
-            let ph = (st.peaks[k] * full).round();
+            let h = (tallest(&st.bars, k) * full).round();
+            let peak_v = tallest(&st.peaks, k);
+            let ph = (peak_v * full).round();
             match style {
                 SpectrumStyle::Bars => {
                     if h >= 1.0 {
@@ -464,7 +466,7 @@ impl View for SpectrumBox {
                 }
             }
             // The peak mark (not on the line, which is its own peak).
-            if style != SpectrumStyle::Line && st.peaks[k] > 0.01 {
+            if style != SpectrumStyle::Line && peak_v > 0.01 {
                 let top = foot - ph.max(h) - (PEAK_GAP + PEAK_H) * s;
                 canvas.draw_rect(vg::Rect::from_xywh(x, top.round(), w, (PEAK_H * s).round()), &peak);
             }
@@ -474,7 +476,7 @@ impl View for SpectrumBox {
             // A faint fill under the line, then the line.
             let mut area = vg::PathBuilder::new();
             area.add_path(&path);
-            area.line_to((x_of(SPECTRUM_BARS - 1) + w * 0.5, foot));
+            area.line_to((x_of(n_bars - 1) + w * 0.5, foot));
             area.line_to((x_of(0) + w * 0.5, foot));
             area.close();
             canvas.draw_path(&area.detach(), &gfx::fill(BAR_MID.with_alpha(0.15)));

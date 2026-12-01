@@ -1,6 +1,7 @@
 //! The Lock Envelopes key (Live 12 manual, ch. 26, 26.9.2: a toggle in the
-//! bar as well as the menu's): its glyph, its lit state, and the window width
-//! it needs. It is a `TopKeyView`, beside the automation keys, and runs the
+//! bar as well as the menu's): its glyph and its lit state. It is a
+//! `TopKeyView`, beside the automation keys, at every width (`barfit`: the
+//! read-outs give way, never a key), and runs the
 //! menu item's own action: a setting, so it is in neither undo nor the
 //! project, and doesn't mark the project unsaved.
 
@@ -17,16 +18,6 @@ pub const ACTION: Action = Action::LockEnvelopes;
 /// The key is lit (in the automation keys' warm white, never lime).
 pub fn lit(st: &Settings) -> bool {
     st.lock_envelopes
-}
-
-/// The narrowest window (logical px) whose top bar has room for the key:
-/// keys 458 + display and TAP 628 + spectrum and CPU/MEM 312 + 2 × 16.
-pub const MIN_W: f32 = 1430.0;
-
-/// The key is shown in a window `w` logical px wide. Narrower ones keep the
-/// bar they had; the command is always in the Edit menu.
-pub fn fits(w: f32) -> bool {
-    w >= MIN_W
 }
 
 /// An envelope beside a padlock, in the automation keys' 18 × 14 box.
@@ -92,20 +83,6 @@ mod tests {
         let st = Settings { lock_envelopes: true, ..Settings::default() };
         assert!(lit(&st));
         assert!(!crate::file::to_string(&crate::file::Project::new_empty()).contains("lock_envelopes"));
-    }
-
-    /// The groups' fixed widths, as `top_bar` and style.css lay them out.
-    #[test]
-    fn it_shows_only_where_the_bar_has_room() {
-        let keys = |n: f32| n * KEY_BIG + (n - 1.0) * 8.0;
-        let left = keys(2.0) + keys(4.0) + keys(3.0) + 2.0 + 4.0 * 12.0;
-        let centre = DISPLAY_W + 12.0 + KEY_TAP;
-        let right = SPECTRUM_W + 12.0 + crate::views::topbar::CPU_MEM_W;
-        let need = left + centre + right + 2.0 * 16.0;
-        assert_eq!(MIN_W, need);
-        assert!(fits(1440.0), "the start size");
-        assert!(fits(need) && !fits(need - 1.0));
-        assert!(!fits(crate::MIN_WINDOW_SIZE.0 as f32));
     }
 
     #[test]
