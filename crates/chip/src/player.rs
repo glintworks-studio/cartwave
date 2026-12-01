@@ -342,6 +342,83 @@ mod tests {
         assert_eq!(p.driver.note_ons[0], 0, "the note that ended before the loop start never plays");
     }
 
+    /// Plays `notes` on the first lane from the loop start for `secs` at 150
+    /// BPM over `start..end` and returns (note-ons, frames with a note).
+    fn loop_lane(notes: &[Note], start: f64, end: f64, secs: f64) -> (u32, u32) {
+        let mut p = Box::new(Player::new(48_000.0));
+        p.set_bpm(150.0);
+        p.set_loop_start(start);
+        p.set_loop_end(end);
+        let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+        lanes[0] = notes;
+        let song = Song::plain(lanes);
+        p.seek(start);
+        p.play();
+        let mut frames = 0;
+        let mut buf = [0f32; 64];
+        let mut next = p.next_tick_cycle();
+        for _ in 0..(secs * 750.0) as usize {
+            p.render(&song, &mut buf);
+            if p.next_tick_cycle() != next {
+                next = p.next_tick_cycle();
+                frames += p.driver.lane_note(0).is_some() as u32;
+            }
+        }
+        (p.driver.note_ons[0], frames)
+    }
+
+    /// B7: a note that runs across the loop start sounds at every wrap,
+    /// however little of it is left: for one frame if that is less than one.
+    #[test]
+    fn a_loop_wrap_drops_no_note_with_less_than_a_frame_left() {
+        // 4.3 s: the start and ten wraps. A frame is 39.93 ticks; the first
+        // tick of the passes of this loop falls 1.5 to 36.7 ticks after its start.
+        for left in [1, 10, 20, 30, 39, 40, 60] {
+            let (ons, frames) = loop_lane(&[Note::new(480, 960 + left, 69)], 960.0, 1936.0, 4.3);
+            assert_eq!(ons, 11, "{left} ticks left: in every pass");
+            if left < 40 {
+                assert_eq!(frames, 11, "{left} ticks left: one frame a pass");
+            }
+        }
+    }
+
+    /// B7: one that ended at or before the loop start never plays, also with
+    /// a loop start between two ticks.
+    #[test]
+    fn a_loop_wrap_replays_no_note_that_ended_at_the_loop_start() {
+        for end in [600, 959, 960] {
+            assert_eq!(loop_lane(&[Note::new(480, end, 69)], 960.0, 1936.0, 4.3), (0, 0), "ended at {end}");
+        }
+        assert_eq!(loop_lane(&[Note::new(480, 960, 69)], 960.5, 1936.5, 4.3), (0, 0));
+        assert_eq!(loop_lane(&[Note::new(480, 961, 69)], 960.5, 1936.5, 4.3).0, 11);
+    }
+
+    /// B7: moving the loop end before the playhead jumps into the loop; a
+    /// note that ended before the place it lands on stays silent.
+    #[test]
+    fn moving_the_loop_end_replays_no_note_across_the_loop_start() {
+        let mut p = Box::new(Player::new(48_000.0));
+        p.set_bpm(150.0);
+        p.set_loop_start(960.0);
+        p.set_loop_end(9600.0);
+        let notes = [Note::new(480, 970, 69)];
+        let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+        lanes[0] = &notes;
+        let song = Song::plain(lanes);
+        p.seek(3400.0);
+        p.play();
+        let mut buf = [0f32; 480];
+        for _ in 0..4 {
+            p.render(&song, &mut buf);
+        }
+        p.set_loop_end(1920.0); // lands around 1576
+        for _ in 0..5 {
+            p.render(&song, &mut buf);
+        }
+        assert!(p.position() > 1500.0 && p.position() < 1920.0, "{}", p.position());
+        assert_eq!(p.driver.note_ons[0], 0);
+    }
+
     #[test]
     fn note_starts_quantised_to_frame_ticks() {
         let mut p = Box::new(Player::new(48_000.0));
