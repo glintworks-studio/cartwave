@@ -294,7 +294,7 @@ impl MainLane {
                 }
             })
             // Batch 5: the Main envelope (Automation Mode, its edits).
-            .bind(Memo::new(move |_| s.arrangement.with(|a| (a.auto_mode, a.grid_opts.snap, a.automation.content_hash()))), |mut h| h.needs_redraw())
+            .bind(Memo::new(move |_| s.arrangement.with(|a| (a.auto_mode, a.grid_opts.snap, a.automation.content_hash(), a.automation.shown.get(&crate::automation::AutoOwner::Main).cloned()))), |mut h| h.needs_redraw())
             // The playhead: redraw only when its pixel column moves (not on
             // every transport update while playing).
             .bind(s.transport, move |mut h| {

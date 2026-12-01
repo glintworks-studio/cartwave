@@ -31,6 +31,7 @@ pub mod pulse;
 pub mod samples;
 pub mod synth;
 pub mod tables;
+pub mod tempo;
 pub mod triangle;
 pub mod units;
 pub mod voice;

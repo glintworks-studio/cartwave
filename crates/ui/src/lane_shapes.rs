@@ -198,7 +198,7 @@ fn split(e: &mut Envelope, t: u32) {
 
 /// Inserts `shape`. Returns whether it did (a discrete parameter takes only
 /// the square; the lane may be gone).
-pub fn apply(a: &mut Arrangement, master_db: f32, at: ShapeAt, shape: Shape) -> bool {
+pub fn apply(a: &mut Arrangement, (master_db, bpm): (f32, f32), at: ShapeAt, shape: Shape) -> bool {
     let Some((p, key)) = at.lane(a) else { return false };
     if (p.stepped && shape != Shape::Square) || at.t1 <= at.t0 {
         return false;
@@ -209,7 +209,7 @@ pub fn apply(a: &mut Arrangement, master_db: f32, at: ShapeAt, shape: Shape) -> 
         None => {
             let track = a.lanes.iter().position(|l| AutoOwner::Track(l.id) == at.owner).unwrap_or(usize::MAX);
             let g = LaneGeo { track, k: 0, key: key.clone(), param: p.clone(), top: 0.0, h: 0.0, stepped: false, overridden: false };
-            Some(autolanes::static_value(a, master_db, &g))
+            Some(autolanes::static_value(a, (master_db, bpm), &g))
         }
     };
     let e = a.automation.edit(&key);
@@ -236,7 +236,7 @@ pub fn apply(a: &mut Arrangement, master_db: f32, at: ShapeAt, shape: Shape) -> 
 impl crate::AppState {
     /// The menu item was chosen: one undo step.
     pub(crate) fn insert_shape(&mut self, at: ShapeAt, shape: Shape) {
-        let master = self.s.master_db.get_untracked();
+        let master = (self.s.master_db.get_untracked(), self.s.transport.with_untracked(|t| t.bpm));
         let mut done = false;
         self.s.arrangement.update(|a| done = apply(a, master, at, shape));
         if crate::dev::enabled() {

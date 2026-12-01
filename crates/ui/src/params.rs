@@ -86,7 +86,7 @@ fn macros(kind: VoiceKind) -> Vec<Param> {
 /// Every automatable parameter of `o`, in display order.
 pub fn registry(o: Owner) -> Vec<Param> {
     match o {
-        Owner::Main => vec![Param { id: "main.gain", name: "Main gain", unit: "dB", min: f32::NEG_INFINITY, max: crate::state::VOL_DB_MAX, default: 0.0, stepped: false, rate: Rate::Smooth }],
+        Owner::Main => vec![Param { id: "main.gain", name: "Main gain", unit: "dB", min: f32::NEG_INFINITY, max: crate::state::VOL_DB_MAX, default: 0.0, stepped: false, rate: Rate::Smooth }, crate::tempo::param()],
         Owner::Track { kind, locked } => {
             let lane = kind.lane();
             let mut v = Vec::new();
@@ -161,8 +161,9 @@ mod tests {
             }
         }
         let main = registry(Owner::Main);
-        assert_eq!(main.len(), 1);
+        assert_eq!(main.len(), 2);
         assert_eq!((main[0].id, main[0].rate), ("main.gain", Rate::Smooth));
+        assert_eq!((main[1].id, main[1].rate), ("song.tempo", Rate::Smooth));
     }
 
     #[test]

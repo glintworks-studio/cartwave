@@ -42,6 +42,8 @@ pub enum MenuSite {
     AutoParam(usize, usize),
     /// An automation lane, over what is there without it.
     AutoLane(crate::lane_shapes::ShapeAt, Under),
+    /// Main's lane: the parameter it shows (`tempo.rs`).
+    MainLane,
     /// A parameter's control: its own menu (`reenable.rs`).
     Param(crate::automation::AutoOwner, &'static str),
     /// An automation lane's time selection, over what is there without it.
@@ -716,7 +718,7 @@ impl AppState {
             }
             RenameTarget::Bpm => {
                 let (x, y, w) = self.bpm_rename_at;
-                let bpm = self.s.transport.with_untracked(|t| t.bpm);
+                let bpm = crate::tempo::shown_bpm(&self.s);
                 RenameSpec { target, x, y, w, text: format!("{bpm:.2}") }
             }
         };
@@ -780,6 +782,7 @@ impl AppState {
                 Some(b) => {
                     self.send(engine::Command::Bpm(b as f64));
                     self.s.transport.update(|t| t.bpm = b);
+                    self.auto_touch(crate::automation::AutoOwner::Main, crate::tempo::ID, b);
                     self.commit();
                 }
                 None => self.set_status(format!("\"{text}\" isn't a tempo. Type a number of beats per minute.")),
@@ -905,6 +908,7 @@ impl AppState {
                 }
                 v
             }
+            MenuSite::MainLane => self.s.arrangement.with_untracked(crate::tempo::lane_menu),
             MenuSite::Param(owner, id) => {
                 let v = self.s.arrangement.with_untracked(|a| crate::reenable::menu(a, owner, id));
                 // Nothing to offer: no empty menu.
@@ -1100,6 +1104,10 @@ impl AppState {
                 let sel = self.s.arrangement.with_untracked(|a| self.s.lane_heads.with_untracked(|h| h.live(a)));
                 self.s.lane_heads.set(Default::default());
                 self.auto_lanes_cmd(lane, |a| crate::lane_heads::remove(a, &sel, lane, k, below));
+            }
+            MenuAction::MainLaneParam(n) => {
+                self.s.arrangement.update(|a| crate::tempo::choose(a, n));
+                self.update_dirty();
             }
             MenuAction::ReEnableParam(owner, id) => self.re_enable_param(owner, id),
             MenuAction::SimplifyEnvelope(at) => {

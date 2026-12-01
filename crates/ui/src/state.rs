@@ -580,6 +580,8 @@ pub enum MenuAction {
     AutoLaneAdd(usize, usize, crate::lane_heads::Add),
     /// The last: every lane under it too (manual 26.5.2).
     AutoLaneRemove(usize, usize, bool),
+    /// Main's lane shows parameter n of Main's registry.
+    MainLaneParam(usize),
     /// Re-Enable Automation for one parameter (manual 26.4, `reenable.rs`).
     ReEnableParam(crate::automation::AutoOwner, &'static str),
     /// A lane's time selection, its envelope simplified.

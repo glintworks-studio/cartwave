@@ -95,14 +95,17 @@ pub fn main_lane(a: &Arrangement, top: f32, h: f32) -> Option<LaneGeo> {
     if !a.auto_mode {
         return None;
     }
-    let param = crate::params::registry(crate::params::Owner::Main).into_iter().next()?;
+    let param = crate::tempo::main_param(a)?;
     let key = (AutoOwner::Main, param.id.to_string());
     let overridden = a.automation.overridden.contains(&key);
     Some(LaneGeo { track: usize::MAX, k: 0, key, param, top, h, stepped: false, overridden })
 }
 
 /// The value the parameter has without automation (the dashed line).
-pub fn static_value(a: &Arrangement, master_db: f32, g: &LaneGeo) -> f32 {
+pub fn static_value(a: &Arrangement, (master_db, bpm): (f32, f32), g: &LaneGeo) -> f32 {
+    if g.param.id == crate::tempo::ID {
+        return bpm;
+    }
     let Some(l) = a.lanes.get(g.track) else { return if master_db.is_finite() { master_db } else { au::DB_FLOOR } };
     let pid = |id: &str| crate::automation::target_of(id, l.voice).and_then(|t| if let chip::auto::AutoTarget::Chip(p) = t { Some(p) } else { None });
     match g.param.id {
@@ -130,6 +133,7 @@ pub fn value_text(p: &Param, v: f32) -> String {
         "track.gain" | "main.gain" => crate::state::format_db(if v <= au::DB_FLOOR { f32::NEG_INFINITY } else { v }),
         "track.pan" => crate::state::format_pan(v.round() as i8),
         "track.active" | "chip.loop" | "macro.gate" => if v >= 0.5 { "On" } else { "Off" }.into(),
+        crate::tempo::ID => format!("{v:.2}"),
         _ if p.stepped => format!("{}", v.round() as i32),
         _ => format!("{v:.1}"),
     }
@@ -137,7 +141,7 @@ pub fn value_text(p: &Param, v: f32) -> String {
 
 /// The lane's label: "Device ▸ Parameter" (Live's two choosers, as one).
 pub fn lane_label(p: &Param) -> String {
-    let device = if p.id.starts_with("track.") || p.id.starts_with("main.") { "Mixer" } else { "Chip Synth" };
+    let device = if p.id.starts_with("track.") || p.id.starts_with("main.") || p.id == crate::tempo::ID { "Mixer" } else { "Chip Synth" };
     format!("{device} \u{203A} {}", p.name)
 }
 
@@ -175,7 +179,7 @@ pub fn draw(canvas: &vg::Canvas, a: &Arrangement, (master_db, bpm): (f32, f32), 
         let w = AUTO_LINE_W * s;
         let Some(env) = env else {
             // No automation: the control's own value, dashed and dim.
-            let y = sy(static_value(a, master_db, g)).round() + 0.5;
+            let y = sy(static_value(a, (master_db, bpm), g)).round() + 0.5;
             let mut x = rect.left;
             let dash = gfx::fill(AUTO_LINE.with_alpha(0.35));
             while x < rect.right {
@@ -586,7 +590,7 @@ impl Editor {
             // new envelope starts at the mouse).
             let v = match env.as_ref() {
                 Some(e) => e.value_at(snap_t as f64).unwrap_or_else(|| g.v_of(y)),
-                None => s.arrangement.with_untracked(|a| static_value(a, s.master_db.get_untracked(), &g)),
+                None => s.arrangement.with_untracked(|a| static_value(a, (s.master_db.get_untracked(), s.transport.with_untracked(|t| t.bpm)), &g)),
             };
             let v = if g.param.stepped { v.round() } else { v };
             cx.emit(crate::AppEvent::GestureBegin);
@@ -886,7 +890,8 @@ impl View for AutoLaneHeaders {
                     let v = e.value_at(playhead).unwrap_or(0.0);
                     if g.stepped { crate::automation::quantised(&g.param, v) } else { v }
                 }
-                _ => static_value(a, master, g),
+                // (Main has no header: the tempo isn't asked here.)
+                _ => static_value(a, (master, 0.0), g),
             });
             let hover = self.hover.filter(|h| h.0 == k).map(|h| h.1);
             draw_header(canvas, g, value, r, s, k + 1 == geos.len(), hover, selected.contains(&(g.key.0, g.k)));

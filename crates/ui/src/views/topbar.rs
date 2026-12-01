@@ -418,7 +418,7 @@ pub fn rate_text(hz: u32) -> String {
 impl DisplayText {
     pub fn of(s: &Signals) -> Self {
         let (ticks, bpm, playing) = s.transport.with_untracked(|t| (t.playhead_ticks, t.bpm, t.playing));
-        let secs = ticks / PPQ as f64 * 60.0 / bpm.max(1.0) as f64;
+        let (secs, bpm) = s.arrangement.with_untracked(|a| crate::tempo::shown(a, bpm, ticks));
         let range = s.time_sel.get_untracked().map(|t| (t.start, t.end)).or_else(|| s.arrangement.with_untracked(|a| a.selection_span()));
         let (rate, bits) = s.project_format.get_untracked();
         Self {
@@ -636,7 +636,7 @@ impl View for DisplayWell {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
             WindowEvent::MouseDown(MouseButton::Left) if Self::over_bpm(local_mouse(cx).0) => {
-                let bpm = self.s.transport.with_untracked(|t| t.bpm);
+                let bpm = crate::tempo::shown_bpm(&self.s);
                 self.scrub = Some((local_mouse(cx).1, bpm));
                 cx.emit(AppEvent::GestureBegin);
                 cx.capture();
@@ -672,7 +672,7 @@ impl View for DisplayWell {
             WindowEvent::MouseScroll(_, y) if Self::over_bpm(local_mouse(cx).0) => {
                 let steps = self.wheel.steps(*y);
                 if steps != 0 {
-                    let bpm = self.s.transport.with_untracked(|t| t.bpm);
+                    let bpm = crate::tempo::shown_bpm(&self.s);
                     cx.emit(AppEvent::SetBpm(bpm.round() + steps as f32));
                     cx.emit(AppEvent::Commit);
                 }

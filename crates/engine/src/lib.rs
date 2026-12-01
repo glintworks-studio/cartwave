@@ -17,6 +17,7 @@ pub mod mixdown;
 pub mod shared;
 pub mod song;
 pub mod studio;
+pub mod tempo;
 pub mod testkit;
 
 pub use chip;
@@ -28,6 +29,7 @@ pub use shared::{device_error, PositionSnapshot, Shared};
 pub use song::{ClipInput, DpcmBank, NoteInput, SongSnapshot, StudioLane};
 pub use mixdown::Mixdown;
 pub use studio::{Rack, StudioTrack, TrackCtl};
+pub use tempo::TempoMap;
 
 use host::CoreCell;
 use rtrb::{Consumer, Producer, RingBuffer};
