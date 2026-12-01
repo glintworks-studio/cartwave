@@ -82,6 +82,9 @@ pub(crate) const ERR_RECONFIG: u32 = 4;
 pub(crate) struct Reconfig {
     pub cfg: std::sync::Mutex<Option<EngineConfig>>,
     pub err: Arc<AtomicU32>,
+    /// The rate the stream runs at (the configuration's, unless the output
+    /// doesn't have it: `rate`).
+    pub rate: AtomicU32,
 }
 
 pub(crate) fn run(
@@ -96,13 +99,14 @@ pub(crate) fn run(
     let err = reconfig.err.clone();
     while !stop.load(Ordering::Acquire) {
         // A new configuration from the UI. The core follows the sample rate
-        // here, with no stream running (it was dropped below, or never built).
+        // in `build`, with no stream running (it was dropped below, or never
+        // built).
         if let Some(new) = reconfig.cfg.lock().ok().and_then(|mut c| c.take()) {
-            cell.with(|c| c.set_sample_rate(new.sample_rate));
             cfg = new;
         }
         match build(&cell, &shared, &cfg, &err, &me) {
-            Ok((stream, desc)) => {
+            Ok((stream, desc, rate)) => {
+                reconfig.rate.store(rate, Ordering::Relaxed);
                 if let Ok(mut i) = info.lock() {
                     *i = desc;
                 }
@@ -174,7 +178,7 @@ fn build(
     cfg: &EngineConfig,
     err: &Arc<AtomicU32>,
     host_thread: &Thread,
-) -> Result<(cpal::Stream, String), String> {
+) -> Result<(cpal::Stream, String, u32), String> {
     let host = cpal::default_host();
     let dev = match cfg.device_name.as_deref() {
         Some(name) => host
@@ -192,9 +196,59 @@ fn build(
         .unwrap_or_else(|_| "?".into());
     let def = dev.default_output_config().map_err(|e| e.to_string())?;
     let channels = def.channels();
+    let out = DeviceOutput { dev: &dev, channels, current: def.sample_rate(), cell, shared, cfg, err, host_thread };
+    let (stream, rate) = crate::rate::open(&out, cfg.sample_rate, |r| {
+        cell.with(|c| c.set_sample_rate(r));
+    })?;
+    stream.play().map_err(|e| e.to_string())?;
+    let desc = format!(
+        "{name} · {rate} Hz · {} ch · requested {}",
+        channels,
+        match cfg.buffer_frames {
+            Some(n) => format!("{n} frames"),
+            None => "default".into(),
+        }
+    );
+    Ok((stream, desc, rate))
+}
+
+/// A cpal device, for `rate::open`.
+struct DeviceOutput<'a> {
+    dev: &'a cpal::Device,
+    channels: u16,
+    /// The rate it runs at.
+    current: u32,
+    cell: &'a Arc<CoreCell>,
+    shared: &'a Arc<Shared>,
+    cfg: &'a EngineConfig,
+    err: &'a Arc<AtomicU32>,
+    host_thread: &'a Thread,
+}
+
+impl crate::rate::Output for DeviceOutput<'_> {
+    type Stream = cpal::Stream;
+
+    fn ranges(&self) -> Vec<(u32, u32)> {
+        self.dev
+            .supported_output_configs()
+            .map(|it| it.map(|r| (r.min_sample_rate(), r.max_sample_rate())).collect())
+            .unwrap_or_default()
+    }
+
+    fn current(&self) -> u32 {
+        self.current
+    }
+
+    fn open(&self, rate: u32) -> Result<cpal::Stream, String> {
+        open_stream(self, rate)
+    }
+}
+
+fn open_stream(out: &DeviceOutput, rate: u32) -> Result<cpal::Stream, String> {
+    let DeviceOutput { dev, channels, cell, shared, cfg, err, host_thread, .. } = *out;
     let config = cpal::StreamConfig {
         channels,
-        sample_rate: cfg.sample_rate,
+        sample_rate: rate,
         buffer_size: match cfg.buffer_frames {
             Some(n) => cpal::BufferSize::Fixed(n),
             None => cpal::BufferSize::Default,
@@ -204,7 +258,7 @@ fn build(
         c.stream_started();
         c.sample_rate()
     });
-    if sr != Some(cfg.sample_rate) {
+    if sr != Some(rate) {
         return Err("engine core missing or sample rate mismatch".into());
     }
     let cb_cell = cell.clone();
@@ -213,8 +267,7 @@ fn build(
     let err_flag = err.clone();
     let wake = host_thread.clone();
     let err_shared = shared.clone();
-    let stream = dev
-        .build_output_stream(
+    dev.build_output_stream(
             config,
             move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
                 let ts = info.timestamp();
@@ -255,16 +308,5 @@ fn build(
             },
             None,
         )
-        .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
-    let desc = format!(
-        "{name} · {} Hz · {} ch · requested {}",
-        cfg.sample_rate,
-        channels,
-        match cfg.buffer_frames {
-            Some(n) => format!("{n} frames"),
-            None => "default".into(),
-        }
-    );
-    Ok((stream, desc))
+        .map_err(|e| e.to_string())
 }

@@ -3,8 +3,6 @@
 //! The engine then runs at the output's rate; nothing is resampled.
 //! Host thread only, with no stream running.
 
-#![cfg_attr(not(test), allow(dead_code))] // until the host uses it
-
 /// An output device, as far as choosing its rate goes (the tests fake it).
 pub(crate) trait Output {
     type Stream;
@@ -18,8 +16,42 @@ pub(crate) trait Output {
 /// Opens `dev` at `wanted`. `set_rate` gives the engine the rate before each
 /// attempt (a stream may call back as soon as it exists).
 pub(crate) fn open<D: Output>(dev: &D, wanted: u32, mut set_rate: impl FnMut(u32)) -> Result<(D::Stream, u32), String> {
+    // Always tried first, so an output that has the rate is opened as ever.
     set_rate(wanted);
-    dev.open(wanted).map(|s| (s, wanted))
+    let e = match dev.open(wanted) {
+        Ok(s) => return Ok((s, wanted)),
+        Err(e) => e,
+    };
+    let ranges = dev.ranges();
+    if ranges.is_empty() || ranges.iter().any(|&(a, b)| (a..=b).contains(&wanted)) {
+        // Not the rate's fault (or unknown): the reason as it is.
+        return Err(e);
+    }
+    let Some(rate) = choose(&ranges, dev.current(), wanted) else {
+        let list: Vec<_> = ranges.iter().map(|&(a, b)| if a == b { khz(a) } else { format!("{} to {}", khz(a), khz(b)) }).collect();
+        return Err(format!("it only runs at {}; at least {} is needed", list.join(", "), khz(MIN_RATE)));
+    };
+    set_rate(rate);
+    dev.open(rate)
+        .map(|s| (s, rate))
+        .map_err(|e| format!("it doesn't run at {}, and opening it at {} failed ({e})", khz(wanted), khz(rate)))
+}
+
+/// The output stage's 14 kHz low-pass needs a rate above 28 kHz.
+const MIN_RATE: u32 = 32_000;
+
+/// The rate it runs at now (the hardware isn't switched), else the nearest.
+fn choose(ranges: &[(u32, u32)], current: u32, wanted: u32) -> Option<u32> {
+    let usable = || ranges.iter().filter(|r| r.1 >= MIN_RATE).map(|&(a, b)| (a.max(MIN_RATE), b));
+    if usable().any(|(a, b)| (a..=b).contains(&current)) {
+        return Some(current);
+    }
+    usable().map(|(a, b)| wanted.clamp(a, b)).min_by_key(|r| r.abs_diff(wanted))
+}
+
+/// "48 kHz", "44.1 kHz".
+pub fn khz(hz: u32) -> String {
+    format!("{} kHz", hz as f64 / 1000.0)
 }
 
 #[cfg(test)]
@@ -170,7 +202,7 @@ mod tests {
         for b in out.chunks_mut(2 * 512) {
             c.process(b, 2, 30_000_000);
         }
-        (out.iter().step_by(2).copied().collect(), shared.driver_ticks.load(Ordering::Relaxed) as u64)
+        (out.iter().step_by(2).copied().collect(), shared.driver_ticks.load(Ordering::Relaxed))
     }
 
     fn offline(rate: f64, secs: f64) -> Vec<f32> {
@@ -232,6 +264,46 @@ mod tests {
         assert!((oa - ob).abs() < 1.0e-4, "onset {oa} {ob}");
         assert!(level.abs() < 0.1, "level {level}");
         assert_eq!(ta, tb, "the 60 Hz frame tick");
+    }
+
+    /// The output changes to one at 44.1 kHz while a studio chord (panned) and
+    /// the console play: both go on, in both channels, with no loud transient,
+    /// and the limiter's ceiling and the position hold.
+    #[test]
+    fn a_change_to_44k1_while_studio_tracks_play() {
+        use crate::studio::{StudioTrack, TrackCtl};
+        let mut m = Mixdown::new(48_000.0);
+        let samples = chip::samples::build(&mut [0u8; chip::dmc::ROM_SIZE]);
+        let ctl = Arc::new(TrackCtl::new(1.0, true, 0, chip::driver::Params::default().values[0]));
+        ctl.set_pan(25);
+        m.adopt_rack(Box::new(crate::studio::Rack::new(vec![StudioTrack::new(7, chip::voice::VoiceKind::Pulse, ctl, 8, samples)])));
+        let notes: Vec<_> = [48u8, 52, 55, 59].iter().map(|&p| (0, 96_000, p, None)).collect();
+        let lane = crate::song::StudioLane::build(7, chip::instrument::NONE, [ClipInput { lane: 0, start: 0, len: 96_000, inst: chip::instrument::NONE, notes: &notes }]);
+        let snap = song().with_studio(vec![lane]);
+        m.player.play();
+        let part = |m: &mut Mixdown, n: usize| {
+            let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+            for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                m.render_stereo(&snap, a, b);
+            }
+            (l, r)
+        };
+        let peak = |x: &[f32]| x.iter().fold(0f32, |p, v| p.max(v.abs()));
+        part(&mut m, 96_000);
+        // The control: the same song and state, never switched.
+        let mut same = m.clone();
+        let before = part(&mut same, 96_000);
+        let pos = m.player.position();
+        m.set_sample_rate(44_100.0);
+        assert_eq!(m.player.position(), pos);
+        let after = part(&mut m, 88_200);
+        for (b, a) in [(&before.0, &after.0), (&before.1, &after.1)] {
+            let (b, control, first, rest) = (&b[48_000..], &b[..9_600], &a[..8_820], &a[44_100..]);
+            let db = |x: f64, y: f64| 20.0 * (x / y).log10();
+            println!("level {:+.3} dB; peak in the first 0.2 s: control {:.3}, switched {:.3}", db(rms(rest), rms(b)), peak(control), peak(first));
+            assert!(db(rms(rest), rms(b)).abs() < 0.2);
+            assert!(peak(first) < peak(control) * 1.5);
+        }
     }
 
     /// An output without 48 kHz, then one with it: exactly the 48 kHz sound.
