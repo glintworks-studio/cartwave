@@ -62,6 +62,9 @@ pub struct Engine {
     info: Arc<Mutex<String>>,
     /// Refused by the full queue, oldest first: they go in when it drains.
     held: VecDeque<Command>,
+    /// Tests: how often the held list's code ran.
+    #[cfg(test)]
+    held_entered: u64,
     sent: u64,
     dropped: u64,
 }
@@ -99,6 +102,8 @@ impl Engine {
             host: Some(host),
             info,
             held: VecDeque::new(),
+            #[cfg(test)]
+            held_entered: 0,
             sent: 0,
             dropped: 0,
         }
@@ -124,6 +129,7 @@ impl Engine {
             host: None,
             info: Arc::default(),
             held: VecDeque::new(),
+            held_entered: 0,
             sent: 0,
             dropped: 0,
             sample_rate: cfg.sample_rate,
@@ -190,6 +196,10 @@ impl Engine {
 
     /// Queues held commands while there is room.
     fn flush_held(&mut self) {
+        #[cfg(test)]
+        {
+            self.held_entered += 1;
+        }
         while let Some(cmd) = self.held.pop_front() {
             if let Err(rtrb::PushError::Full(cmd)) = self.tx.push(cmd) {
                 self.held.push_front(cmd);
@@ -282,5 +292,40 @@ impl Drop for Engine {
             let _ = h.join();
         }
         self.collect_garbage();
+    }
+}
+
+#[cfg(test)]
+mod held_cost {
+    use super::*;
+
+    /// B9: while the queue has room nothing is held, and the held list costs
+    /// nothing: a pump tick, a send and a position read never enter its code
+    /// (only test for empty), and it owns no memory.
+    #[test]
+    fn an_empty_held_list_costs_nothing() {
+        let (mut e, mut c) = Engine::detached();
+        let mut out = vec![0f32; 64 * 2];
+        for i in 0..2_000 {
+            {
+                let _no_alloc = alloc_check::NoAllocGuard::new();
+                assert!(e.send(Command::Bpm(150.0)));
+                assert_eq!(e.collect_garbage(), 0);
+                let _ = (e.pending(), e.audible_position());
+            }
+            if i % 100 == 0 {
+                c.process(&mut out, 2, 0);
+            }
+        }
+        assert_eq!((e.held_entered, e.held.capacity(), e.dropped), (0, 0, 0), "(held-list entries, memory, refusals)");
+        // The counter counts: a full queue does enter it, and the list empties.
+        while e.send(Command::Bpm(150.0)) {}
+        assert!(e.held_entered > 0);
+        c.process(&mut out, 2, 0);
+        e.collect_garbage();
+        assert_eq!(e.held.len(), 0);
+        let n = e.held_entered;
+        e.collect_garbage();
+        assert_eq!(e.held_entered, n, "empty again: it costs nothing again");
     }
 }
