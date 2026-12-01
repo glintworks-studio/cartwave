@@ -179,6 +179,24 @@ fn main() {
         }
         return;
     }
+    // `--hashes`: every preset's full render's hash, on a studio voice and (an
+    // authentic one) on its locked channel, for comparing two builds.
+    if args.iter().any(|a| a == "--hashes") {
+        let (mut n, mut all) = (0, 0xcbf2_9ce4_8422_2325u64);
+        for p in bank::all() {
+            let kinds = if p.authentic() { vec![("studio", false), ("locked", true)] } else { vec![("studio", false)] };
+            for (what, locked) in kinds {
+                let h = ui::render::hash(&ui::export::render_channels(&project_for(p, locked)).0);
+                for b in p.name.bytes().chain(what.bytes()).chain(h.to_le_bytes()) {
+                    all = (all ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+                }
+                n += 1;
+                println!("{h:016x} {what} {}", p.name);
+            }
+        }
+        println!("{} presets, {n} renders, digest {all:016x}", bank::all().len());
+        return;
+    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = root.join("docs/audio/presets");
     let all = bank::all();
