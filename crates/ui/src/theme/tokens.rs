@@ -254,6 +254,9 @@ pub const AUTO_LINE_W: f32 = 1.5;
 pub const AUTO_POINT_D: f32 = 6.0;
 /// The lanes' band under each track row, a step darker than the rows.
 pub const AUTO_LANE_BG: Rgba = Rgba::hex(0x111111);
+/// How far a selected header's surface is lifted to white (track headers and
+/// lane headers alike; nothing else of them changes).
+pub const HEADER_SELECTED: f32 = 0.03;
 /// The lane header's label (≥ 4.5 : 1 on `AUTO_LANE_BG`: 7.2 : 1) and value.
 pub const AUTO_LABEL: Rgba = Rgba::hex(0xA8A8A8);
 /// Re-Enable Automation, lit: the meter's orange (a momentary button, not a

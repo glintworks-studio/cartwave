@@ -309,9 +309,11 @@ pub fn draw(canvas: &vg::Canvas, a: &Arrangement, (master_db, bpm): (f32, f32), 
     }
 }
 
-/// The lane header's text (inside the arrangement's header column).
-pub fn draw_header(canvas: &vg::Canvas, g: &LaneGeo, value: f32, r: vg::Rect, s: f32, last: bool, hover: Option<HeaderPart>) {
-    canvas.draw_rect(r, &gfx::fill(AUTO_LANE_BG));
+/// The lane header's text (inside the arrangement's header column). A
+/// selected one's surface is lifted, as a selected track header's is.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_header(canvas: &vg::Canvas, g: &LaneGeo, value: f32, r: vg::Rect, s: f32, last: bool, hover: Option<HeaderPart>, selected: bool) {
+    canvas.draw_rect(r, &gfx::fill(if selected { AUTO_LANE_BG.lighten(HEADER_SELECTED) } else { AUTO_LANE_BG }));
     let f = gfx::font(Face::Medium, 11.0 * s);
     let fv = gfx::font(Face::MonoMedium, 10.0 * s);
     let label = lane_label(&g.param);
@@ -875,6 +877,7 @@ impl View for AutoLaneHeaders {
         let (pitch, playhead) = (self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(1.0, |l| l.pitch())), self.s.transport.with_untracked(|t| t.playhead_ticks));
         let master = self.s.master_db.get_untracked();
         let hl = gfx::hairline(s);
+        let selected = self.s.arrangement.with_untracked(|a| self.s.lane_heads.with_untracked(|h| h.live(a)));
         for (k, g) in geos.iter().enumerate() {
             let top = b.y + k as f32 * pitch * s;
             let r = vg::Rect::from_xywh(b.x, top.round(), b.w, (g.h * s).round());
@@ -886,10 +889,7 @@ impl View for AutoLaneHeaders {
                 _ => static_value(a, master, g),
             });
             let hover = self.hover.filter(|h| h.0 == k).map(|h| h.1);
-            draw_header(canvas, g, value, r, s, k + 1 == geos.len(), hover);
-            if self.s.lane_heads.with_untracked(|h| h.sel.contains(&(g.key.0, g.k))) {
-                crate::lane_heads::draw_selected(canvas, r);
-            }
+            draw_header(canvas, g, value, r, s, k + 1 == geos.len(), hover, selected.contains(&(g.key.0, g.k)));
             canvas.draw_rect(vg::Rect::from_ltrb(b.x, r.bottom, b.x + b.w, r.bottom + hl), &gfx::fill(LINE));
         }
     }

@@ -15,12 +15,54 @@ pub type Head = (AutoOwner, usize);
 pub struct Heads {
     pub sel: Vec<Head>,
     anchor: Option<Head>,
+    /// The lanes their tracks showed when they were selected: a place names
+    /// the same lane only while its track's list is this one.
+    seen: Vec<(AutoOwner, Vec<String>)>,
 }
 
 impl Heads {
-    /// The selected lanes that are still the ones selected.
-    pub fn live(&self, _a: &Arrangement) -> Vec<Head> {
-        self.sel.clone()
+    /// The selected lanes that are still the ones selected (none of a track
+    /// whose lanes changed: an undo, Show Automated Parameters Only, …).
+    pub fn live(&self, a: &Arrangement) -> Vec<Head> {
+        let (now, mut v) = (self.unchanged(a), self.sel.clone());
+        v.retain(|h| now.contains(&h.0));
+        v
+    }
+
+    /// The tracks whose lanes are the ones `seen` (nothing selected: none).
+    fn unchanged(&self, a: &Arrangement) -> Vec<AutoOwner> {
+        if self.seen.is_empty() {
+            return Vec::new();
+        }
+        let same = |(i, l): (usize, &crate::state::Lane)| {
+            let o = AutoOwner::Track(l.id);
+            let seen = self.seen.iter().find(|s| s.0 == o)?;
+            (seen.1 == a.auto_lanes(i)).then_some(o)
+        };
+        a.lanes.iter().enumerate().filter_map(same).collect()
+    }
+
+    /// Forgets what isn't live. Called after an undo, at every commit and
+    /// before a press: a track id used again must not find an old selection.
+    pub fn prune(&mut self, a: &Arrangement) {
+        if self.seen.is_empty() {
+            return;
+        }
+        let now = self.unchanged(a);
+        self.sel.retain(|h| now.contains(&h.0));
+        self.anchor = self.anchor.filter(|h| now.contains(&h.0));
+        self.seen.retain(|s| now.contains(&s.0));
+    }
+
+    /// Takes the tracks' lanes as they are now.
+    fn see(&mut self, a: &Arrangement) {
+        self.seen.clear();
+        for (i, l) in a.lanes.iter().enumerate() {
+            let o = AutoOwner::Track(l.id);
+            if self.anchor.iter().chain(&self.sel).any(|h| h.0 == o) {
+                self.seen.push((o, a.auto_lanes(i)));
+            }
+        }
     }
 }
 
@@ -56,19 +98,21 @@ pub fn click(s: &mut Heads, a: &Arrangement, h: Head, toggle: bool, range: bool)
     if !all.contains(&h) {
         return;
     }
+    s.prune(a);
     let at = |x: Head| all.iter().position(|y| *y == x);
     if let (true, Some(p), Some(q)) = (range, s.anchor.and_then(at), at(h)) {
         s.sel = all[p.min(q)..=p.max(q)].to_vec();
-        return;
-    }
-    s.anchor = Some(h);
-    if !toggle {
-        s.sel = vec![h];
-    } else if s.sel.contains(&h) {
-        s.sel.retain(|x| *x != h);
     } else {
-        s.sel.push(h);
+        s.anchor = Some(h);
+        if !toggle {
+            s.sel = vec![h];
+        } else if s.sel.contains(&h) {
+            s.sel.retain(|x| *x != h);
+        } else {
+            s.sel.push(h);
+        }
     }
+    s.see(a);
 }
 
 /// Add on track `i`'s lane `k` (26.5.2). A duplicate shows lane `k`'s
@@ -92,7 +136,9 @@ pub fn add(a: &mut Arrangement, i: usize, k: usize, kind: Add) {
 
 /// Remove on track `i`'s lane `k` (26.5.2): that lane, or every selected one
 /// if it is selected; `below`: it and the track's lanes under it. The
-/// automation stays.
+/// automation stays. (26.5.2 lets the press be in any of the lanes: those it
+/// has just had selected. In a lane outside them, its sentence before that
+/// applies: the button removes its own lane.)
 pub fn remove(a: &mut Arrangement, sel: &[Head], i: usize, k: usize, below: bool) {
     let Some(here) = a.lanes.get(i).map(|l| (AutoOwner::Track(l.id), k)) else { return };
     let many = !below && sel.contains(&here);
@@ -105,11 +151,6 @@ pub fn remove(a: &mut Arrangement, sel: &[Head], i: usize, k: usize, below: bool
             a.auto_lanes_only(t, kept);
         }
     }
-}
-
-/// A selected header: a plain, even wash over the header `r`.
-pub fn draw_selected(canvas: &vizia::vg::Canvas, r: vizia::vg::Rect) {
-    canvas.draw_rect(r, &crate::views::gfx::fill(crate::theme::tokens::Rgba::white(0.05)));
 }
 
 /// The selected lanes' automated parameters.
@@ -151,10 +192,33 @@ pub fn delete(a: &mut Arrangement, keys: &[AutoKey]) {
 }
 
 impl crate::AppState {
+    /// Drops the header selections whose lanes changed (a write only then).
+    pub(crate) fn prune_heads(&self) {
+        let h = self.s.lane_heads;
+        if h.with_untracked(|h| h.seen.is_empty()) {
+            return;
+        }
+        self.s.arrangement.with_untracked(|a| {
+            if h.with_untracked(|h| h.unchanged(a).len() != h.seen.len()) {
+                h.update(|h| h.prune(a));
+            }
+        });
+    }
+
+    /// The chooser of track `i`'s lane `k` picks parameter `n`: the lanes
+    /// stay where they are, so the selection stays too.
+    pub(crate) fn choose_lane_param(&mut self, i: usize, k: usize, n: usize) {
+        self.prune_heads();
+        self.auto_lanes_cmd(i, |a| a.auto_lane_choose(i, k, n));
+        let h = self.s.lane_heads;
+        if !h.with_untracked(|h| h.seen.is_empty()) {
+            self.s.arrangement.with_untracked(|a| h.update(|h| h.see(a)));
+        }
+    }
+
     /// Delete Automation (26.8) on the selected lane headers: one undo step.
     pub(crate) fn delete_automation(&mut self) -> bool {
-        let sel = self.s.lane_heads.get_untracked().sel;
-        let keys = self.s.arrangement.with_untracked(|a| keys(a, &sel));
+        let keys = self.s.arrangement.with_untracked(|a| keys(a, &self.s.lane_heads.with_untracked(|h| h.live(a))));
         if keys.is_empty() {
             self.set_status("Delete Automation: select a lane header with automation first.".into());
             return true;
@@ -263,10 +327,12 @@ mod tests {
         assert!(a.automation.has(o, "track.gain"), "one step");
     }
 
-    /// The wash covers exactly the header, is neutral, moves nothing under it,
-    /// and the label keeps its 4.5 : 1.
+    /// A selected header: its own surface lifted as a track header's is
+    /// (white 3 %), nothing outside it, and the label keeps its 4.5 : 1.
     #[test]
-    fn a_selected_header_is_an_even_wash_over_the_same_header() {
+    fn a_selected_header_is_the_track_headers_wash() {
+        use crate::theme::tokens::HEADER_SELECTED;
+        assert_eq!(HEADER_SELECTED, 0.03, "the track header's value");
         use crate::views::autolanes::{draw_header, lanes};
         use vizia::vg::{self, Contains};
         let (a, _) = song();
@@ -276,10 +342,7 @@ mod tests {
             let r = vg::Rect::from_xywh(10.0, 4.0, (240.0 * s).min(280.0), (72.0 * s).round());
             let shot = |selected: bool| {
                 let mut surface = vg::surfaces::raster_n32_premul((w, h)).unwrap();
-                draw_header(surface.canvas(), &g, -6.0, r, s, true, None);
-                if selected {
-                    draw_selected(surface.canvas(), r);
-                }
+                draw_header(surface.canvas(), &g, -6.0, r, s, true, None, selected);
                 let img = surface.image_snapshot();
                 let px = img.peek_pixels().unwrap();
                 let v: Vec<_> = (0..w * h).map(|i| { let c = px.get_color((i % w, i / w)); (c.r(), c.g(), c.b(), c.a()) }).collect();
@@ -293,14 +356,25 @@ mod tests {
                     assert_eq!(p, q, "scale {s}: ({}, {}) is outside the header", i % w, i / w);
                     continue;
                 }
+                // The surface: exactly the lift, in grey. Over it (text, keys)
+                // a pixel is never darker and never lifted more.
                 for (x, y) in [(p.0, q.0), (p.1, q.1), (p.2, q.2)] {
-                    let want = x as f32 + (255.0 - x as f32) * 0.05;
-                    assert!((y as f32 - want).abs() <= 1.5, "scale {s}: {x} -> {y}, expected {want}");
+                    let lift = (255.0 - x as f32) * HEADER_SELECTED;
+                    let d = y as f32 - x as f32;
+                    if p == (17, 17, 17, 255) {
+                        assert!((d - lift).abs() <= 1.0, "scale {s}: {x} -> {y}");
+                    } else {
+                        assert!(d >= -1.0 && d <= lift + 1.5, "scale {s}: {x} -> {y}");
+                    }
+                }
+                if p == (17, 17, 17, 255) {
+                    assert!(q.0 == q.1 && q.1 == q.2, "neutral: {q:?}");
                 }
             }
             let lum = |v: f32| { let c = v / 255.0; if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
-            let over = |v: f32| v + (255.0 - v) * 0.05;
-            let ratio = (lum(over(168.0)) + 0.05) / (lum(over(17.0)) + 0.05);
+            let over = |v: f32| v + (255.0 - v) * HEADER_SELECTED;
+            let ratio = (lum(168.0) + 0.05) / (lum(over(17.0)) + 0.05);
+            println!("scale {s}: label contrast {ratio:.2}");
             assert!(ratio >= 4.5, "label contrast {ratio}");
         }
     }
