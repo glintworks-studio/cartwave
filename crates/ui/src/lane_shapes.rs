@@ -3,14 +3,17 @@
 //! wide. Horizontally it fills that, vertically the parameter's range; a
 //! discrete parameter takes only the square. One undo step.
 //!
-//! The manual gives two sets of ramps that take end values from the envelope
-//! beside them, without saying which end is which. Ours: one set starts at
-//! the value before it and goes to the top or bottom of the range, the other
-//! starts at the top or bottom and ends at the value after it.
+//! The waveforms go in as they are. The second row follows the parameter
+//! values on either side (the same section): both ends of every ramp, and of
+//! the ADSR, join them without a jump. The manual doesn't draw the ramps'
+//! course in words. Ours: each goes through the top or the bottom of the
+//! range; one set takes three quarters to get there and one to come back,
+//! the other the reverse, so a ramp also does something where the values
+//! beside it are equal.
 //!
 //! Also ours, where the manual says nothing: a waveform is one cycle (sine
 //! from the middle upward, triangle from the bottom, square high first); the
-//! ADSR's stages are a quarter each, with the sustain at the middle;
+//! ADSR's stages are a quarter each, with the sustain at the range's middle;
 //! "discrete" is the registry's `stepped`; the menu's words and order within
 //! the manual's two rows; a lane without automation counts as flat at the
 //! parameter's own value; the last cell of the song doesn't run past its end;
@@ -146,6 +149,8 @@ fn points(shape: Shape, p: &Param, len: u32, before: f32, after: f32) -> Vec<Pt>
     let (lo, hi) = (v(0.0), v(1.0));
     let pt = |n: u32, of: u32, v: f32| Pt::new(at(n, of), v);
     let line = |a: f32, b: f32| vec![Pt::new(0, a), Pt::new(len, b)];
+    // A ramp: from the value before to the value after, through `x` at `n` / 4.
+    let via = |n: u32, x: f32| vec![pt(0, 4, before), pt(n, 4, x), pt(4, 4, after)];
     match shape {
         Shape::Sine => {
             // Curved pieces, each through the sine halfway along.
@@ -163,11 +168,11 @@ fn points(shape: Shape, p: &Param, len: u32, before: f32, after: f32) -> Vec<Pt>
         Shape::Sawtooth => line(lo, hi),
         Shape::InverseSawtooth => line(hi, lo),
         Shape::Square => vec![pt(0, 2, hi), pt(1, 2, hi), pt(1, 2, lo), pt(2, 2, lo)],
-        Shape::RampToTop => line(before, hi),
-        Shape::RampToBottom => line(before, lo),
-        Shape::RampFromBottom => line(lo, after),
-        Shape::RampFromTop => line(hi, after),
-        Shape::Adsr => vec![pt(0, 4, lo), pt(1, 4, hi), pt(2, 4, v(0.5)), pt(3, 4, v(0.5)), pt(4, 4, lo)],
+        Shape::RampToTop => via(3, hi),
+        Shape::RampToBottom => via(3, lo),
+        Shape::RampFromBottom => via(1, lo),
+        Shape::RampFromTop => via(1, hi),
+        Shape::Adsr => vec![pt(0, 4, before), pt(1, 4, hi), pt(2, 4, v(0.5)), pt(3, 4, v(0.5)), pt(4, 4, after)],
     }
 }
 
