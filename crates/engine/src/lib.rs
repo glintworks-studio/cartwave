@@ -14,6 +14,7 @@ pub mod core;
 pub mod cpu;
 mod host;
 pub mod mixdown;
+mod rate;
 pub mod shared;
 pub mod song;
 pub mod studio;
