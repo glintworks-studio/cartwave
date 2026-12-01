@@ -26,7 +26,8 @@ pub use chip::driver::{ParamId, Params, LANES};
 pub use chip::filter::FilterMode;
 pub use command::Command;
 pub use host::EngineConfig;
-pub use shared::{device_error, PositionSnapshot, Shared};
+pub use rate::khz;
+pub use shared::{device_error,PositionSnapshot, Shared};
 pub use song::{ClipInput, DpcmBank, NoteInput, SongSnapshot, StudioLane};
 pub use mixdown::Mixdown;
 pub use studio::{Rack, StudioTrack, TrackCtl};
@@ -60,7 +61,6 @@ pub struct Engine {
     info: Arc<Mutex<String>>,
     sent: u64,
     dropped: u64,
-    sample_rate: u32,
 }
 
 impl Engine {
@@ -76,8 +76,8 @@ impl Engine {
         let reconfig = Arc::new(host::Reconfig {
             cfg: Mutex::new(None),
             err: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            rate: std::sync::atomic::AtomicU32::new(cfg.sample_rate),
         });
-        let sample_rate = cfg.sample_rate;
         let host = {
             let (shared, stop, info, reconfig, cfg) = (shared.clone(), stop.clone(), info.clone(), reconfig.clone(), cfg.clone());
             std::thread::Builder::new()
@@ -97,7 +97,6 @@ impl Engine {
             info,
             sent: 0,
             dropped: 0,
-            sample_rate,
         }
     }
 
@@ -109,7 +108,6 @@ impl Engine {
         if cfg == self.cfg {
             return false;
         }
-        self.sample_rate = cfg.sample_rate;
         self.cfg = cfg.clone();
         if let Ok(mut c) = self.reconfig.cfg.lock() {
             *c = Some(cfg);
@@ -185,8 +183,10 @@ impl Engine {
         self.info.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
+    /// The rate the stream runs at. It differs from the configuration's on an
+    /// output that doesn't have that one.
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.reconfig.rate.load(Ordering::Relaxed)
     }
 
     /// The song position being heard right now; see `audible_position_at`.

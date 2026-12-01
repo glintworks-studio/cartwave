@@ -1,6 +1,7 @@
 //! Cartwave's user interface. A library crate so the same UI can later be hosted
 //! inside a plugin window (baseview) as well as the standalone app.
 
+mod audio_text;
 pub mod automation;
 mod autosave;
 pub mod bank;
@@ -2259,10 +2260,7 @@ impl AppState {
             let generation = sh.generation.load(Relaxed);
             let mut moved_to = None;
             if running && generation > self.audio_generation {
-                if self.audio_generation > 0 {
-                    let dev = e.device_info();
-                    moved_to = Some(dev.split(" · ").next().unwrap_or("?").to_string());
-                }
+                moved_to = audio_text::moved(e, self.audio_generation == 0);
                 self.audio_generation = generation;
             }
             let out = if running { e.device_info().split(" · ").next().unwrap_or("?").to_string() } else { "No output".to_string() };
@@ -2272,10 +2270,7 @@ impl AppState {
             // dropouts (until 10 s pass without one).
             let msg: String = match sh.device_error.load(Relaxed) {
                 _ if running => String::new(),
-                engine::device_error::NO_DEVICE => "Audio: no output device. Connect one or pick another in Settings > Audio.".into(),
-                engine::device_error::REBUILDING => "Audio: the device changed; reconnecting.".into(),
-                engine::device_error::BUILD_FAILED => "Audio: can't open the output device. Pick another in Settings > Audio.".into(),
-                _ => "Audio: starting.".into(),
+                code => audio_text::problem(code, &e.device_info()),
             };
             if stats.underruns > self.underruns_seen.0 {
                 self.underruns_seen = (stats.underruns, Some(now));
@@ -2314,8 +2309,8 @@ impl AppState {
             }
             self.s.audio_msg.set_if_changed(msg);
             // A non-urgent message: where the sound went after a device change.
-            if let Some(name) = moved_to {
-                self.set_status(format!("Audio: now playing on {name}"));
+            if let Some(text) = moved_to {
+                self.set_status(text);
             }
         }
         if let Some(e) = self.engine.as_ref() {
