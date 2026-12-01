@@ -198,7 +198,7 @@ pub fn draw(canvas: &vg::Canvas, a: &Arrangement, (master_db, bpm): (f32, f32), 
         if band.bottom < rect.top || band.top > rect.bottom {
             continue;
         }
-        ed.grid.draw(canvas, &view, band, s, a.grid_opts.snap);
+        ed.grid.draw(canvas, &view, band, s, a.grid());
         canvas.draw_rect(vg::Rect::from_ltrb(rect.left, band.bottom, rect.right, band.bottom + hl), &gfx::fill(LINE));
         // The lane's time selection: a neutral wash.
         if let Some(sel) = ed.sel.as_ref().filter(|s| s.key == g.key) {

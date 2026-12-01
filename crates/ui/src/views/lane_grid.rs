@@ -1,13 +1,15 @@
 //! The arrangement's grid lines, and the automation lanes' copy of them
-//! (Live 12 manual 6.10, 26.6.2): a lane shows the lines the track rows show
-//! while Snap to Grid is on, and none while it is off.
+//! (Live 12 manual 6.10, 26.6.2). The lines are the grid in effect, the one
+//! positions snap to and Draw Mode steps by: fixed or adaptive, straight or
+//! triplet. A lane shows the track rows' lines while Snap to Grid is on, and
+//! none while it is off.
 
 use std::cell::RefCell;
 
 use vizia::vg;
 
 use super::gfx;
-use crate::state::{Viewport, TICKS_PER_BAR};
+use crate::state::{Step, Viewport, PPQ, TICKS_PER_BAR};
 use crate::theme::tokens::*;
 
 /// A grid line's kind.
@@ -15,7 +17,8 @@ use crate::theme::tokens::*;
 pub enum Line {
     Bar,
     Beat,
-    Sixteenth,
+    /// A grid division off the beats.
+    Fine,
 }
 
 impl Line {
@@ -24,30 +27,49 @@ impl Line {
         match self {
             Line::Bar => GRID_BAR,
             Line::Beat => GRID_BEAT,
-            Line::Sixteenth => Rgba::white(0.01),
+            Line::Fine => Rgba::white(0.01),
         }
     }
 }
 
+/// Closer than this (logical px) lines can't be told apart: every other
+/// division is left out until the rest are this far apart.
+const MIN_LINE_GAP: f64 = 2.0;
+
+/// The spacing of the lines drawn for a grid of `ticks`: the grid itself, or
+/// at a zoom too far out for it a power of two of it, so every line drawn is
+/// one the grid has.
+pub fn spacing(view: &Viewport, ticks: u32) -> u32 {
+    let mut step = ticks.max(1);
+    while step as f64 * view.px_per_tick < MIN_LINE_GAP && step < TICKS_PER_BAR {
+        step *= 2;
+    }
+    step
+}
+
 /// Calls `f` with every line's left edge (px, whole) over `left .. left + w`,
-/// in drawing order: a bar's inner lines, then its own.
+/// in drawing order: a bar's inner lines, then its own. The lines are the
+/// divisions of the grid in effect (`ticks`, `Arrangement::grid`), counted from
+/// the song's start as snapping counts them, and the bars at any grid.
 #[inline]
-pub fn each_line(view: &Viewport, left: f32, w: f32, s: f32, mut f: impl FnMut(f32, Line)) {
+pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, mut f: impl FnMut(f32, Line)) {
     let ppb = view.px_per_bar() as f32;
     let first_bar = (view.scroll_ticks / TICKS_PER_BAR as f64).floor() as i64;
     let nbars = (w / s / ppb).ceil() as i64 + 2;
+    let six_px = ppb / 16.0;
+    let step = spacing(view, ticks);
     for bar in first_bar.max(0)..first_bar + nbars {
-        let bx = left + view.tick_to_x((bar as u32 * TICKS_PER_BAR) as f64) as f32 * s;
-        let six_px = ppb / 16.0;
-        for k in 1..16u32 {
-            let x = (bx + k as f32 * six_px * s).round();
-            if k % 4 == 0 {
-                if ppb >= 48.0 {
-                    f(x, Line::Beat);
-                }
-            } else if six_px >= 10.0 {
-                f(x, Line::Sixteenth);
+        let bar0 = bar as u32 * TICKS_PER_BAR;
+        let bx = left + view.tick_to_x(bar0 as f64) as f32 * s;
+        let mut t = bar0.next_multiple_of(step);
+        while t < bar0 + TICKS_PER_BAR {
+            if t != bar0 {
+                // In sixteenths from the bar: whole for a straight grid.
+                let k = (t - bar0) as f32 / (TICKS_PER_BAR / 16) as f32;
+                let line = if t.is_multiple_of(PPQ) { Line::Beat } else { Line::Fine };
+                f((bx + k * six_px * s).round(), line);
             }
+            t += step;
         }
         f(bx.round(), Line::Bar);
     }
@@ -70,8 +92,9 @@ pub fn main_lines(auto_mode: bool, snap: bool) -> MainLines {
     }
 }
 
-/// The strip's key: (scroll, px per bar, left, width, scale) as bits.
-type Key = (u64, u64, u32, i32, u32);
+/// The strip's key: (scroll, px per bar, left, width, scale) as bits, and the
+/// grid.
+type Key = (u64, u64, u32, i32, u32, Step);
 
 /// A lane band with its lines, kept as an image one pixel tall and stretched
 /// over each lane: the lanes redraw every frame while playing, and one image
@@ -81,17 +104,18 @@ pub struct Strip(RefCell<Option<(Key, vg::Image)>>);
 
 impl Strip {
     /// Fills `band` (its left and right are the view's) with the lane's
-    /// background and, when `lines`, the grid lines over it.
-    pub fn draw(&self, canvas: &vg::Canvas, view: &Viewport, band: vg::Rect, s: f32, lines: bool) {
+    /// background and, while the grid is on, its lines over it.
+    pub fn draw(&self, canvas: &vg::Canvas, view: &Viewport, band: vg::Rect, s: f32, grid: Step) {
         let mut cache = self.0.borrow_mut();
         let w = band.width().ceil() as i32;
-        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), band.left.to_bits(), w, s.to_bits());
+        let lines = grid.on;
+        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), band.left.to_bits(), w, s.to_bits(), grid);
         if lines && cache.as_ref().is_none_or(|(k, _)| *k != key) {
             *cache = vg::surfaces::raster_n32_premul((w.max(1), 1)).map(|mut surface| {
                 let c = surface.canvas();
                 c.draw_rect(vg::Rect::from_wh(w as f32, 1.0), &gfx::fill(AUTO_LANE_BG));
                 let hl = gfx::hairline(s);
-                each_line(view, band.left, band.width(), s, |x, line| {
+                each_line(view, grid.ticks, band.left, band.width(), s, |x, line| {
                     c.draw_rect(vg::Rect::from_xywh(x - band.left, 0.0, hl, 1.0), &gfx::fill(line.color()));
                 });
                 (key, surface.image_snapshot())
@@ -112,7 +136,7 @@ impl Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Arrangement, Snap, PPQ};
+    use crate::state::{Arrangement, Snap};
     use crate::views::autolanes::{self, Editor};
 
     fn song(snap: bool, ppb: f64, scroll: f64) -> Arrangement {
@@ -210,6 +234,94 @@ mod tests {
         a.snap = Snap::Quarter;
         a.grid_opts.triplet = false;
         assert_eq!(lines(&a), on);
+    }
+
+    /// The lines the rows were drawn with before the grid set them: bars,
+    /// beats from 48 px per bar, sixteenths from 160.
+    fn zoom_lines(view: &Viewport, w: f32, s: f32) -> Vec<f32> {
+        let ppb = view.px_per_bar() as f32;
+        let first = (view.scroll_ticks / TICKS_PER_BAR as f64).floor() as i64;
+        let mut v = vec![];
+        for bar in first.max(0)..first + (w / s / ppb).ceil() as i64 + 2 {
+            let bx = view.tick_to_x((bar as u32 * TICKS_PER_BAR) as f64) as f32 * s;
+            for k in 1..16u32 {
+                if if k % 4 == 0 { ppb >= 48.0 } else { ppb / 16.0 >= 10.0 } {
+                    v.push((bx + k as f32 * (ppb / 16.0) * s).round());
+                }
+            }
+            v.push(bx.round());
+        }
+        v
+    }
+
+    fn grid_lines(a: &Arrangement, w: f32, s: f32) -> Vec<f32> {
+        let mut v = vec![];
+        each_line(&a.view, a.grid().ticks, 0.0, w, s, |x, _| v.push(x));
+        v
+    }
+
+    /// Draw cost: where the grid is what the zoom drew, the same lines in the
+    /// same pixels, and no more of them. At the widest zoom, at every grid, at
+    /// most one line per `MIN_LINE_GAP`, and the bars.
+    #[test]
+    fn no_more_lines_than_before_where_the_grid_equals_them() {
+        const VIEW: f32 = 1440.0;
+        for s in [1.0f32, 1.25, 2.0] {
+            for scroll in [0.0, 1234.5, 96000.0] {
+                for (ppb, snap) in [(24.0, Snap::Bar), (47.0, Snap::Bar), (48.0, Snap::Quarter), (92.0, Snap::Quarter), (159.0, Snap::Quarter), (160.0, Snap::Sixteenth), (320.0, Snap::Sixteenth), (640.0, Snap::Sixteenth)] {
+                    let a = Arrangement { snap, ..song(true, ppb, scroll) };
+                    assert_eq!(grid_lines(&a, VIEW * s, s), zoom_lines(&a.view, VIEW * s, s), "scale {s}, {ppb} px per bar, scroll {scroll}");
+                }
+                for snap in Snap::ALL {
+                    for triplet in [false, true] {
+                        let mut a = Arrangement { snap, ..song(true, Viewport::MIN_PX_PER_BAR, scroll) };
+                        a.grid_opts.triplet = triplet;
+                        let n = grid_lines(&a, VIEW * s, s).len();
+                        let bars = zoom_lines(&a.view, VIEW * s, s).len();
+                        assert!(n <= bars * (Viewport::MIN_PX_PER_BAR / MIN_LINE_GAP) as usize + bars, "{snap:?}, triplet {triplet}: {n} lines, {bars} bars");
+                    }
+                }
+            }
+        }
+    }
+
+    /// 26.6.2: the edges of a step drawn in Draw Mode are lines on screen,
+    /// wherever divisions can be told apart.
+    #[test]
+    fn a_draw_mode_step_is_between_two_lines() {
+        for ppb in [24.0, 48.0, 92.0, 160.0, 320.0, 640.0] {
+            for (adaptive, triplet) in [(false, false), (false, true), (true, false), (true, true)] {
+                for snap in Snap::ALL {
+                    let mut a = song(true, ppb, 0.0);
+                    a.snap = snap;
+                    a.grid_opts.adaptive = adaptive;
+                    a.grid_opts.triplet = triplet;
+                    let g = autolanes::lanes(&a).remove(0);
+                    let mut stroke = crate::views::lane_draw::Stroke::default();
+                    stroke.draw(&mut a, &g, 333.0, g.top + 12.0, false);
+                    stroke.finish(&mut a, &g.key);
+                    let ticks = a.grid().ticks;
+                    if spacing(&a.view, ticks) != ticks {
+                        continue;
+                    }
+                    let lines = grid_lines(&a, 4000.0, 1.0);
+                    let cell = a.view.x_to_tick(333.0) as u32 / ticks * ticks;
+                    let pts = &a.automation.get(&g.key).unwrap().points;
+                    for t in [cell, cell + ticks] {
+                        assert!(pts.iter().any(|p| p.t == t), "{ppb} px per bar, {}: no step edge at {t}", a.grid_label());
+                        let x = a.view.tick_to_x(t as f64) as f32;
+                        assert!(lines.iter().any(|l| (l - x).abs() <= 0.51), "{ppb} px per bar, {}: no line at {x}", a.grid_label());
+                    }
+                    // And none between the edges (but a bar).
+                    let (x0, x1) = (a.view.tick_to_x(cell as f64) as f32, a.view.tick_to_x((cell + ticks) as f64) as f32);
+                    for l in lines.iter().filter(|l| **l > x0 + 0.51 && **l < x1 - 0.51) {
+                        let t = a.view.x_to_tick(*l as f64);
+                        let off = (t / TICKS_PER_BAR as f64).fract();
+                        assert!(off.min(1.0 - off) * ppb <= 0.51, "{ppb} px per bar, {}: a line inside the step, at {l}", a.grid_label());
+                    }
+                }
+            }
+        }
     }
 
     /// Main's row follows as a lane, and is its board outside Automation Mode.
