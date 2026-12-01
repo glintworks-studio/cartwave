@@ -270,6 +270,7 @@ reviewed from `docs/screens/batch5/`.
 | Lane time selection | white at 6 %, edges white at 18 % | As the arrangement's time selection. |
 | Time selection handles | eight 8 px squares, `#E6E6E6` 1 px border, filled when hovered or dragged; centres 8 px outside the sides and 8 px inside the lane's top and bottom (its height on the 4 px grid), the side handles midway on the grid, following the transformed box. The outline: `#E6E6E6` at 60 %, 1 px on whole pixels, in a drag and, after one, on a hovered handle | Shown while the mouse is within 16 px of the selection. `#E6E6E6` is §1's neutral for drag targets; the fill is the lane band. |
 | Lane header label / value | `#A8A8A8` on `#111111` (7.9 : 1); value in JetBrains Mono 10 | "Device › Parameter" and a drawn 6 × 3.5 px chevron (Inter has no ▸ / ▾). |
+| Selected lane header | the surface lifted 3 % to white (`HEADER_SELECTED`, the selected track header's); nothing else changes | The label on it: 7.46 : 1. |
 | Automated-control marker | a 4 px dot `#F2F2F2`; `#5A5A5A` while overridden | The reference's LED is red; ours is neither red nor lime. |
 | Automation Arm, on | the envelope icon in `#D6D0C4` with a 65 % glow of it | A toggle, but automation never uses lime (B6 over the lime-for-toggles rule). |
 | Re-Enable Automation, lit | `#FF8A1F` (the meter's orange) with a 65 % glow | A momentary button: lit only while a control is overridden. |
