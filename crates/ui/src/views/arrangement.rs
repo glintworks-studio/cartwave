@@ -221,6 +221,34 @@ struct StaticLayer {
     key: u64,
 }
 
+/// What a right-click selects before its menu opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ContextPress {
+    /// The clip under it, and no time.
+    Clip(u32),
+    /// The bar under it: it was outside the time selection.
+    Bar(TimeSel),
+    Keep,
+}
+
+/// The menu of a right-click at (x, y) and what it selects first.
+pub(crate) fn context_at(a: &state::Arrangement, sel: Option<&super::autolanes::LaneSel>, time: Option<TimeSel>, x: f32, y: f32) -> (crate::edit::MenuSite, ContextPress) {
+    use crate::edit::{MenuSite, Under};
+    let tick = a.view.x_to_tick(x as f64);
+    let lanes = super::autolanes::lanes(a);
+    let in_lane = |under| crate::lane_shapes::menu_site(a, &lanes, sel, time, (tick, y), under);
+    if let Some((id, _)) = Arrangement::hit_test(a, x, y) {
+        return (in_lane(Under::Clip(id)).unwrap_or(MenuSite::Clip(id)), ContextPress::Clip(id));
+    }
+    let site = in_lane(Under::Empty).unwrap_or(MenuSite::Empty);
+    let row = a.lane_at_clamped(y);
+    if matches!(site, MenuSite::AutoLane(..)) || time.is_some_and(|ts| ts.contains(tick, row)) {
+        return (site, ContextPress::Keep);
+    }
+    let start = (tick.max(0.0) as u32) / TICKS_PER_BAR * TICKS_PER_BAR;
+    (site, ContextPress::Bar(TimeSel { start, end: start + TICKS_PER_BAR, lane0: row, lane1: row }))
+}
+
 impl Arrangement {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
         let animating = Rc::new(Cell::new(false));
@@ -692,37 +720,24 @@ impl Arrangement {
         if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, a.lane_at_clamped(my))) {
             return;
         }
-        let in_lane = self.s.arrangement.with_untracked(|a| crate::simplify::selection_at(a, &super::autolanes::lanes(a), self.auto.sel.as_ref(), a.view.x_to_tick(mx as f64), my));
-        let hit = self.s.arrangement.with_untracked(|a| Self::hit_test(a, mx, my));
-        let site = if let Some((id, _)) = hit {
-            self.s.arrangement.update(|a| {
-                if !a.is_selected(id) {
-                    a.selection = vec![id];
-                }
-            });
-            self.s.time_sel.set(None);
-            match in_lane {
-                Some(at) => crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Clip(id)),
-                None => crate::edit::MenuSite::Clip(id),
+        let time = self.s.time_sel.get_untracked();
+        let (site, press) = self.s.arrangement.with_untracked(|a| context_at(a, self.auto.sel.as_ref(), time, mx, my));
+        match press {
+            ContextPress::Clip(id) => {
+                self.s.arrangement.update(|a| {
+                    if !a.is_selected(id) {
+                        a.selection = vec![id];
+                    }
+                });
+                self.s.time_sel.set(None);
             }
-        } else if in_lane.is_none() && crate::lane_shapes::press(cx, &self.s, &self.s.arrangement.with_untracked(super::autolanes::lanes), self.auto.sel.as_ref(), my) {
-            return;
-        } else {
-            let tick = self.s.arrangement.with_untracked(|a| a.view.x_to_tick(mx as f64));
-            let (_, lane) = self.tick_lane_at(mx, my, false);
-            let inside = self.s.time_sel.get_untracked().is_some_and(|ts| ts.contains(tick, lane));
-            if !inside {
-                let bar = TICKS_PER_BAR;
-                let start = (tick.max(0.0) as u32) / bar * bar;
-                self.s.time_sel.set(Some(TimeSel { start, end: start + bar, lane0: lane, lane1: lane }));
+            ContextPress::Bar(ts) => {
+                self.s.time_sel.set(Some(ts));
                 self.s.arrangement.update(|a| a.selection.clear());
-                cx.emit(crate::AppEvent::SetInsert(start, lane));
+                cx.emit(crate::AppEvent::SetInsert(ts.start, ts.lane0));
             }
-            match in_lane {
-                Some(at) => crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Empty),
-                None => crate::edit::MenuSite::Empty,
-            }
-        };
+            ContextPress::Keep => {}
+        }
         let s = cx.scale_factor();
         cx.emit(crate::AppEvent::ContextMenu(site, cx.mouse().cursor_x / s, cx.mouse().cursor_y / s));
     }

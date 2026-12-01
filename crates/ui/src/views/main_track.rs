@@ -356,11 +356,10 @@ impl View for MainLane {
             WindowEvent::MouseDown(MouseButton::Right) => {
                 let (x, y) = Self::local(cx);
                 let lanes = self.lanes();
-                if let Some(at) = s.arrangement.with_untracked(|a| crate::simplify::selection_at(a, &lanes, self.ed.sel.as_ref(), a.view.x_to_tick(x as f64), y)) {
+                // (The clips' time selection never covers Main.)
+                if let Some(site) = s.arrangement.with_untracked(|a| crate::lane_shapes::menu_site(a, &lanes, self.ed.sel.as_ref(), None, (a.view.x_to_tick(x as f64), y), crate::edit::Under::Main)) {
                     let k = cx.scale_factor();
-                    cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::AutoTime(at, crate::edit::Under::Main), cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
-                    meta.consume();
-                } else if crate::lane_shapes::press(cx, &s, &lanes, self.ed.sel.as_ref(), y) {
+                    cx.emit(AppEvent::ContextMenu(site, cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
                     meta.consume();
                 }
             }
