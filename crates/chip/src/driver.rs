@@ -364,13 +364,20 @@ impl Driver {
     /// (a note shorter than a frame still gets one frame, like a tracker row).
     /// `prev == None` (after a seek or on start) only chases running notes.
     pub fn note_at(notes: &[Note], prev: Option<f64>, pos: f64) -> Option<Note> {
+        Self::note_from(notes, prev, pos, pos)
+    }
+
+    /// `note_at`, where a note is still running if it ends after `from`: the
+    /// loop start on the first tick after a wrap (up to a frame before `pos`,
+    /// so a note that ends in between gets its one frame), else `pos`.
+    fn note_from(notes: &[Note], prev: Option<f64>, pos: f64, from: f64) -> Option<Note> {
         let i = notes.partition_point(|n| (n.start as f64) <= pos);
         if i == 0 {
             return None;
         }
         let n = notes[i - 1];
         let fresh = prev.is_some_and(|p| n.start as f64 > p);
-        if pos < n.end as f64 || fresh {
+        if from < n.end as f64 || fresh {
             Some(n)
         } else {
             None
@@ -392,6 +399,12 @@ impl Driver {
     /// the loop start after a wrap).
     /// `playing == false` releases everything.
     pub fn tick(&mut self, song: &Song, prev: Option<f64>, pos: f64, playing: bool, w: &mut Writes) {
+        self.tick_from(song, prev, pos, pos, playing, w);
+    }
+
+    /// `tick`, where the notes that end after `from` are still running
+    /// (`note_from`): the player's, which knows about loop wraps.
+    pub fn tick_from(&mut self, song: &Song, prev: Option<f64>, pos: f64, from: f64, playing: bool, w: &mut Writes) {
         self.ticks += 1;
         self.tick_init(w);
         // Batch 5: the console lanes' automation at this frame (quantised to
@@ -412,7 +425,7 @@ impl Driver {
             let chip_present = !vrc6_lane || self.vrc6;
             let audible = self.audible(lane) && chip_present;
             let (want, base) = if playing && audible {
-                let n = Self::note_at(song.lanes[lane], prev, pos);
+                let n = Self::note_from(song.lanes[lane], prev, pos, from);
                 // The note's clip instrument, else the lane's.
                 let base = n.map_or(NONE, |n| n.inst);
                 (n, if base != NONE { base } else { song.lane_inst[lane] })
