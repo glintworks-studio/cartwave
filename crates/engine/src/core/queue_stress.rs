@@ -30,6 +30,7 @@ enum Op {
     LoopEnd(f64),
     LoopStart(f64),
     Preview(u8, Option<(u8, Option<u8>)>),
+    Audition(u8, u8),
     Mute(u8),
     Solo(u8),
     Param(u8, ParamId, i8),
@@ -85,6 +86,7 @@ impl Parts {
             Op::LoopEnd(t) => Command::LoopEnd(t),
             Op::LoopStart(t) => Command::LoopStart(t),
             Op::Preview(lane, note) => Command::Preview { lane, note },
+            Op::Audition(lane, pitch) => Command::Audition { lane, pitch },
             Op::Mute(m) => Command::Mute(m),
             Op::Solo(m) => Command::Solo(m),
             Op::Param(lane, id, value) => Command::Param { lane, id, value },
@@ -112,6 +114,7 @@ fn op_of(c: &Command) -> Op {
         Command::LoopEnd(t) => Op::LoopEnd(*t),
         Command::LoopStart(t) => Op::LoopStart(*t),
         Command::Preview { lane, note } => Op::Preview(*lane, *note),
+        Command::Audition { lane, pitch } => Op::Audition(*lane, *pitch),
         Command::Mute(m) => Op::Mute(*m),
         Command::Solo(m) => Op::Solo(*m),
         Command::Param { lane, id, value } => Op::Param(*lane, *id, *value),
@@ -134,7 +137,8 @@ fn key(op: &Op) -> (std::mem::Discriminant<Op>, u8, Option<ParamId>) {
     match op {
         Op::Stop => (of(&Op::Play), 0, None),
         Op::Param(lane, id, _) => (of(op), *lane, Some(*id)),
-        Op::Preview(lane, _) => (of(op), *lane, None),
+        // A preview and a browser audition sound in the same place.
+        Op::Preview(lane, _) | Op::Audition(lane, _) => (of(&Op::Preview(0, None)), *lane, None),
         _ => (of(op), 0, None),
     }
 }
@@ -181,7 +185,14 @@ impl Script {
         let q = &mut self.todo;
         let n = self.n;
         let lane = r.below(8) as u8;
-        match r.below(26) {
+        match r.below(27) {
+            // A browser audition, and perhaps its release.
+            25 => {
+                q.push_back(Op::Audition(lane, 24 + r.below(60) as u8));
+                if r.below(2) == 0 {
+                    q.push_back(Op::Preview(lane, None));
+                }
+            }
             0..=3 => {
                 let id = ParamId::ALL[r.below(10) as usize];
                 q.extend((0..1 + r.below(30)).map(|i| Op::Param(lane, id, ((n + i) % 16) as i8)));
@@ -237,7 +248,8 @@ impl Script {
 fn state(c: &Core) -> String {
     let p = &c.mix.player;
     let racks: Vec<_> = c.mix.rack.tracks.iter().map(|t| (t.id, t.capacity())).collect();
-    let preview: Vec<_> = p.driver.preview.iter().map(|n| n.map(|n| (n.pitch, n.volume))).collect();
+    // With the audition bit, which only a lane that has a preview reads.
+    let preview: Vec<_> = (0..).zip(&p.driver.preview).map(|(lane, n)| n.map(|n| (n.pitch, n.volume, p.driver.auditions >> lane & 1))).collect();
     format!(
         "song {} dpcm {} rom {} racks {racks:?} playing {} pos {} bpm {} loop {}..{} preview {preview:?} mute {} solo {} params {:?} vrc6 {} {} filter {:?} gain {} master {} pilot {} click {} marker {}",
         c.song.version,
@@ -430,7 +442,7 @@ fn nothing_reordered_nothing_lost() {
         let (s, g) = (last(&sent[first..]), last(got));
         let cleared = |op: &Op| {
             let at = |o: &Op| sent.iter().rposition(|s| s == o);
-            matches!(op, Op::Preview(..)) && at(op) < at(&Op::Play)
+            matches!(op, Op::Preview(..) | Op::Audition(..)) && at(op) < at(&Op::Play)
         };
         for (k, want) in s {
             if cleared(&want) {
@@ -556,6 +568,26 @@ fn a_held_restart_still_clears_the_audition() {
     drain_all(&mut e, &mut c);
     let p = &c.mix.player;
     assert_eq!((p.playing(), p.driver.preview[0].is_some()), (false, false), "(playing, auditioning)");
+}
+
+/// A held browser audition on one lane doesn't replace another lane's, and it
+/// replaces (and is replaced by) a preview on its own lane only.
+#[test]
+fn held_auditions_keep_their_lanes() {
+    let (mut e, mut c) = Engine::detached();
+    for _ in 0..1024 {
+        e.send(Command::Bpm(150.0));
+    }
+    e.send(Command::Audition { lane: 0, pitch: 60 });
+    e.send(Command::Audition { lane: 1, pitch: 61 });
+    e.send(Command::Preview { lane: 2, note: Some((62, None)) });
+    e.send(Command::Preview { lane: 1, note: None });
+    e.send(Command::Audition { lane: 2, pitch: 63 });
+    assert_eq!(e.held.len(), 3, "one per lane");
+    drain_all(&mut e, &mut c);
+    let d = &c.mix.player.driver;
+    let pitch = |lane: usize| d.preview[lane].map(|n| n.pitch);
+    assert_eq!(([pitch(0), pitch(1), pitch(2)], d.auditions), ([Some(60), None, Some(63)], 0b101), "(lanes' notes, auditions)");
 }
 
 /// A seek is wrapped by the loop it was made under, not by a later one.
