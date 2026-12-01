@@ -27,7 +27,7 @@ pub use chip::filter::FilterMode;
 pub use command::Command;
 pub use host::EngineConfig;
 pub use rate::khz;
-pub use shared::{device_error,PositionSnapshot, Shared};
+pub use shared::{device_error, PositionSnapshot, Shared};
 pub use song::{ClipInput, DpcmBank, NoteInput, SongSnapshot, StudioLane};
 pub use mixdown::Mixdown;
 pub use studio::{Rack, StudioTrack, TrackCtl};

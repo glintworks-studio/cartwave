@@ -185,7 +185,7 @@ mod tests {
 
     // ───────────── the sound at the output's rate ─────────────
 
-    /// A song: half a second in, a held A3 on the first pulse (120 bpm).
+    /// A song: a beat in, a held A3 on the first pulse (at the player's 150 bpm).
     fn song() -> SongSnapshot {
         let notes = [(960, 7680, 57u8, None)];
         SongSnapshot::build([ClipInput { lane: 0, start: 0, len: 9600, inst: chip::instrument::NONE, notes: &notes }], 1)
@@ -320,5 +320,140 @@ mod tests {
         }
         let got: Vec<f32> = out.iter().step_by(2).copied().collect();
         assert!(got == offline(48_000.0, 2.0));
+    }
+
+    // ───────────── pitch and time at 44.1 kHz, through the stream's path ─────────────
+
+    /// A held note, then short ones at uneven times up to 19 s, so a clock
+    /// that is slightly off shows as drift (ticks; 960 per beat, 120 bpm).
+    const STARTS: [u32; 9] = [0, 8_160, 9_777, 12_000, 17_301, 23_040, 29_003, 33_333, 36_480];
+
+    /// 20 s of them from a core as `open` leaves it, in buffers of `block`
+    /// frames, on the console's first pulse or on a studio track.
+    fn render_notes(rate: u32, studio: bool, block: usize) -> Vec<f32> {
+        use crate::studio::{Rack, StudioTrack, TrackCtl};
+        let (mut c, mut tx, _grx, _) = core(48_000);
+        assert_eq!(open_core(&Fake::new(&[rate], rate), 48_000, &mut c), Ok(rate));
+        c.stream_started();
+        let notes: Vec<_> = STARTS.iter().map(|&s| (s, if s == 0 { 7_200 } else { 480 }, 57u8, None)).collect();
+        let clip = || ClipInput { lane: 0, start: 0, len: 38_400, inst: chip::instrument::NONE, notes: &notes };
+        let snap = if studio {
+            let samples = chip::samples::build(&mut [0u8; chip::dmc::ROM_SIZE]);
+            let ctl = Arc::new(TrackCtl::new(1.0, true, 0, chip::driver::Params::default().values[0]));
+            let track = StudioTrack::new(7, chip::voice::VoiceKind::Pulse, ctl, 8, samples);
+            tx.push(Command::Rack(Box::new(Rack::new(vec![track])))).ok().unwrap();
+            let lane = crate::song::StudioLane::build(7, chip::instrument::NONE, [clip()]);
+            SongSnapshot::build([], 1).with_studio(vec![lane])
+        } else {
+            SongSnapshot::build([clip()], 1)
+        };
+        tx.push(Command::Song(Box::new(snap))).ok().unwrap();
+        tx.push(Command::Bpm(120.0)).ok().unwrap();
+        tx.push(Command::LoopEnd(38_400.0)).ok().unwrap();
+        tx.push(Command::Play).ok().unwrap();
+        let mut out = vec![0f32; 2 * 20 * rate as usize];
+        for b in out.chunks_mut(2 * block) {
+            c.process(b, 2, 30_000_000);
+        }
+        out.iter().step_by(2).copied().collect()
+    }
+
+    /// Where the notes start, in samples: the half-height crossing
+    /// (interpolated) of each edge that comes after 60 ms without one.
+    fn onsets(x: &[f32], rate: f64) -> Vec<f64> {
+        let slope = |i: usize| (x[i] - x[i - 1]).abs();
+        let thr = (1..x.len()).map(slope).fold(0f32, f32::max) * 0.25;
+        let gap = (0.06 * rate) as usize;
+        let (mut found, mut last) = (Vec::new(), None::<usize>);
+        for i in 1..x.len() - 24 {
+            if slope(i) <= thr {
+                continue;
+            }
+            if last.is_none_or(|l| i - l > gap) {
+                let half = 0.5 * (x[i.saturating_sub(16)] + x[i + 16]);
+                let k = (i.saturating_sub(8)..i + 16).find(|&k| (x[k] - half) * (x[k + 1] - half) <= 0.0 && x[k] != x[k + 1]).unwrap();
+                found.push(k as f64 + ((half - x[k]) / (x[k + 1] - x[k])) as f64);
+            }
+            last = Some(i);
+        }
+        found
+    }
+
+    fn cents(a: f64, b: f64) -> f64 {
+        1200.0 * (a / b).log2()
+    }
+
+    /// The step kernel's delay: a fixed number of samples, so its time differs
+    /// with the rate. The stream reports it as latency (the test below).
+    const DELAY: f64 = chip::blep::DELAY as f64;
+
+    /// How far each onset of `b` (at `rate_b`) is from the rate-scaled one of
+    /// `a` (48 kHz), in samples, the kernel's delay taken off both first;
+    /// both have every note.
+    fn onset_errors(a: &[f32], b: &[f32], rate_b: f64) -> Vec<f64> {
+        let (oa, ob) = (onsets(a, 48_000.0), onsets(b, rate_b));
+        assert_eq!((oa.len(), ob.len()), (STARTS.len(), STARTS.len()), "each note found: {oa:?} {ob:?}");
+        oa.iter().zip(&ob).map(|(a, b)| (b - DELAY) - (a - DELAY) * rate_b / 48_000.0).collect()
+    }
+
+    /// The delay taken off above is the one the stream reports, at its rate.
+    #[test]
+    fn the_kernels_delay_is_reported_at_the_streams_rate() {
+        for rate in [48_000u32, 44_100] {
+            let (mut c, _tx, _grx, shared) = core(48_000);
+            assert_eq!(open_core(&Fake::new(&[rate], rate), 48_000, &mut c), Ok(rate));
+            c.process(&mut [0f32; 2 * 512], 2, 30_000_000);
+            let p = shared.position().unwrap();
+            let delay = (p.latency_ns - 30_000_000) as f64 * rate as f64 / 1e9;
+            assert_eq!(p.sample_rate, rate);
+            assert!((delay - DELAY).abs() < 0.001, "{rate}: {delay} samples");
+        }
+    }
+
+    fn worst(off: &[f64]) -> f64 {
+        off.iter().fold(0f64, |m, v| m.max(v.abs()))
+    }
+
+    /// 44.1 kHz against 48 kHz, through the same path: a held note within 1
+    /// cent (of the chip's own pitch too), every onset within 1 sample of the
+    /// rate-scaled 48 kHz one with no drift, on a console and a studio track.
+    #[test]
+    fn at_44k1_notes_keep_their_pitch_and_time() {
+        // The chip's A3: timer 507.
+        let chip_hz = chip::tables::CPU_HZ_NTSC / (16.0 * 508.0);
+        for studio in [false, true] {
+            let a = render_notes(48_000, studio, 512);
+            let pa = pitch(&a[48_000..96_000], 220.0, 48_000.0);
+            // The usual buffer, 10 ms, and an uneven one.
+            for block in [512, 441, 470] {
+                let b = render_notes(44_100, studio, block);
+                let pb = pitch(&b[44_100..88_200], 220.0, 44_100.0);
+                let off = onset_errors(&a, &b, 44_100.0);
+                println!(
+                    "studio {studio}, {block} frames: {pa:.2} / {pb:.2} Hz ({:+.3} cents; from the chip's {:+.3}), onsets off by {off:.3?} samples ({:+.2} more with the delay left in)",
+                    cents(pb, pa),
+                    cents(pb, chip_hz),
+                    DELAY * (1.0 - 44_100.0 / 48_000.0)
+                );
+                assert!(cents(pb, pa).abs() < 1.0, "pitch {pa} {pb}");
+                assert!(cents(pb, chip_hz).abs() < 1.0, "pitch {pb}, the chip's {chip_hz}");
+                assert!(worst(&off) < 1.0, "onsets {off:?}");
+                let drift = off.last().unwrap() - off[0];
+                assert!(drift.abs() < 0.5, "drift {drift} over 19 s");
+            }
+        }
+    }
+
+    /// The control: the measures above see an engine whose rate isn't the
+    /// stream's, by 2 cents (44,151 Hz), and for time by 0.01 % (44,104 Hz).
+    #[test]
+    fn the_measures_see_a_wrong_rate() {
+        let a = render_notes(48_000, false, 512);
+        let b = render_notes(44_151, false, 512);
+        let flat = cents(pitch(&b[44_100..88_200], 220.0, 44_100.0), chip::tables::CPU_HZ_NTSC / (16.0 * 508.0));
+        let late = worst(&onset_errors(&a, &render_notes(44_104, false, 512), 44_100.0));
+        println!("flat by {flat:.3} cents; onsets late by up to {late:.1} samples");
+        assert!((flat + 2.0).abs() < 0.3, "{flat}");
+        assert!(late > 50.0, "{late}");
     }
 }
