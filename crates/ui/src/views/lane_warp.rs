@@ -9,7 +9,9 @@
 //!   move starts from the envelope at the press.
 //! - The outline shows the amount, and again when a handle is hovered later.
 //!
-//! Ours, where the manual says nothing: the box is the lane's whole value
+//! Ours, where the manual says nothing: a handle takes the press before a
+//! breakpoint or line under it (it is drawn on top); Shift is finer on a
+//! corner too, as on every vertical drag (26.7.1); the box is the lane's whole value
 //! range; a corner moves its own end of the selection vertically and the
 //! middle follows in proportion; a corner's opposite is the diagonal one; a
 //! handle stops at the one it faces (no flipping) and, horizontally, one grid
@@ -22,7 +24,7 @@ use vizia::vg;
 use super::autolanes::LaneGeo;
 use super::gfx;
 use crate::automation::{self as au, AutoKey, Envelope, Pt};
-use crate::state::{Arrangement, ROW_HAIRLINE};
+use crate::state::Arrangement;
 use crate::theme::tokens::*;
 
 /// A handle's side, and how far from the selection's and the lane's edges its
@@ -87,6 +89,8 @@ type Block = Vec<(f64, Pt)>;
 #[derive(Clone, Debug)]
 pub struct Warp {
     key: AutoKey,
+    /// The selection before any transform.
+    from: (u32, u32),
     block: Block,
     pub quad: Quad,
     result: Envelope,
@@ -121,12 +125,14 @@ pub fn spots(a: &Arrangement, g: &LaneGeo, q: &Quad) -> Vec<(Handle, (f32, f32))
     // Outside the selection, so its edges' breakpoints stay free; on screen
     // at the song's start.
     let xs = [if q.l == 0 { (l - OFF).max(OFF) } else { l - OFF }, r + OFF];
-    let (hi, lo) = (g.top + OFF, g.top + g.h + ROW_HAIRLINE - OFF);
+    // Main's lane is a pixel short of the 4 px grid.
+    let four = |d: f32| (d / 4.0).round() * 4.0;
+    let (hi, lo) = (g.top + OFF, g.top + four(g.h) - OFF);
     // A column's handles: its top and bottom corner and the side between.
     let column = |top: f32, bot: f32| {
         let t = height(g, top).clamp(hi, (lo - APART).max(hi));
         let b = height(g, bot).clamp((t + APART).min(lo), lo);
-        [t, (t + b) * 0.5, b]
+        [t, g.top + four((t + b) * 0.5 - g.top), b]
     };
     let (cl, cr) = (column(q.top[0], q.bot[0]), column(q.top[1], q.bot[1]));
     let mut out = vec![
@@ -247,9 +253,12 @@ impl Handles {
         a.automation.get(&g.key).map(|e| quad_of(g, sel, e, self.last.as_ref()))
     }
 
-    /// Whether the selection holds an earlier transform.
-    pub fn transformed(&self, _: &Arrangement, _: &LaneGeo, _: (u32, u32)) -> bool {
-        false // A stub, for the tests.
+    /// Whether `sel` holds an earlier transform (in either direction, and not
+    /// taken back since).
+    pub fn transformed(&self, a: &Arrangement, g: &LaneGeo, sel: (u32, u32)) -> bool {
+        let env = a.automation.get(&g.key);
+        let held = self.last.as_ref().filter(|w| env.is_some_and(|e| w.holds(g, sel, e)));
+        held.is_some_and(|w| w.quad != Quad::new(w.from.0, w.from.1))
     }
 
     /// The handles of lane `g`'s selection (`at`: as `draw`), when shown or in
@@ -259,7 +268,10 @@ impl Handles {
             Some(d) => draw(canvas, a, g, &d.warp.quad, at, s, Some(d.handle), true),
             None if self.shown => {
                 if let Some(q) = self.quad(a, g, sel) {
-                    draw(canvas, a, g, &q, at, s, self.hot, false);
+                    // Manual 26.7.2: on a handle, the outline shows what
+                    // earlier drags did.
+                    let outline = self.hot.is_some() && self.transformed(a, g, sel);
+                    draw(canvas, a, g, &q, at, s, self.hot, outline);
                 }
             }
             None => {}
@@ -284,7 +296,7 @@ impl WarpDrag {
     pub fn new(g: &LaneGeo, env: &Envelope, sel: (u32, u32), last: Option<&Warp>, handle: Handle, press: (f32, f32)) -> Self {
         let warp = match last.filter(|w| w.holds(g, sel, env)) {
             Some(w) => w.clone(),
-            None => Warp { key: g.key.clone(), block: block_of(env, sel.0, sel.1), quad: Quad::new(sel.0, sel.1), result: env.clone() },
+            None => Warp { key: g.key.clone(), from: sel, block: block_of(env, sel.0, sel.1), quad: Quad::new(sel.0, sel.1), result: env.clone() },
         };
         Self { handle, base: env.clone(), start: warp.quad, press, moved: false, warp }
     }
@@ -364,13 +376,15 @@ impl WarpDrag {
 /// The handles and the outline over a lane (`left`, `y0`: the screen px of
 /// tick 0's column and of lane space 0; the caller clips to the band).
 #[allow(clippy::too_many_arguments)]
-pub fn draw(canvas: &vg::Canvas, a: &Arrangement, g: &LaneGeo, q: &Quad, (left, y0): (f32, f32), s: f32, hot: Option<Handle>, dragging: bool) {
+pub fn draw(canvas: &vg::Canvas, a: &Arrangement, g: &LaneGeo, q: &Quad, (left, y0): (f32, f32), s: f32, hot: Option<Handle>, outline: bool) {
     let hl = gfx::hairline(s);
-    // The outline: while dragging, and on a handle once something was skewed
-    // or stretched vertically (a horizontal stretch is the selection's own).
-    if dragging || (hot.is_some() && !q.level()) {
-        let x = |t: u32| left + a.view.tick_to_x(t as f64) as f32 * s;
-        let y = |n: f32| y0 + height(g, n) * s;
+    if outline {
+        // On whole pixels, so a level edge is one full line; the right edge
+        // is on the selection's own.
+        let line = |v: f32| v.round() + hl * 0.5;
+        let edge = |t: u32| line(left + a.view.tick_to_x(t as f64) as f32 * s);
+        let x = |t: u32| edge(t) - if t == q.r { hl } else { 0.0 };
+        let y = |n: f32| line(y0 + height(g, n) * s);
         let mut p = vg::PathBuilder::new();
         p.move_to((x(q.l), y(q.top[0])));
         p.line_to((x(q.r), y(q.top[1])));
@@ -747,7 +761,7 @@ mod tests {
         let x = |t: u32| a.view.tick_to_x(t as f64) as f32;
         let at = |h: Handle| s.iter().find(|s| s.0 == h).unwrap().1;
         let near = |p: (f32, f32), q: (f32, f32)| assert!((p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01, "{p:?} {q:?}");
-        let (t, b) = (g.top + 8.0, g.top + g.h + ROW_HAIRLINE - 8.0);
+        let (t, b) = (g.top + 8.0, g.top + g.h - 8.0);
         near(at(TopLeft), (x(SEL.0) - 8.0, t));
         near(at(BottomLeft), (x(SEL.0) - 8.0, b));
         near(at(Left), (x(SEL.0) - 8.0, (t + b) / 2.0));
@@ -784,7 +798,7 @@ mod tests {
             let s = spots(&a, &g, &Quad { l: SEL.0, r, top, bot });
             assert!(s.len() >= 6);
             for (i, p) in s.iter().enumerate() {
-                assert!(p.1 .1 - 4.0 >= g.top && p.1 .1 + 4.0 <= g.top + g.h + ROW_HAIRLINE, "{p:?}");
+                assert!(p.1 .1 - 4.0 >= g.top && p.1 .1 + 4.0 <= g.top + g.h, "{p:?}");
                 for o in &s[i + 1..] {
                     assert!((p.1 .0 - o.1 .0).abs() >= 8.0 || (p.1 .1 - o.1 .1).abs() >= 8.0, "{p:?} {o:?}");
                 }
@@ -901,8 +915,8 @@ mod tests {
         assert!(!ed.hover_handles(&a, &lanes, false, mid, y), "no selection");
     }
 
-    /// A breakpoint on the selection's edge, which the editor asks for first,
-    /// doesn't reach the side handles' centres.
+    /// The side handles' centres are beyond the reach of a breakpoint on the
+    /// selection's edge.
     #[test]
     fn a_handles_centre_is_beyond_an_edge_breakpoints_reach() {
         let (a, g) = song();

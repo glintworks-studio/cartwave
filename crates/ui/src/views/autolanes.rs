@@ -455,7 +455,12 @@ impl Editor {
     pub fn hover_handles(&mut self, a: &Arrangement, lanes: &[LaneGeo], draw: bool, x: f32, y: f32) -> bool {
         let sel = self.sel.as_ref().filter(|_| !draw);
         let g = sel.and_then(|sl| lanes.iter().find(|g| g.key == sl.key));
-        self.handles.hover(a, g, sel.map(|sl| (sl.t0, sl.t1)), x, y)
+        let changed = self.handles.hover(a, g, sel.map(|sl| (sl.t0, sl.t1)), x, y);
+        // A press takes the handle, so a breakpoint under it isn't lit.
+        if let Some(h) = self.hover.as_mut().filter(|_| self.handles.hot.is_some()) {
+            h.1 = None;
+        }
+        changed
     }
 
     /// The mouse left the view: no handles. Returns whether to redraw.
@@ -520,15 +525,8 @@ impl Editor {
             self.gesture = Some(Gesture::Draw { key: g.key.clone(), stroke });
             return true;
         }
-        let hit = env.as_ref().and_then(|e| s.arrangement.with_untracked(|a| Self::point_at(a, &g, e, x, y)));
-        if let (Some(i), Some(e)) = (hit, env.as_ref()) {
-            self.sel = None;
-            cx.emit(crate::AppEvent::GestureBegin);
-            self.gesture = Some(Gesture::Point { key: g.key.clone(), i, drag: Drag::new(e.clone(), i, i, (x, y)), moved: false });
-            return true;
-        }
-        // A handle of the selected time: after the breakpoints, before the
-        // lines (manual 26.7.2).
+        // A handle of the selected time (manual 26.7.2) before what it is
+        // drawn over: a press on one never deletes a breakpoint.
         if let (Some(sel), Some(e)) = (self.sel.as_ref().filter(|sl| sl.key == g.key).map(|sl| (sl.t0, sl.t1)), env.as_ref()) {
             let on = s.arrangement.with_untracked(|a| self.handles.quad(a, &g, sel).and_then(|q| lane_warp::hit(a, &g, &q, x, y)));
             if let Some(h) = on {
@@ -537,6 +535,13 @@ impl Editor {
                 self.gesture = Some(Gesture::Warp { key: g.key.clone(), drag: Box::new(drag) });
                 return true;
             }
+        }
+        let hit = env.as_ref().and_then(|e| s.arrangement.with_untracked(|a| Self::point_at(a, &g, e, x, y)));
+        if let (Some(i), Some(e)) = (hit, env.as_ref()) {
+            self.sel = None;
+            cx.emit(crate::AppEvent::GestureBegin);
+            self.gesture = Some(Gesture::Point { key: g.key.clone(), i, drag: Drag::new(e.clone(), i, i, (x, y)), moved: false });
+            return true;
         }
         let grab = s.arrangement.with_untracked(|a| {
             let t = a.view.x_to_tick(x as f64);

@@ -323,7 +323,7 @@ impl Arrangement {
         if hot != was_hot && hot.is_some() {
             cx.emit(crate::AppEvent::HoverHelp(hot.map(super::lane_warp::help).unwrap_or_default()));
         } else if now != was || hot != was_hot {
-            let text =now.and_then(|k| lanes.iter().find(|g| g.key == k)).map(|g| super::autolanes::help(g, draw, self.s.arrangement.with_untracked(|a| a.grid_opts.snap))).unwrap_or_default();
+            let text = now.and_then(|k| lanes.iter().find(|g| g.key == k)).map(|g| super::autolanes::help(g, draw, self.s.arrangement.with_untracked(|a| a.grid_opts.snap))).unwrap_or_default();
             cx.emit(crate::AppEvent::HoverHelp(text));
         }
     }
