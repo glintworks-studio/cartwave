@@ -1,4 +1,13 @@
 {
+  "delicate": {
+    "date": "2026-11-30",
+    "reason": "a thin pulse with a fast decay, at its voice's maximum since Batch 5 A2. Closing the gap to the category's target would change the sound's character (duty or decay), so the target is lowered to the measured level instead; the sound is unchanged (Mika, 2026-11-30).",
+    "targets": {
+      "Menu Blip": -33.9,
+      "Music Box": -30.3,
+      "Pizzicato": -31.6
+    }
+  },
   "gains": {
     "Alarm": 0.8744605087476582,
     "Big Room Noise Kit": 0.8806783289102503,

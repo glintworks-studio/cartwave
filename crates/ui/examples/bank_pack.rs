@@ -11,6 +11,9 @@
 //! is measured (EBU R128 integrated loudness, true peak, sample peak) and
 //! checked for clipping (no sample at or past full scale).
 //!
+//! Delicate presets (`presets/levels.json` "delicate") are compared with
+//! their own target instead of their category's.
+//!
 //! Level matching: each category (a Sounds or Drums role folder; Hardware by
 //! profile and channel) has a target, fixed from the first pass at the 35th
 //! percentile of its new presets; `presets/levels.json` gets the gain that brings each new preset
@@ -250,6 +253,10 @@ fn main() {
             (k, (m * 10.0).round() / 10.0)
         })
         .collect();
+    // Delicate presets have a target of their own (levels.json "delicate",
+    // with the reason and the date), instead of their category's.
+    let delicate: BTreeMap<String, f64> = serde_json::from_value(saved["delicate"]["targets"].clone()).unwrap_or_default();
+    let target_of = |p: &Preset| delicate.get(&p.name).or_else(|| target.get(&category(p))).copied();
     // The gains already folded in (the pass is iterated: each run refines them).
     let old: BTreeMap<String, f64> = serde_json::from_value(saved["gains"].clone()).unwrap_or_default();
     let mut gains = BTreeMap::new();
@@ -258,7 +265,7 @@ fn main() {
     for r in &rows {
         let p = &all[r.i];
         let cat = category(p);
-        let t = target.get(&cat).copied().unwrap_or(r.lufs);
+        let t = target_of(p).unwrap_or(r.lufs);
         let dev = r.lufs - t;
         if !p.classic {
             n_new += 1;
@@ -309,7 +316,7 @@ fn main() {
     }
     for r in &rows {
         let p = &all[r.i];
-        let dev = r.lufs - target.get(&category(p)).copied().unwrap_or(r.lufs);
+        let dev = r.lufs - target_of(p).unwrap_or(r.lufs);
         if !p.classic && dev.abs() > 1.5 {
             println!("  off target: {} ({}) {:+.1} LU", p.name, category(p), dev);
         }
@@ -317,7 +324,7 @@ fn main() {
     if !write {
         return;
     }
-    let levels = serde_json::json!({ "targets": target, "gains": gains });
+    let levels = serde_json::json!({ "delicate": saved["delicate"], "targets": target, "gains": gains });
     // The gains are iterated (each pass refines them and `design_bank.py
     // --levels` folds them in): only an explicit level pass rewrites them
     // (Batch 5: a re-render alone left the file claiming gains nothing had
@@ -327,8 +334,11 @@ fn main() {
     }
     let targets: Vec<String> = target.iter().map(|(k, v)| format!("| {k} | {v:.1} |")).collect();
     let md = format!(
-        "# The preset bank: levels\n\nWritten by `cargo run --release -p ui --example bank_pack -- --write`. Each preset plays its role's phrase at 150 BPM (48 kHz); authentic presets on a locked track (the console's mixer and filter), the others on a studio track. Loudness is EBU R128 integrated (LUFS), true peak in dBTP, sample peak in dBFS.\n\n**{summary}.**\n\nLevel matching: a category's target is fixed from the first pass at the 35th percentile of its new presets (a level the quieter voices can reach); `presets/levels.json` holds the gains `design_bank.py --levels` folded in. The classic presets (Batch 1) are listed but not changed (RUNLOG PB-D6), except Music Box, Pizzicato and Menu Blip, raised in Batch 5 A2 as far as their voice allows (RUNLOG B5-D4).\n\n| Category | Target (LUFS) |\n|---|---|\n{}\n\n| Preset | Category | Bank | Loudness (LUFS) | vs target (LU) | True peak | Sample peak | Clips | Authentic on a studio voice |\n|---|---|---|---|---|---|---|---|---|\n{}\n",
+        "# The preset bank: levels\n\nWritten by `cargo run --release -p ui --example bank_pack -- --write`. Each preset plays its role's phrase at 150 BPM (48 kHz); authentic presets on a locked track (the console's mixer and filter), the others on a studio track. Loudness is EBU R128 integrated (LUFS), true peak in dBTP, sample peak in dBFS.\n\n**{summary}.**\n\nLevel matching: a category's target is fixed from the first pass at the 35th percentile of its new presets (a level the quieter voices can reach); `presets/levels.json` holds the gains `design_bank.py --levels` folded in. The classic presets (Batch 1) are listed but not changed (RUNLOG PB-D6), except Music Box, Pizzicato and Menu Blip, raised in Batch 5 A2 as far as their voice allows (RUNLOG B5-D4).\n\n| Category | Target (LUFS) |\n|---|---|\n{}\n\nDelicate presets have their own target (decided {}): {}\n\n| Delicate preset | Target (LUFS) |\n|---|---|\n{}\n\n| Preset | Category | Bank | Loudness (LUFS) | vs target (LU) | True peak | Sample peak | Clips | Authentic on a studio voice |\n|---|---|---|---|---|---|---|---|---|\n{}\n",
         targets.join("\n"),
+        saved["delicate"]["date"].as_str().unwrap_or("–"),
+        saved["delicate"]["reason"].as_str().unwrap_or("–"),
+        delicate.iter().map(|(k, v)| format!("| {k} | {v:.1} |")).collect::<Vec<_>>().join("\n"),
         table.join("\n")
     );
     std::fs::write(out.join("levels.md"), md).unwrap();

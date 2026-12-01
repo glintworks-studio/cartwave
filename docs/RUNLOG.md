@@ -2173,3 +2173,12 @@ Entries above this heading keep the working title as written. Report: [RENAME.md
   match the earlier table exactly. Only documents, the measuring tools and that dev example changed
   after the gated build a68efca, so the gates weren't rerun. `pre-batch5` tagged, `main`
   fast-forwarded.
+
+- **T6 (delicate presets' targets, 2026-11-30; follows B5-D4).** Mika's decision: the targets of the
+  three delicate presets are lowered to where they measure: Pizzicato **−31.6 LUFS** (was −26.3), Music
+  Box **−30.3** (was −26.3), Menu Blip **−33.9** (was −30.1). *Why:* each is at its voice's maximum, and
+  closing the gap would change its character (duty or decay). No sound changes. Recorded per preset in
+  `presets/levels.json` ("delicate"), so the Bells & Keys and Game Sounds targets stay as they were for
+  every other preset; reported in `docs/audio/presets/levels.md`. `bank_pack --hashes`: 202 presets,
+  244 renders, identical before and after (digest `b378023ea06ece3c`); the 202 WAVs rewrite
+  byte-identical. The new presets already outside ±1.5 LU of their target (30 of 141) still are.
