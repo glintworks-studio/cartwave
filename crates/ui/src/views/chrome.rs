@@ -1453,7 +1453,7 @@ impl View for TrackRow {
         // Row surface (selection lifts it) and the 1 px bottom hairline (the
         // header's divider is its own view beside the rows).
         let body = vg::Rect::from_ltrb(r.left, r.top, r.right, r.bottom - hl);
-        canvas.draw_rect(body, &gfx::fill(if selected { BG_0.lighten(0.03) } else { BG_0 }));
+        canvas.draw_rect(body, &gfx::fill(if selected { BG_0.lighten(HEADER_SELECTED) } else { BG_0 }));
         let full = body;
         canvas.draw_rect(vg::Rect::from_ltrb(r.left, r.bottom - hl, r.right, r.bottom), &gfx::fill(LINE));
 

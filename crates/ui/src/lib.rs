@@ -3222,6 +3222,7 @@ impl AppState {
     /// Records an undo step if the document changed (dropped while a gesture
     /// is still in progress).
     fn commit(&mut self) {
+        self.prune_heads();
         // A colour preview isn't an edit: the per-tick commit must not record
         // it (MC-D15).
         let busy = self.gesture_depth > 0
@@ -3277,6 +3278,7 @@ impl AppState {
     /// snapshot path: the content key changes, `sync_engine` sends it).
     fn apply_doc(&mut self, d: &Doc) {
         self.s.arrangement.update(|a| d.apply_to(a));
+        self.prune_heads();
         let now = self.song_state();
         if now.chip != d.song.chip {
             self.set_chip(d.song.chip);
@@ -3360,6 +3362,7 @@ impl AppState {
         let mut a = p.arrangement;
         self.s.arrangement.with_untracked(|cur| a.keep_view(cur));
         self.s.arrangement.set(a);
+        self.s.lane_heads.set(Default::default());
         self.s.stress.set(false);
         self.s.transport.update(|t| {
             t.playing = false;

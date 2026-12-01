@@ -1067,7 +1067,7 @@ impl AppState {
                 self.commit();
             }
             MenuAction::SetVoice(l, k) => self.set_voice_cmd(l, k),
-            MenuAction::AutoParam(lane, k, i) => self.auto_lanes_cmd(lane, |a| a.auto_lane_choose(lane, k, i)),
+            MenuAction::AutoParam(lane, k, i) => self.choose_lane_param(lane, k, i),
             MenuAction::AutoShowAutomated(lane) => {
                 let automated = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| a.automation.automated(crate::automation::AutoOwner::Track(l.id))).unwrap_or_default());
                 if automated.is_empty() {
@@ -1081,7 +1081,7 @@ impl AppState {
                 self.auto_lanes_cmd(lane, |a| crate::lane_heads::add(a, lane, k, kind));
             }
             MenuAction::AutoLaneRemove(lane, k, below) => {
-                let sel = self.s.lane_heads.get_untracked().sel;
+                let sel = self.s.arrangement.with_untracked(|a| self.s.lane_heads.with_untracked(|h| h.live(a)));
                 self.s.lane_heads.set(Default::default());
                 self.auto_lanes_cmd(lane, |a| crate::lane_heads::remove(a, &sel, lane, k, below));
             }
