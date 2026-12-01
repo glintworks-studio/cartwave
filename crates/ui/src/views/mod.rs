@@ -7,6 +7,7 @@ pub mod dial;
 pub mod export_dialog;
 pub mod gfx;
 pub mod header_layout;
+pub mod barfit;
 pub mod device;
 pub mod lane_draw;
 pub mod lane_gesture;

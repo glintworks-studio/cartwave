@@ -45,6 +45,8 @@ pub mod tempo;
 pub mod testing;
 #[cfg(test)]
 mod audition_tests;
+#[cfg(test)]
+mod barfit_tests;
 pub mod theme;
 pub mod views;
 
