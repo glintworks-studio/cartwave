@@ -247,6 +247,11 @@ impl Handles {
         a.automation.get(&g.key).map(|e| quad_of(g, sel, e, self.last.as_ref()))
     }
 
+    /// Whether the selection holds an earlier transform.
+    pub fn transformed(&self, _: &Arrangement, _: &LaneGeo, _: (u32, u32)) -> bool {
+        false // A stub, for the tests.
+    }
+
     /// The handles of lane `g`'s selection (`at`: as `draw`), when shown or in
     /// a drag.
     pub fn draw(&self, canvas: &vg::Canvas, a: &Arrangement, g: &LaneGeo, sel: (u32, u32), (at, s): ((f32, f32), f32), drag: Option<&WarpDrag>) {
@@ -785,6 +790,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every row height: each handle's box is on the lane's 4 px grid,
+    /// vertically, with the same 4 px above the top row and below the bottom.
+    #[test]
+    fn every_row_heights_handles_are_on_the_grid() {
+        let (a, mut g) = song();
+        // Main's lane is 71 px (a pixel of its row is the divider's).
+        for h in (72..=300).step_by(4).chain([71]) {
+            g.h = h as f32;
+            for (hd, (_, y)) in spots(&a, &g, &Quad::new(SEL.0, SEL.1)) {
+                let top = y - g.top - SIZE * 0.5;
+                assert!((top / 4.0).fract().abs() < 1e-3, "{hd:?} in {h}: {top}");
+                assert!((4.0..=(h as f32 / 4.0).round() * 4.0 - 12.0).contains(&top), "{hd:?} in {h}: {top}");
+            }
+        }
+    }
+
+    /// An earlier transform's outline shows on a handle, a horizontal one's
+    /// too, and not merely near the selection.
+    #[test]
+    fn a_hovered_handle_shows_the_earlier_transform() {
+        let (mut a, g) = song();
+        let mut d = start(&a, &g, Right);
+        let dx = wide(&a, -(BAR as f32));
+        pull(&mut d, &mut a, &g, dx, 0.0, PLAIN);
+        let (l, r) = (d.warp.quad.l, d.warp.quad.r);
+        let lanes = [g.clone()];
+        let mut ed = autolanes::Editor::default();
+        ed.sel = Some(autolanes::LaneSel { key: g.key.clone(), t0: l, t1: r });
+        let at = spots(&a, &g, &d.warp.quad).into_iter().find(|s| s.0 == Left).unwrap().1;
+        let x = |t: u32| a.view.tick_to_x(t as f64) as f32;
+        // On the box's top edge, between the handles.
+        let probe = ((x(l) + (x(r) - x(l)) * 0.25).round() as usize, (height(&g, 1.0) - g.top) as usize);
+        let lit = |ed: &autolanes::Editor| (probe.1 - 1..=probe.1 + 1).map(|y| shot(&a, &g, ed)[y][probe.0]).max().unwrap();
+        ed.hover_handles(&a, &lanes, false, at.0, at.1);
+        assert_eq!(ed.handles.hot, Some(Left));
+        let bare = lit(&ed);
+        ed.handles.last = Some(d.warp);
+        assert!(lit(&ed) > bare + 60, "on a handle: {} over {bare}", lit(&ed));
+        ed.hover_handles(&a, &lanes, false, x(l) + 2.0 * OFF, g.top + 30.0);
+        assert_eq!((ed.handles.hot, lit(&ed)), (None, bare), "near, on no handle");
     }
 
     /// At the song's start the left handles stay on screen.
