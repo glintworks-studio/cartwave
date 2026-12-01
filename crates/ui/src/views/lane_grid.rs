@@ -112,7 +112,7 @@ impl Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::Arrangement;
+    use crate::state::{Arrangement, Snap, PPQ};
     use crate::views::autolanes::{self, Editor};
 
     fn song(snap: bool, ppb: f64, scroll: f64) -> Arrangement {
@@ -142,37 +142,45 @@ mod tests {
         }).collect()
     }
 
-    /// The lanes' lines are the rows': bars `#262626`, beats `#1D1D1D` from 48
-    /// px per bar, faint sixteenths from 160, `#111111` between.
+    /// A lane's lines are the grid in effect (manual 6.10, 26.6.2): one at every
+    /// division, at every size, fixed and adaptive, straight and triplet. Bars
+    /// `#262626` always; divisions on a beat `#1D1D1D`, the others faint,
+    /// `#111111` between. Divisions under 2 px apart are thinned by halves, so
+    /// what is drawn is still on the grid.
     #[test]
-    fn a_lane_draws_the_rows_lines() {
+    fn a_lane_draws_the_grid_in_effect() {
         for s in [1.0f32, 1.25, 2.0] {
             for (ppb, scroll) in [(24.0, 0.0), (40.0, 960.0), (92.0, 0.0), (92.0, 1234.5), (320.0, 700.0)] {
-                let a = song(true, ppb, scroll);
-                let hl = gfx::hairline(s) as i32;
-                let mut want = vec![0x11u8; W as usize];
-                // Worked out here from the bars, not by the code under test.
-                let px = |t: f64| ((t - scroll) * ppb / TICKS_PER_BAR as f64) as f32 * s;
-                for pass in 0..2 {
-                    for k in 0..16 * 80 {
-                        let x = (px((k * TICKS_PER_BAR / 16) as f64)).round() as i32;
-                        let v = match () {
-                            _ if k % 16 == 0 => 0x26,
-                            _ if k % 4 == 0 && ppb >= 48.0 => 0x1D,
-                            _ if k % 4 != 0 && ppb >= 160.0 => 0x13,
-                            _ => continue,
-                        };
-                        // Bars last, over a beat that shares their column.
-                        if (v == 0x26) == (pass == 1) {
-                            for c in (x..x + hl).filter(|c| (0..W).contains(c)) {
+                for (adaptive, triplet) in [(false, false), (false, true), (true, false), (true, true)] {
+                    for snap in Snap::ALL {
+                        let mut a = song(true, ppb, scroll);
+                        a.snap = snap;
+                        a.grid_opts.adaptive = adaptive;
+                        a.grid_opts.triplet = triplet;
+                        let hl = gfx::hairline(s) as i32;
+                        let mut want = vec![0x11u8; W as usize];
+                        // Worked out here from the grid, not by the code under test.
+                        let px = |t: u32| (((t as f64 - scroll) * ppb / TICKS_PER_BAR as f64) as f32 * s).round() as i32;
+                        let mut put = |t: u32, v: u8| {
+                            for c in (px(t)..px(t) + hl).filter(|c| (0..W).contains(c)) {
                                 want[c as usize] = v;
                             }
+                        };
+                        let mut step = a.grid().ticks;
+                        while step as f64 * ppb / (TICKS_PER_BAR as f64) < 2.0 {
+                            step *= 2;
+                        }
+                        for t in (0..80 * TICKS_PER_BAR).step_by(step as usize) {
+                            put(t, if t % PPQ == 0 { 0x1D } else { 0x13 });
+                        }
+                        for t in (0..80 * TICKS_PER_BAR).step_by(TICKS_PER_BAR as usize) {
+                            put(t, 0x26);
+                        }
+                        for (i, got) in rows(&a, &Editor::default(), s).into_iter().enumerate() {
+                            let off: Vec<_> = (0..W as usize).filter(|x| (got[*x] as i32 - want[*x] as i32).abs() > 1).map(|x| (x, got[x], want[x])).take(6).collect();
+                            assert!(off.is_empty(), "scale {s}, {ppb} px per bar, scroll {scroll}, grid {}, lane {i}: (x, drawn, expected) {off:?}", a.grid_label());
                         }
                     }
-                }
-                for (i, got) in rows(&a, &Editor::default(), s).into_iter().enumerate() {
-                    let off: Vec<_> = (0..W as usize).filter(|x| (got[*x] as i32 - want[*x] as i32).abs() > 1).map(|x| (x, got[x], want[x])).take(6).collect();
-                    assert!(off.is_empty(), "scale {s}, {ppb} px per bar, scroll {scroll}, lane {i}: (x, drawn, expected) {off:?}");
                 }
             }
         }
@@ -184,12 +192,24 @@ mod tests {
     fn the_lines_follow_snap_to_grid_and_the_view() {
         let ed = Editor::default();
         let lines = |a: &Arrangement| rows(a, &ed, 1.0).iter().map(|r| r.iter().filter(|v| **v != 0x11).count()).max().unwrap();
-        let on = lines(&song(true, 92.0, 0.0));
+        let song = |snap, ppb| Arrangement { snap: Snap::Quarter, ..song(snap, ppb, 0.0) };
+        let on = lines(&song(true, 92.0));
         assert_eq!(on, 40, "900 px of 92 px bars: 10 bar and 30 beat lines");
-        assert_eq!(lines(&song(false, 92.0, 0.0)), 0);
-        assert_eq!(lines(&song(true, 92.0, 0.0)), on);
-        assert_ne!(lines(&song(true, 40.0, 0.0)), on);
-        assert_eq!(lines(&song(true, 92.0, 0.0)), on);
+        assert_eq!(lines(&song(false, 92.0)), 0);
+        assert_eq!(lines(&song(true, 92.0)), on);
+        assert_ne!(lines(&song(true, 40.0)), on);
+        assert_eq!(lines(&song(true, 92.0)), on);
+        // The same editor and view: only the grid changes.
+        let mut a = song(true, 92.0);
+        a.snap = Snap::Bar;
+        assert_eq!(lines(&a), 10, "the bars");
+        a.snap = Snap::Eighth;
+        assert_eq!(lines(&a), 79, "eight to a bar");
+        a.grid_opts.triplet = true;
+        assert_eq!(lines(&a), 118, "twelve to a bar");
+        a.snap = Snap::Quarter;
+        a.grid_opts.triplet = false;
+        assert_eq!(lines(&a), on);
     }
 
     /// Main's row follows as a lane, and is its board outside Automation Mode.
