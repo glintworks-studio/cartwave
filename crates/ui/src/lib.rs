@@ -110,8 +110,8 @@ pub struct Signals {
     /// Batch 5: the transport's Automation Arm (touch recording while the
     /// song plays). Not saved, as in the reference.
     pub auto_arm: Signal<bool>,
-    /// The top bar has room for the Lock Envelopes key (`views::lockkey`).
-    pub lock_key: Signal<bool>,
+    /// The read-outs the top bar has room for (`views::barfit`).
+    pub bar_fit: Signal<views::barfit::BarFit>,
     /// The output device's name ("No output" without one): the Main track's
     /// OUT badge.
     pub out_device: Signal<String>,
@@ -1350,7 +1350,7 @@ impl AppState {
         self.scale = cx.scale_factor();
         let win = cx.cache.get_bounds(Entity::root());
         self.window_logical = (win.w / self.scale, win.h / self.scale);
-        self.s.lock_key.set_if_changed(views::lockkey::fits(self.window_logical.0.round()));
+        self.s.bar_fit.set_if_changed(views::barfit::fit(self.window_logical.0, views::barfit::auto_keys()));
         // The lane viewport follows the window and the inspector.
         self.clamp_lane_scroll();
         self.tests.maybe_stall();
@@ -2546,7 +2546,8 @@ pub fn build_ui(cx: &mut Context) {
         mixer_scroll: Signal::new(0.0),
         mixer_detail: Signal::new(false),
         auto_arm: Signal::new(false),
-        lock_key: Signal::new(false),
+        // Until the first tick reads the window's width, what any window fits.
+        bar_fit: Signal::new(views::barfit::fit(TOPBAR_MIN_W as f32, views::barfit::auto_keys())),
         track_drag: Signal::new(None),
         out_device: Signal::new("No output".into()),
         audio: Signal::new(AudioStats::default()),
@@ -2942,10 +2943,10 @@ pub fn status_bar_shown() -> bool {
 const MIN_WINDOW_H: u32 = 720;
 /// The device inspector's height, padding and gap; must match `.device` in style.css.
 const INSPECTOR_HEIGHT: u32 = theme::tokens::DEVICE_PANE_H as u32;
-/// The narrowest window the top bar's three groups fit with room between
-/// them: keys 297 + display and TAP 628 + spectrum and CPU/MEM 312 + 2 × 16
-/// padding = 1269, plus the groups' own 12 px gap on each side, on the 4 px
-/// grid (polish pass: at 1272 they touched).
+/// The narrowest window the top bar fits: keys 458, display and TAP 628, a
+/// 152 px spectrum (CPU / MEM has given way: `views::barfit`), 2 × 16 padding
+/// and 2 × 12 between the groups: 1294, on the 4 px grid. `barfit_tests` lays
+/// the real bar out at this width and fails if the two disagree.
 const TOPBAR_MIN_W: u32 = 1296;
 
 const fn max_u32(a: u32, b: u32) -> u32 {
@@ -3042,7 +3043,7 @@ fn notice(cx: &mut Context, s: Signals) {
 /// the display and TAP in the middle, the spectrum and CPU / MEM on the
 /// right, the three groups spaced between.
 fn top_bar(cx: &mut Context, s: Signals) {
-    use theme::tokens::{SPECTRUM_W, WELL_H};
+    use theme::tokens::WELL_H;
     HStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
             HStack::new(cx, |cx| {
@@ -3061,13 +3062,12 @@ fn top_bar(cx: &mut Context, s: Signals) {
             // Batch 5: automation (R111; manual 26.3–26.4). The dev hook
             // CARTWAVE_NO_AUTO_KEYS leaves them out so the earlier scenario
             // suites' top-bar coordinates hold (RUNLOG B5-D12).
-            if crate::dev::var("CARTWAVE_NO_AUTO_KEYS").is_none() {
+            if views::barfit::auto_keys() {
                 Element::new(cx).class("bar-divider");
                 HStack::new(cx, |cx| {
                     TopKeyView::new(cx, s, TopKey::AutoArm).help("Automation Arm: while it's on and the song plays, moving a control records its automation (while you hold it)");
                     TopKeyView::new(cx, s, TopKey::ReEnable).help("Re-Enable Automation: lit (orange) when you moved an automated control by hand; a click puts every overridden control back under its automation");
                     TopKeyView::new(cx, s, TopKey::LockEnvelopes)
-                        .display(s.lock_key.map(|on| if *on { Display::Flex } else { Display::None }))
                         .help("Lock Envelopes: while it's on, automation stays at its song position when clips move (also in the Edit menu)");
                 })
                 .class("key-group");
@@ -3083,10 +3083,13 @@ fn top_bar(cx: &mut Context, s: Signals) {
         Element::new(cx).class("bar-spacer");
         HStack::new(cx, |cx| {
             SpectrumBox::new(cx, s)
-                .width(Pixels(SPECTRUM_W))
+                .width(s.bar_fit.map(|f| Pixels(f.spectrum)))
+                .display(s.bar_fit.map(|f| if f.spectrum > 0.0 { Display::Flex } else { Display::None }))
                 .height(Pixels(WELL_H))
                 .help("Spectrum of the mix · right-click for its styles");
-            CpuMem::new(cx, s).help("CPU: the sound engine's time per buffer, as a share of it (OFF: no output running) · MEM: this app's private memory");
+            CpuMem::new(cx, s)
+                .display(s.bar_fit.map(|f| if f.cpu_mem { Display::Flex } else { Display::None }))
+                .help("CPU: the sound engine's time per buffer, as a share of it (OFF: no output running) · MEM: this app's private memory");
         })
         .class("bar-group");
     })

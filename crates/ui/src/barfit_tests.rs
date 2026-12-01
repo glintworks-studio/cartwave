@@ -97,6 +97,17 @@ impl App {
         self.lay_out();
         // The model reads the window's size on its tick.
         self.send(AppEvent::Tick);
+        // Layout skips a hidden view and leaves its last box in the cache, so
+        // every box is cleared first: what has one afterwards was laid out.
+        {
+            let cx = EventContext::new(self.cx.context());
+            for id in IDS {
+                if let Some(e) = cx.resolve_entity_identifier(id) {
+                    cx.cache.set_bounds(e, BoundingBox::default());
+                }
+            }
+        }
+        self.cx.set_window_size(Entity::root(), w * scale, 920.0 * scale);
         self.lay_out();
         let cx = EventContext::new(self.cx.context());
         let mut out = Vec::new();
@@ -125,14 +136,17 @@ fn layout_in_its_own_process() {
     widths.extend([min + 1, 1357, 1358, 1439, 1453, 1454, 1920]);
     for scale in [1.0f32, 1.5] {
         for &w in &widths {
-            let b = app.boxes(w as f32, scale);
-            if [min, 1440, 1920].contains(&w) {
+            // A real window is a whole number of device pixels wide.
+            let w = (w as f32 * scale).round() / scale;
+            let at_min = w == min as f32;
+            let b = app.boxes(w, scale);
+            if at_min || w == 1440.0 || w == 1920.0 {
                 println!("{w} px at {scale}: {b:?}");
             }
             // The layout rounds to device pixels.
             let eps = 1.0 / scale + 0.01;
             assert!(b[0].1 >= 16.0 - eps, "{w} at {scale}: cut at the left: {b:?}");
-            assert!(b.last().unwrap().2 <= w as f32 - 16.0 + eps, "{w} at {scale}: cut at the right: {b:?}");
+            assert!(b.last().unwrap().2 <= w - 16.0 + eps, "{w} at {scale}: cut at the right: {b:?}");
             // Nothing is squeezed: every key, TAP and the display keep their size.
             for (id, x0, x1) in &b {
                 let want = match *id {
@@ -154,11 +168,11 @@ fn layout_in_its_own_process() {
             let (before, after) = (display.1 - lock.2, spectrum.1 - tap.2);
             assert!(before >= barfit::GAP - eps, "{w} at {scale}: {before} px before the display");
             assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
-            // At the constant nothing is left over either: it and the content
-            // agree to within one spectrum bar.
-            if w == min {
+            // At the constant nothing is left over either: it is the content's
+            // width on the 4 px grid.
+            if at_min {
                 let slack = before + after - 2.0 * barfit::GAP;
-                assert!(slack < barfit::STEP, "{min} px and the content disagree: {slack} px over");
+                assert!(slack < 4.0,"{min} px and the content disagree: {slack} px over");
             }
         }
     }

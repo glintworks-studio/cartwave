@@ -56,7 +56,7 @@ dividers 1×32 `#2A2A2A` with 8 px margins.
   **Decided 2026-11-26:** the overhang eases out over **48 px** (§13). Built: the 34 px reach
   above; to change in 4b's visual fixups.
 
-**Right** (gap 12): the spectrum well 216×56 (no overhang): 24 square bars 4 px wide, 4 px apart,
+**Right** (gap 12; narrower below 1454 px: UX.md TB8): the spectrum well 216×56 (no overhang): 24 square bars 4 px wide, 4 px apart,
 12 px side padding, 8 px bottom padding; bar gradient `#4A4A4A → #9A9A9A (60%) → #D6D6D6`; a 2 px
 peak mark `#C8C8C8` at 55%, 4 px above its bar. One spectrum of the whole mix. Styles (right-click):
 Bars, LED Segments, Line, Peak Dots; all neutral. Then CPU / MEM: a 2×2 grid 84 px wide (the
@@ -176,7 +176,7 @@ search field and the list stay where they were.
 
 ## 8. Window
 
-Start size 1440 × 920; minimum **1296 × 720** (the top bar's groups need 1269 px; the lanes
+Start size 1440 × 920; minimum **1296 × 720** (the top bar needs 1294 px: UX.md TB8; the lanes
 scroll when they don't fit, above the inspector too). A 1080p laptop at 125% (1536 × 816) fits.
 
 ## 9. Default track colours (file)
@@ -275,5 +275,5 @@ reviewed from `docs/screens/batch5/`.
 | Song Tempo's range boxes | two, 64 × 16 at x 16 and 88, y 44 in the header; radius 4, white at 5 % (12 % hovered), "Min 40" / "Max 300" in JetBrains Mono 10 `#A8A8A8`, centred | The − / + keys' style. |
 | Automated-control marker | a 4 px dot `#F2F2F2`; `#5A5A5A` while overridden | The reference's LED is red; ours is neither red nor lime. |
 | Automation Arm, on | the envelope icon in `#D6D0C4` with a 65 % glow of it | A toggle, but automation never uses lime (B6 over the lime-for-toggles rule). |
-| Lock Envelopes, on | the envelope-and-padlock icon (18 × 14) in `#D6D0C4` with a 65 % glow of it | 40 × 40, 8 px after Re-Enable; as Automation Arm's states. Windows ≥ 1430 px. |
+| Lock Envelopes, on | the envelope-and-padlock icon (18 × 14) in `#D6D0C4` with a 65 % glow of it | 40 × 40, 8 px after Re-Enable; as Automation Arm's states. At every width. |
 | Re-Enable Automation, lit | `#FF8A1F` (the meter's orange) with a 65 % glow | A momentary button: lit only while a control is overridden. |
