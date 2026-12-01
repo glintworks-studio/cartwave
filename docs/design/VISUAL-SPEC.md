@@ -144,7 +144,9 @@ B4A-D1): the Main row follows the prompt's text on the E1 grid (B4A-D15).
 
 Rows alternate `#171717` / `#141414` over their `#1A1A1A` hairline, each as tall as its track
 header (polish 2); bar grid `#262626`, beat grid
-`#1D1D1D`. Clips start on their grid line and end 1 px short (abutting clips show a 1 px gap; the
+`#1D1D1D`, finer white 1 %: a line at every division of the grid in effect (fixed or adaptive,
+straight or triplet), and the bars at any grid; divisions closer than 2 px are thinned by halves,
+so every line is one the grid has (T33; Live 12 manual 6.10, 26.6.2). Clips start on their grid line and end 1 px short (abutting clips show a 1 px gap; the
 owner's call over the mockup's 2 px inset at both ends, RUNLOG DP-D23), and sit 2 px in from the
 row's top and bottom: radius 4, body the track colour at 22% → 10% (the
 grid shows through), a 16 px header in the track colour inside the border with Inter 600 11
@@ -266,7 +268,7 @@ reviewed from `docs/screens/batch5/`.
 | No envelope | the control's value as a dashed line, `#D6D0C4` at 35 % (6 px dashes, 4 px gaps) | Click it to start an envelope. |
 | Locked lanes | the frame-quantised staircase (one sample per frame tick at least, per pixel when zoomed out) | What the chip plays. |
 | Lane band | `#111111`, a step under the rows (`#171717` / `#141414`), with the row hairline `#1A1A1A` | One row height per lane (the header's). |
-| Lane grid lines | the rows' (§5): bars `#262626`, beats `#1D1D1D` from 48 px per bar, sixteenths white 1 % from 160 px per bar; 1 px, the band's full height, stopping at its hairline. Main's row: its own bar colour, with beats and sixteenths, in Automation Mode | Snap to Grid off: none in the lanes (the track rows keep theirs). |
+| Lane grid lines | the rows' (§5): bars `#262626`, divisions on a beat `#1D1D1D`, the others white 1 %; 1 px, the band's full height, stopping at its hairline. Main's row: its own bar colour, with the other divisions, in Automation Mode | Snap to Grid off: none in the lanes (the track rows keep theirs). |
 | Lane time selection | white at 6 %, edges white at 18 % | As the arrangement's time selection. |
 | Time selection handles | eight 8 px squares, `#E6E6E6` 1 px border, filled when hovered or dragged; centres 8 px outside the sides and 8 px inside the lane's top and bottom (its height on the 4 px grid), the side handles midway on the grid, following the transformed box. The outline: `#E6E6E6` at 60 %, 1 px on whole pixels, in a drag and, after one, on a hovered handle | Shown while the mouse is within 16 px of the selection. `#E6E6E6` is §1's neutral for drag targets; the fill is the lane band. |
 | Lane header label / value | `#A8A8A8` on `#111111` (7.9 : 1); value in JetBrains Mono 10 | "Device › Parameter" and a drawn 6 × 3.5 px chevron (Inter has no ▸ / ▾). |

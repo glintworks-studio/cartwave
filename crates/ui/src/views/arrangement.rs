@@ -14,6 +14,7 @@ use vizia::vg;
 use super::clip::{self, ClipAnim, ClipPaint};
 use super::gfx::{self, Face};
 use super::chrome::TrackRow;
+use super::lane_grid::{self, Line};
 
 mod carry;
 #[cfg(test)]
@@ -887,7 +888,6 @@ impl Arrangement {
         loop_end: f64,
     ) {
         let view = a.view;
-        let x_of = |t: f64| rect.left + view.tick_to_x(t) as f32 * s;
         let lanes_top = lanes_bottom - a.lanes_height() * s;
         let row_y = |i: usize| lanes_top + a.lane_top(i) * s;
         // Below the lanes: the canvas gradient (no lanes to draw there).
@@ -905,31 +905,19 @@ impl Arrangement {
             canvas.draw_rect(vg::Rect::from_ltrb(rect.left, y1 - hl, rect.right, y1), &gfx::fill(LINE));
         }
 
-        // Grid over the rows: bars #262626, beats #1D1D1D, sixteenths faint
-        // when zoomed in (hairlines stop at each row's hairline).
-        let ppb = view.px_per_bar() as f32;
-        let first_bar = (view.scroll_ticks / TICKS_PER_BAR as f64).floor() as i64;
-        let nbars = (rect.width() / s / ppb).ceil() as i64 + 2;
-        let bar_line = gfx::fill(GRID_BAR);
-        let beat_line = gfx::fill(GRID_BEAT);
-        let six_line = gfx::fill(Rgba::white(0.01));
+        // The grid in effect over the rows, as in the lanes (`lane_grid`;
+        // hairlines stop at each row's hairline).
+        let [bar_line, beat_line, fine_line] = [Line::Bar, Line::Beat, Line::Fine].map(|l| gfx::fill(l.color()));
         let grid_top = lanes_top.max(rect.top);
         let grid_h = lanes_bottom - grid_top;
-        for bar in first_bar.max(0)..first_bar + nbars {
-            let bx = x_of((bar as u32 * TICKS_PER_BAR) as f64);
-            let six_px = ppb / 16.0;
-            for k in 1..16u32 {
-                let x = (bx + k as f32 * six_px * s).round();
-                if k % 4 == 0 {
-                    if ppb >= 48.0 {
-                        canvas.draw_rect(vg::Rect::from_xywh(x, grid_top, hl, grid_h), &beat_line);
-                    }
-                } else if six_px >= 10.0 {
-                    canvas.draw_rect(vg::Rect::from_xywh(x, grid_top, hl, grid_h), &six_line);
-                }
-            }
-            canvas.draw_rect(vg::Rect::from_xywh(bx.round(), grid_top, hl, grid_h), &bar_line);
-        }
+        lane_grid::each_line(&view, a.grid().ticks, rect.left, rect.width(), s, |x, line| {
+            let ink = match line {
+                Line::Bar => &bar_line,
+                Line::Beat => &beat_line,
+                Line::Fine => &fine_line,
+            };
+            canvas.draw_rect(vg::Rect::from_xywh(x, grid_top, hl, grid_h), ink);
+        });
         // Row hairlines stay on top of the grid.
         for i in 1..=a.lanes.len() {
             let y1 = row_y(i).round();
@@ -1283,6 +1271,7 @@ impl View for Arrangement {
                 }
                 view.px_per_tick.to_bits().hash(&mut h);
                 view.scroll_ticks.to_bits().hash(&mut h);
+                a.grid().ticks.hash(&mut h);
                 lanes_top.to_bits().hash(&mut h);
                 loop_end.to_bits().hash(&mut h);
                 self.s.transport.with_untracked(|t| t.loop_start_ticks).to_bits().hash(&mut h);

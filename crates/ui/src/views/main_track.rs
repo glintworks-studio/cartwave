@@ -261,8 +261,8 @@ fn local(cx: &EventContext) -> (f32, f32) {
 }
 
 /// What the Main lane's cached image shows: (scroll ticks, px per bar, w,
-/// h, scale), the floats as bits, and the lines it shows.
-type LaneKey = (u64, u64, i32, i32, u32, MainLines);
+/// h, scale), the floats as bits, the lines it shows and the grid's ticks.
+type LaneKey = (u64, u64, i32, i32, u32, MainLines, u32);
 
 /// The Main track's lane: `#0D0D0D`, the grid and the playhead only.
 pub struct MainLane {
@@ -303,10 +303,10 @@ impl MainLane {
                 }
             })
             // Batch 5: Main's envelopes (Automation Mode, their edits, the
-            // lanes shown, the tempo's range).
+            // lanes shown, the tempo's range) and the grid in effect (T33).
             .bind(
                 Memo::new(move |_| {
-                    let shown = s.arrangement.with(|a| (a.grid_opts.snap, a.automation.content_hash(), a.auto_lanes(usize::MAX), a.automation.tempo_range));
+                    let shown = s.arrangement.with(|a| (a.grid(), a.automation.content_hash(), a.auto_lanes(usize::MAX), a.automation.tempo_range));
                     // The dashed line of a lane without automation.
                     let controls = (!shown.2.is_empty()).then(|| (s.master_db.get(), s.transport.with(|t| t.bpm)));
                     (shown, controls)
@@ -407,8 +407,8 @@ impl View for MainLane {
         // The row; its lanes are below it.
         let row_h = if self.s.arrangement.with_untracked(|a| a.main_lane_count()) == 0 { r.height() } else { (MAIN_TOTAL_H * s).round() };
         let (w, h) = (r.width().round() as i32, row_h.round() as i32);
-        let lines = self.s.arrangement.with_untracked(|a| lane_grid::main_lines(a.auto_mode, a.grid_opts.snap));
-        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), w, h, s.to_bits(), lines);
+        let (lines, grid) = self.s.arrangement.with_untracked(|a| (lane_grid::main_lines(a.auto_mode, a.grid_opts.snap), a.grid().ticks));
+        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), w, h, s.to_bits(), lines, grid);
         {
             let mut layer = self.layer.borrow_mut();
             if layer.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -423,7 +423,7 @@ impl View for MainLane {
                     // Bar lines only (the board's lane: no beat lines); in
                     // Automation Mode the lanes' lines (`lane_grid`).
                     if lines != MainLines::None {
-                        lane_grid::each_line(&view, lr.left, lr.width(), s, |x, line| {
+                        lane_grid::each_line(&view, grid, lr.left, lr.width(), s, |x, line| {
                             let col = match line {
                                 Line::Bar => MAIN_GRID,
                                 _ if lines == MainLines::Bars => return,
