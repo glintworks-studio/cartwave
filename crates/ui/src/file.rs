@@ -19,7 +19,10 @@
 //! (Batch 4b: unison, detune, drift), 9 (the Presets batch: the arpeggio
 //! speed), 10 (Batch 5: **automation**: envelopes per track parameter and
 //! the Main gain, and the lanes each track shows; a version 9 file has none
-//! and sounds exactly as before).
+//! and sounds exactly as before), 11 (tempo automation: an envelope of the
+//! Main parameter `song.tempo`, docs/tempo/SPEC.md. **Only a project that has
+//! one is written as version 11**; every other is still version 10, byte for
+//! byte, and opens in version 10 builds).
 //!
 //! JSON via serde: human-readable, diffable, and easy to migrate. The
 //! in-memory model is converted to and from the file structs below, so the
@@ -43,8 +46,13 @@ use crate::state::{default_lanes, Arrangement, Clip, SoundChip};
 /// identifies the format, not the app, and every file ever saved has it
 /// (RENAME.md, RN-D).
 pub const FORMAT: &str = "chipdaw";
-/// The format version this build writes and reads.
+/// The format version this build writes for a project without tempo
+/// automation.
 pub const VERSION: u32 = 10;
+/// ...and for one with it: version 10 plus that envelope.
+pub const VERSION_TEMPO: u32 = 11;
+/// The newest format version this build reads.
+pub const NEWEST: u32 = VERSION_TEMPO;
 /// A new project's format (the display's indicators, the export default).
 pub const DEFAULT_PROJECT_RATE: u32 = 48_000;
 pub const DEFAULT_BIT_DEPTH: u16 = 24;
@@ -571,6 +579,17 @@ pub fn parse_hex(t: &str) -> Result<crate::theme::tokens::Rgba, String> {
 
 // ───────────────────────────── Save / load ─────────────────────────────
 
+/// The format version `p` is written as. A build from before version 11
+/// refuses a tempo envelope as a file from a newer build, instead of as a
+/// damaged one; files without it keep opening there.
+fn version_of(p: &Project) -> u32 {
+    if p.arrangement.automation.has(crate::automation::AutoOwner::Main, crate::tempo::ID) {
+        VERSION_TEMPO
+    } else {
+        VERSION
+    }
+}
+
 /// The project as file text (pretty-printed JSON, one note per line).
 pub fn to_string(p: &Project) -> String {
     let a = &p.arrangement;
@@ -615,7 +634,7 @@ pub fn to_string(p: &Project) -> String {
     let instruments = a.instruments.entries.iter().map(|e| InstV2 { id: Some(e.id), ..lane_inst_to_file(&e.inst) }).collect();
     let f = FileV7 {
         format: FORMAT.into(),
-        version: VERSION,
+        version: version_of(p),
         bpm: p.bpm,
         profile: profile_key(p.chip).into(),
         filter: if p.filter_auto { "auto".into() } else { filter_key(p.filter).into() },
@@ -701,19 +720,20 @@ pub fn from_str(text: &str) -> Result<Project, String> {
         return Err("Not a Cartwave project (its format field is missing or names another format).".into());
     }
     match h.version {
-        Some(1..=VERSION) => {}
-        Some(v) if v > VERSION => {
+        Some(1..=NEWEST) => {}
+        Some(v) if v > NEWEST => {
             return Err(format!(
                 "This project was saved by a newer Cartwave (file format version {v}). \
-                 This version reads format {VERSION}. Update Cartwave to open it."
+                 This version reads format {NEWEST}. Update Cartwave to open it."
             ))
         }
         Some(v) => return Err(format!("Unsupported file format version {v}.")),
         None => return Err("The project file has no format version.".into()),
     }
     // Version 8 is version 7 plus optional unison fields, version 9 plus the
-    // instruments' optional arpeggio speed (same reader).
-    if matches!(h.version, Some(7..=10)) {
+    // instruments' optional arpeggio speed, 10 plus the automation, 11 plus
+    // the tempo's envelope (same reader).
+    if matches!(h.version, Some(7..=NEWEST)) {
         return from_v7(text);
     }
     let f: FileV1 = serde_json::from_str(text).map_err(|e| format!("The project file is damaged: {e}"))?;
