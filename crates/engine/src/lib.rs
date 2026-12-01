@@ -177,24 +177,41 @@ impl Engine {
     /// `send` or `collect_garbage`. Returns whether it was queued at once; a caller may
     /// ignore that, since nothing is lost.
     pub fn send(&mut self, cmd: Command) -> bool {
-        self.flush_held();
-        let cmd = if self.held.is_empty() {
+        if !self.held.is_empty() {
+            self.flush_held();
+        }
+        if self.held.is_empty() {
             match self.tx.push(cmd) {
                 Ok(()) => {
                     self.sent += 1;
                     return true;
                 }
-                Err(rtrb::PushError::Full(cmd)) => cmd,
+                Err(rtrb::PushError::Full(cmd)) => self.hold(cmd),
             }
         } else {
-            cmd
-        };
-        self.dropped += 1;
-        command::hold(&mut self.held, cmd);
+            self.hold(cmd);
+        }
         false
     }
 
-    /// Queues held commands while there is room.
+    /// Keeps a refused command. Out of line, so that a send the queue takes
+    /// doesn't carry its frame.
+    #[cold]
+    #[inline(never)]
+    fn hold(&mut self, cmd: Command) {
+        #[cfg(test)]
+        {
+            self.held_entered += 1;
+        }
+        self.dropped += 1;
+        command::hold(&mut self.held, cmd);
+    }
+
+    /// Queues held commands while there is room. Called only when there are
+    /// some: while the queue has room the list is empty and costs its length
+    /// test (`held_cost`).
+    #[cold]
+    #[inline(never)]
     fn flush_held(&mut self) {
         #[cfg(test)]
         {
@@ -218,7 +235,9 @@ impl Engine {
     /// Frees snapshots the audio thread has finished with, and queues the
     /// commands a full queue refused. Call regularly.
     pub fn collect_garbage(&mut self) -> usize {
-        self.flush_held();
+        if !self.held.is_empty() {
+            self.flush_held();
+        }
         let mut n = 0;
         while let Ok(s) = self.garbage.pop() {
             drop(s);
