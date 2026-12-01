@@ -587,6 +587,75 @@ mod tests {
         assert_eq!(loop_late(&notes, 1), (4 + 3, 3), "both notes every pass; each wrap steals the voice");
     }
 
+    /// The note-ons of the start and ten wraps (4.3 s) of the loop 960..1936,
+    /// whose passes' first ticks fall 1.5 to 36.7 ticks after its start.
+    fn loop_late_long(notes: &[(u32, u32, u8, Option<u8>)], voices: usize) -> u32 {
+        let snap = snap_with(notes);
+        let (rack, ctl) = rack_with(VoiceKind::Pulse, voices, 0);
+        let mut m = Mixdown::new(48_000.0);
+        m.adopt_rack(rack);
+        m.player.set_loop_start(960.0);
+        m.player.set_loop_end(1936.0);
+        m.player.seek(960.0);
+        play(&mut m, &snap, 4.3);
+        ctl.note_ons.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// B7: on a studio track too, a note that runs across the loop start
+    /// sounds at every wrap, however little of it is left, and one that ended
+    /// at or before the loop start never does.
+    #[test]
+    fn a_loop_wrap_drops_no_studio_note_with_less_than_a_frame_left() {
+        for left in [1, 10, 20, 30, 39, 40, 60] {
+            assert_eq!(loop_late_long(&[(480, 480 + left, 69, None)], 8), 11, "{left} ticks left: in every pass");
+        }
+        for len in [120, 479, 480] {
+            assert_eq!(loop_late_long(&[(480, len, 69, None)], 8), 0, "ended at {}", 480 + len);
+        }
+    }
+
+    /// B7: such a note takes no voice from a note that starts or runs on at
+    /// the loop start: with one voice, that one plays in every pass.
+    #[test]
+    fn a_note_with_less_than_a_frame_left_takes_no_voice_at_a_wrap() {
+        let start = [(480, 490, 69, None), (960, 240, 72, None)];
+        let runs_on = [(480, 490, 69, None), (600, 600, 72, None)];
+        for notes in [start, runs_on] {
+            let (with, without) = (loop_first(&notes), loop_first(&notes[1..]));
+            assert!(with == [true; 10] && without == [true; 10], "{with:?} {without:?}");
+        }
+    }
+
+    /// Ten wraps on one voice: whether the pitch-72 note holds it from the
+    /// first frame tick after each.
+    fn loop_first(notes: &[(u32, u32, u8, Option<u8>)]) -> Vec<bool> {
+        let snap = snap_with(notes);
+        let (rack, ctl) = rack_with(VoiceKind::Pulse, 1, 0);
+        let mut m = Mixdown::new(48_000.0);
+        m.adopt_rack(rack);
+        m.player.set_loop_start(960.0);
+        m.player.set_loop_end(1920.0);
+        m.player.seek(960.0);
+        m.player.set_bpm(150.0);
+        m.player.play();
+        let mut out = vec![0f32; 64];
+        let (mut last, mut v) = (0.0, Vec::new());
+        for _ in 0..(4.2 * 750.0) as usize {
+            let tick = m.player.next_tick_cycle();
+            m.render(&snap, &mut out);
+            if m.player.next_tick_cycle() == tick {
+                continue;
+            }
+            let pos = m.player.position_at(tick);
+            if pos < last {
+                let held = m.rack.tracks[0].slots[0].voice.held;
+                v.push(held.map(|h| h.1) == Some(72) && ctl.sounding.load(std::sync::atomic::Ordering::Relaxed) == 1);
+            }
+            last = pos;
+        }
+        v
+    }
+
     /// Growing the pool (a bigger rack from the UI) keeps the sounding voices
     /// and their notes; the old rack comes back to be freed.
     #[test]
