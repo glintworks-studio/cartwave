@@ -673,8 +673,8 @@ fn a_tempo_envelope_makes_a_version_10_file_version_11_and_back() {
 /// Version 11 files (docs/songs/v11, written by the build that brought format
 /// 11; HASHES.txt there): pinned from here on.
 const V11: &[(&str, u64, u64, u16)] = &[
-    ("v11_tempo_locked", 0, 0, 0),
-    ("v11_tempo_studio", 0, 0, 0),
+    ("v11_tempo_locked", 0xdbce1db00fc5e5e9, 0x8fef8e9e285ee76a, 1),
+    ("v11_tempo_studio", 0xe35d6e2d60168de6, 0x6ed28408772a4222, 2),
 ];
 
 #[test]

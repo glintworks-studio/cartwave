@@ -1,0 +1,5 @@
+Version 11 corpus (tempo automation), written by the build that brought format 11 with
+crates/ui/examples/v10corpus.rs. (file, render::render hash, export::render_channels hash, channels):
+
+    ("v11_tempo_locked", 0xdbce1db00fc5e5e9, 0x8fef8e9e285ee76a, 1),
+    ("v11_tempo_studio", 0xe35d6e2d60168de6, 0x6ed28408772a4222, 2),
