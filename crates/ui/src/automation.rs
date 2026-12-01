@@ -300,6 +300,9 @@ pub struct Automation {
     /// Explicit hides of a track's default lane so far. The file says nothing
     /// about them, but they are the user's change (`saved.rs` compares this).
     pub(crate) hides: u32,
+    /// The BPM range the Song Tempo lane shows (manual 26.9.1), when chosen:
+    /// view state, never saved.
+    pub tempo_range: Option<(f32, f32)>,
     /// Overridden by hand during playback (not saved): the manual value
     /// plays until Re-Enable Automation.
     pub overridden: BTreeSet<AutoKey>,
@@ -435,16 +438,24 @@ impl Automation {
         list.iter().filter(valid)
     }
 
+    /// The lanes Main shows in Automation Mode (as `lanes_of`).
+    pub fn main_lanes(&self) -> impl Iterator<Item = &String> {
+        let valid = |id: &&String| id.as_str() == "main.gain" || id.as_str() == crate::tempo::ID;
+        let shown = self.shown.get(&AutoOwner::Main).map_or(&[][..], Vec::as_slice);
+        let list = if shown.iter().any(|id| valid(&id)) { shown } else { self.by_default.get(&AutoOwner::Main).map_or(&[][..], std::slice::from_ref) };
+        list.iter().filter(valid)
+    }
+
     /// Automation Mode's first look: a track showing no lane gets one, its
     /// first automated parameter, else its first parameter (the fader on a
-    /// studio track, a channel control on a locked one). View state: the
-    /// saved lanes (`shown`) stay as they are.
+    /// studio track, a channel control on a locked one). Main too (the
+    /// reference: every track, Main's among them, has its main lane; manual
+    /// 26.5.2). View state: the saved lanes (`shown`) stay as they are.
     pub fn default_lanes(&mut self, lanes: &[Lane]) {
-        for l in lanes {
-            if self.lanes_of(l).next().is_some() {
-                continue;
-            }
-            let owner = AutoOwner::Track(l.id);
+        let tracks = lanes.iter().filter(|l| self.lanes_of(l).next().is_none()).map(|l| AutoOwner::Track(l.id));
+        let main = self.main_lanes().next().is_none().then_some(AutoOwner::Main);
+        let owners: Vec<AutoOwner> = tracks.chain(main).collect();
+        for owner in owners {
             let reg = registry_for(lanes, owner).unwrap_or_default();
             let first = self.envs.iter().filter(|((o, _), e)| *o == owner && !e.is_empty()).map(|((_, id), _)| id.as_str()).find(|id| reg.iter().any(|p| p.id == *id));
             if let Some(first) = first.or_else(|| reg.first().map(|p| p.id)).map(str::to_string) {
@@ -513,10 +524,12 @@ impl crate::state::Arrangement {
     /// `f` edits the lanes track `i` shows (given its registry). If it changed
     /// them, they are the project's from here on.
     fn edit_auto_lanes(&mut self, i: usize, f: impl FnOnce(&[Param], &mut Vec<String>)) {
-        let Some(l) = self.lanes.get(i) else { return };
-        let owner = AutoOwner::Track(l.id);
+        let Some(owner) = row_owner(&self.lanes, i) else { return };
         let reg = registry_for(&self.lanes, owner).unwrap_or_default();
-        let before: Vec<String> = self.automation.lanes_of(l).cloned().collect();
+        let before: Vec<String> = match self.lanes.get(i) {
+            Some(l) => self.automation.lanes_of(l).cloned().collect(),
+            None => self.automation.main_lanes().cloned().collect(),
+        };
         let mut now = before.clone();
         f(&reg, &mut now);
         if now == before {
@@ -529,6 +542,14 @@ impl crate::state::Arrangement {
         }
         au.shown.insert(owner, now);
     }
+}
+
+/// The owner of row `i`'s lanes (`usize::MAX`: Main).
+pub fn row_owner(lanes: &[Lane], i: usize) -> Option<AutoOwner> {
+    if i == usize::MAX {
+        return Some(AutoOwner::Main);
+    }
+    lanes.get(i).map(|l| AutoOwner::Track(l.id))
 }
 
 /// The registry id of a channel control.

@@ -1896,7 +1896,15 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
             .overflow(Overflow::Hidden);
             // The Main track (Batch 4a §7): pinned under the rows, never scrolls.
             super::main_track::MainHeader::new(cx, s);
-            super::main_track::MainShadow::new(cx).position_type(PositionType::Absolute).bottom(Pixels(super::main_track::MAIN_TOTAL_H)).width(Stretch(1.0));
+            // Its lanes' headers, as the tracks': only in Automation Mode.
+            let main_lanes = Memo::new(move |_| s.arrangement.with(|a| a.main_lane_count()));
+            Binding::new(cx, main_lanes, move |cx| {
+                let n = main_lanes.get();
+                if n > 0 {
+                    super::autolanes::AutoLaneHeaders::new(cx, s, usize::MAX).height(Pixels(super::main_track::MAIN_LANE_PITCH * n as f32));
+                }
+            });
+            super::main_track::MainShadow::pinned(cx, s);
             HeaderEdge { s, drag: None }
                 .build(cx, |_| {})
                 .position_type(PositionType::Absolute)

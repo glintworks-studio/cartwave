@@ -377,7 +377,7 @@ const IND_ICON_TOP: f32 = 11.0;
 const IND_TEXT_GLOW_A: f32 = 0.75;
 const IND_TEXT_GLOW_R: f32 = 6.0;
 /// BPM drag: change per logical px (Shift: 10× finer).
-const BPM_PER_PX: f32 = 0.25;
+pub(super) const BPM_PER_PX: f32 = 0.25;
 
 /// What the display shows (one value per cell, plus the indicator states).
 #[derive(Clone, Debug, PartialEq, Default)]

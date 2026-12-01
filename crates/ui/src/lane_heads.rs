@@ -119,7 +119,7 @@ pub fn click(s: &mut Heads, a: &Arrangement, h: Head, toggle: bool, range: bool)
 /// parameter again, until it has two duplicates besides the lane itself (the
 /// manual's figure shows the main lane and its two).
 pub fn add(a: &mut Arrangement, i: usize, k: usize, kind: Add) {
-    let Some(o) = a.lanes.get(i).map(|l| AutoOwner::Track(l.id)) else { return };
+    let Some(o) = crate::automation::row_owner(&a.lanes, i) else { return };
     let mut ids = a.auto_lanes(i);
     match kind {
         Add::One => return a.auto_lane_add(i),
@@ -140,10 +140,11 @@ pub fn add(a: &mut Arrangement, i: usize, k: usize, kind: Add) {
 /// has just had selected. In a lane outside them, its sentence before that
 /// applies: the button removes its own lane.)
 pub fn remove(a: &mut Arrangement, sel: &[Head], i: usize, k: usize, below: bool) {
-    let Some(here) = a.lanes.get(i).map(|l| (AutoOwner::Track(l.id), k)) else { return };
+    let Some(here) = crate::automation::row_owner(&a.lanes, i).map(|o| (o, k)) else { return };
     let many = !below && sel.contains(&here);
-    for t in 0..a.lanes.len() {
-        let o = AutoOwner::Track(a.lanes[t].id);
+    // Main's lanes (`usize::MAX`) too: they have the same header (T5).
+    for t in (0..a.lanes.len()).chain([usize::MAX]) {
+        let Some(o) = crate::automation::row_owner(&a.lanes, t) else { continue };
         let gone = |j: usize| if many { sel.contains(&(o, j)) } else { o == here.0 && (j == k || (below && j > k)) };
         let ids = a.auto_lanes(t);
         let kept: Vec<String> = ids.iter().enumerate().filter(|(j, _)| !gone(*j)).map(|(_, id)| id.clone()).collect();

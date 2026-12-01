@@ -571,8 +571,8 @@ pub enum MenuAction {
     PresetReveal(usize),
     /// The Voice selector: a studio track's voice.
     SetVoice(usize, chip::voice::VoiceKind),
-    /// Batch 5: an automation lane's chooser: track row, lane, parameter
-    /// (index in the track's registry).
+    /// Batch 5: an automation lane's chooser: track row (`usize::MAX`: Main,
+    /// here and in the next three), lane, parameter (index in the registry).
     AutoParam(usize, usize, usize),
     /// Batch 5: the track shows only its automated parameters' lanes.
     AutoShowAutomated(usize),
@@ -580,8 +580,6 @@ pub enum MenuAction {
     AutoLaneAdd(usize, usize, crate::lane_heads::Add),
     /// The last: every lane under it too (manual 26.5.2).
     AutoLaneRemove(usize, usize, bool),
-    /// Main's lane shows parameter n of Main's registry.
-    MainLaneParam(usize),
     /// Re-Enable Automation for one parameter (manual 26.4, `reenable.rs`).
     ReEnableParam(crate::automation::AutoOwner, &'static str),
     /// A lane's time selection, its envelope simplified.
@@ -753,14 +751,26 @@ impl Arrangement {
         }
     }
 
-    /// The automation lanes shown under track `i` now (Automation Mode on;
-    /// only parameters the track has).
+    /// The automation lanes shown under track `i` (`usize::MAX`: Main) now
+    /// (Automation Mode on; only parameters the track has).
     pub fn auto_lanes(&self, i: usize) -> Vec<String> {
         if !self.auto_mode {
             return Vec::new();
         }
+        if i == usize::MAX {
+            return self.automation.main_lanes().cloned().collect();
+        }
         let Some(l) = self.lanes.get(i) else { return Vec::new() };
         self.automation.lanes_of(l).cloned().collect()
+    }
+
+    /// How many automation lanes Main shows now (no allocation).
+    pub fn main_lane_count(&self) -> usize {
+        if self.auto_mode {
+            self.automation.main_lanes().count()
+        } else {
+            0
+        }
     }
 
     /// How many automation lanes row `i` shows (no allocation).

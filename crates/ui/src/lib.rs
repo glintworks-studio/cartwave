@@ -2753,7 +2753,7 @@ pub fn build_ui(cx: &mut Context) {
                     ArrangementView::new(cx, s);
                     // The Main track's lane, pinned under the lanes (§7).
                     views::main_track::MainLane::new(cx, s);
-                    views::main_track::MainShadow::new(cx).position_type(PositionType::Absolute).bottom(Pixels(views::main_track::MAIN_TOTAL_H)).width(Stretch(1.0));
+                    views::main_track::MainShadow::pinned(cx, s);
                 })
                 .width(Stretch(1.0))
                 .overflow(Overflow::Hidden);
@@ -3851,14 +3851,14 @@ impl AppState {
     /// always scroll when they don't fit (polish pass): under the piano
     /// roll's split, or in a short window (above the inspector, if open).
     fn clamp_lane_scroll(&mut self) {
-        let content = self.s.arrangement.with_untracked(|a| a.lanes_height());
+        let (content, main_h) = self.s.arrangement.with_untracked(|a| (a.lanes_height(), views::main_track::total_h(a)));
         let viewport = if self.s.piano_open.get_untracked() {
             // The split's pane holds the lanes and the Main row (§7: the lanes
             // give up its height; the piano roll keeps its own).
-            self.s.piano_pane_h.get_untracked() - views::main_track::MAIN_TOTAL_H
+            self.s.piano_pane_h.get_untracked() - main_h
         } else {
             let inspector = if self.s.inspector.get_untracked() { INSPECTOR_HEIGHT as f32 } else { 0.0 };
-            self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - inspector - chrome_bands(&self.s) - views::main_track::MAIN_TOTAL_H
+            self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - inspector - chrome_bands(&self.s) - main_h
         };
         let max = (content - viewport).max(0.0);
         self.s.lane_scroll_max.set_if_changed(max);

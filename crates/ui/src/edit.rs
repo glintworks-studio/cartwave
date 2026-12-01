@@ -38,12 +38,11 @@ pub enum MenuSite {
     Message,
     /// The device's Voice selector (a studio track's Chip Synth voice).
     Voice(usize),
-    /// Batch 5: an automation lane's parameter chooser (track row, lane).
+    /// Batch 5: an automation lane's parameter chooser (track row, or
+    /// `usize::MAX`: Main; lane).
     AutoParam(usize, usize),
     /// An automation lane, over what is there without it.
     AutoLane(crate::lane_shapes::ShapeAt, Under),
-    /// Main's lane: the parameter it shows (`tempo.rs`).
-    MainLane,
     /// A parameter's control: its own menu (`reenable.rs`).
     Param(crate::automation::AutoOwner, &'static str),
     /// An automation lane's time selection, over what is there without it.
@@ -894,21 +893,8 @@ impl AppState {
                     .collect()
             }
             MenuSite::AutoParam(lane, k) => {
-                let (reg, cur) = self.s.arrangement.with_untracked(|a| {
-                    let owner = a.lanes.get(lane).map(|l| crate::automation::AutoOwner::Track(l.id));
-                    let reg = owner.and_then(|o| crate::automation::registry_for(&a.lanes, o)).unwrap_or_default();
-                    let marks: Vec<bool> = reg.iter().map(|p| owner.is_some_and(|o| a.automation.has(o, p.id))).collect();
-                    (reg.into_iter().zip(marks).collect::<Vec<_>>(), a.auto_lanes(lane).get(k).cloned())
-                });
-                let mut v = vec![MenuItem::new(MenuAction::AutoShowAutomated(lane), "Show Automated Parameters Only"), MenuItem::sep()];
-                for (i, (p, automated)) in reg.iter().enumerate() {
-                    // An automated parameter is marked (the dot, as on its control).
-                    let label = format!("{}{}", crate::views::autolanes::lane_label(p), if *automated { " (automated)" } else { "" });
-                    v.push(MenuItem::new(MenuAction::AutoParam(lane, k, i), label).checked(cur.as_deref() == Some(p.id)));
-                }
-                v
+                self.s.arrangement.with_untracked(|a| crate::views::autolanes::chooser_menu(a, lane, k))
             }
-            MenuSite::MainLane => self.s.arrangement.with_untracked(crate::tempo::lane_menu),
             MenuSite::Param(owner, id) => {
                 let v = self.s.arrangement.with_untracked(|a| crate::reenable::menu(a, owner, id));
                 // Nothing to offer: no empty menu.
@@ -1089,7 +1075,7 @@ impl AppState {
             MenuAction::SetVoice(l, k) => self.set_voice_cmd(l, k),
             MenuAction::AutoParam(lane, k, i) => self.choose_lane_param(lane, k, i),
             MenuAction::AutoShowAutomated(lane) => {
-                let automated = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| a.automation.automated(crate::automation::AutoOwner::Track(l.id))).unwrap_or_default());
+                let automated = self.s.arrangement.with_untracked(|a| crate::automation::row_owner(&a.lanes, lane).map(|o| a.automation.automated(o)).unwrap_or_default());
                 if automated.is_empty() {
                     self.set_status("This track has no automation yet: its lanes stay as they are.".into());
                 } else {
@@ -1104,10 +1090,6 @@ impl AppState {
                 let sel = self.s.arrangement.with_untracked(|a| self.s.lane_heads.with_untracked(|h| h.live(a)));
                 self.s.lane_heads.set(Default::default());
                 self.auto_lanes_cmd(lane, |a| crate::lane_heads::remove(a, &sel, lane, k, below));
-            }
-            MenuAction::MainLaneParam(n) => {
-                self.s.arrangement.update(|a| crate::tempo::choose(a, n));
-                self.update_dirty();
             }
             MenuAction::ReEnableParam(owner, id) => self.re_enable_param(owner, id),
             MenuAction::SimplifyEnvelope(at) => {
@@ -1554,7 +1536,7 @@ mod lane_time_menu_tests {
     #[test]
     fn the_main_lanes_menu() {
         let (a, _, _) = laned();
-        let g = autolanes::main_lane(&a, 2.0, 40.0).expect("Main's lane");
+        let g = autolanes::main_lanes(&a).into_iter().next().map(|g| autolanes::LaneGeo { top: 2.0, h: 40.0, ..g }).expect("Main's lane");
         let own = LaneSel { key: g.key.clone(), t0: 0, t1: BAR };
         let l = std::slice::from_ref(&g);
         for (sel, t, n) in [(None, 100.0, 1), (Some(&own), (3 * BAR) as f64, 1), (Some(&own), 100.0, 2)] {

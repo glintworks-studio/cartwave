@@ -13,8 +13,8 @@ use vizia::prelude::*;
 
 use crate::automation::{AutoKey, AutoOwner};
 use crate::file::Project;
-use crate::params::{self, Owner, Param};
-use crate::state::{Arrangement, MenuAction, MenuItem, PPQ};
+use crate::params::{self, Param};
+use crate::state::{Arrangement, PPQ};
 
 /// The registry id.
 pub const ID: &str = "song.tempo";
@@ -93,36 +93,20 @@ pub fn param() -> Param {
     Param { id: ID, name: "Song Tempo", unit: "BPM", min: T::MIN_BPM, max: T::MAX_BPM, default: T::DEFAULT_BPM, stepped: false, rate: params::Rate::Smooth }
 }
 
-/// The parameter Main's one lane shows: the lane chosen for it (saved with
-/// the shown lanes), else the gain.
-pub fn main_param(a: &Arrangement) -> Option<Param> {
-    let reg = params::registry(Owner::Main);
-    let chosen = a.automation.shown.get(&AutoOwner::Main).and_then(|v| v.first());
-    let i = chosen.and_then(|id| reg.iter().position(|p| p.id == id)).unwrap_or(0);
-    reg.into_iter().nth(i)
+/// The BPM range the Song Tempo lane shows (the manual's 26.9.1: two
+/// sliders). It changes what the lane shows and what a vertical drag can
+/// reach, never a point's value by itself.
+pub fn range(a: &Arrangement) -> (f32, f32) {
+    let p = param();
+    a.automation.tempo_range.unwrap_or((p.min, p.max))
 }
 
-/// Main's lane shows the registry's parameter `n`.
-pub fn choose(a: &mut Arrangement, n: usize) {
-    if let Some(p) = params::registry(Owner::Main).get(n) {
-        a.automation.shown.insert(AutoOwner::Main, vec![p.id.to_string()]);
-    }
-}
-
-/// The menu of Main's lane: what it can show (the reference's choosers).
-pub fn lane_menu(a: &Arrangement) -> Vec<MenuItem> {
-    let now = main_param(a).map(|p| p.id);
-    let item = |(i, p): (usize, &Param)| {
-        let label = format!("{}{}", crate::views::autolanes::lane_label(p), if a.automation.has(AutoOwner::Main, p.id) { " (automated)" } else { "" });
-        MenuItem::new(MenuAction::MainLaneParam(i), label).checked(now == Some(p.id))
-    };
-    params::registry(Owner::Main).iter().enumerate().map(item).collect()
-}
-
-/// A right-click on Main's lane in Automation Mode opens its menu.
-pub fn lane_press(cx: &mut EventContext) {
-    let k = cx.scale_factor();
-    cx.emit(crate::AppEvent::ContextMenu(crate::edit::MenuSite::MainLane, cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
+/// Sets one end of the range (`min`: the lower), whole BPM, at least 1 apart.
+pub fn set_range(a: &mut Arrangement, min: bool, bpm: f32) {
+    let (lo, hi) = range(a);
+    let p = param();
+    let r = if min { (bpm.round().clamp(p.min, hi - 1.0), hi) } else { (lo, bpm.round().clamp(lo + 1.0, p.max)) };
+    a.automation.tempo_range = Some(r).filter(|r| *r != (p.min, p.max));
 }
 
 #[cfg(test)]
@@ -177,20 +161,75 @@ mod tests {
         assert_eq!(seconds(&a, 960.0), 60.0 / a.bpm as f64);
     }
 
+    fn lanes(a: &Arrangement) -> Vec<(String, f32, f32)> {
+        crate::views::autolanes::main_lanes(a).into_iter().map(|g| (g.key.1, g.top, g.h)).collect()
+    }
+
+    /// Manual 26.5.2, 26.9.1: Automation Mode opens Main's lane below its
+    /// row (72 px rows, 1 px lines); Song Tempo is in its chooser, under
+    /// Mixer; the list's last item narrows the lists.
     #[test]
-    fn mains_lane_shows_the_gain_until_the_tempo_is_chosen() {
+    fn mains_lane_is_below_its_row_and_its_chooser_has_the_tempo() {
+        use crate::state::MenuAction as M;
+        const MAIN: usize = usize::MAX;
         let mut p = Project::new_empty();
         let a = &mut p.arrangement;
-        assert_eq!(main_param(a).unwrap().id, "main.gain");
-        let m = lane_menu(a);
-        assert_eq!(m.iter().map(|i| (i.label.as_str(), i.checked)).collect::<Vec<_>>(), [("Mixer \u{203A} Main gain", true), ("Mixer \u{203A} Song Tempo", false)]);
-        a.auto_mode = true;
-        assert_eq!(m[1].action, MenuAction::MainLaneParam(1));
-        choose(a, 1);
-        let g = crate::views::autolanes::main_lane(a, 2.0, 71.0).unwrap();
-        assert_eq!((g.key, g.param.min, g.param.max), (key(), 40.0, 300.0));
-        // Saved with the shown lanes.
+        assert!(lanes(a).is_empty() && a.main_lane_count() == 0, "outside Automation Mode");
+        a.set_auto_mode(true);
+        assert_eq!(lanes(a), [("main.gain".to_string(), 73.0, 72.0)]);
+        let menu = crate::views::autolanes::chooser_menu(a, MAIN, 0);
+        let got: Vec<_> = menu.iter().map(|i| (i.label.as_str(), i.checked, i.action)).collect();
+        assert_eq!(got[..2], [("Mixer \u{203A} Main gain", true, M::AutoParam(MAIN, 0, 0)), ("Mixer \u{203A} Song Tempo", false, M::AutoParam(MAIN, 0, 1))]);
+        assert_eq!((got.len(), got[3].0, got[3].2), (4, "Show Automated Parameters Only", M::AutoShowAutomated(MAIN)));
+        // The default lane is view state: nothing to save until one is chosen.
+        assert!(!crate::file::to_string(&p).contains("auto_lanes"));
+        let a = &mut p.arrangement;
+        a.auto_lane_choose(MAIN, 0, 1);
+        assert_eq!(lanes(a), [(ID.to_string(), 73.0, 72.0)]);
+        // Another lane, under it; hidden again.
+        a.auto_lane_add(MAIN);
+        assert_eq!(lanes(a), [(ID.to_string(), 73.0, 72.0), ("main.gain".to_string(), 146.0, 72.0)]);
+        a.auto_lane_remove(MAIN, 1);
+        assert_eq!(a.main_lane_count(), 1);
+        // Saved with the shown lanes, in a file that is still version 10.
         let text = crate::file::to_string(&p);
-        assert_eq!(main_param(&crate::file::from_str(&text).unwrap().arrangement).unwrap().id, ID);
+        assert!(text.contains("\"version\": 10"));
+        let mut q = crate::file::from_str(&text).unwrap().arrangement;
+        q.set_auto_mode(true);
+        assert_eq!(lanes(&q), [(ID.to_string(), 73.0, 72.0)]);
+    }
+
+    /// An automated tempo is what the lane opens on, as on a track.
+    #[test]
+    fn mains_lane_opens_on_its_automated_parameter() {
+        let mut p = song(&[Pt::new(0, 60.0)]);
+        p.arrangement.set_auto_mode(true);
+        assert_eq!(lanes(&p.arrangement)[0].0, ID);
+    }
+
+    /// The range boxes: whole BPM, at least 1 apart, inside the parameter's.
+    /// They move the lane's scale and no point.
+    #[test]
+    fn the_range_sets_what_the_lane_shows_and_no_value() {
+        let mut p = song(&[Pt::new(0, 100.0), Pt::new(3840, 250.0)]);
+        let a = &mut p.arrangement;
+        let before = a.automation.envs.clone();
+        a.set_auto_mode(true);
+        let geo = |a: &Arrangement| crate::views::autolanes::main_lanes(a).remove(0);
+        assert_eq!((geo(a).param.min, geo(a).param.max), (40.0, 300.0));
+        set_range(a, true, 60.4);
+        set_range(a, false, 200.0);
+        let g = geo(a);
+        assert_eq!((g.param.min, g.param.max), (60.0, 200.0));
+        // The lane's bottom and top are the range's ends, its middle 130 BPM.
+        assert_eq!((g.v_of(g.top + g.h), g.v_of(g.top)), (60.0, 200.0));
+        assert!((g.y_of(130.0) - (g.y_of(60.0) + g.y_of(200.0)) * 0.5).abs() < 1e-3);
+        assert_eq!(g.y_of(250.0), g.y_of(200.0), "outside the range: at its edge");
+        assert_eq!(a.automation.envs, before);
+        set_range(a, true, 999.0);
+        assert_eq!(range(a), (199.0, 200.0));
+        set_range(a, true, 0.0);
+        set_range(a, false, 999.0);
+        assert_eq!((range(a), a.automation.tempo_range), ((40.0, 300.0), None));
     }
 }

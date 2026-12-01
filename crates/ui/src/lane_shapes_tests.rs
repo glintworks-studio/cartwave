@@ -14,7 +14,7 @@ fn setup(id: &str, pts: &[(u32, f32, f32)]) -> (Arrangement, LaneGeo) {
         a.automation.shown.insert(owner, vec![id.into()]);
     }
     a.set_auto_mode(true);
-    let g = if id == "main.gain" { autolanes::main_lane(&a, 2.0, 40.0) } else { autolanes::lanes(&a).into_iter().find(|g| g.track == 0 && g.param.id == id) };
+    let g = if id == "main.gain" { autolanes::main_lanes(&a).into_iter().next().map(|g| autolanes::LaneGeo { top: 2.0, h: 40.0, ..g }) } else { autolanes::lanes(&a).into_iter().find(|g| g.track == 0 && g.param.id == id) };
     let g = g.expect("the lane");
     if !pts.is_empty() {
         *a.automation.edit(&g.key) = Envelope::new(pts.iter().map(|&(t, v, c)| Pt { t, v, c }).collect());
