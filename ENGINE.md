@@ -243,7 +243,9 @@ the RF modulator path is not modelled.
     is 6.01 frames.
   - A note shorter than a frame still sounds for one frame (like a tracker row). After a seek, only
     notes still running are chased. After a loop wrap, the notes from the loop start on start, and
-    those still running across it are chased; none that ended before it is replayed (B7).
+    those still running across it are chased, also one that ends before the first frame tick (it
+    sounds for one frame; on a capped studio track only if a voice is left; on a channel, unless a
+    newer note has started by that tick); none that ended before the loop start is replayed (B7).
 - **Note-on / off per channel** (only what the hardware has):
 
 | Channel | Note-on | Sustain (parameter change) | Note-off |

@@ -49,8 +49,10 @@ pub trait TickHook {
     /// A frame tick at CPU cycle `cycle` (before the console's own), with
     /// the song positions the driver gets (`prev`: the previous tick's,
     /// `None` after a seek or start; just before the loop start after a loop
-    /// wrap, with `wrapped` set).
-    fn tick(&mut self, rom: &[u8; crate::dmc::ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, wrapped: bool, playing: bool);
+    /// wrap). `wrapped` is set on the first tick after a wrap: the position
+    /// a note must end after to sound (the loop start: up to a frame before
+    /// `pos`), instead of `pos`.
+    fn tick(&mut self, rom: &[u8; crate::dmc::ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, wrapped: Option<f64>, playing: bool);
     /// The console has rendered `out`, up to (excluding) CPU cycle `end`.
     fn chunk(&mut self, rom: &[u8; crate::dmc::ROM_SIZE], end: u64, out: &mut [f32]);
 }
@@ -60,7 +62,7 @@ pub struct NoHook;
 
 impl TickHook for NoHook {
     #[inline]
-    fn tick(&mut self, _: &[u8; crate::dmc::ROM_SIZE], _: u64, _: Option<f64>, _: f64, _: bool, _: bool) {}
+    fn tick(&mut self, _: &[u8; crate::dmc::ROM_SIZE], _: u64, _: Option<f64>, _: f64, _: Option<f64>, _: bool) {}
     #[inline]
     fn chunk(&mut self, _: &[u8; crate::dmc::ROM_SIZE], _: u64, _: &mut [f32]) {}
 }
@@ -86,6 +88,9 @@ pub struct Player {
     ticks_per_cycle: f64,
     /// Position at the previous frame tick (`None` after start or seek).
     prev_tick_pos: Option<f64>,
+    /// The loop end was moved before the position since that tick: the
+    /// position jumped into the loop and didn't come from its end.
+    jumped: bool,
 }
 
 impl Player {
@@ -105,6 +110,7 @@ impl Player {
             cycle0: 0,
             ticks_per_cycle: 0.0,
             prev_tick_pos: None,
+            jumped: false,
         };
         p.set_bpm(150.0);
         p
@@ -162,7 +168,9 @@ impl Player {
     pub fn set_loop_end(&mut self, ticks: f64) {
         self.rebase();
         self.loop_end = ticks.max(PPQ);
-        self.pos0 = self.wrap(self.pos0);
+        let pos = self.wrap(self.pos0);
+        self.jumped |= pos != self.pos0;
+        self.pos0 = pos;
     }
 
     /// Loop start (ticks). Takes effect at the next wrap; a start at or past
@@ -200,21 +208,30 @@ impl Player {
     }
 
     /// The (previous, current) song positions the next frame tick sees, and
-    /// whether it is the first one after a loop wrap.
-    fn tick_positions(&self) -> (Option<f64>, f64, bool) {
+    /// on the first one after a loop wrap the position a note must end after
+    /// to sound (`TickHook::tick`).
+    fn tick_positions(&self) -> (Option<f64>, f64, Option<f64>) {
         let pos = self.position();
         match self.prev_tick_pos {
             // Wrapped at the loop end: everything from the loop start on
             // counts as new, nothing before it (it may have ended long ago).
-            Some(p) if pos < p => (Some(before_loop(self.loop_start, self.loop_end)), pos, true),
-            p => (p, pos, false),
+            // A note that runs across the loop start and ends before this
+            // tick still gets its frame, unless a moved loop end put the
+            // position past it.
+            Some(p) if pos < p => {
+                let start = effective_start(self.loop_start, self.loop_end);
+                let from = if self.jumped { pos } else { start.min(pos) };
+                (Some(before_loop(self.loop_start, self.loop_end)), pos, Some(from))
+            }
+            p => (p, pos, None),
         }
     }
 
     fn frame_tick(&mut self, song: &Song) {
-        let (prev, pos, _) = self.tick_positions();
+        let (prev, pos, wrapped) = self.tick_positions();
+        self.jumped = false;
         self.writes.clear();
-        self.driver.tick(song, prev, pos, self.playing, &mut self.writes);
+        self.driver.tick_from(song, prev, pos, wrapped.unwrap_or(pos), self.playing, &mut self.writes);
         for &(a, v) in self.writes.as_slice() {
             self.synth.write(a, v);
         }

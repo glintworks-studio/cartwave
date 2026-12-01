@@ -148,7 +148,7 @@ struct MainHook<'a> {
 }
 
 impl TickHook for MainHook<'_> {
-    fn tick(&mut self, _: &[u8; ROM_SIZE], cycle: u64, _: Option<f64>, pos: f64, _: bool, _: bool) {
+    fn tick(&mut self, _: &[u8; ROM_SIZE], cycle: u64, _: Option<f64>, pos: f64, _: Option<f64>, _: bool) {
         self.main.tick(self.pts, cycle, pos);
     }
     fn chunk(&mut self, _: &[u8; ROM_SIZE], _: u64, _: &mut [f32]) {}
@@ -183,7 +183,7 @@ struct Hook<'a> {
 }
 
 impl TickHook for Hook<'_> {
-    fn tick(&mut self, rom: &[u8; ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, wrapped: bool, playing: bool) {
+    fn tick(&mut self, rom: &[u8; ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, wrapped: Option<f64>, playing: bool) {
         if !self.snap.main_auto.is_empty() {
             self.main.tick(&self.snap.main_auto, cycle, pos);
         }
