@@ -66,7 +66,7 @@ pub enum Command {
 /// only from a stop; a seek and a loop end wrap the position by the loop as it
 /// is then.
 pub(crate) fn hold(held: &mut VecDeque<Command>, cmd: Command) {
-    use Command::{LoopEnd, LoopStart, Param, Play, Preview, Seek, Stop};
+    use Command::{Audition, LoopEnd, LoopStart, Param, Play, Preview, Seek, Stop};
     let playing = held.iter().rev().find_map(|c| match c {
         Play => Some(true),
         Stop => Some(false),
@@ -82,7 +82,7 @@ pub(crate) fn hold(held: &mut VecDeque<Command>, cmd: Command) {
         Play if playing == Some(false) => {
             let mut first = true;
             held.retain(|c| match c {
-                Play | Preview { .. } => false,
+                Play | Preview { .. } | Audition { .. } => false,
                 Stop => std::mem::take(&mut first),
                 _ => true,
             });
@@ -90,7 +90,8 @@ pub(crate) fn hold(held: &mut VecDeque<Command>, cmd: Command) {
         Play | Stop | Seek(_) | LoopStart(_) | LoopEnd(_) => {}
         _ => held.retain(|old| match (&cmd, old) {
             (Param { lane: a, id: i, .. }, Param { lane: b, id: j, .. }) => a != b || i != j,
-            (Preview { lane: a, .. }, Preview { lane: b, .. }) => a != b,
+            // Both set what the lane auditions.
+            (Preview { lane: a, .. } | Audition { lane: a, .. }, Preview { lane: b, .. } | Audition { lane: b, .. }) => a != b,
             _ => std::mem::discriminant(&cmd) != std::mem::discriminant(old),
         }),
     }
