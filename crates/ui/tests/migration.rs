@@ -591,3 +591,106 @@ fn arp_speed_is_saved_and_heard() {
     assert_eq!(again.arrangement.instruments.get(id).unwrap().inst.arp_speed, 3);
     assert_ne!(render::hash(&export::render(&again)), render::hash(&export::render(&p)), "a slower arpeggio sounds different");
 }
+
+/// Version 10 files (docs/songs/v10, written by the build before format 11,
+/// with examples/v10corpus.rs; HASHES.txt there): (file, render hash, export hash,
+/// channels) from that build.
+const V10: &[(&str, u64, u64, u16)] = &[
+    ("demo_band", 0x0c984c632801ef74, 0x5080530f47f64c64, 1),
+    ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
+    ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
+    ("v9_vrc6_presets", 0x46f06620c5da356b, 0x9fbc48ceb2fd9300, 1),
+    ("v10_locked_automation", 0x4b13d5e85c71ac3f, 0x5ec9b959b7159274, 1),
+    ("v10_studio_automation", 0x7ee17d1822b914e8, 0xf0eec5407ba648cb, 2),
+];
+
+/// A corpus file's text (a checkout may have turned its line ends).
+fn text_of(dir: &str, name: &str) -> String {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs").join(dir);
+    std::fs::read_to_string(dir.join(format!("{name}.cartwave"))).unwrap().replace("\r\n", "\n")
+}
+
+/// The files of `list` render and export as pinned, and are saved as they
+/// were, byte for byte.
+fn assert_pinned(dir: &str, list: &[(&str, u64, u64, u16)]) {
+    let mut bad = Vec::new();
+    for &(name, want_r, want_e, want_ch) in list {
+        let text = text_of(dir, name);
+        assert!(text.contains(&format!("\"version\": {}", &dir[1..])), "{name} is a {dir} file");
+        let p = file::from_str(&text).unwrap();
+        let r = render::hash(&render::render(&p, secs(&p)));
+        let (x, ch) = export::render_channels(&p);
+        let e = render::hash(&x);
+        if (r, e, ch) != (want_r, want_e, want_ch) {
+            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
+        }
+        if file::to_string(&p) != text {
+            bad.push(format!("{name}: saved differently"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// T5 (format 11): version 10 files open and render exactly as before the
+/// bump, and are saved as they were: still version 10.
+#[test]
+fn version_10_files_render_and_save_identically_in_version_11() {
+    assert_pinned("v10", V10);
+}
+
+/// The migration 10 -> 11 is exact: a tempo envelope added to a version 10
+/// file changes the version and adds that one record, nothing else; taken
+/// away again, it is the version 10 file.
+#[test]
+fn a_tempo_envelope_makes_a_version_10_file_version_11_and_back() {
+    use ui::automation::{AutoOwner, Envelope, Pt};
+    let key = (AutoOwner::Main, "song.tempo".to_string());
+    for &(name, ..) in V10 {
+        let v10 = text_of("v10", name);
+        let mut p = file::from_str(&v10).unwrap();
+        *p.arrangement.automation.edit(&key) = Envelope::new(vec![Pt::new(0, 70.5), Pt { t: 3840, v: 200.25, c: 0.3 }, Pt::new(3840, 90.0)]);
+        let v11 = file::to_string(&p);
+        let [mut a, mut b] = [&v10, &v11].map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap());
+        assert_eq!((a["version"].take(), b["version"].take()), (10.into(), 11.into()), "{name}");
+        let list = b["automation"].as_array_mut().unwrap();
+        let n = list.iter().position(|r| r["param"] == "song.tempo").unwrap();
+        assert_eq!(list.remove(n)["points"].as_array().unwrap().len(), 3, "{name}");
+        // A file without other automation has no list at all.
+        if list.is_empty() {
+            b.as_object_mut().unwrap().remove("automation");
+        }
+        assert_eq!(a, b, "{name}: nothing else differs");
+        let q = file::from_str(&v11).unwrap();
+        assert!(q.load_report.is_empty(), "{name}: nothing to report");
+        assert_eq!(q.arrangement.automation.envs, p.arrangement.automation.envs, "{name}");
+        assert_eq!(file::to_string(&q), v11, "{name}: saved again as it was");
+        // Its last point deleted: an empty envelope is none.
+        p.arrangement.automation.edit(&key).points.clear();
+        assert_eq!(file::to_string(&p), v10, "{name}");
+    }
+}
+
+/// Version 11 files (docs/songs/v11, written by the build that brought format
+/// 11; HASHES.txt there): pinned from here on.
+const V11: &[(&str, u64, u64, u16)] = &[
+    ("v11_tempo_locked", 0, 0, 0),
+    ("v11_tempo_studio", 0, 0, 0),
+];
+
+#[test]
+fn version_11_files_render_as_pinned() {
+    for &(name, ..) in V11 {
+        assert!(text_of("v11", name).contains("\"song.tempo\""), "{name}");
+    }
+    assert_pinned("v11", V11);
+}
+
+/// A newer file is refused on its version alone, before anything else in it
+/// is read, with the message that says what to do. Every build has had this
+/// check, with its own newest version: a version 11 file gets it there.
+#[test]
+fn a_newer_file_is_refused_cleanly() {
+    let newer = r#"{ "format": "chipdaw", "version": 12, "something": "this build can't know" }"#;
+    let e = file::from_str(newer).unwrap_err();
+    assert!(e.contains("newer Cartwave (file format version 12)") && e.contains("reads format 11") && e.contains("Update Cartwave"), "{e}");
+}
