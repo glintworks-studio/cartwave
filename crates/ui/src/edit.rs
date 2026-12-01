@@ -131,10 +131,12 @@ fn with_lane_items(under: Under, f: &Facts, new: Vec<MenuItem>) -> Vec<MenuItem>
     m
 }
 
-/// The menu in a lane's time selection: the place's own, and Simplify
-/// Envelope.
+/// The menu in a lane's time selection: the place's own, Simplify Envelope
+/// and Insert Shape, into the selection (Live 12 manual 26.7.3, 26.6.3).
 fn lane_time_menu(under: Under, f: &Facts, a: &state::Arrangement, at: crate::simplify::LaneTime) -> Vec<MenuItem> {
-    with_lane_items(under, f, crate::simplify::menu(a, at))
+    let mut new = crate::simplify::menu(a, at);
+    new.push(crate::lane_shapes::item(crate::lane_shapes::ShapeAt { owner: at.owner, param: at.param, t0: at.t0, t1: at.t1 }));
+    with_lane_items(under, f, new)
 }
 
 /// What an in-place rename edits.
@@ -1515,6 +1517,28 @@ mod lane_time_menu_tests {
         // Empty space of a row without a lane: as before.
         let y = a.lane_top(1) + a.lanes[1].pitch() / 2.0;
         assert!(matches!(context_at(&a, None, None, x, y), (MenuSite::Empty, ContextPress::Bar(_))));
+    }
+
+    /// The lanes' items add whole rows of the menu's own height, on the 4 px
+    /// grid; nothing else about the menu's box changes.
+    #[test]
+    fn the_lanes_items_are_plain_rows() {
+        let size = crate::views::chrome::menu_size_of;
+        let a = crate::mock::demo_arrangement();
+        let at = crate::simplify::LaneTime { owner: crate::automation::AutoOwner::Main, param: 0, t0: 0, t1: 960 };
+        let row = size(&[crate::lane_shapes::item(shape_at(at))]).1 - size(&[]).1;
+        assert_eq!(row % 4.0, 0.0, "{row}");
+        for under in [Under::Clip(1), Under::Empty] {
+            let f = facts(127);
+            let (place, lane, time) = (place_menu(under, &f), arrangement_menu(MenuSite::AutoLane(shape_at(at), under), &f, &a), lane_time_menu(under, &f, &a, at));
+            println!("{under:?}: place {:?}, lane {:?}, lane's selection {:?}, row {row}", size(&place), size(&lane), size(&time));
+            // (A disabled item adds the reason's line: Simplify is off here.)
+            let reason = |m: &[MenuItem]| if m.iter().any(|i| !i.enabled) { 1.0 } else { 0.0 };
+            assert_eq!(size(&lane), (size(&place).0, size(&place).1 + row), "{under:?}");
+            if reason(&place) == reason(&time) {
+                assert_eq!(size(&time), (size(&place).0, size(&place).1 + 2.0 * row), "{under:?}");
+            }
+        }
     }
 
     /// Main's lane: Insert Shape, and Simplify Envelope above it inside the

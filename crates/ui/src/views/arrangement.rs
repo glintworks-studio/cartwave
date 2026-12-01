@@ -231,7 +231,9 @@ pub(crate) enum ContextPress {
     Keep,
 }
 
-/// The menu of a right-click at (x, y) and what it selects first.
+/// The menu of a right-click at (x, y) and what it selects first. A lane is
+/// empty space too (A19): its press selects the bar, and where Insert Shape
+/// goes is settled here, before that.
 pub(crate) fn context_at(a: &state::Arrangement, sel: Option<&super::autolanes::LaneSel>, time: Option<TimeSel>, x: f32, y: f32) -> (crate::edit::MenuSite, ContextPress) {
     use crate::edit::{MenuSite, Under};
     let tick = a.view.x_to_tick(x as f64);
@@ -242,7 +244,7 @@ pub(crate) fn context_at(a: &state::Arrangement, sel: Option<&super::autolanes::
     }
     let site = in_lane(Under::Empty).unwrap_or(MenuSite::Empty);
     let row = a.lane_at_clamped(y);
-    if matches!(site, MenuSite::AutoLane(..)) || time.is_some_and(|ts| ts.contains(tick, row)) {
+    if time.is_some_and(|ts| ts.contains(tick, row)) {
         return (site, ContextPress::Keep);
     }
     let start = (tick.max(0.0) as u32) / TICKS_PER_BAR * TICKS_PER_BAR;
