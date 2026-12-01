@@ -11,6 +11,7 @@
 use crate::auto::{AutoEnv, AutoPoint, LaneAuto};
 use crate::instrument::{duty_2a03, duty_vrc6, scale_volume, Frame, Instrument, MacroState, NONE};
 use crate::pitch::{self, Osc};
+use crate::tempo::Tempo;
 use crate::samples::{sample_for_pitch, SampleRef, BUILTIN_COUNT, SAMPLE_COUNT, START_LEVEL, USER_SLOTS};
 
 pub const LANES: usize = 8;
@@ -66,14 +67,16 @@ pub struct Song<'a> {
     /// the points they index.
     pub auto: [&'a [AutoEnv]; LANES],
     pub auto_points: &'a [AutoPoint],
+    /// Tempo automation (`Tempo::NONE`: the player's own tempo).
+    pub tempo: Tempo<'a>,
 }
 
 impl<'a> Song<'a> {
-    pub const EMPTY: Song<'static> = Song { lanes: [&[]; LANES], instruments: &[], lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[] };
+    pub const EMPTY: Song<'static> = Song { lanes: [&[]; LANES], instruments: &[], lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[], tempo: Tempo::NONE };
 
     /// Notes only; every lane plays its plain channel controls.
     pub const fn plain(lanes: [&'a [Note]; LANES]) -> Self {
-        Song { lanes, instruments: &[], lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[] }
+        Song { lanes, instruments: &[], lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[], tempo: Tempo::NONE }
     }
 
     pub fn instrument(&self, idx: u8) -> &Instrument {
@@ -841,7 +844,7 @@ mod tests {
         let notes = [Note { inst: 0, ..Note::new(0, 960, 69) }, Note { inst: 1, ..Note::new(960, 1920, 69) }];
         let mut lanes: [&[Note]; LANES] = [&[]; LANES];
         lanes[0] = &notes;
-        let song = Song { lanes, instruments: &bank, lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[] };
+        let song = Song { lanes, instruments: &bank, lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[], tempo: Tempo::NONE };
         d.tick(&song, None, 0.0, true, &mut w);
         assert_eq!(duty_written(&w), Some(0), "clip 1: 12.5%");
         w.clear();
@@ -856,7 +859,7 @@ mod tests {
         let reordered = [wide, thin];
         let mut lanes2: [&[Note]; LANES] = [&[]; LANES];
         lanes2[0] = &moved;
-        let song2 = Song { lanes: lanes2, instruments: &reordered, lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[] };
+        let song2 = Song { lanes: lanes2, instruments: &reordered, lane_inst: [NONE; LANES], preview_inst: NONE, auto: [&[]; LANES], auto_points: &[], tempo: Tempo::NONE };
         w.clear();
         for i in 1..10 {
             d.tick(&song2, Some((i - 1) as f64 * 40.0), i as f64 * 40.0, true, &mut w);

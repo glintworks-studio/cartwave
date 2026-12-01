@@ -317,6 +317,7 @@ impl Core {
         self.drain_commands();
 
         // ---- render
+        self.mix.player.sync_tempo(&self.song.view());
         let pos0 = self.mix.player.position();
         let tpf = self.mix.player.ticks_per_sample();
         let playing = self.mix.player.playing();

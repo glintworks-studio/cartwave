@@ -598,6 +598,7 @@ impl Arrangement {
             .with_dpcm(crate::dpcm::bank(&self.samples))
             .with_studio(studio)
             .with_auto(auto, auto_points, self.automation.engine_main())
+            .with_tempo(crate::tempo::map(self))
     }
 }
 

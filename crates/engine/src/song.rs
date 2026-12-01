@@ -103,6 +103,8 @@ pub struct SongSnapshot {
     pub auto: [Vec<AutoEnv>; LANES],
     pub auto_points: Vec<AutoPoint>,
     pub main_auto: Vec<AutoPoint>,
+    /// Tempo automation (`None`: the player's own tempo).
+    pub tempo: Option<Arc<crate::tempo::TempoMap>>,
 }
 
 /// One note of a [`ClipInput`]: (start relative to the clip, length, pitch,
@@ -134,7 +136,14 @@ impl SongSnapshot {
             preview_inst: self.preview_inst,
             auto: core::array::from_fn(|i| self.auto[i].as_slice()),
             auto_points: &self.auto_points,
+            tempo: self.tempo.as_ref().map_or(chip::tempo::Tempo::NONE, |m| m.view()),
         }
+    }
+
+    /// Adds the tempo map.
+    pub fn with_tempo(mut self, tempo: Option<Arc<crate::tempo::TempoMap>>) -> Self {
+        self.tempo = tempo;
+        self
     }
 
     /// Adds the console lanes' automation and the Main gain's (Batch 5).
@@ -199,6 +208,7 @@ impl SongSnapshot {
             auto: Default::default(),
             auto_points: Vec::new(),
             main_auto: Vec::new(),
+            tempo: None,
         }
     }
 

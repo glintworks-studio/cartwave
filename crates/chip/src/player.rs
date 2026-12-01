@@ -15,6 +15,7 @@ use crate::driver::{Driver, Song, Writes};
 use crate::samples;
 use crate::synth::Synth;
 use crate::tables::{CPU_CYCLES_PER_FRAME_X2, CPU_HZ_NTSC};
+use crate::tempo;
 
 pub const PPQ: f64 = 960.0;
 
@@ -91,6 +92,8 @@ pub struct Player {
     /// The loop end was moved before the position since that tick: the
     /// position jumped into the loop and didn't come from its end.
     jumped: bool,
+    /// Tempo automation: the song's map, while it has one.
+    tempo: tempo::Clock,
 }
 
 impl Player {
@@ -111,6 +114,7 @@ impl Player {
             ticks_per_cycle: 0.0,
             prev_tick_pos: None,
             jumped: false,
+            tempo: tempo::Clock::OFF,
         };
         p.set_bpm(150.0);
         p
@@ -138,9 +142,42 @@ impl Player {
 
     pub fn position_at(&self, cycle: u64) -> f64 {
         if self.playing {
+            if self.tempo.id != 0 {
+                return self.mapped_position(cycle);
+            }
             self.wrap(self.pos0 + (cycle - self.cycle0) as f64 * self.ticks_per_cycle)
         } else {
             self.pos0
+        }
+    }
+
+    /// `position_at` under a tempo map. At `cycle0` it is exactly the
+    /// position set (a note that starts there isn't a rounding error late).
+    #[cold]
+    fn mapped_position(&self, cycle: u64) -> f64 {
+        if cycle == self.cycle0 {
+            return self.pos0;
+        }
+        self.tempo.position(cycle - self.cycle0).unwrap_or(self.pos0)
+    }
+
+    /// Takes the song's tempo map (or its absence) and moves on in it to the
+    /// end of what has been rendered. Without a map, before and now, nothing.
+    pub fn sync_tempo(&mut self, song: &Song) {
+        if song.tempo.id != 0 || self.tempo.id != 0 {
+            self.follow_tempo(song);
+        }
+    }
+
+    #[cold]
+    fn follow_tempo(&mut self, song: &Song) {
+        if song.tempo.id != self.tempo.id {
+            // A new map: it goes on from where the old one is.
+            self.rebase();
+            self.tempo.id = song.tempo.id;
+        }
+        if self.tempo.id != 0 && self.playing {
+            self.tempo.advance(&song.tempo, self.pos0, self.synth.cycle - self.cycle0, (self.loop_start, self.loop_end));
         }
     }
 
@@ -151,12 +188,16 @@ impl Player {
 
     /// Song ticks per output sample at the current tempo.
     pub fn ticks_per_sample(&self) -> f64 {
-        self.bpm / 60.0 * PPQ / self.synth.sample_rate()
+        match self.tempo.tpc() {
+            Some(tpc) if self.tempo.id != 0 => tpc * CPU_HZ_NTSC / self.synth.sample_rate(),
+            _ => self.bpm / 60.0 * PPQ / self.synth.sample_rate(),
+        }
     }
 
     fn rebase(&mut self) {
         self.pos0 = self.position();
         self.cycle0 = self.synth.cycle;
+        self.tempo.moved();
     }
 
     pub fn set_bpm(&mut self, bpm: f64) {
@@ -200,6 +241,7 @@ impl Player {
         self.pos0 = self.wrap(ticks.max(0.0));
         self.cycle0 = self.synth.cycle;
         self.prev_tick_pos = None;
+        self.tempo.moved();
     }
 
     pub fn set_vrc6(&mut self, on: bool) {
@@ -253,12 +295,14 @@ impl Player {
             while self.next_tick_x2 / 2 < end {
                 let t = self.next_tick_x2 / 2;
                 self.synth.run_until(t);
+                self.sync_tempo(song);
                 let (prev, pos, wrapped) = self.tick_positions();
                 hook.tick(&self.synth.rom, t, prev, pos, wrapped, self.playing);
                 self.frame_tick(song);
                 self.next_tick_x2 += CPU_CYCLES_PER_FRAME_X2;
             }
             self.synth.render(chunk);
+            self.sync_tempo(song);
             hook.chunk(&self.synth.rom, end, chunk);
         }
     }

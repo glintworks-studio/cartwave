@@ -620,6 +620,7 @@ pub fn target_of(id: &str, kind: chip::voice::VoiceKind) -> Option<AutoTarget> {
         "voice.detune" => AutoTarget::Detune,
         "voice.drift" => AutoTarget::Drift,
         "main.gain" => AutoTarget::MainGain,
+        crate::tempo::ID => AutoTarget::Tempo,
         _ => return None,
     })
 }

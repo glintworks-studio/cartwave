@@ -134,10 +134,6 @@ pub fn heard_for_mask(p: &Project, mask: u8) -> Vec<bool> {
     }
 }
 
-fn ticks_to_samples(ticks: f64, bpm: f64, rate: u32) -> usize {
-    (ticks / (bpm / 60.0 * PPQ as f64) * rate as f64).round() as usize
-}
-
 /// The loop region in ticks: the song loop (start..end).
 pub fn loop_ticks(p: &Project) -> (u32, u32) {
     let end = p.loop_end_ticks.max(PPQ);
@@ -155,7 +151,6 @@ pub fn render(p: &Project, rate: u32, solo: u8, range: Range, passes: usize, ctl
 /// `render` with the tracks heard given one by one (a stem per track).
 pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>) -> Result<(Vec<f32>, Layout), String> {
     let (mut m, snap) = crate::tracks::offline_mixdown(p, rate, heard, true);
-    let bpm = p.bpm as f64;
     // Stereo once a studio track is panned (the mix and every stem alike, so
     // stems still line up with the mix); mono otherwise, exactly as before.
     let channels = crate::tracks::channels(&p.arrangement);
@@ -191,8 +186,8 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
     match range {
         Range::Loop => {
             let (ls, le) = loop_ticks(p);
-            let intro = ticks_to_samples(ls as f64, bpm, rate);
-            let len = ticks_to_samples((le - ls) as f64, bpm, rate).max(1);
+            let intro = crate::tempo::samples(p, 0.0, ls as f64, rate);
+            let len = crate::tempo::samples(p, ls as f64, le as f64, rate).max(1);
             let passes = passes.max(2);
             let total = intro + passes * len;
             m.player.set_loop_start(ls as f64);
@@ -214,7 +209,7 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
                 Range::Selection { start, end } => (start, end.max(start + 1)),
                 _ => (0, p.loop_end_ticks.max(PPQ)),
             };
-            let body = ticks_to_samples((end - start) as f64, bpm, rate);
+            let body = crate::tempo::samples(p, start as f64, end as f64, rate);
             let tail = (TAIL_SECONDS * rate as f64) as usize;
             let total = body + tail;
             m.player.set_loop_end(1.0e12);

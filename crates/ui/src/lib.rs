@@ -40,6 +40,7 @@ pub mod tracks;
 pub mod track_ui;
 pub mod warn;
 pub mod tap;
+pub mod tempo;
 pub mod testing;
 #[cfg(test)]
 mod audition_tests;
@@ -655,6 +656,7 @@ impl Model for AppState {
                 let b = b.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
                 self.send(Command::Bpm(b as f64));
                 self.s.transport.update(|t| t.bpm = b);
+                self.auto_touch(automation::AutoOwner::Main, tempo::ID, b);
             }
             AppEvent::SetPlayhead(p) => {
                 let p = p.max(0.0);
@@ -1414,7 +1416,10 @@ impl AppState {
                     self.tests.playhead_local_frames += 1;
                     // No audio (or a command in flight): integrate locally.
                     let ticks_per_sec = tr.bpm as f64 / 60.0 * PPQ as f64;
-                    tr.playhead_ticks += ticks_per_sec * dt as f64;
+                    tr.playhead_ticks = match self.s.arrangement.with_untracked(tempo::map) {
+                        Some(m) => m.tick_after(tr.playhead_ticks, dt as f64),
+                        None => tr.playhead_ticks + ticks_per_sec * dt as f64,
+                    };
                     tr.playhead_ticks = engine::chip::player::wrap_loop(
                         tr.playhead_ticks,
                         tr.loop_start_ticks,
@@ -2021,6 +2026,7 @@ impl AppState {
         let bpm = bpm.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
         self.send(Command::Bpm(bpm as f64));
         self.s.transport.update(|t| t.bpm = bpm);
+        self.auto_touch(automation::AutoOwner::Main, tempo::ID, bpm);
         let d = self.doc();
         match self.tap_step {
             // Nothing else was committed since this sequence's step.

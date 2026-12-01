@@ -11,6 +11,7 @@ A locked track has no volume or pan parameters: its fader is pinned at 0 dB and 
 | Id | Name | Unit | Range | Default | Rate |
 |---|---|---|---|---|---|
 | `main.gain` | Main gain | dB | −inf … 6 | 0 | smooth |
+| `song.tempo` | Song Tempo | BPM | 40 … 300 | 150 | smooth |
 
 ### Pulse track, studio
 

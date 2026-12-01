@@ -31,7 +31,7 @@ fn site(a: &Arrangement, g: &LaneGeo, sel: Option<(u32, u32)>) -> ShapeAt {
 fn inserted(shape: Shape) -> Vec<(u32, f32)> {
     let (mut a, g) = setup("track.pan", &[(0, 10.0, 0.0), (9600, 10.0, 0.0)]);
     let at = site(&a, &g, Some((960, 1920)));
-    assert!(apply(&mut a, 0.0, at, shape));
+    assert!(apply(&mut a, (0.0, 120.0), at, shape));
     a.automation.get(&g.key).unwrap().points.iter().filter(|p| (960..=1920).contains(&p.t)).map(|p| (p.t, p.v)).collect()
 }
 
@@ -60,7 +60,7 @@ fn waveforms_ignore_their_surroundings() {
         let inside = |v: f32| -> Vec<Pt> {
             let (mut a, g) = setup("track.pan", &[(0, v, 0.0), (9600, v, 0.0)]);
             let at = site(&a, &g, Some((960, 1920)));
-            assert!(apply(&mut a, 0.0, at, shape));
+            assert!(apply(&mut a, (0.0, 120.0), at, shape));
             a.automation.get(&g.key).unwrap().points.iter().filter(|p| p.t > 960 && p.t < 1920).copied().collect()
         };
         assert_eq!(inside(-33.0), inside(17.0), "{shape:?}");
@@ -72,7 +72,7 @@ fn waveforms_ignore_their_surroundings() {
 fn the_sine_is_a_sine() {
     let (mut a, g) = setup("track.pan", &[]);
     let at = site(&a, &g, Some((960, 4800)));
-    assert!(apply(&mut a, 0.0, at, Shape::Sine));
+    assert!(apply(&mut a, (0.0, 120.0), at, Shape::Sine));
     let e = a.automation.get(&g.key).unwrap();
     let mut worst = 0.0f64;
     for t in 961..4800 {
@@ -92,7 +92,7 @@ fn shapes_fill_the_parameters_range() {
             let (mut a, g) = setup(id, &[(0, 0.0, 0.0)]);
             let (lo, hi) = (au::denorm(&g.param, 0.0), au::denorm(&g.param, 1.0));
             let at = site(&a, &g, Some((960, 1920)));
-            assert!(apply(&mut a, 0.0, at, shape), "{id} {shape:?}");
+            assert!(apply(&mut a, (0.0, 120.0), at, shape), "{id} {shape:?}");
             let pts = &a.automation.get(&g.key).unwrap().points;
             let range = pts.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.v), h.max(p.v)));
             let want = match shape {
@@ -114,7 +114,7 @@ fn ramps_take_their_end_from_the_envelope_beside_them() {
     for (shape, t, v0, v1) in [(Shape::RampToTop, 1320.0, -20.0, 50.0), (Shape::RampToBottom, 1320.0, -20.0, -50.0), (Shape::RampFromBottom, 1560.0, -50.0, 30.0), (Shape::RampFromTop, 1560.0, 50.0, 30.0)] {
         let (mut a, g) = setup("track.pan", &pts);
         let at = site(&a, &g, Some((960, 1920)));
-        assert!(apply(&mut a, 0.0, at, shape));
+        assert!(apply(&mut a, (0.0, 120.0), at, shape));
         let e = a.automation.get(&g.key).unwrap();
         let mid = e.value_at(t).unwrap();
         assert!((mid - (v0 + v1) / 2.0).abs() < 1e-3, "{shape:?}: {mid}");
@@ -123,7 +123,7 @@ fn ramps_take_their_end_from_the_envelope_beside_them() {
     // Inside a slope: the value the slope has there.
     let (mut a, g) = setup("track.pan", &[(0, 0.0, 0.0), (3840, 40.0, 0.0)]);
     let at = site(&a, &g, Some((960, 1920)));
-    assert!(apply(&mut a, 0.0, at, Shape::RampToTop));
+    assert!(apply(&mut a, (0.0, 120.0), at, Shape::RampToTop));
     let e = a.automation.get(&g.key).unwrap();
     assert!((e.value_at(1320.0).unwrap() - 30.0).abs() < 1e-3, "10 to 50");
 }
@@ -137,7 +137,7 @@ fn the_outside_stays() {
                 let (mut a, g) = setup("track.pan", &[(480, -30.0, c), (2880, 40.0, c), (3840, -10.0, c)]);
                 let before = a.automation.get(&g.key).unwrap().clone();
                 let at = site(&a, &g, Some((t0, t1)));
-                assert!(apply(&mut a, 0.0, at, shape));
+                assert!(apply(&mut a, (0.0, 120.0), at, shape));
                 let e = a.automation.get(&g.key).unwrap();
                 for t in (0..7000).step_by(20).filter(|t| *t < t0 || *t > t1) {
                     let (w, v) = (before.value_at(t as f64).unwrap(), e.value_at(t as f64).unwrap());
@@ -155,7 +155,7 @@ fn a_lane_without_automation_keeps_its_value_outside() {
         let (mut a, g) = setup(id, &[]);
         a.lanes[0].vol_db = -12.0;
         let at = site(&a, &g, Some((960, 1920)));
-        assert!(apply(&mut a, -6.0, at, Shape::RampToTop));
+        assert!(apply(&mut a, (-6.0, 120.0), at, Shape::RampToTop));
         let e = a.automation.get(&g.key).unwrap();
         for t in [0.0, 900.0, 2000.0, 50000.0] {
             assert_eq!(e.value_at(t), Some(v), "{id} at {t}");
@@ -172,7 +172,7 @@ fn discrete_parameters_take_only_the_square() {
             let (mut a, g) = setup(id, &[(0, 1.0, 0.0)]);
             let before = a.automation.envs.clone();
             let at = site(&a, &g, Some((960, 1920)));
-            assert_eq!(apply(&mut a, 0.0, at, shape), shape == Shape::Square, "{id} {shape:?}");
+            assert_eq!(apply(&mut a, (0.0, 120.0), at, shape), shape == Shape::Square, "{id} {shape:?}");
             if shape != Shape::Square {
                 assert_eq!(a.automation.envs, before, "untouched");
                 continue;
@@ -276,7 +276,7 @@ fn ramps_and_the_adsr_join_the_values_on_either_side() {
                 for shape in [Shape::RampToTop, Shape::RampToBottom, Shape::RampFromBottom, Shape::RampFromTop, Shape::Adsr] {
                     let (mut a, g) = setup(id, &pts);
                     let at = site(&a, &g, Some((960, 1920)));
-                    assert!(apply(&mut a, 0.0, at, shape));
+                    assert!(apply(&mut a, (0.0, 120.0), at, shape));
                     let p: Vec<Pt> = a.automation.get(&g.key).unwrap().points.iter().filter(|p| (960..=1920).contains(&p.t)).copied().collect();
                     let what = format!("{id} {shape:?} {u} {w} {jumps}: {p:?}");
                     let jump = p.windows(2).any(|q| q[0].t == q[1].t && q[0].v != q[1].v);
@@ -299,7 +299,7 @@ fn the_same_ramp_follows_its_surroundings() {
     let shape = |u: f32, w: f32| {
         let (mut a, g) = setup("track.pan", &[(0, u, 0.0), (960, u, 0.0), (1920, w, 0.0)]);
         let at = site(&a, &g, Some((960, 1920)));
-        assert!(apply(&mut a, 0.0, at, Shape::RampToTop));
+        assert!(apply(&mut a, (0.0, 120.0), at, Shape::RampToTop));
         a.automation.get(&g.key).unwrap().clone()
     };
     let (low, high) = (shape(-40.0, -40.0), shape(40.0, 40.0));
@@ -316,7 +316,7 @@ fn the_last_cell_of_the_lane() {
         assert!(at.t0 < at.t1 && at.t1 <= MAX_SONG_TICKS, "{at:?}");
         for shape in Shape::ALL {
             let mut b = a.clone();
-            assert!(apply(&mut b, 0.0, at, shape));
+            assert!(apply(&mut b, (0.0, 120.0), at, shape));
             let e = b.automation.get(&g.key).unwrap();
             assert!(e.points.iter().all(|p| p.t <= MAX_SONG_TICKS));
             assert_eq!(e.value_at((at.t0 - 1) as f64), Some(0.0), "{shape:?}");
@@ -325,7 +325,7 @@ fn the_last_cell_of_the_lane() {
     let (mut a, g) = setup("track.pan", &[(0, 0.0, 0.0)]);
     a.insert = (0, 0);
     let at = site(&a, &g, None);
-    assert!(apply(&mut a, 0.0, at, Shape::Square));
+    assert!(apply(&mut a, (0.0, 120.0), at, Shape::Square));
     assert_eq!(a.automation.get(&g.key).unwrap().value_at(0.0), Some(50.0));
 }
 
@@ -336,7 +336,7 @@ fn a_tiny_selection_is_safe() {
         for shape in Shape::ALL {
             let (mut a, g) = setup("track.pan", &[(0, 0.0, 0.0)]);
             let at = site(&a, &g, Some((960, 960 + len)));
-            assert!(apply(&mut a, 0.0, at, shape));
+            assert!(apply(&mut a, (0.0, 120.0), at, shape));
             let p = &a.automation.get(&g.key).unwrap().points;
             assert!(p.windows(2).all(|w| w[0].t <= w[1].t) && p.iter().all(|p| p.v.abs() <= 50.0 && p.c.abs() <= 0.98));
         }
@@ -353,7 +353,7 @@ fn one_undo_step() {
             let before = doc(&a);
             let mut h = History::new(before.clone());
             let at = site(&a, &g, Some((960, 1920)));
-            assert!(apply(&mut a, 0.0, at, shape));
+            assert!(apply(&mut a, (0.0, 120.0), at, shape));
             assert!(h.commit(doc(&a)), "{shape:?}");
             assert!(!h.commit(doc(&a)));
             let back = h.undo(doc(&a)).expect("a step");
@@ -369,7 +369,7 @@ fn two_cells_side_by_side() {
     let (mut a, g) = setup("track.pan", &[(0, 10.0, 0.0)]);
     for t in [960, 1920] {
         let at = site(&a, &g, Some((t, t + 960)));
-        assert!(apply(&mut a, 0.0, at, Shape::Sawtooth));
+        assert!(apply(&mut a, (0.0, 120.0), at, Shape::Sawtooth));
     }
     let pts: Vec<_> = a.automation.get(&g.key).unwrap().points.iter().map(|p| (p.t, p.v)).collect();
     assert_eq!(pts, [(0, 10.0), (960, 10.0), (960, -50.0), (1920, 50.0), (1920, -50.0), (2880, 50.0), (2880, 10.0)]);

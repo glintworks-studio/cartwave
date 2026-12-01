@@ -238,6 +238,9 @@ the RF modulator path is not modelled.
     as on hardware.
 - **Tempo.**
   - The song position is continuous in emulated time: ticks/s = BPM / 60 × 960.
+  - With tempo automation (`docs/tempo/SPEC.md`) the position is looked up in a map of position and
+    time built on the UI thread (`engine::tempo`, `chip::tempo`); the frame tick stays at
+    60.0988 Hz. Without it the code above runs, unchanged.
   - At each frame tick the driver plays the note under the position, so **note starts and ends are
     quantised to frame ticks (≤ 16.6 ms late)**. At 150 BPM one frame is 39.9 ticks and a 1/16 note
     is 6.01 frames.

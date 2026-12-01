@@ -56,6 +56,8 @@ pub enum AutoTarget {
     Drift,
     /// The Main track's gain (dB).
     MainGain,
+    /// The song's tempo (BPM): it reaches the engine as a tempo map.
+    Tempo,
 }
 
 /// One envelope: its target and its points (`points[start .. start + len]`

@@ -29,7 +29,7 @@ pub fn render_limited(p: &Project, max_seconds: f64) -> Vec<f32> {
     let end = p.loop_end_ticks as f64;
     // Render past the end without wrapping.
     m.player.set_loop_end(1.0e12);
-    let seconds = end / (crate::state::PPQ as f64) * 60.0 / p.bpm as f64;
+    let seconds = crate::tempo::seconds(p, end);
     let frames = ((seconds + TAIL_SECONDS).min(max_seconds) * SAMPLE_RATE as f64) as usize;
     let mut out = vec![0f32; frames];
     m.player.play();
@@ -86,7 +86,7 @@ pub fn render_channels(p: &Project) -> (Vec<f32>, u16) {
     let heard = crate::tracks::audible(&p.arrangement, &p.mute, &p.solo);
     let (mut m, snap) = crate::tracks::offline_mixdown(p, SAMPLE_RATE, &heard, true);
     m.player.set_loop_end(1.0e12);
-    let seconds = p.loop_end_ticks as f64 / (crate::state::PPQ as f64) * 60.0 / p.bpm as f64;
+    let seconds = crate::tempo::seconds(p, p.loop_end_ticks as f64);
     let frames = ((seconds + TAIL_SECONDS).min(MAX_SECONDS) * SAMPLE_RATE as f64) as usize;
     let song_frames = (seconds * SAMPLE_RATE as f64) as usize;
     let mut out = Vec::with_capacity(frames * 2);
