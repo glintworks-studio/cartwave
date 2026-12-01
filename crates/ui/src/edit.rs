@@ -40,8 +40,8 @@ pub enum MenuSite {
     Voice(usize),
     /// Batch 5: an automation lane's parameter chooser (track row, lane).
     AutoParam(usize, usize),
-    /// An automation lane (`lane_shapes.rs`).
-    AutoLane(crate::lane_shapes::ShapeAt),
+    /// An automation lane, over what is there without it.
+    AutoLane(crate::lane_shapes::ShapeAt, Under),
     /// A parameter's control: its own menu (`reenable.rs`).
     Param(crate::automation::AutoOwner, &'static str),
     /// An automation lane's time selection, over what is there without it.
@@ -109,17 +109,32 @@ fn place_menu(under: Under, f: &Facts) -> Vec<MenuItem> {
     }
 }
 
-/// The menu in a lane's time selection: the place's own, and Simplify
-/// Envelope first in the group that edits what is there (a clip's Split
-/// group; empty space's first group).
-fn lane_time_menu(under: Under, f: &Facts, a: &state::Arrangement, at: crate::simplify::LaneTime) -> Vec<MenuItem> {
+/// The menu of a site in the arrangement or in Main's lane.
+fn arrangement_menu(site: MenuSite, f: &Facts, a: &state::Arrangement) -> Vec<MenuItem> {
+    match site {
+        MenuSite::AutoTime(at, under) => lane_time_menu(under, f, a, at),
+        MenuSite::AutoLane(at, under) => with_lane_items(under, f, vec![crate::lane_shapes::item(at)]),
+        MenuSite::Clip(id) => place_menu(Under::Clip(id), f),
+        _ => place_menu(Under::Empty, f),
+    }
+}
+
+/// The place's own menu, with the lane's items (`new`) first in the group
+/// that edits what is there (a clip's Split group; empty space's first group).
+fn with_lane_items(under: Under, f: &Facts, new: Vec<MenuItem>) -> Vec<MenuItem> {
     let mut m = place_menu(under, f);
     let i = match under {
         Under::Clip(_) => m.iter().position(|i| i.action == MenuAction::Cmd(Action::Split)).unwrap_or(0),
         Under::Empty | Under::Main => 0,
     };
-    m.splice(i..i, crate::simplify::menu(a, at));
+    m.splice(i..i, new);
     m
+}
+
+/// The menu in a lane's time selection: the place's own, and Simplify
+/// Envelope.
+fn lane_time_menu(under: Under, f: &Facts, a: &state::Arrangement, at: crate::simplify::LaneTime) -> Vec<MenuItem> {
+    with_lane_items(under, f, crate::simplify::menu(a, at))
 }
 
 /// What an in-place rename edits.
@@ -801,7 +816,7 @@ impl AppState {
             (n, total > lanes.len())
         });
         let items: Vec<MenuItem> = match site {
-            MenuSite::Clip(_) | MenuSite::Empty | MenuSite::AutoTime(..) | MenuSite::AutoLane(_) => {
+            MenuSite::Clip(_) | MenuSite::Empty | MenuSite::AutoTime(..) | MenuSite::AutoLane(..) => {
                 let (unique_off, lane_off) = self.instrument_menu_state();
                 let f = Facts {
                     has_cb: self.clip_board.is_some(),
@@ -813,11 +828,7 @@ impl AppState {
                     lane_off,
                     grid: self.s.arrangement.with_untracked(|a| a.grid_label()),
                 };
-                match site {
-                    MenuSite::AutoTime(at, under) => self.s.arrangement.with_untracked(|a| lane_time_menu(under, &f, a, at)),
-                    MenuSite::Clip(id) => place_menu(Under::Clip(id), &f),
-                    _ => place_menu(Under::Empty, &f),
-                }
+                self.s.arrangement.with_untracked(|a| arrangement_menu(site, &f, a))
             }
             MenuSite::Ruler => vec![
                 MenuItem::new(MenuAction::Cmd(A::LoopSelection), "Set Loop to Selection").key(shortcuts::label(A::LoopSelection)).off_if(self.time_range().is_none(), WHY_NO_RANGE),
@@ -934,7 +945,6 @@ impl AppState {
                 ]
             }
         };
-        let items = if let MenuSite::AutoLane(at) = site { crate::lane_shapes::lane_menu(at, items) } else { items };
         if crate::dev::enabled() {
             // The harness checks the items (UX.md §5); "-" marks a disabled one.
             let list: Vec<String> = items.iter().filter(|i| i.action != MenuAction::Separator).map(|i| format!("{}{}", if i.enabled { "" } else { "-" }, i.label)).collect();
@@ -1362,7 +1372,8 @@ mod lane_time_menu_tests {
 
     /// In a lane's time selection every item of the place's own menu is
     /// there, in order, with the same action, key, state and reason; Simplify
-    /// Envelope is the only new one, first in its group.
+    /// Envelope and, after it, Insert Shape (into the selection) are the only
+    /// new ones, first in their group.
     #[test]
     fn a_lanes_time_selection_keeps_the_places_menu() {
         let a = crate::mock::demo_arrangement();
@@ -1374,9 +1385,153 @@ mod lane_time_menu_tests {
                 assert_eq!(m.iter().position(|i| i.label == NEW), Some(place), "{under:?}");
                 let new = m.remove(place);
                 assert_eq!(new.action, MenuAction::SimplifyEnvelope(at));
+                assert_eq!(m.remove(place), crate::lane_shapes::item(shape_at(at)), "{under:?}");
                 assert_eq!(m, place_menu(under, &f), "{under:?} {bits}");
             }
         }
+    }
+
+    fn shape_at(at: crate::simplify::LaneTime) -> crate::lane_shapes::ShapeAt {
+        crate::lane_shapes::ShapeAt { owner: at.owner, param: at.param, t0: at.t0, t1: at.t1 }
+    }
+
+    /// Elsewhere in a lane: the place's own menu, and Insert Shape.
+    #[test]
+    fn a_lane_keeps_the_places_menu() {
+        let a = crate::mock::demo_arrangement();
+        let at = crate::lane_shapes::ShapeAt { owner: crate::automation::AutoOwner::Main, param: 0, t0: 0, t1: 960 };
+        for (under, place) in [(Under::Clip(1), 6), (Under::Empty, 0), (Under::Main, 0)] {
+            for bits in 0..128 {
+                let f = facts(bits);
+                let mut m = arrangement_menu(MenuSite::AutoLane(at, under), &f, &a);
+                assert_eq!(m.remove(place), crate::lane_shapes::item(at), "{under:?}");
+                assert_eq!(m, place_menu(under, &f), "{under:?} {bits}");
+            }
+        }
+    }
+
+    use crate::views::arrangement::{context_at, ContextPress};
+    use crate::views::autolanes::{self, LaneGeo, LaneSel};
+
+    /// Track 1's pan lane, a clip over it in bars 3 and 4, the insert marker
+    /// at bar 6.
+    fn laned() -> (state::Arrangement, LaneGeo, u32) {
+        let mut a = state::Arrangement::new_project();
+        a.snap = state::Snap::Quarter;
+        a.grid_opts.adaptive = false;
+        a.automation.shown.insert(crate::automation::AutoOwner::Track(a.lanes[0].id), vec!["track.pan".into()]);
+        a.set_auto_mode(true);
+        let clip = a.add_clip(0, 2 * BAR, 2 * BAR);
+        a.insert = (5 * BAR, 0);
+        let g = autolanes::lanes(&a).into_iter().find(|g| g.track == 0 && g.param.id == "track.pan").expect("the lane");
+        (a, g, clip)
+    }
+
+    const BAR: u32 = TICKS_PER_BAR;
+
+    /// Right-click in a lane, every combination of a lane selection, a clip
+    /// selection and where the click is. The press is the one empty space had
+    /// before lanes had a menu of their own: a click outside the time
+    /// selection selects the bar under it, so Insert MIDI Clip, Loop
+    /// Selection, Insert Silence and Delete Time are on, and Paste goes by
+    /// the clipboard alone. Insert Shape takes the lane selection, else the
+    /// clip selection, else one grid step at the marker, all as they were
+    /// before the press.
+    #[test]
+    fn a_lanes_right_click_keeps_the_old_items_and_the_shapes_place() {
+        let (a, g, _) = laned();
+        let key = |id: &str| (g.key.0, id.to_string());
+        let sels = [None, Some((BAR, 3 * BAR)), Some((7 * BAR, 8 * BAR))];
+        let times = [None, Some((BAR, 2 * BAR, 0)), Some((6 * BAR, 8 * BAR, 0)), Some((6 * BAR, 8 * BAR, 1))];
+        let step = a.grid().ticks;
+        let mut n = 0;
+        for sel in sels {
+            for time in times {
+                for click in [BAR / 2, 3 * BAR / 2, 7 * BAR + BAR / 2, 9 * BAR + 100] {
+                    let what = format!("{sel:?} {time:?} {click}");
+                    let ls = sel.map(|(t0, t1)| LaneSel { key: key("track.pan"), t0, t1 });
+                    let ts = time.map(|(start, end, l)| TimeSel { start, end, lane0: l, lane1: l });
+                    let x = a.view.tick_to_x(click as f64) as f32;
+                    let (site, press) = context_at(&a, ls.as_ref(), ts, x, g.top + 5.0);
+                    let covered = ts.is_some_and(|t| t.contains(click as f64, 0));
+                    let start = click / BAR * BAR;
+                    let bar = TimeSel { start, end: start + BAR, lane0: 0, lane1: 0 };
+                    assert_eq!(press, if covered { ContextPress::Keep } else { ContextPress::Bar(bar) }, "{what}");
+                    let in_sel = sel.is_some_and(|(t0, t1)| (t0..t1).contains(&click));
+                    let want = match (in_sel, time, sel) {
+                        (_, _, Some((t0, t1))) => (t0, t1),
+                        (_, Some((s, e, 0)), None) => (s, e),
+                        _ => (5 * BAR, 5 * BAR + step),
+                    };
+                    let (under, t) = match site {
+                        MenuSite::AutoLane(at, u) => {
+                            assert!(!in_sel, "{what}");
+                            (u, (at.t0, at.t1))
+                        }
+                        MenuSite::AutoTime(at, u) => {
+                            assert!(in_sel, "{what}");
+                            (u, (at.t0, at.t1))
+                        }
+                        s => panic!("{what}: {s:?}"),
+                    };
+                    assert_eq!((under, t), (Under::Empty, want), "{what}");
+                    // The open menu's items: after the press a time selection
+                    // is there, as on an empty row.
+                    for bits in 0..128 {
+                        let mut f = facts(bits);
+                        f.time_sel = true;
+                        let m = arrangement_menu(site, &f, &a);
+                        let state = |l: &str| m.iter().find(|i| i.label == l).map(|i| i.enabled);
+                        for l in ["Insert MIDI Clip", "Loop Selection", "Insert Silence", "Delete Time"] {
+                            assert_eq!(state(l), Some(true), "{what} {l}");
+                        }
+                        assert_eq!(state("Paste"), Some(f.has_cb), "{what}");
+                        assert_eq!((state("Insert Shape"), state(NEW).is_some()), (Some(true), in_sel), "{what}");
+                    }
+                    n += 1;
+                }
+            }
+        }
+        assert_eq!(n, 48);
+    }
+
+    /// Over a clip's row the menu and the press are the clip's, with no
+    /// lane's items; in the lane under the clip they are the lane's.
+    #[test]
+    fn a_clip_and_the_lane_under_it() {
+        let (a, g, clip) = laned();
+        let x = a.view.tick_to_x((3 * BAR) as f64) as f32;
+        let row = a.lanes[0].pitch() / 2.0;
+        assert_eq!(context_at(&a, None, None, x, row), (MenuSite::Clip(clip), ContextPress::Clip(clip)));
+        // Every pixel of the lane's height: never the clip's menu.
+        for y in (g.top as u32)..(g.top + g.h) as u32 {
+            let (site, press) = context_at(&a, None, None, x, y as f32);
+            assert!(matches!(site, MenuSite::AutoLane(_, Under::Empty)), "{y}: {site:?}");
+            assert!(matches!(press, ContextPress::Bar(_)), "{y}: {press:?}");
+            let own = LaneSel { key: g.key.clone(), t0: 2 * BAR, t1: 4 * BAR };
+            let (site, _) = context_at(&a, Some(&own), None, x, y as f32);
+            assert!(matches!(site, MenuSite::AutoTime(_, Under::Empty)), "{y}: {site:?}");
+        }
+        // Empty space of a row without a lane: as before.
+        let y = a.lane_top(1) + a.lanes[1].pitch() / 2.0;
+        assert!(matches!(context_at(&a, None, None, x, y), (MenuSite::Empty, ContextPress::Bar(_))));
+    }
+
+    /// Main's lane: Insert Shape, and Simplify Envelope above it inside the
+    /// lane's time selection; nothing else.
+    #[test]
+    fn the_main_lanes_menu() {
+        let (a, _, _) = laned();
+        let g = autolanes::main_lane(&a, 2.0, 40.0).expect("Main's lane");
+        let own = LaneSel { key: g.key.clone(), t0: 0, t1: BAR };
+        let l = std::slice::from_ref(&g);
+        for (sel, t, n) in [(None, 100.0, 1), (Some(&own), (3 * BAR) as f64, 1), (Some(&own), 100.0, 2)] {
+            let site = crate::lane_shapes::menu_site(&a, l, sel, None, (t, 10.0), Under::Main).expect("a menu");
+            let m = arrangement_menu(site, &facts(127), &a);
+            let want = [NEW, "Insert Shape"];
+            assert_eq!(m.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), want[2 - n..], "{site:?}");
+        }
+        assert_eq!(crate::lane_shapes::menu_site(&a, l, None, None, (100.0, 1.0), Under::Main), None);
     }
 }
 

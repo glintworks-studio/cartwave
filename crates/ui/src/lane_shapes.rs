@@ -20,6 +20,7 @@
 use vizia::prelude::*;
 
 use crate::automation::{self as au, AutoKey, AutoOwner, Envelope, Pt};
+use crate::edit::{MenuSite, Under};
 use crate::params::Param;
 use crate::state::{Arrangement, MenuAction, MenuItem, SubMenu, TimeSel, MAX_SONG_TICKS};
 use crate::views::autolanes::{self, LaneGeo, LaneSel};
@@ -31,10 +32,10 @@ pub enum Shape {
     Sawtooth,
     InverseSawtooth,
     Square,
-    RampUpFrom,
-    RampDownFrom,
-    RampUpTo,
-    RampDownTo,
+    RampToTop,
+    RampToBottom,
+    RampFromBottom,
+    RampFromTop,
     Adsr,
 }
 
@@ -46,10 +47,10 @@ impl Shape {
         Shape::Sawtooth,
         Shape::InverseSawtooth,
         Shape::Square,
-        Shape::RampUpFrom,
-        Shape::RampDownFrom,
-        Shape::RampUpTo,
-        Shape::RampDownTo,
+        Shape::RampToTop,
+        Shape::RampToBottom,
+        Shape::RampFromBottom,
+        Shape::RampFromTop,
         Shape::Adsr,
     ];
 
@@ -60,10 +61,10 @@ impl Shape {
             Shape::Sawtooth => "Sawtooth",
             Shape::InverseSawtooth => "Inverse Sawtooth",
             Shape::Square => "Square",
-            Shape::RampUpFrom => "Ramp Up from Value Before",
-            Shape::RampDownFrom => "Ramp Down from Value Before",
-            Shape::RampUpTo => "Ramp Up to Value After",
-            Shape::RampDownTo => "Ramp Down to Value After",
+            Shape::RampToTop => "Ramp to Top",
+            Shape::RampToBottom => "Ramp to Bottom",
+            Shape::RampFromBottom => "Ramp from Bottom",
+            Shape::RampFromTop => "Ramp from Top",
             Shape::Adsr => "ADSR",
         }
     }
@@ -118,25 +119,18 @@ pub fn menu(a: &Arrangement, at: ShapeAt) -> Vec<MenuItem> {
     v
 }
 
-/// A right-click's menu in a lane: Insert Shape ▸ above the empty space's
-/// items (`rest`); Main's lane keeps the grid's alone of those (it has no
-/// clips).
-pub fn lane_menu(at: ShapeAt, mut rest: Vec<MenuItem>) -> Vec<MenuItem> {
-    if at.owner == AutoOwner::Main {
-        rest.drain(..rest.len() - 1);
-    }
-    let mut v = vec![MenuItem::new(MenuAction::Sub(SubMenu::Shapes(at)), "Insert Shape"), MenuItem::sep()];
-    v.append(&mut rest);
-    v
+/// The menu site of a right-click in a lane at (tick, lane-space y) over
+/// `under` (`None`: not in a lane): in the lane's time selection, or anywhere
+/// else in it.
+pub fn menu_site(a: &Arrangement, lanes: &[LaneGeo], sel: Option<&LaneSel>, time: Option<TimeSel>, (t, y): (f64, f32), under: Under) -> Option<MenuSite> {
+    crate::simplify::selection_at(a, lanes, sel, t, y)
+        .map(|at| MenuSite::AutoTime(at, under))
+        .or_else(|| site_at(a, lanes, sel, time, y).map(|at| MenuSite::AutoLane(at, under)))
 }
 
-/// A right-click in a lane: opens its menu. Returns whether one was there.
-pub fn press(cx: &mut EventContext, s: &crate::Signals, lanes: &[LaneGeo], sel: Option<&LaneSel>, y: f32) -> bool {
-    let time = s.time_sel.get_untracked();
-    let Some(at) = s.arrangement.with_untracked(|a| site_at(a, lanes, sel, time, y)) else { return false };
-    let k = cx.scale_factor();
-    cx.emit(crate::AppEvent::ContextMenu(crate::edit::MenuSite::AutoLane(at), cx.mouse().cursor_x / k, cx.mouse().cursor_y / k));
-    true
+/// What a lane adds to the context menu of its place (`edit.rs`).
+pub fn item(at: ShapeAt) -> MenuItem {
+    MenuItem::new(MenuAction::Sub(SubMenu::Shapes(at)), "Insert Shape")
 }
 
 /// The curve a segment needs to go through `r` of its way halfway along.
@@ -169,10 +163,10 @@ fn points(shape: Shape, p: &Param, len: u32, before: f32, after: f32) -> Vec<Pt>
         Shape::Sawtooth => line(lo, hi),
         Shape::InverseSawtooth => line(hi, lo),
         Shape::Square => vec![pt(0, 2, hi), pt(1, 2, hi), pt(1, 2, lo), pt(2, 2, lo)],
-        Shape::RampUpFrom => line(before, hi),
-        Shape::RampDownFrom => line(before, lo),
-        Shape::RampUpTo => line(lo, after),
-        Shape::RampDownTo => line(hi, after),
+        Shape::RampToTop => line(before, hi),
+        Shape::RampToBottom => line(before, lo),
+        Shape::RampFromBottom => line(lo, after),
+        Shape::RampFromTop => line(hi, after),
         Shape::Adsr => vec![pt(0, 4, lo), pt(1, 4, hi), pt(2, 4, v(0.5)), pt(3, 4, v(0.5)), pt(4, 4, lo)],
     }
 }

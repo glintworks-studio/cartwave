@@ -45,12 +45,26 @@ fn every_shapes_points() {
     assert_eq!(inserted(Shape::Sawtooth), all(&[(960, -50.0), (1920, 50.0)]));
     assert_eq!(inserted(Shape::InverseSawtooth), all(&[(960, 50.0), (1920, -50.0)]));
     assert_eq!(inserted(Shape::Square), all(&[(960, 50.0), (1440, 50.0), (1440, -50.0), (1920, -50.0)]));
-    assert_eq!(inserted(Shape::Adsr), all(&[(960, -50.0), (1200, 50.0), (1440, 0.0), (1680, 0.0), (1920, -50.0)]));
-    // The joined end needs no jump.
-    assert_eq!(inserted(Shape::RampUpFrom), [e0, (1920, 50.0), e1]);
-    assert_eq!(inserted(Shape::RampDownFrom), [e0, (1920, -50.0), e1]);
-    assert_eq!(inserted(Shape::RampUpTo), [e0, (960, -50.0), e1]);
-    assert_eq!(inserted(Shape::RampDownTo), [e0, (960, 50.0), e1]);
+    // The second row joins the values on either side: no jumps.
+    assert_eq!(inserted(Shape::Adsr), [e0, (1200, 50.0), (1440, 0.0), (1680, 0.0), e1]);
+    assert_eq!(inserted(Shape::RampToTop), [e0, (1680, 50.0), e1]);
+    assert_eq!(inserted(Shape::RampToBottom), [e0, (1680, -50.0), e1]);
+    assert_eq!(inserted(Shape::RampFromBottom), [e0, (1200, -50.0), e1]);
+    assert_eq!(inserted(Shape::RampFromTop), [e0, (1200, 50.0), e1]);
+}
+
+/// 26.6.3: the waveforms are as they are, whatever is beside them.
+#[test]
+fn waveforms_ignore_their_surroundings() {
+    for shape in [Shape::Sine, Shape::Triangle, Shape::Sawtooth, Shape::InverseSawtooth, Shape::Square] {
+        let inside = |v: f32| -> Vec<Pt> {
+            let (mut a, g) = setup("track.pan", &[(0, v, 0.0), (9600, v, 0.0)]);
+            let at = site(&a, &g, Some((960, 1920)));
+            assert!(apply(&mut a, 0.0, at, shape));
+            a.automation.get(&g.key).unwrap().points.iter().filter(|p| p.t > 960 && p.t < 1920).copied().collect()
+        };
+        assert_eq!(inside(-33.0), inside(17.0), "{shape:?}");
+    }
 }
 
 /// One cycle of a sine within 1.5 % of the range, at its extremes exactly.
@@ -82,8 +96,9 @@ fn shapes_fill_the_parameters_range() {
             let pts = &a.automation.get(&g.key).unwrap().points;
             let range = pts.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p.v), h.max(p.v)));
             let want = match shape {
-                Shape::RampUpFrom | Shape::RampDownTo => (0.0, hi),
-                Shape::RampDownFrom | Shape::RampUpTo => (lo, 0.0),
+                Shape::RampToTop | Shape::RampFromTop => (0.0, hi),
+                Shape::RampToBottom | Shape::RampFromBottom => (lo, 0.0),
+                Shape::Adsr => (au::denorm(&g.param, 0.5).min(0.0), hi),
                 _ => (lo, hi),
             };
             assert_eq!(range, want, "{id} {shape:?}");
@@ -95,21 +110,22 @@ fn shapes_fill_the_parameters_range() {
 #[test]
 fn ramps_take_their_end_from_the_envelope_beside_them() {
     let pts = [(0, -20.0, 0.0), (960, -20.0, 0.0), (960, 5.0, 0.0), (1920, 5.0, 0.0), (1920, 30.0, 0.0), (3840, 30.0, 0.0)];
-    for (shape, v0, v1) in [(Shape::RampUpFrom, -20.0, 50.0), (Shape::RampDownFrom, -20.0, -50.0), (Shape::RampUpTo, -50.0, 30.0), (Shape::RampDownTo, 50.0, 30.0)] {
+    // Halfway along each ramp's long part, between its end and the extreme.
+    for (shape, t, v0, v1) in [(Shape::RampToTop, 1320.0, -20.0, 50.0), (Shape::RampToBottom, 1320.0, -20.0, -50.0), (Shape::RampFromBottom, 1560.0, -50.0, 30.0), (Shape::RampFromTop, 1560.0, 50.0, 30.0)] {
         let (mut a, g) = setup("track.pan", &pts);
         let at = site(&a, &g, Some((960, 1920)));
         assert!(apply(&mut a, 0.0, at, shape));
         let e = a.automation.get(&g.key).unwrap();
-        let mid = e.value_at(1440.0).unwrap();
+        let mid = e.value_at(t).unwrap();
         assert!((mid - (v0 + v1) / 2.0).abs() < 1e-3, "{shape:?}: {mid}");
         assert_eq!((e.value_at(500.0), e.value_at(3000.0)), (Some(-20.0), Some(30.0)), "{shape:?}: outside");
     }
     // Inside a slope: the value the slope has there.
     let (mut a, g) = setup("track.pan", &[(0, 0.0, 0.0), (3840, 40.0, 0.0)]);
     let at = site(&a, &g, Some((960, 1920)));
-    assert!(apply(&mut a, 0.0, at, Shape::RampUpFrom));
+    assert!(apply(&mut a, 0.0, at, Shape::RampToTop));
     let e = a.automation.get(&g.key).unwrap();
-    assert!((e.value_at(1440.0).unwrap() - 30.0).abs() < 1e-3, "10 to 50");
+    assert!((e.value_at(1320.0).unwrap() - 30.0).abs() < 1e-3, "10 to 50");
 }
 
 /// Nothing outside the shape changes, curved segments included.
@@ -139,7 +155,7 @@ fn a_lane_without_automation_keeps_its_value_outside() {
         let (mut a, g) = setup(id, &[]);
         a.lanes[0].vol_db = -12.0;
         let at = site(&a, &g, Some((960, 1920)));
-        assert!(apply(&mut a, -6.0, at, Shape::RampUpFrom));
+        assert!(apply(&mut a, -6.0, at, Shape::RampToTop));
         let e = a.automation.get(&g.key).unwrap();
         for t in [0.0, 900.0, 2000.0, 50000.0] {
             assert_eq!(e.value_at(t), Some(v), "{id} at {t}");
@@ -242,17 +258,52 @@ fn the_site_is_the_selection_or_the_marker() {
     assert_eq!(site_at(&a, l, None, None, y).unwrap().lane(&a).unwrap().1, g.key);
 }
 
-/// The lane's menu: Insert Shape first; Main's has the grid's item besides.
+/// 26.6.3: both ends of every ramp, and of the ADSR, are the values beside
+/// it, without a jump, whatever they are (also across jumps at the edges);
+/// on the way it reaches the parameter's range.
 #[test]
-fn the_lane_menu() {
-    for (id, n) in [("track.pan", 5), ("main.gain", 3)] {
-        let (a, g) = setup(id, &[]);
-        let at = site(&a, &g, None);
-        let rest = ["a", "b", "grid"].map(|l| MenuItem::new(MenuAction::Info, l)).to_vec();
-        let m = lane_menu(at, rest);
-        assert_eq!((m[0].action, m[1].action), (MenuAction::Sub(SubMenu::Shapes(at)), MenuAction::Separator));
-        assert_eq!((m.len(), m.last().unwrap().label.as_str()), (n, "grid"), "{id}");
+fn ramps_and_the_adsr_join_the_values_on_either_side() {
+    for id in ["track.pan", "track.gain"] {
+        for (u, w) in [(-20.0f32, 30.0f32), (5.0, -35.0), (0.0, 0.0), (-45.0, -45.0), (-30.0, -10.0)] {
+            // (Within the fader's range.)
+            let (u, w) = if id == "track.gain" { (u * 0.5 - 20.0, w * 0.5 - 20.0) } else { (u, w) };
+            for jumps in [false, true] {
+                let pts = if jumps {
+                    vec![(0, u, 0.0), (960, u, 0.0), (960, -2.0, 0.0), (1920, -3.0, 0.0), (1920, w, 0.0), (3840, w, 0.0)]
+                } else {
+                    vec![(0, u, 0.0), (960, u, 0.0), (1920, w, 0.0), (3840, w, 0.0)]
+                };
+                for shape in [Shape::RampToTop, Shape::RampToBottom, Shape::RampFromBottom, Shape::RampFromTop, Shape::Adsr] {
+                    let (mut a, g) = setup(id, &pts);
+                    let at = site(&a, &g, Some((960, 1920)));
+                    assert!(apply(&mut a, 0.0, at, shape));
+                    let p: Vec<Pt> = a.automation.get(&g.key).unwrap().points.iter().filter(|p| (960..=1920).contains(&p.t)).copied().collect();
+                    let what = format!("{id} {shape:?} {u} {w} {jumps}: {p:?}");
+                    let jump = p.windows(2).any(|q| q[0].t == q[1].t && q[0].v != q[1].v);
+                    assert!(!jump, "{what}");
+                    assert_eq!((p[0].t, p[0].v), (960, u), "{what}");
+                    let last = p.last().unwrap();
+                    assert_eq!((last.t, last.v), (1920, w), "{what}");
+                    let (lo, hi) = (au::denorm(&g.param, 0.0), au::denorm(&g.param, 1.0));
+                    let reach = if matches!(shape, Shape::RampToBottom | Shape::RampFromBottom) { lo } else { hi };
+                    assert!(p[1..p.len() - 1].iter().any(|q| q.v == reach), "{what}");
+                }
+            }
+        }
     }
+}
+
+/// The same ramp looks different next to other values: rising, falling.
+#[test]
+fn the_same_ramp_follows_its_surroundings() {
+    let shape = |u: f32, w: f32| {
+        let (mut a, g) = setup("track.pan", &[(0, u, 0.0), (960, u, 0.0), (1920, w, 0.0)]);
+        let at = site(&a, &g, Some((960, 1920)));
+        assert!(apply(&mut a, 0.0, at, Shape::RampToTop));
+        a.automation.get(&g.key).unwrap().clone()
+    };
+    let (low, high) = (shape(-40.0, -40.0), shape(40.0, 40.0));
+    assert!(low.value_at(1000.0) < high.value_at(1000.0) && low.value_at(1900.0) < high.value_at(1900.0));
 }
 
 /// The song's last cell: the shape ends with the song; and the first one.
