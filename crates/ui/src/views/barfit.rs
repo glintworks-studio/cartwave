@@ -48,6 +48,11 @@ fn keys_w(auto_keys: bool) -> f32 {
     keys(2.0) + divider + keys(4.0) + if auto_keys { divider + keys(3.0) } else { 0.0 }
 }
 
+/// The width of what never gives way (stub).
+pub fn fixed_w(_auto_keys: bool) -> f32 {
+    0.0
+}
+
 /// The widest read-outs a window `w` logical px wide has room for, with
 /// `GAP` between the bar's groups.
 pub fn fit(w: f32, auto_keys: bool) -> BarFit {
