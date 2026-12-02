@@ -1,6 +1,6 @@
 //! Autosave writes the recovery file after every change a save would keep:
 //! the document, and the project fields outside undo (mute, solo, Main gain,
-//! output filter, project format).
+//! output filter, project format, the automation lanes each track shows).
 //!
 //! The real app model is driven without a window or audio: real events, the
 //! real pump tick, a 1 s autosave interval, and the recovery file read back.
@@ -9,7 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ui::automation::AutoOwner;
 use ui::file::{self, Project, Settings};
+use ui::lane_heads::Add;
+use ui::shortcuts::Action;
+use ui::state::MenuAction;
 use ui::views::modal::FilterPick;
 use ui::AppEvent;
 use vizia::backend::BackendContext;
@@ -98,7 +102,15 @@ fn autosave_sees_changes_outside_the_undo_document() {
         ("filter", AppEvent::SetFilter(FilterPick(Some(filter))), Box::new(move |p| p.filter == filter && !p.filter_auto)),
         ("sample rate", AppEvent::SetProjectRate(rate), Box::new(move |p| p.rate == rate)),
         ("bit depth", AppEvent::SetBitDepth(bits), Box::new(move |p| p.bits == bits)),
+        // The lanes a track shows are in the file, outside undo (manual
+        // 26.5.2): its default lane and another, then each hidden.
+        ("show a lane", AppEvent::Menu(MenuAction::AutoLaneAdd(0, 0, Add::One)), Box::new(move |p| shown(p, first) == 2)),
+        ("hide a lane", AppEvent::Menu(MenuAction::AutoLaneRemove(0, 0, false)), Box::new(move |p| shown(p, first) == 1)),
+        ("hide the last lane", AppEvent::Menu(MenuAction::AutoLaneRemove(0, 0, false)), Box::new(move |p| shown(p, first) == 0)),
     ];
+    // Automation Mode and its default lanes are view state, not in the file.
+    app.send(AppEvent::Menu(MenuAction::Cmd(Action::AutomationMode)));
+    assert!(!app.autosave_tick(), "Automation Mode alone: nothing is written");
     let mut missed = Vec::new();
     for (what, event, check) in cases {
         app.send(event);
@@ -117,8 +129,14 @@ fn autosave_sees_changes_outside_the_undo_document() {
     let last = app.saved();
     assert!(last.mute.contains(first) && last.solo.contains(second), "mute and solo changed");
     assert_eq!((last.master_db, last.filter, last.rate, last.bits), (-6.0, filter, rate, bits));
+    assert_eq!(shown(&last, first), 0, "the lanes were shown, then hidden");
     assert!(!app.autosave_tick(), "nothing changed: nothing is written");
 
     let _ = std::fs::remove_dir_all(&dir);
     assert!(missed.is_empty(), "autosave ignored these changes when nothing else changed: {missed:?}");
+}
+
+/// The automation lanes track `id` shows in a saved project.
+fn shown(p: &Project, id: u32) -> usize {
+    p.arrangement.automation.shown.get(&AutoOwner::Track(id)).map_or(0, Vec::len)
 }
