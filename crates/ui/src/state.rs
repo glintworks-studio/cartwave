@@ -1,6 +1,7 @@
 //! The arrangement model: lanes, clips (with their notes), selection and view.
 //! Notes and their editing operations live in `notes.rs`.
 
+use crate::ids::{Chan, TrackIx};
 use crate::instruments::{default_instruments, LaneInstrument};
 use crate::notes::{self, Note};
 use crate::theme::tokens::{self, Rgba};
@@ -204,8 +205,14 @@ impl Lane {
     /// The console lane whose controls and register layout this track uses:
     /// its channel when locked, else its type's first channel. The dials,
     /// `ParamId::for_lane` and `range` take this.
+    pub fn channel(&self) -> Chan {
+        Chan(self.lock.unwrap_or(self.voice.lane()))
+    }
+
+    /// `channel()` as a plain number, for the boundary where the file and
+    /// the chip crate take one.
     pub fn chan(&self) -> usize {
-        self.lock.unwrap_or(self.voice.lane())
+        self.channel().0
     }
 
     pub fn locked(&self) -> bool {
@@ -749,6 +756,11 @@ impl Arrangement {
             automation: Default::default(),
             auto_mode: false,
         }
+    }
+
+    /// The channel of the track at row `t`; `None` past the last track.
+    pub fn channel_of(&self, t: TrackIx) -> Option<Chan> {
+        self.lanes.get(t.0).map(Lane::channel)
     }
 
     /// The automation lanes shown under track `i` (`usize::MAX`: Main) now

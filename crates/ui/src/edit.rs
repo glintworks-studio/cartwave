@@ -619,7 +619,7 @@ impl AppState {
         self.s.time_sel.set(None);
         // I1: the inspector shows the track's instrument.
         if self.s.lane_sel.get_untracked() != lane {
-            self.s.dials.set(self.dial_values(lane));
+            self.s.dials.set(self.dial_values(crate::ids::TrackIx(lane)));
             self.s.lane_sel.set(lane);
         }
     }
@@ -761,7 +761,7 @@ impl AppState {
                     let gain_was = self.s.arrangement.with_untracked(|a| a.lanes[l].vol_db);
                     if gain_was != db {
                         self.s.arrangement.update(|a| a.lanes[l].vol_db = db);
-                        self.auto_touch_typed(l, "track.gain", if db.is_finite() { db } else { crate::automation::DB_FLOOR });
+                        self.auto_touch_typed(crate::ids::TrackIx(l), "track.gain", if db.is_finite() { db } else { crate::automation::DB_FLOOR });
                         self.commit();
                     }
                 }
@@ -771,7 +771,7 @@ impl AppState {
                 Some(p) => {
                     if self.s.arrangement.with_untracked(|a| a.lanes[l].pan) != p {
                         self.s.arrangement.update(|a| a.lanes[l].pan = p);
-                        self.auto_touch_typed(l, "track.pan", p as f32);
+                        self.auto_touch_typed(crate::ids::TrackIx(l), "track.pan", p as f32);
                         self.commit();
                     }
                 }

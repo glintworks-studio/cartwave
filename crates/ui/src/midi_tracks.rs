@@ -354,7 +354,7 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Targe
                 how.push_str(&format!("{moved} notes folded into range, "));
             }
             match chan {
-                Some(c) if (!onto || a.lanes[lane].lock.is_none()) && a.lanes[lane].voice == VoiceKind::of_lane(c) && a.channel_owner(c).is_none() => {
+                Some(c) if (!onto || a.lanes[lane].lock.is_none()) && a.lanes[lane].voice == VoiceKind::of_lane(c) && a.channel_owner(crate::ids::Chan(c)).is_none() => {
                     a.lock_track(lane, c);
                     how.push_str(&format!("locked to {}", crate::tracks::channel_name(c)));
                 }

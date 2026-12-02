@@ -262,8 +262,8 @@ impl Arrangement {
     }
 
     /// The track locked to console channel `c`.
-    pub fn channel_owner(&self, c: usize) -> Option<usize> {
-        self.lanes.iter().position(|l| l.lock == Some(c))
+    pub fn channel_owner(&self, c: crate::ids::Chan) -> Option<crate::ids::TrackIx> {
+        self.lanes.iter().position(|l| l.lock == Some(c.0)).map(crate::ids::TrackIx)
     }
 
     /// The next free track id.

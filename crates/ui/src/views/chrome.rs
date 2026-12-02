@@ -350,7 +350,7 @@ impl SpectrumBox {
             self.s.arrangement.with_untracked(|a| {
                 self.s.meters.with_untracked(|m| {
                     for (i, t) in a.lanes.iter().enumerate() {
-                        let c = t.chan();
+                        let c = t.channel().0;
                         l[c] = l[c].max(m.level_of(i));
                     }
                 })

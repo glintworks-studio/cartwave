@@ -168,7 +168,7 @@ impl Dev {
                     marks.push((Ctl::Uni(k), o));
                 }
             }
-            Some(Dev { lane, voice: l.voice, lock: l.lock, color: l.color, chan: l.chan(), params: l.params, unison: l.unison, inst_id: id, inst, states, marks })
+            Some(Dev { lane, voice: l.voice, lock: l.lock, color: l.color, chan: l.channel().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks })
         })
     }
 

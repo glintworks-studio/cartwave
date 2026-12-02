@@ -82,7 +82,7 @@ pub fn save_track_to(path: &std::path::Path, a: &crate::state::Arrangement, trac
     let inst = a.instruments.get(a.current_instrument(track))?;
     // The track's channel, not its index: they differ once tracks are added,
     // moved or locked.
-    let chan = a.lanes.get(track).map_or(track, |l| l.chan());
+    let chan = a.channel_of(crate::ids::TrackIx(track)).map_or(track, |c| c.0);
     Some(save_to(path, inst, chan))
 }
 
