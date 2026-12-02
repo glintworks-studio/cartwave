@@ -2182,3 +2182,20 @@ Entries above this heading keep the working title as written. Report: [RENAME.md
   every other preset; reported in `docs/audio/presets/levels.md`. `bank_pack --hashes`: 202 presets,
   244 renders, identical before and after (digest `b378023ea06ece3c`); the 202 WAVs rewrite
   byte-identical. The new presets already outside ±1.5 LU of their target (30 of 141) still are.
+- **T6, extended (2026-12-02, the owner's decision).** Every preset the level report shows at its
+  voice's maximum and still more than 1.5 LU under its category's target gets its own target, where it
+  measures (as for the three). *At its voice's maximum* is `bank::Preset::voice_maximum`: the level
+  controls `design_bank.py` folds gains into have no room left (Pulse / Noise / VRC6 Pulse: Volume 15
+  and the volume macro's loudest step 15; VRC6 Saw: Rate 42 and step 15; Triangle and DPCM: no level
+  control at all). It picks **25**: the three, the 21 new presets whose level-matching gain sat at its
+  4.0 cap (a cross-check: exactly those), and one classic, Sample Snare (DPCM, −34.2). Each one's
+  target, date and voice maximum are in `presets/levels.json` "delicate" (`dates`, `voice_maximum`;
+  the one shared `date` became per preset) and the table in `levels.md`; the category targets are
+  unchanged. New presets within ±1.5 LU of their target: 111 → **132 of 141**. Still outside: 9 new
+  presets *above* target (triangles and DPCM samples, gain floor 0.1, which a level control can't
+  lower: Triangle Flute +4.8, Sampled Tom +6.0, …), and 27 classic presets (classic presets stay
+  unchanged, PB-D6): 20 below their target and not at their voice's maximum, 7 above it. No preset data changed: `bank_pack
+  --hashes` 202 presets, 244 renders, digest `b378023ea06ece3c` before and after; the 202 WAVs
+  rewrite byte-identical. Tests: `crates/ui/tests/preset_levels.rs` (the set is derived from the
+  report and `voice_maximum`; each target measured on the report's render, locked for authentic
+  presets).
