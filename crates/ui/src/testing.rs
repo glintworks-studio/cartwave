@@ -113,6 +113,10 @@ pub struct Tests {
     pub edits: u64,
     pub stalls: u64,
     pub gain: Option<f32>,
+    /// `CARTWAVE_AUTOSAVE_MS`: the autosave interval in milliseconds, in
+    /// place of the setting's seconds (the autosave test; an interval of 0,
+    /// autosave off, stays off).
+    pub autosave_ms: Option<u64>,
     audio_clock: Option<(u64, engine::cpu::ThreadClock)>,
     /// (audio counters, callbacks) and (ui counters, frames) at the last log line.
     last_audio: Option<(Counts, u64)>,
@@ -177,6 +181,7 @@ impl Tests {
             edits: 0,
             stalls: 0,
             gain: crate::dev::var("CARTWAVE_GAIN").and_then(|v| v.parse().ok()),
+            autosave_ms: crate::dev::var("CARTWAVE_AUTOSAVE_MS").and_then(|v| v.parse().ok()),
             audio_clock: None,
             last_audio: None,
             last_ui: None,
@@ -205,6 +210,7 @@ impl Tests {
                 ("autoplay", t.autoplay),
                 ("audiolog", t.log.is_some()),
                 ("quit_after", t.quit_after.is_some()),
+                ("autosave_ms", t.autosave_ms.is_some()),
             ]
             .into_iter()
             .filter_map(|(n, b)| b.then_some(n))
