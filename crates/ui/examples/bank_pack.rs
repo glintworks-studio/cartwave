@@ -256,6 +256,7 @@ fn main() {
     // Delicate presets have a target of their own (levels.json "delicate",
     // with the reason and the date), instead of their category's.
     let delicate: BTreeMap<String, f64> = serde_json::from_value(saved["delicate"]["targets"].clone()).unwrap_or_default();
+    let delicate_text = |key: &str, name: &str| saved["delicate"][key][name].as_str().unwrap_or("–").to_string();
     let target_of = |p: &Preset| delicate.get(&p.name).or_else(|| target.get(&category(p))).copied();
     // The gains already folded in (the pass is iterated: each run refines them).
     let old: BTreeMap<String, f64> = serde_json::from_value(saved["gains"].clone()).unwrap_or_default();
@@ -300,7 +301,7 @@ fn main() {
     let authentic = rows.iter().filter(|r| r.same_on_studio.is_some()).count();
     let identical = rows.iter().filter(|r| r.same_on_studio == Some(true)).count();
     let summary = format!(
-        "{} presets ({} new, {} classic); clipping: {}; new presets within ±1.5 LU of their category's target: {n_within} of {n_new} (largest deviation {worst:.1} LU); authentic presets identical on a studio voice: {identical} of {authentic}",
+        "{} presets ({} new, {} classic); clipping: {}; new presets within ±1.5 LU of their target (their category's, or a delicate preset's own): {n_within} of {n_new} (largest deviation {worst:.1} LU); authentic presets identical on a studio voice: {identical} of {authentic}",
         all.len(),
         n_new,
         all.len() - n_new,
@@ -334,11 +335,18 @@ fn main() {
     }
     let targets: Vec<String> = target.iter().map(|(k, v)| format!("| {k} | {v:.1} |")).collect();
     let md = format!(
-        "# The preset bank: levels\n\nWritten by `cargo run --release -p ui --example bank_pack -- --write`. Each preset plays its role's phrase at 150 BPM (48 kHz); authentic presets on a locked track (the console's mixer and filter), the others on a studio track. Loudness is EBU R128 integrated (LUFS), true peak in dBTP, sample peak in dBFS.\n\n**{summary}.**\n\nLevel matching: a category's target is fixed from the first pass at the 35th percentile of its new presets (a level the quieter voices can reach); `presets/levels.json` holds the gains `design_bank.py --levels` folded in. The classic presets (Batch 1) are listed but not changed (RUNLOG PB-D6), except Music Box, Pizzicato and Menu Blip, raised in Batch 5 A2 as far as their voice allows (RUNLOG B5-D4).\n\n| Category | Target (LUFS) |\n|---|---|\n{}\n\nDelicate presets have their own target (decided {}): {}\n\n| Delicate preset | Target (LUFS) |\n|---|---|\n{}\n\n| Preset | Category | Bank | Loudness (LUFS) | vs target (LU) | True peak | Sample peak | Clips | Authentic on a studio voice |\n|---|---|---|---|---|---|---|---|---|\n{}\n",
+        "# The preset bank: levels\n\nWritten by `cargo run --release -p ui --example bank_pack -- --write`. Each preset plays its role's phrase at 150 BPM (48 kHz); authentic presets on a locked track (the console's mixer and filter), the others on a studio track. Loudness is EBU R128 integrated (LUFS), true peak in dBTP, sample peak in dBFS.\n\n**{summary}.**\n\nLevel matching: a category's target is fixed from the first pass at the 35th percentile of its new presets (a level the quieter voices can reach); `presets/levels.json` holds the gains `design_bank.py --levels` folded in. The classic presets (Batch 1) are listed but not changed (RUNLOG PB-D6), except Music Box, Pizzicato and Menu Blip, raised in Batch 5 A2 as far as their voice allows (RUNLOG B5-D4).\n\n| Category | Target (LUFS) |\n|---|---|\n{}\n\nDelicate presets have their own target, where they measure: {}\n\n| Delicate preset | Category | Category target (LUFS) | Target (LUFS) | Voice maximum | Decided |\n|---|---|---|---|---|---|\n{}\n\n| Preset | Category | Bank | Loudness (LUFS) | vs target (LU) | True peak | Sample peak | Clips | Authentic on a studio voice |\n|---|---|---|---|---|---|---|---|---|\n{}\n",
         targets.join("\n"),
-        saved["delicate"]["date"].as_str().unwrap_or("–"),
         saved["delicate"]["reason"].as_str().unwrap_or("–"),
-        delicate.iter().map(|(k, v)| format!("| {k} | {v:.1} |")).collect::<Vec<_>>().join("\n"),
+        delicate
+            .iter()
+            .map(|(k, v)| {
+                let cat = all.iter().find(|p| p.name == *k).map(category).unwrap_or_default();
+                let ct = target.get(&cat).map_or("–".to_string(), |t| format!("{t:.1}"));
+                format!("| {k} | {cat} | {ct} | {v:.1} | {} | {} |", delicate_text("voice_maximum", k), delicate_text("dates", k))
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
         table.join("\n")
     );
     std::fs::write(out.join("levels.md"), md).unwrap();

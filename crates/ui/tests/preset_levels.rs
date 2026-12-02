@@ -42,10 +42,14 @@ fn category(p: &Preset) -> String {
     p.path[..n.min(p.path.len())].join(" / ")
 }
 
-/// The level report's row for a preset, split into its cells.
+/// The level report's row for a preset (its per-preset table, not the
+/// delicate presets' one), split into its cells.
 fn row<'a>(md: &'a str, p: &Preset) -> Vec<&'a str> {
-    let r = md.lines().find(|r| r.starts_with(&format!("| {} | {} /", p.name, p.path[0]))).unwrap_or_else(|| panic!("{} isn't in levels.md", p.name));
-    r.split('|').map(str::trim).collect()
+    md.lines()
+        .filter(|r| r.starts_with(&format!("| {} | {} /", p.name, p.path[0])))
+        .map(|r| r.split('|').map(str::trim).collect::<Vec<_>>())
+        .find(|c| c.len() > 3 && (c[3] == "new" || c[3] == "classic"))
+        .unwrap_or_else(|| panic!("{} isn't in levels.md", p.name))
 }
 
 #[test]
