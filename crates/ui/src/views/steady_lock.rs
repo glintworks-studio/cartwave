@@ -14,6 +14,13 @@
 //! (measured at every interface scale), but it is a different pipeline state,
 //! so the body never shares a batch with a line. Without a GPU there are no
 //! batches, and `SrcATop` rounds differently there, so it isn't used.
+//!
+//! **Only captures of the running app cover the `SrcATop` branch** (T34).
+//! The tests below draw on a CPU raster surface, which has no recording
+//! context, so [`lock_glyph`] takes the plain `SrcOver` path there, the same
+//! as [`super::device::lock_glyph`]: they check the paint's blend mode and the
+//! CPU fallback, not the GPU pixels. The GPU pixels are checked by comparing
+//! window captures exactly (T29's gate, T34's A/A pairs).
 
 use vizia::vg;
 
@@ -58,6 +65,8 @@ mod tests {
         assert_ne!(mode, Some(vg::BlendMode::SrcOver));
     }
 
+    /// The CPU fallback only (see the module): a raster canvas has no
+    /// recording context, so both sides draw the plain `SrcOver` body.
     #[test]
     fn it_draws_the_same_pixels_as_the_plain_glyph_on_an_opaque_background() {
         for s in [1.0f32, 1.25, 1.5, 1.75, 2.0, 3.0] {
@@ -67,5 +76,13 @@ mod tests {
                 assert!(a == b, "scale {s}, ink {ink:06X}");
             }
         }
+    }
+
+    /// The premise of the fallback test above: a raster canvas has no GPU
+    /// recording context, so it never reaches the `SrcATop` branch.
+    #[test]
+    fn a_raster_canvas_has_no_recording_context() {
+        let mut surface = vg::surfaces::raster_n32_premul((4, 4)).unwrap();
+        assert!(surface.canvas().recording_context().is_none());
     }
 }
