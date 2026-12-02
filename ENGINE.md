@@ -520,6 +520,19 @@ The rule every later prompt inherits (PRESETS_PROMPT.md §2, from BATCH4C.md §2
   floor.** A difference inside 2 SE of zero is not evidence of a regression and is reported as
   noise, never re-run to fish for a pass.
 - Every run proves it tested what it claims (the scenario's proof line, focus held), as before.
+- **Both builds of every pair are made with fat LTO and one codegen unit.** The workspace's
+  release profile sets neither (Cargo's defaults: thin local LTO, 16 units), so the gate sets
+  them for its builds, e.g. `CARGO_PROFILE_RELEASE_LTO=fat` and
+  `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`, the same for base and change. Why (T31): with several
+  units an unrelated `ui` edit makes rustc split the crate differently; one change that touched
+  only a drop handler differed from its base in 217 functions, 4,534 moved, drawing code among
+  them. That moves UI cycles by more than the noise floor, and the A/A (one exe run twice) can't
+  see it.
+- **Noisy scenes run three times.** A scene is noisy when its result spreads, over repeated runs
+  of one commit, by more than its per-run SE. A noisy scene runs 3 times (10 rounds each); the
+  decision takes the **median** of the three differences against the pooled SE,
+  √(SE₁² + SE₂² + SE₃²) / 3, under the 2× rule above. Noisy today: **`s64_scroll`** (one commit
+  read from −75.8 k to +61.5 k across runs, another 228 k apart, with per-run SEs of 35–53 k).
 
 ## 8. Windows audio findings, and what will differ on macOS
 
