@@ -90,6 +90,48 @@ impl Preset {
         self.path.join(" / ")
     }
 
+    /// Whether it already sits at its voice's maximum level, and how: no
+    /// level control has room left without changing the sound's character
+    /// (RUNLOG B5-D4; the controls `design_bank.py` `apply_level` folds a
+    /// gain into). `Some(what)` names the ceiling it is at; `None`: it could
+    /// still be made louder.
+    ///
+    /// - Pulse, Noise, VRC6 Pulse: channel Volume 15 and, with a volume
+    ///   macro, its loudest step 15 (raising it further would flatten the
+    ///   envelope against 15). With no macro and a hardware decay envelope,
+    ///   the envelope always starts at 15 (its Volume is the decay speed).
+    /// - VRC6 Saw: Rate 42 (the loudest that doesn't wrap) and the macro's
+    ///   loudest step 15.
+    /// - Triangle and DPCM: the hardware has no level control (a triangle's
+    ///   volume macro only gates it).
+    pub fn voice_maximum(&self) -> Option<String> {
+        let lane = self.voice.lane();
+        let param = |id: ParamId| self.params.iter().find(|(p, _)| *p == id).map_or(id.range(lane).2, |&(_, v)| v as i32);
+        let peak = std::iter::once(&self.inst.inst.volume)
+            .chain(self.inst.kit.iter().map(|k| &k.inst.volume))
+            .flat_map(|s| s.values().iter().copied())
+            .max()
+            .map(i32::from);
+        let step = peak.map_or(String::new(), |p| format!(", loudest volume step {p}"));
+        let full = peak.is_none_or(|p| p >= 15);
+        match self.voice {
+            VoiceKind::Triangle => Some("Triangle: no level control".into()),
+            VoiceKind::Dpcm => Some("DPCM: no level control".into()),
+            VoiceKind::Saw => {
+                let r = param(ParamId::Rate);
+                (r >= 42 && full).then(|| format!("Rate {r}{step}"))
+            }
+            VoiceKind::Pulse | VoiceKind::Noise | VoiceKind::Vrc6Pulse => {
+                let env = if ParamId::for_lane(lane).contains(&ParamId::Envelope) { param(ParamId::Envelope) } else { 0 };
+                if peak.is_none() && env != 0 {
+                    return Some("hardware decay envelope (starts at 15)".into());
+                }
+                let v = param(ParamId::Volume);
+                (v >= 15 && full).then(|| format!("Volume {v}{step}"))
+            }
+        }
+    }
+
     /// Whether `query` (lowercase words) finds it: every word in its name,
     /// tags, blurb, folder or voice.
     pub fn matches(&self, words: &[String]) -> bool {
