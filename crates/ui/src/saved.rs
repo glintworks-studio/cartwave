@@ -34,6 +34,12 @@ impl Saved {
     }
 }
 
+/// The lanes shown per track as the file has them (autosave compares them
+/// once per interval, so a copy).
+pub(crate) fn shown_in_file(a: &Arrangement) -> BTreeMap<AutoOwner, Vec<String>> {
+    a.automation.shown.iter().filter(|(_, v)| !v.is_empty()).map(|(o, v)| (*o, v.clone())).collect()
+}
+
 /// The same lanes as the file has them: a track's empty list isn't written.
 fn same_shown(a: &BTreeMap<AutoOwner, Vec<String>>, b: &BTreeMap<AutoOwner, Vec<String>>) -> bool {
     a.iter().filter(|(_, v)| !v.is_empty()).eq(b.iter().filter(|(_, v)| !v.is_empty()))

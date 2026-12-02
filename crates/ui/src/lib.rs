@@ -319,7 +319,9 @@ pub struct AppState {
     clipboard: Vec<Note>,
     recovery: Option<Recovery>,
     last_autosave: Instant,
-    autosave: autosave::Autosave<Extras>,
+    /// Compares the extras and the shown lanes, as `saved` does (the lanes
+    /// are in the file, outside undo and the extras).
+    autosave: autosave::Autosave<(Extras, std::collections::BTreeMap<automation::AutoOwner, Vec<String>>)>,
     status_until: Option<Instant>,
     /// Loop end to restore when "loop this clip" is switched off.
     loop_end_saved: f64,
@@ -4042,8 +4044,10 @@ impl AppState {
         let every = Duration::from_secs(self.settings.autosave_secs as u64);
         if self.settings.autosave_secs > 0 && now - self.last_autosave >= every && !self.s.recovery_offer.get_untracked() {
             self.last_autosave = now;
-            // The same two parts `update_dirty` compares (B6).
-            let (d, x, path) = (self.doc(), self.extras(), self.recovery.as_ref().map(|r| r.file()));
+            // The same parts `update_dirty` compares (B6), but `hides`:
+            // not in the file, so the recovery file can't differ by it.
+            let shown = self.s.arrangement.with_untracked(saved::shown_in_file);
+            let (d, x, path) = (self.doc(), (self.extras(), shown), self.recovery.as_ref().map(|r| r.file()));
             let mut autosave = std::mem::take(&mut self.autosave);
             autosave.due(d, x, path, || self.project());
             self.autosave = autosave;

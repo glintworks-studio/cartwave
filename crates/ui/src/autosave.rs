@@ -11,7 +11,7 @@ use crate::history::Doc;
 type Writing = JoinHandle<Result<(), String>>;
 
 /// `X`: the project's fields outside undo (mute, solo, Main gain, filter,
-/// format …), compared with the document (B6).
+/// format …, the lanes each track shows), compared with the document (B6).
 pub(crate) struct Autosave<X> {
     /// The document and extras last written to the recovery file.
     written: Option<(Doc, X)>,
