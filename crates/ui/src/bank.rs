@@ -327,7 +327,7 @@ pub fn apply(a: &mut crate::state::Arrangement, lane: usize, p: &Preset) {
     let clips = a.clips.clone();
     a.instruments.prune(&clips);
     if let Some(l) = a.lanes.get_mut(lane) {
-        let chan = l.chan();
+        let crate::ids::Chan(chan) = l.channel();
         let mut row = engine::Params::default();
         row.values[chan] = l.params;
         for &(id, v) in &p.params {

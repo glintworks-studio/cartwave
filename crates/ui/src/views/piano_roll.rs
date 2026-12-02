@@ -16,6 +16,7 @@ use vizia::prelude::*;
 use vizia::vg;
 
 use super::gfx::{self, Face};
+use crate::ids::{Chan, TrackIx};
 use crate::input;
 use crate::notes::{self, Note, RowKind, MIN_NOTE_TICKS};
 use crate::shortcuts::{self, Action, Ctx};
@@ -52,9 +53,9 @@ struct Geo {
 }
 
 impl Geo {
-    fn new(w: f32, h: f32, lane: usize) -> Self {
+    fn new(w: f32, h: f32, chan: Chan) -> Self {
         // A short pane drops the volume lane rather than squeezing the grid.
-        let has_vol = RowKind::has_volume(lane) && h >= RULER_H + MIN_GRID_H + VOL_H + VOL_GAP;
+        let has_vol = RowKind::has_volume(chan.0) && h >= RULER_H + MIN_GRID_H + VOL_H + VOL_GAP;
         let grid_y1 = if has_vol { h - VOL_H - VOL_GAP } else { h };
         Self {
             w,
@@ -187,14 +188,15 @@ impl PianoRoll {
     fn map(&self, cx: &EventContext, lane: usize, p: &PianoState) -> Map {
         let b = cx.bounds();
         let s = cx.scale_factor();
-        let chan = self.chan(lane);
-        Map::new(p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan))
+        let chan = self.chan(TrackIx(lane));
+        Map::new(p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0))
     }
 
-    /// Track `lane`'s console lane: what its rows and controls are (a studio
-    /// Pulse track has the pulse's piano rows).
-    fn chan(&self, lane: usize) -> usize {
-        self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(lane, |l| l.chan()))
+    /// The channel of `track`: what its rows and controls are (a studio
+    /// Pulse track has the pulse's piano rows). Past the last track the
+    /// row's number stands for a channel (as before T14).
+    fn chan(&self, track: TrackIx) -> Chan {
+        self.s.arrangement.with_untracked(|a| a.channel_of(track)).unwrap_or(Chan(track.0))
     }
 
     /// Whether track `lane` is polyphonic (a studio track).
@@ -618,7 +620,7 @@ impl PianoRoll {
         if row != self.hover_row {
             self.hover_row = row;
             cx.needs_redraw();
-            let text = row.map(|r| hover_text(m.kind, r, self.chan(lane), self.s)).unwrap_or_default();
+            let text = row.map(|r| hover_text(m.kind, r, self.chan(TrackIx(lane)), self.s)).unwrap_or_default();
             self.s.piano.update(|p| p.hover = text);
         }
         let zone = if in_rows && x >= m.geo.grid_x0 {
@@ -752,7 +754,7 @@ impl PianoRoll {
     /// Runs a piano-roll edit command (a key, or the Edit menu).
     fn run(&mut self, cx: &mut EventContext, action: Action) -> bool {
         let Some((cid, lane, clip_start, clip_len, p)) = self.open() else { return false };
-        let kind = RowKind::for_lane(self.chan(lane));
+        let kind = RowKind::for_lane(self.chan(TrackIx(lane)).0);
         let _rule = notes::rule_scope(true);
         let _ = self.poly(lane);
         let sel = p.sel.clone();
@@ -889,7 +891,7 @@ fn volume_at(y: f32, v0: f32, v1: f32) -> u8 {
 }
 
 /// The hover read-out for a row: note name, period, tuning error.
-fn hover_text(kind: RowKind, row: u32, lane: usize, s: Signals) -> String {
+fn hover_text(kind: RowKind, row: u32, chan: Chan, s: Signals) -> String {
     match kind {
         RowKind::Piano { .. } => {
             let name = notes::note_name(kind.pitch_of(row));
@@ -900,7 +902,7 @@ fn hover_text(kind: RowKind, row: u32, lane: usize, s: Signals) -> String {
         }
         RowKind::Noise => {
             let fixed = s.dials.with_untracked(|d| d.get(1).copied()).unwrap_or(-1.0);
-            let note = if lane == 3 && fixed >= 0.0 { "   (the Period control overrides the row)" } else { "" };
+            let note = if chan == Chan(chip::driver::LANE_NOISE) && fixed >= 0.0 { "   (the Period control overrides the row)" } else { "" };
             format!("noise period index {}{note}", 15 - row)
         }
         RowKind::Dpcm => {
@@ -1036,8 +1038,8 @@ impl View for PianoRoll {
             let Some(c) = a.clip(cid) else { return };
             let lane = c.lane;
             let color = a.lanes[lane].color;
-            let chan = a.lanes[lane].chan();
-            let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan));
+            let chan = a.lanes[lane].channel();
+            let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0));
             let px = |v: f32| v * s;
 
             let dragged: &[u32] = a.editing_notes.as_ref().filter(|(id, _)| *id == c.id).map_or(&[], |(_, ids)| ids.as_slice());

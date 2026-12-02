@@ -15,6 +15,7 @@ pub mod export;
 pub mod game_export;
 pub mod history;
 pub mod identity;
+pub mod ids;
 pub mod menus;
 pub mod midi;
 pub mod midi_tracks;
@@ -57,6 +58,7 @@ use crate::views::modal::{FilterPick, Modal, Set, SettingsTab};
 use crate::history::{Doc, History};
 use crate::mock::Rng;
 use crate::notes::{Note, RowKind};
+use crate::ids::{Chan, TrackIx};
 use crate::state::*;
 use crate::views::{
     arrangement::{track_headers, Arrangement as ArrangementView},
@@ -682,14 +684,14 @@ impl Model for AppState {
                 if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| !l.locked() && l.vol_db != db)) {
                     self.s.arrangement.update(|a| a.lanes[*lane].vol_db = db);
                     self.sync_gains();
-                    self.auto_touch_track(*lane, "track.gain", if db.is_finite() { db } else { automation::DB_FLOOR });
+                    self.auto_touch_track(TrackIx(*lane), "track.gain", if db.is_finite() { db } else { automation::DB_FLOOR });
                 }
             }
             AppEvent::SetLanePan(lane, pan) => {
                 let pan = (*pan).clamp(-state::PAN_MAX, state::PAN_MAX);
                 if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| !l.locked() && l.pan != pan)) {
                     self.s.arrangement.update(|a| a.lanes[*lane].pan = pan);
-                    self.auto_touch_track(*lane, "track.pan", pan as f32);
+                    self.auto_touch_track(TrackIx(*lane), "track.pan", pan as f32);
                 }
             }
             AppEvent::ShowProblems(x, y) => self.open_context_menu(edit::MenuSite::Problems, *x, *y),
@@ -756,7 +758,7 @@ impl Model for AppState {
                     views::dial::UniField::Detune => "voice.detune",
                     views::dial::UniField::Drift => "voice.drift",
                 };
-                self.auto_touch_track(lane, id, *v as f32);
+                self.auto_touch_track(TrackIx(lane), id, *v as f32);
                 if self.gesture_depth == 0 {
                     self.commit();
                 }
@@ -765,7 +767,7 @@ impl Model for AppState {
                 let lane = self.s.lane_sel.get_untracked();
                 // A locked dial is inert (the view ignores input too).
                 if self.s.dial_state.with_untracked(|d| d.get(*i).is_some_and(|d| d.locked.is_none())) {
-                    self.set_param(lane, *i, *v);
+                    self.set_param(TrackIx(lane), *i, *v);
                 }
             }
             AppEvent::EditMacro { inst, which, step, value } => {
@@ -1080,7 +1082,9 @@ impl Model for AppState {
                 // No audition during playback (the engine ignores it too).
                 let playing = self.s.transport.with_untracked(|t| t.playing);
                 if !playing || note.is_none() {
-                    let chan = self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).map_or(*lane, |l| l.chan()));
+                    // Past the last track the row's number stands for a
+                    // channel (as before T14).
+                    let Chan(chan) = self.s.arrangement.with_untracked(|a| a.channel_of(TrackIx(*lane))).unwrap_or(Chan(*lane));
                     self.send(Command::Preview { lane: chan as u8, note: *note });
                 }
             }
@@ -1597,7 +1601,7 @@ impl AppState {
         // Auditions play on the console channel of the selected track when
         // the preset suits it, else on its own voice's.
         let lane = match self.preset_target(None) {
-            Some(t) => self.s.arrangement.with_untracked(|a| a.lanes[t].chan()),
+            Some(t) => self.s.arrangement.with_untracked(|a| a.lanes[t].channel().0),
             None => pr.voice.lane(),
         };
         let lane = if pr.fits(lane) { lane } else { pr.voice.lane() };
@@ -1624,7 +1628,7 @@ impl AppState {
             return self.set_status(state::VRC6_OFF_HINT.into());
         }
         // A clip's instrument plays on its track's voice (it can't switch it).
-        if !self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| pr.fits(l.chan()))) {
+        if !self.s.arrangement.with_untracked(|a| a.channel_of(TrackIx(lane)).is_some_and(|c| pr.fits(c.0))) {
             self.set_status(format!("{} plays on the {} voice: drop it on the track header to switch the track's voice.", pr.name, bank::voice_name(pr.voice)));
             return;
         }
@@ -1723,15 +1727,15 @@ impl AppState {
         self.set_status(msg);
     }
 
-    fn load_preset_on(&mut self, lane: usize, inst: instruments::LaneInstrument, params: &[(ParamId, i8)]) {
+    fn load_preset_on(&mut self, track: TrackIx, inst: instruments::LaneInstrument, params: &[(ParamId, i8)]) {
         self.s.arrangement.update(|a| {
-            a.instruments.set_lane(lane, inst);
+            a.instruments.set_lane(track.0, inst);
             let clips = a.clips.clone();
             a.instruments.prune(&clips);
         });
         self.s.arrangement.update(|a| {
-            if let Some(l) = a.lanes.get_mut(lane) {
-                let chan = l.chan();
+            if let Some(l) = a.lanes.get_mut(track.0) {
+                let Chan(chan) = l.channel();
                 let mut row = engine::Params::default();
                 row.values[chan] = l.params;
                 for &(id, v) in params {
@@ -1741,8 +1745,8 @@ impl AppState {
             }
         });
         self.sync_tracks();
-        if lane == self.s.lane_sel.get_untracked() {
-            self.s.dials.set(self.dial_values(lane));
+        if track.0 == self.s.lane_sel.get_untracked() {
+            self.s.dials.set(self.dial_values(track));
         }
     }
 
@@ -1805,7 +1809,7 @@ impl AppState {
                 let nth = chip::driver::LANES.min(chan) - tracks::channels_of(kind)[0];
                 let lane = self.s.arrangement.with_untracked(|a| a.lanes.iter().enumerate().filter(|(_, t)| t.voice == kind).map(|(i, _)| i).nth(nth));
                 if let Some(lane) = lane {
-                    self.load_preset_on(lane, instruments::LaneInstrument::from_preset(pr), pr.params);
+                    self.load_preset_on(TrackIx(lane), instruments::LaneInstrument::from_preset(pr), pr.params);
                 }
             }
             self.commit();
@@ -1822,7 +1826,7 @@ impl AppState {
                 continue;
             }
             let Some(pr) = chip::presets::find(name) else { continue };
-            let lane = self.s.arrangement.with_untracked(|a| a.channel_owner(chan));
+            let lane = self.s.arrangement.with_untracked(|a| a.channel_owner(Chan(chan)));
             let lane = match lane {
                 Some(t) => t,
                 None => {
@@ -1832,7 +1836,7 @@ impl AppState {
                         at = a.insert_track(a.lanes.len(), chip::voice::VoiceKind::of_lane(chan), color);
                         a.lock_track(at, chan);
                     });
-                    at
+                    TrackIx(at)
                 }
             };
             self.load_preset_on(lane, instruments::LaneInstrument::from_preset(pr), pr.params);
@@ -1877,20 +1881,20 @@ impl AppState {
         }
     }
 
-    /// Dial slot `slot` of `lane` changed: store, show, send to the engine.
-    fn set_param(&mut self, lane: usize, slot: usize, v: f32) {
-        let Some(chan) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| l.chan())) else { return };
+    /// Dial slot `slot` of `track` changed: store, show, send to the engine.
+    fn set_param(&mut self, track: TrackIx, slot: usize, v: f32) {
+        let Some(Chan(chan)) = self.s.arrangement.with_untracked(|a| a.channel_of(track)) else { return };
         let dials = lane_dials(chan);
         let Some(&(pid, _)) = dials.get(slot) else { return };
         self.s.arrangement.update(|a| {
-            let l = &mut a.lanes[lane];
+            let l = &mut a.lanes[track.0];
             let mut row = engine::Params::default();
             row.values[chan] = l.params;
             row.set(chan, pid, v.round() as i32);
             l.params = row.values[chan];
         });
         self.sync_tracks();
-        if lane == self.s.lane_sel.get_untracked() {
+        if track.0 == self.s.lane_sel.get_untracked() {
             self.s.dials.update(|d| d[slot] = v);
         }
         self.sync_piano_lane_volume();
@@ -1899,13 +1903,13 @@ impl AppState {
             .find(|p| crate::automation::target_of(p.id, chip::voice::VoiceKind::of_lane(chan)) == Some(chip::auto::AutoTarget::Chip(pid)))
             .map(|p| p.id);
         if let Some(id) = id {
-            self.auto_touch_track(lane, id, v.round());
+            self.auto_touch_track(track, id, v.round());
         }
     }
 
     /// Batch 5: a track's control was moved by hand (`auto_touch`).
-    fn auto_touch_track(&mut self, lane: usize, id: &str, v: f32) {
-        if let Some(tid) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| l.id)) {
+    fn auto_touch_track(&mut self, track: TrackIx, id: &str, v: f32) {
+        if let Some(tid) = self.s.arrangement.with_untracked(|a| a.lanes.get(track.0).map(|l| l.id)) {
             self.auto_touch(automation::AutoOwner::Track(tid), id, v);
         }
     }
@@ -1913,24 +1917,24 @@ impl AppState {
     /// A typed or reset value: a touch of its own, outside any gesture.
     /// Nothing of an earlier touch carries into it, or from it into the next
     /// one (a recording replaces what was there since its touch's last point).
-    fn auto_touch_typed(&mut self, lane: usize, id: &str, v: f32) {
+    fn auto_touch_typed(&mut self, track: TrackIx, id: &str, v: f32) {
         self.auto_rec.clear();
-        self.auto_touch_track(lane, id, v);
+        self.auto_touch_track(track, id, v);
         self.auto_rec.clear();
     }
 
     /// The track whose device shows instrument `inst`: the selected one.
-    fn device_lane(&self, inst: instruments::InstId) -> Option<usize> {
+    fn device_lane(&self, inst: instruments::InstId) -> Option<TrackIx> {
         let lane = self.s.lane_sel.get_untracked();
-        self.s.arrangement.with_untracked(|a| lane < a.lanes.len() && a.current_instrument(lane) == inst).then_some(lane)
+        self.s.arrangement.with_untracked(|a| lane < a.lanes.len() && a.current_instrument(lane) == inst).then_some(TrackIx(lane))
     }
 
     /// Macro `which` of the device's instrument was edited by hand: it
     /// overrides its automation, armed or not. An envelope replaces the whole
     /// macro with one held value, so a step drawn in it is no value to record.
     fn auto_touch_macro(&mut self, inst: instruments::InstId, which: usize) {
-        let Some(lane) = self.device_lane(inst) else { return };
-        let Some((tid, kind)) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.id, l.voice))) else { return };
+        let Some(track) = self.device_lane(inst) else { return };
+        let Some((tid, kind)) = self.s.arrangement.with_untracked(|a| a.lanes.get(track.0).map(|l| (l.id, l.voice))) else { return };
         let id = match which {
             // The triangle's volume macro is its gate.
             0 if kind == chip::voice::VoiceKind::Triangle => "macro.gate",
@@ -2046,23 +2050,23 @@ impl AppState {
         }
     }
 
-    fn dial_values(&self, lane: usize) -> [f32; MAX_DIALS] {
+    fn dial_values(&self, track: TrackIx) -> [f32; MAX_DIALS] {
         let mut d = [0f32; MAX_DIALS];
-        let Some((chan, p)) = self.track_params(lane) else { return d };
+        let Some((Chan(chan), p)) = self.track_params(track) else { return d };
         for (slot, (pid, _)) in lane_dials(chan).into_iter().enumerate() {
             d[slot] = p.get(chan, pid) as f32;
         }
         d
     }
 
-    /// Track `lane`'s console lane (its controls' layout) and its controls in
-    /// that lane's row.
-    fn track_params(&self, lane: usize) -> Option<(usize, engine::Params)> {
+    /// The channel of `track` (its controls' layout) and its controls in
+    /// that channel's row.
+    fn track_params(&self, track: TrackIx) -> Option<(Chan, engine::Params)> {
         self.s.arrangement.with_untracked(|a| {
-            let l = a.lanes.get(lane)?;
+            let l = a.lanes.get(track.0)?;
             let mut p = engine::Params::default();
-            p.values[l.chan()] = l.params;
-            Some((l.chan(), p))
+            p.values[l.channel().0] = l.params;
+            Some((l.channel(), p))
         })
     }
 
@@ -2141,13 +2145,13 @@ impl AppState {
             .with_untracked(|a| a.first_selected().map(|c| c.lane))
         {
             if l != self.s.lane_sel.get_untracked() {
-                self.s.dials.set(self.dial_values(l));
+                self.s.dials.set(self.dial_values(TrackIx(l)));
                 self.s.lane_sel.set(l);
             }
         }
         if let Some(l) = self.s.arrangement.with_untracked(|a| if a.selection.is_empty() { a.track_sel.first().copied() } else { None }) {
             if l != self.s.lane_sel.get_untracked() {
-                self.s.dials.set(self.dial_values(l));
+                self.s.dials.set(self.dial_values(TrackIx(l)));
                 self.s.lane_sel.set(l);
             }
         }
@@ -2155,8 +2159,8 @@ impl AppState {
         self.s.inspector.set_if_changed(any);
         // Which dials an instrument overrides (cheap; set only on change).
         let lane = self.s.lane_sel.get_untracked();
-        let st = match self.track_params(lane) {
-            Some((chan, p)) => self.s.arrangement.with_untracked(|a| state::dial_states(chan, &p, a.instruments.get(a.current_instrument(lane)))),
+        let st = match self.track_params(TrackIx(lane)) {
+            Some((Chan(chan), p)) => self.s.arrangement.with_untracked(|a| state::dial_states(chan, &p, a.instruments.get(a.current_instrument(lane)))),
             None => Default::default(),
         };
         self.s.dial_state.set_if_changed(st);
@@ -2171,9 +2175,12 @@ impl AppState {
                 .arrangement
                 .update(|a| dial = self.tests.auto_edit(a));
             if let Some((lane, pid, v)) = dial {
-                let chan = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(lane, |l| l.chan()));
+                let track = TrackIx(lane);
+                // Past the last track the row's number stands for a channel
+                // (as before T14; `set_param` then does nothing).
+                let Chan(chan) = self.s.arrangement.with_untracked(|a| a.channel_of(track)).unwrap_or(Chan(lane));
                 if let Some(slot) = lane_dials(chan).iter().position(|(p, _)| *p == pid) {
-                    self.set_param(lane, slot, v as f32);
+                    self.set_param(track, slot, v as f32);
                 }
             }
             if let Some((mute, lane)) = self.tests.auto_mute() {
@@ -3309,7 +3316,7 @@ impl AppState {
         self.conflicts_seen = self.s.arrangement.with_untracked(|a| track_ui::conflicts(a, chip));
         // Track controls came back with the tracks: show and send them.
         let lane = self.s.lane_sel.get_untracked();
-        self.s.dials.set(self.dial_values(lane));
+        self.s.dials.set(self.dial_values(TrackIx(lane)));
         self.sync_piano_lane_volume();
         self.sync_tracks();
         // The open clip may be gone; notes that no longer exist leave the selection.
@@ -3408,7 +3415,7 @@ impl AppState {
         self.send_all_params();
         let lane = self.s.lane_sel.get_untracked().min(self.s.arrangement.with_untracked(|a| a.lanes.len().saturating_sub(1)));
         self.s.lane_sel.set(lane);
-        self.s.dials.set(self.dial_values(lane));
+        self.s.dials.set(self.dial_values(TrackIx(lane)));
         let d = self.doc();
         self.history.reset(d);
         self.last_audio_stats = None;
@@ -3675,7 +3682,7 @@ impl AppState {
         }
         let Some((lane, notes_mid)) = self.s.arrangement.with_untracked(|a| {
             a.clip(id).map(|c| {
-                let kind = RowKind::for_lane(a.lanes[c.lane].chan());
+                let kind = RowKind::for_lane(a.lanes[c.lane].channel().0);
                 let rows: Vec<u32> = c.audible_notes().map(|n| kind.row_of(n.pitch)).collect();
                 let mid = if rows.is_empty() {
                     match kind {
@@ -3692,7 +3699,7 @@ impl AppState {
         };
         let (kind, mid) = notes_mid;
         self.s.arrangement.update(|a| a.selection = vec![id]);
-        let lane_volume = self.track_params(lane).map_or(15, |(chan, p)| p.get(chan, ParamId::Volume) as u8);
+        let lane_volume = self.track_params(TrackIx(lane)).map_or(15, |(Chan(chan), p)| p.get(chan, ParamId::Volume) as u8);
         self.s.piano.update(|p| {
             if p.clip != Some(id) {
                 p.sel.clear();
@@ -3742,7 +3749,7 @@ impl AppState {
                 let db = if db.is_finite() { (db - 0.5).max(state::VOL_DB_MIN_TYPED) } else { -12.0 };
                 self.s.arrangement.update(|a| a.lanes[lane].vol_db = db);
                 self.sync_gains();
-                self.auto_touch_track(lane, "track.gain", db);
+                self.auto_touch_track(TrackIx(lane), "track.gain", db);
             }
             eprintln!("dev: auto override {} (override)", done + 1);
         } else {
@@ -3768,7 +3775,7 @@ impl AppState {
         self.auto_steps = Some((start, done + 1));
         if self.s.lane_sel.get_untracked() != 0 {
             self.s.lane_sel.set(0);
-            self.s.dials.set(self.dial_values(0));
+            self.s.dials.set(self.dial_values(TrackIx(0)));
         }
         self.step_preset(cx, 1);
         eprintln!("dev: auto step {} of {max}", done + 1);
@@ -3898,7 +3905,7 @@ impl AppState {
         let Some(lane) = self.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.lane)) else { return };
         // A note without a volume plays at full (15), scaled by the channel
         // volume; in the hardware decay modes the control is its decay speed.
-        let Some((chan, params)) = self.track_params(lane) else { return };
+        let Some((Chan(chan), params)) = self.track_params(TrackIx(lane)) else { return };
         let decay = ParamId::for_lane(chan).contains(&ParamId::Envelope) && params.get(chan, ParamId::Envelope) != 0;
         let v = if decay { params.get(chan, ParamId::Volume) as u8 } else { notes::MAX_VOLUME };
         if self.s.piano.with_untracked(|p| p.lane_volume) != v {
@@ -4004,10 +4011,10 @@ impl AppState {
         let clipboard = self.clipboard.clone();
         let mut new = Vec::new();
         self.s.arrangement.update(|a| {
-            let chan = a.clip(id).map_or(0, |c| a.lanes[c.lane].chan());
+            let chan = a.clip(id).map_or(Chan(0), |c| a.lanes[c.lane].channel());
             let _rule = notes::rule_scope(true);
             let Some(c) = a.clip_mut(id) else { return };
-            let kind = RowKind::for_lane(chan);
+            let kind = RowKind::for_lane(chan.0);
             let rel = playhead - c.start_ticks as f64;
             let at = if let Some((_, end)) = notes::span(&c.notes, &p.sel) {
                 end

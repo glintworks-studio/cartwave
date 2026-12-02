@@ -226,7 +226,7 @@ impl crate::AppState {
         }
         self.s.arrangement.update(|a| delete(a, &keys));
         let lane = self.s.lane_sel.get_untracked();
-        self.s.dials.set(self.dial_values(lane));
+        self.s.dials.set(self.dial_values(crate::ids::TrackIx(lane)));
         self.sync_piano_lane_volume();
         self.sync_tracks();
         self.commit();

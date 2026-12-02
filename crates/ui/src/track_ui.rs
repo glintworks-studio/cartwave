@@ -4,6 +4,7 @@
 use chip::voice::VoiceKind;
 use vizia::prelude::*;
 
+use crate::ids::{Chan, TrackIx};
 use crate::state::{MenuAction, MenuItem};
 use crate::warn::{Choice, WarnKind};
 use crate::{tracks, AppState};
@@ -44,7 +45,7 @@ impl AppState {
             a.insert.1 = i;
         });
         self.s.lane_sel.set(i);
-        self.s.dials.set(self.dial_values(i));
+        self.s.dials.set(self.dial_values(TrackIx(i)));
         self.commit();
         let name = self.s.arrangement.with_untracked(|a| a.lanes[i].name.clone());
         self.set_status(format!("Inserted the studio track \"{name}\"."));
@@ -102,7 +103,7 @@ impl AppState {
         self.s.solo.update(|m| ids.iter().for_each(|id| m.set(*id, false)));
         let lane = self.s.lane_sel.get_untracked().min(n - 1 - targets.len());
         self.s.lane_sel.set(lane);
-        self.s.dials.set(self.dial_values(lane));
+        self.s.dials.set(self.dial_values(TrackIx(lane)));
         if self.s.piano.with_untracked(|p| p.clip).is_some_and(|c| self.s.arrangement.with_untracked(|a| a.clip(c).is_none())) {
             self.close_piano();
         }
@@ -116,7 +117,7 @@ impl AppState {
         self.s.arrangement.update(|a| moved = a.move_track(from, to));
         if moved {
             self.s.lane_sel.set(to);
-            self.s.dials.set(self.dial_values(to));
+            self.s.dials.set(self.dial_values(TrackIx(to)));
             self.commit();
             if crate::dev::enabled() {
                 eprintln!("dev: move track {from} -> {to}");
@@ -143,14 +144,14 @@ impl AppState {
                 v.push(MenuItem::new(MenuAction::Info, "No channel to lock to").off_if(true, &why));
             }
             for c in chans {
-                let owner = a.channel_owner(c).filter(|&o| o != lane);
+                let owner = a.channel_owner(Chan(c)).filter(|&o| o != TrackIx(lane));
                 let label = match owner {
-                    Some(o) => format!("{}  ({})", tracks::channel_name(c), a.lanes[o].name),
+                    Some(o) => format!("{}  ({})", tracks::channel_name(c), a.lanes[o.0].name),
                     None => tracks::channel_name(c).to_string(),
                 };
                 let mut it = MenuItem::new(MenuAction::LockTrack(lane, Some(c)), label).checked(t.lock == Some(c));
                 if let Some(o) = owner {
-                    it = it.off_if(true, &format!("Taken by \"{}\": unlock that track first.", a.lanes[o].name));
+                    it = it.off_if(true, &format!("Taken by \"{}\": unlock that track first.", a.lanes[o.0].name));
                 }
                 v.push(it);
             }
@@ -177,7 +178,7 @@ impl AppState {
                 if lock == Some(c) || VoiceKind::of_lane(c) != voice || !self.s.chip.get_untracked().has_channel(c) {
                     return;
                 }
-                if self.s.arrangement.with_untracked(|a| a.channel_owner(c).is_some_and(|o| o != lane)) {
+                if self.s.arrangement.with_untracked(|a| a.channel_owner(Chan(c)).is_some_and(|o| o != TrackIx(lane))) {
                     return self.set_status(format!("{} is taken: unlock its track first.", tracks::channel_name(c)));
                 }
                 if self.s.arrangement.with_untracked(|a| a.lock_resets(lane)) {
@@ -236,12 +237,12 @@ fn osc_of(chan: usize) -> Option<chip::pitch::Osc> {
 
 /// Whether console channel `chan` can play `pitch` (melodic channels: a
 /// period exists; noise and DPCM rows always map).
-pub fn playable(chan: usize, pitch: u8) -> bool {
-    osc_of(chan).is_none_or(|o| chip::pitch::period_for(o, pitch).is_some())
+pub fn playable(chan: Chan, pitch: u8) -> bool {
+    osc_of(chan.0).is_none_or(|o| chip::pitch::period_for(o, pitch).is_some())
 }
 
 /// The nearest playable pitch by whole octaves (the Fit for a range conflict).
-pub fn fold_into_range(chan: usize, pitch: u8) -> u8 {
+pub fn fold_into_range(chan: Chan, pitch: u8) -> u8 {
     let mut p = pitch as i32;
     for _ in 0..12 {
         if playable(chan, p as u8) {
@@ -270,7 +271,7 @@ pub fn conflicts(a: &crate::state::Arrangement, chip: crate::state::SoundChip) -
             if i > 0 && notes[..i].iter().any(|m| m.end().min(c.len_ticks) > n.start) {
                 out.push(Conflict { kind: kind_code(WarnKind::Chord), track: c.lane, clip: c.id, note: n.id });
             }
-            if !playable(chan, n.pitch) {
+            if !playable(Chan(chan), n.pitch) {
                 out.push(Conflict { kind: kind_code(WarnKind::Range), track: c.lane, clip: c.id, note: n.id });
             }
             if chan == chip::driver::LANE_DMC {
@@ -379,7 +380,7 @@ impl AppState {
         clips.dedup();
         self.s.arrangement.update(|a| {
             for id in &clips {
-                let chan = a.clip(*id).and_then(|c| a.lanes.get(c.lane)).map_or(0, |l| l.chan());
+                let chan = a.clip(*id).and_then(|c| a.channel_of(TrackIx(c.lane))).unwrap_or(Chan(0));
                 let Some(c) = a.clip_mut(*id) else { continue };
                 let mut next = c.next_note_id;
                 match kind {

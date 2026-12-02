@@ -10,6 +10,7 @@
 use chip::voice::VoiceKind;
 use vizia::prelude::*;
 
+use crate::ids::{Chan, TrackIx};
 use crate::state::SoundChip;
 use crate::user_presets::PresetView;
 use crate::warn::{Choice, WarnKind};
@@ -28,7 +29,7 @@ pub fn apply_view(a: &mut crate::state::Arrangement, lane: usize, p: &PresetView
     let clips = a.clips.clone();
     a.instruments.prune(&clips);
     if let Some(l) = a.lanes.get_mut(lane) {
-        let chan = l.chan();
+        let Chan(chan) = l.channel();
         let mut row = engine::Params::default();
         row.values[chan] = l.params;
         for &(id, v) in &p.params {
@@ -102,7 +103,7 @@ impl AppState {
         }
         self.sync_tracks();
         if lane == self.s.lane_sel.get_untracked() {
-            self.s.dials.set(self.dial_values(lane));
+            self.s.dials.set(self.dial_values(TrackIx(lane)));
         }
         if how == Load::Commit {
             self.commit();
@@ -199,11 +200,11 @@ impl AppState {
         let chan = match lock {
             Some(c) => c,
             None => {
-                let free = self.s.arrangement.with_untracked(|a| chans.iter().copied().find(|&c| chip.has_channel(c) && a.channel_owner(c).is_none()));
+                let free = self.s.arrangement.with_untracked(|a| chans.iter().copied().find(|&c| chip.has_channel(c) && a.channel_owner(Chan(c)).is_none()));
                 match free {
                     Some(c) => c,
                     None => {
-                        let owners: Vec<String> = self.s.arrangement.with_untracked(|a| chans.iter().filter_map(|&c| a.channel_owner(c).map(|o| format!("\"{}\" ({})", a.lanes[o].name, tracks::channel_name(c)))).collect());
+                        let owners: Vec<String> = self.s.arrangement.with_untracked(|a| chans.iter().filter_map(|&c| a.channel_owner(Chan(c)).map(|o| format!("\"{}\" ({})", a.lanes[o.0].name, tracks::channel_name(c)))).collect());
                         let text = format!(
                             "\"{}\" locks its track to a {} channel, and every one the profile has is taken:\n\n{}\n\nLoad it on \"{tname}\" without a lock (a studio track), or cancel and unlock one of those tracks first.",
                             pr.name,
@@ -313,7 +314,7 @@ impl AppState {
         self.preset_step = None;
         self.sync_tracks();
         if lane == self.s.lane_sel.get_untracked() {
-            self.s.dials.set(self.dial_values(lane));
+            self.s.dials.set(self.dial_values(TrackIx(lane)));
         }
         self.commit();
         self.set_status(format!("The track plays the {} voice now.", bank::voice_name(k)));

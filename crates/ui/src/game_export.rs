@@ -130,7 +130,7 @@ pub fn heard_for_mask(p: &Project, mask: u8) -> Vec<bool> {
     if mask == 0 {
         crate::tracks::audible(&p.arrangement, &p.mute, &p.solo)
     } else {
-        p.arrangement.lanes.iter().map(|l| mask & (1 << l.chan()) != 0).collect()
+        p.arrangement.lanes.iter().map(|l| mask & (1 << l.channel().0) != 0).collect()
     }
 }
 
