@@ -1,9 +1,11 @@
-//! What gives way when the top bar runs out of room (UX.md TB8). The
-//! transport, the tempo display, TAP and every key stay. The read-outs are
-//! secondary (Live 12 manual, ch. 38, 38.1.1: the CPU meter is one the user
-//! may switch off) and give way in this order: the spectrum loses bars, then
-//! CPU / MEM goes, then the spectrum goes. The manual doesn't give an order
-//! for a narrow window; this one is ours.
+//! What gives way when the top bar runs out of room (UX.md TB8). The order
+//! is the owner's (2026-12-02): the right-hand utilities collapse first, then
+//! labels shorten; the transport never hides. The read-outs are the
+//! utilities (Live 12 manual, ch. 38, 38.1.1: the CPU meter is one the user
+//! may switch off): the spectrum loses bars, then CPU / MEM goes, then the
+//! spectrum goes. The keys, the display and TAP keep one size, and the
+//! window's minimum is where the utilities have all gone, so no label ever
+//! has to shorten. The manual gives no order for a narrow window.
 
 use super::topbar::CPU_MEM_W;
 use crate::theme::tokens::*;
@@ -48,15 +50,19 @@ fn keys_w(auto_keys: bool) -> f32 {
     keys(2.0) + divider + keys(4.0) + if auto_keys { divider + keys(3.0) } else { 0.0 }
 }
 
-/// The width of what never gives way (stub).
-pub fn fixed_w(_auto_keys: bool) -> f32 {
-    0.0
+/// The width of what never gives way: the padding, the keys, the display and
+/// TAP, with `GAP` on both sides of the middle group (the bar's two spacers
+/// share what is left over, so the display stays between them with or
+/// without read-outs): 1142 px with the automation keys. The window's
+/// minimum is this on the 4 px grid (`TOPBAR_MIN_W`).
+pub fn fixed_w(auto_keys: bool) -> f32 {
+    2.0 * PAD + keys_w(auto_keys) + GAP + DISPLAY_W + GAP + KEY_TAP + GAP
 }
 
 /// The widest read-outs a window `w` logical px wide has room for, with
 /// `GAP` between the bar's groups.
 pub fn fit(w: f32, auto_keys: bool) -> BarFit {
-    let room = w.floor() - 2.0 * PAD - keys_w(auto_keys) - GAP - (DISPLAY_W + GAP + KEY_TAP) - GAP;
+    let room = w.floor() - fixed_w(auto_keys);
     let spectrum = |room: f32| SPECTRUM_W - ((SPECTRUM_W - room).max(0.0) / STEP).ceil() * STEP;
     let beside = spectrum(room - GAP - CPU_MEM_W);
     if beside >= SPECTRUM_BESIDE {

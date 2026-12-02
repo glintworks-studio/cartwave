@@ -181,7 +181,12 @@ fn layout_in_its_own_process() {
                     let after = sp.1 - tap.2;
                     assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
                 }
-                None => assert_eq!(fit.spectrum, 0.0, "{w} at {scale}: the spectrum is hidden"),
+                None => {
+                    assert_eq!(fit.spectrum, 0.0, "{w} at {scale}: the spectrum is hidden");
+                    // The display group keeps its 12 px on the right too.
+                    let after = w - 16.0 - tap.2;
+                    assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
+                }
             }
             // At the constant nothing is left over either: with every
             // utility collapsed, the keys, the display and TAP fill it to
@@ -189,7 +194,7 @@ fn layout_in_its_own_process() {
             if at_min {
                 assert!(at("spectrum").is_none() && at("cpu-mem").is_none(), "{min} px: a utility is still shown: {b:?}");
                 let after = w - 16.0 - tap.2;
-                let slack = before - barfit::GAP + after;
+                let slack = before + after - 2.0 * barfit::GAP;
                 assert!(slack < 4.0, "{min} px and the content disagree: {slack} px over");
             }
         }

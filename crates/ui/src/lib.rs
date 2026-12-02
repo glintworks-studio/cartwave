@@ -2912,7 +2912,7 @@ impl AppState {
 /// Smallest window (logical px):
 /// - width: the inspector's fixed sections (dials, channels) plus the
 ///   smallest CLIP section and the panel's padding and gaps, or the top
-///   bar's three groups if wider (1296: the top bar never clips or touches);
+///   bar's fixed controls if wider (1144: the top bar never clips or touches);
 /// - height: 720 (polish pass): the lanes scroll, so a 1080p laptop at 125%
 ///   (1536×816 logical without the taskbar) fits; five lanes still show
 ///   above the inspector.
@@ -2943,11 +2943,12 @@ pub fn status_bar_shown() -> bool {
 const MIN_WINDOW_H: u32 = 720;
 /// The device inspector's height, padding and gap; must match `.device` in style.css.
 const INSPECTOR_HEIGHT: u32 = theme::tokens::DEVICE_PANE_H as u32;
-/// The narrowest window the top bar fits: keys 458, display and TAP 628, a
-/// 152 px spectrum (CPU / MEM has given way: `views::barfit`), 2 × 16 padding
-/// and 2 × 12 between the groups: 1294, on the 4 px grid. `barfit_tests` lays
-/// the real bar out at this width and fails if the two disagree.
-const TOPBAR_MIN_W: u32 = 1296;
+/// The narrowest window the top bar fits: keys 458, display and TAP 628,
+/// 12 px on each side of them and 2 × 16 padding, every right-hand utility
+/// collapsed (`views::barfit::fixed_w`: 1142), on the 4 px grid. The
+/// inspector needs less (1116). `barfit_tests` lays the real bar out at this
+/// width and fails if the two disagree.
+const TOPBAR_MIN_W: u32 = 1144;
 
 const fn max_u32(a: u32, b: u32) -> u32 {
     if a > b {

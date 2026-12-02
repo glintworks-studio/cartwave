@@ -56,7 +56,7 @@ dividers 1×32 `#2A2A2A` with 8 px margins.
   **Decided 2026-11-26:** the overhang eases out over **48 px** (§13). Built: the 34 px reach
   above; to change in 4b's visual fixups.
 
-**Right** (gap 12; narrower below 1454 px: UX.md TB8): the spectrum well 216×56 (no overhang): 24 square bars 4 px wide, 4 px apart,
+**Right** (gap 12; narrower below 1454 px, gone below 1198 px: UX.md TB8): the spectrum well 216×56 (no overhang): 24 square bars 4 px wide, 4 px apart,
 12 px side padding, 8 px bottom padding; bar gradient `#4A4A4A → #9A9A9A (60%) → #D6D6D6`; a 2 px
 peak mark `#C8C8C8` at 55%, 4 px above its bar. One spectrum of the whole mix. Styles (right-click):
 Bars, LED Segments, Line, Peak Dots; all neutral. Then CPU / MEM: a 2×2 grid 84 px wide (the
@@ -176,7 +176,7 @@ search field and the list stay where they were.
 
 ## 8. Window
 
-Start size 1440 × 920; minimum **1296 × 720** (the top bar needs 1294 px: UX.md TB8; the lanes
+Start size 1440 × 920; minimum **1144 × 720** (the top bar's keys, display and TAP need 1142 px: UX.md TB8; the lanes
 scroll when they don't fit, above the inspector too). A 1080p laptop at 125% (1536 × 816) fits.
 
 ## 9. Default track colours (file)
