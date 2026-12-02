@@ -4048,7 +4048,10 @@ impl AppState {
             self.status_until = None;
             self.s.status.set(String::new());
         }
-        let every = Duration::from_secs(self.settings.autosave_secs as u64);
+        let every = match self.tests.autosave_ms {
+            Some(ms) => Duration::from_millis(ms),
+            None => Duration::from_secs(self.settings.autosave_secs as u64),
+        };
         if self.settings.autosave_secs > 0 && now - self.last_autosave >= every && !self.s.recovery_offer.get_untracked() {
             self.last_autosave = now;
             // The same parts `update_dirty` compares (B6), but `hides`:
