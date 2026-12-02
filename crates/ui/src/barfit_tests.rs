@@ -133,14 +133,16 @@ fn layout_in_its_own_process() {
     let min = MIN_WINDOW_SIZE.0;
     assert_eq!(min, TOPBAR_MIN_W, "the top bar sets the minimum width");
     let mut widths: Vec<u32> = (min..1480).step_by(4).collect();
-    widths.extend([min + 1, 1357, 1358, 1439, 1453, 1454, 1920]);
+    widths.extend([min + 1, 1197, 1198, 1280, 1357, 1358, 1430, 1439, 1453, 1454, 1680, 1920]);
     for scale in [1.0f32, 1.5] {
         for &w in &widths {
             // A real window is a whole number of device pixels wide.
             let w = (w as f32 * scale).round() / scale;
             let at_min = w == min as f32;
             let b = app.boxes(w, scale);
-            if at_min || w == 1440.0 || w == 1920.0 {
+            // The owner's measuring widths (2026-12-02), the start size, the
+            // minimum and a wide screen.
+            if at_min || [1280.0, 1430.0, 1440.0, 1680.0, 1920.0].contains(&w) {
                 println!("{w} px at {scale}: {b:?}");
             }
             // The layout rounds to device pixels.
@@ -160,19 +162,35 @@ fn layout_in_its_own_process() {
             for p in b.windows(2) {
                 assert!(p[1].1 - p[0].2 >= 8.0 - eps, "{w} at {scale}: {} and {} overlap or touch", p[0].0, p[1].0);
             }
-            // 12 px between the groups: keys, display, read-outs.
+            // 12 px between the groups: keys, display, read-outs. The
+            // transport never hides: every key, the display and TAP are there.
             let at = |id: &str| b.iter().find(|x| x.0 == id).copied();
-            let lock = at("key-lock-envelopes").expect("the new key shows");
+            for id in &IDS[..11] {
+                assert!(at(id).is_some(), "{w} at {scale}: {id} is hidden");
+            }
+            let lock = at("key-lock-envelopes").unwrap();
             let (display, tap) = (at("display").unwrap(), at("key-tap").unwrap());
-            let spectrum = at("spectrum").expect("a spectrum at every allowed width");
-            let (before, after) = (display.1 - lock.2, spectrum.1 - tap.2);
+            let before = display.1 - lock.2;
             assert!(before >= barfit::GAP - eps, "{w} at {scale}: {before} px before the display");
-            assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
-            // At the constant nothing is left over either: it is the content's
-            // width on the 4 px grid.
+            // What shows matches the fit the model asked for.
+            let fit = barfit::fit(w, true);
+            assert_eq!(at("cpu-mem").is_some(), fit.cpu_mem, "{w} at {scale}: CPU / MEM");
+            match at("spectrum") {
+                Some(sp) => {
+                    assert!((sp.2 - sp.1 - fit.spectrum).abs() <= eps, "{w} at {scale}: spectrum {sp:?}, fit {fit:?}");
+                    let after = sp.1 - tap.2;
+                    assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
+                }
+                None => assert_eq!(fit.spectrum, 0.0, "{w} at {scale}: the spectrum is hidden"),
+            }
+            // At the constant nothing is left over either: with every
+            // utility collapsed, the keys, the display and TAP fill it to
+            // within the 4 px grid.
             if at_min {
-                let slack = before + after - 2.0 * barfit::GAP;
-                assert!(slack < 4.0,"{min} px and the content disagree: {slack} px over");
+                assert!(at("spectrum").is_none() && at("cpu-mem").is_none(), "{min} px: a utility is still shown: {b:?}");
+                let after = w - 16.0 - tap.2;
+                let slack = before - barfit::GAP + after;
+                assert!(slack < 4.0, "{min} px and the content disagree: {slack} px over");
             }
         }
     }
@@ -217,11 +235,15 @@ fn the_read_outs_give_way_in_order() {
     assert_eq!(f(1440.0), (200.0, true), "the start size");
     assert_eq!(f(1358.0), (120.0, true));
     assert_eq!(f(1357.0), (208.0, false), "then CPU / MEM");
-    assert_eq!(f(TOPBAR_MIN_W as f32), (152.0, false));
-    // A screen smaller than the minimum.
-    assert_eq!(f(1150.0), (0.0, false));
-    // Without the automation keys (a dev hook) the minimum shows everything.
-    assert_eq!(barfit::fit(TOPBAR_MIN_W as f32, false), barfit::BarFit { spectrum: SPECTRUM_W, cpu_mem: true });
+    assert_eq!(f(1198.0), (56.0, false), "the spectrum's last 4 bars");
+    assert_eq!(f(1197.0), (0.0, false), "then the spectrum");
+    // The owner's measuring widths (2026-12-02).
+    assert_eq!(f(1680.0), (SPECTRUM_W, true));
+    assert_eq!(f(1430.0), (192.0, true));
+    assert_eq!(f(1280.0), (136.0, false));
+    assert_eq!(f(TOPBAR_MIN_W as f32), (0.0, false));
+    // Without the automation keys (a dev hook) the old minimum showed everything.
+    assert_eq!(barfit::fit(1296.0, false), barfit::BarFit { spectrum: SPECTRUM_W, cpu_mem: true });
     // The whole mix is in a narrow spectrum: every band, in order, once.
     for w in [216.0, 200.0, 152.0, 120.0, 56.0] {
         let n = barfit::bars(w);
@@ -232,4 +254,33 @@ fn the_read_outs_give_way_in_order() {
     }
     assert_eq!(barfit::bars(216.0), 24);
     assert_eq!(barfit::bars(120.0), 12);
+}
+
+/// The owner's order (2026-12-02): as the window narrows the right-hand
+/// utilities collapse first, then labels shorten; the transport never hides.
+/// The keys, the display and TAP have one fixed size (`barfit`), so every
+/// allowed width is in the first stage: the minimum is where the utilities
+/// have all collapsed, and no label ever needs to shorten.
+#[test]
+fn the_utilities_collapse_first_and_nothing_else_gives_way() {
+    let utilities = |w: f32| {
+        let f = barfit::fit(w, true);
+        f.spectrum + if f.cpu_mem { barfit::GAP + crate::views::topbar::CPU_MEM_W } else { 0.0 }
+    };
+    // Narrowing never widens the utilities (the spectrum can widen again
+    // once CPU / MEM has gone, but together they only shrink).
+    let mut last = utilities(1920.0);
+    for w in (TOPBAR_MIN_W..=1920).rev() {
+        let u = utilities(w as f32);
+        assert!(u <= last, "{w} px: the utilities widen from {last} to {u} as the window narrows");
+        last = u;
+    }
+    // At the minimum they have all gone, and the keys, the display and TAP
+    // fill the bar: the minimum is their width on the 4 px grid.
+    assert_eq!(utilities(TOPBAR_MIN_W as f32), 0.0, "a utility is left at the minimum");
+    let fixed = barfit::fixed_w(true);
+    assert_eq!(TOPBAR_MIN_W as f32, (fixed / 4.0).ceil() * 4.0, "the minimum is the fixed controls' width ({fixed}) on the grid");
+    // And the window's minimum is the bar's, not wider: 1280 px is allowed.
+    assert_eq!(MIN_WINDOW_SIZE.0, TOPBAR_MIN_W);
+    assert!(MIN_WINDOW_SIZE.0 <= 1280);
 }
