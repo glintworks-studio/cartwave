@@ -210,7 +210,7 @@ See [docs/design/VISUAL-SPEC.md](docs/design/VISUAL-SPEC.md) §2.
 | TB4 | TAP (key **T**, ours) | Each tap sets BPM from the average of the last 4 intervals; taps more than 2 s apart start over; one sequence is one undo step | S | done |
 | TB5 | The spectrum | The mix; right-click: Bars, LED Segments, Line, Peak Dots (remembered in settings.json) | S | done |
 | TB7 | Lock Envelopes key | After Automation Arm and Re-Enable (manual 26.9.2, R112): the same toggle as Edit ▸ Lock Envelopes (a setting: not in undo, never an unsaved change), lit warm white while on. Shown at every width. Test: `views::lockkey::tests`, `barfit_tests` | S | done |
-| TB8 | A narrow window | Groups stay ≥ 12 px apart; the keys, the display and TAP never change. The read-outs give way: below 1454 px the spectrum loses bars (8 px each, to 120 px: 12 bars, each the loudest of its bands), below 1358 px CPU / MEM goes. At the 1296 px minimum: a 152 px spectrum, no CPU / MEM. Order ours (the manual, 38.1.1, only lets the CPU meter be switched off). Test: `barfit_tests` (the real layout, 100 % and 150 %) | S | done |
+| TB8 | A narrow window | The owner's order (2026-12-02): the right-hand utilities collapse first, then labels shorten; the transport never hides. Groups stay ≥ 12 px apart; the keys, the display and TAP never change. The utilities give way: below 1454 px the spectrum loses bars (8 px each, to 120 px: 12 bars, each the loudest of its bands), below 1358 px CPU / MEM goes, below 1198 px the spectrum goes. The 1144 px minimum is where they have all gone, so no label shortens at any allowed width. 1680: everything; 1430: a 192 px spectrum and CPU / MEM; 1280: a 136 px spectrum. The manual (38.1.1) only lets the CPU meter be switched off. Test: `barfit_tests` (the real layout, 100 % and 150 %; the order) | S | done |
 | TB6 | CPU / MEM | The audio callback's load (OFF without output); the process's private memory | S | done |
 
 **Text-size exception (design pass, CEO-approved mockup):** the display's labels (TIME,
@@ -492,7 +492,7 @@ earlier suites run through `docs/polish2/tools/run_old_suites.ps1` (see POLISH2.
 | PL-02 (C2) | Two clips selected, Colour ▸ cell: both take it; the track's colour then changes and the clips keep theirs |
 | PL-03 (C5) | New clip colour Random: a clip inserted with Ctrl+Shift+M gets a palette colour of its own |
 | PL-04 (polish §2.4) | At 1536×816 with the inspector open, the wheel over the headers scrolls the lanes |
-| PL-05 (polish §2.4) | The window can't be made smaller than 1296×720 (logical); the top bar's groups don't touch there |
+| PL-05 (polish §2.4) | The window can't be made smaller than 1144×720 (logical); the top bar's groups don't touch there |
 | DP-01 (TB4) | Four taps 500 ms apart → 120 BPM; one Ctrl+Z restores the tempo; the TAP key taps too |
 | DP-02 (TB5) | The spectrum style chosen from its menu is in settings.json and back after a restart |
 | DP-03 (B7) | A click and ↓ each audition a preset; with the Preview key off a click is silent; while playing it says why |
