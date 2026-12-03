@@ -5,9 +5,11 @@
 //!   cargo run --release -p engine --example loopback_check -- list
 //!   ... -- set-rate DEVICE RATE      the device's clock (as an app opening it at RATE does)
 //!   ... -- probe DEVICE              a tone out, every input's level back (finds loopback)
+//!   ... -- tones DEVICE RATE         steady tones played at RATE: level, SINAD, image
 //!   ... -- ask DEVICE RATE           the engine asked for RATE: what the stream runs at
 //!   ... -- song DEVICE ASK OUT TAG CH [console]
 //!   ... -- file DEVICE OUT TAG CH
+//!   any of them: --in CAPTURE_DEVICE (WASAPI: the interface's "Loopback")
 //!
 //! `song`: the onset song (a held A3, then short notes at uneven times up to
 //! 19 s; the tests' `rate::tests::STARTS`) through the engine asked for ASK
@@ -33,15 +35,25 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    // `--in NAME`: the device recorded from. CoreAudio has one device with
+    // inputs and outputs; WASAPI lists an interface's loopback as its own
+    // capture endpoint. Default: the output device itself.
+    let input = a.iter().position(|s| s == "--in").map(|i| {
+        let n = a.get(i + 1).cloned().unwrap_or_else(|| usage());
+        a.drain(i..i + 2);
+        n
+    });
     let arg = |i: usize| a.get(i).cloned().unwrap_or_else(|| usage());
+    let inp = |i: usize| input.clone().unwrap_or_else(|| arg(i));
     match a.first().map(String::as_str) {
         Some("list") => list(),
         Some("set-rate") => set_rate(&arg(1), arg(2).parse().unwrap()),
-        Some("probe") => probe(&arg(1)),
+        Some("probe") => probe(&arg(1), &inp(1)),
+        Some("tones") => tones(&arg(1), &inp(1), arg(2).parse().unwrap()),
         Some("ask") => ask(&arg(1), arg(2).parse().unwrap()),
-        Some("song") => song(&arg(1), arg(2).parse().unwrap(), &arg(3), &arg(4), arg(5).parse().unwrap(), a.get(6).is_some_and(|s| s == "console")),
-        Some("file") => file(&arg(1), &arg(2), &arg(3), arg(4).parse().unwrap()),
+        Some("song") => song(&arg(1), &inp(1), arg(2).parse().unwrap(), &arg(3), &arg(4), arg(5).parse().unwrap(), a.get(6).is_some_and(|s| s == "console")),
+        Some("file") => file(&arg(1), &inp(1), &arg(2), &arg(3), arg(4).parse().unwrap()),
         _ => usage(),
     }
 }
@@ -159,10 +171,10 @@ impl Capture {
     }
 }
 
-fn probe(n: &str) {
+fn probe(n: &str, input: &str) {
     let d = device(n);
     let rate = device_rate(&d);
-    let cap = Capture::start(&d, 3.0);
+    let cap = Capture::start(&device(input), 3.0);
     let ch = d.default_output_config().unwrap().channels() as usize;
     let cfg = cpal::StreamConfig { channels: ch as u16, sample_rate: rate, buffer_size: cpal::BufferSize::Default };
     let mut i = 0u64;
@@ -187,19 +199,88 @@ fn probe(n: &str) {
     s.play().unwrap();
     std::thread::sleep(Duration::from_secs(2));
     drop(s);
-    println!("{n}: {rate} Hz, {} inputs, {ch} outputs; tone 1 kHz left, 1.5 kHz right, -20 dBFS", cap.ch);
+    println!("{n}: {rate} Hz, {} inputs ({input}, {} Hz), {ch} outputs; tone 1 kHz left, 1.5 kHz right, -20 dBFS", cap.ch, cap.rate);
     for k in 0..cap.ch {
         let x = cap.channel(k);
         let zeros = x.iter().filter(|v| v.to_bits() == 0).count();
-        println!("  input {}: {} frames captured ({:.2} s), {zeros} of them exactly zero", k + 1, x.len(), x.len() as f64 / rate as f64);
+        println!("  input {}: {} frames captured ({:.2} s), {zeros} of them exactly zero", k + 1, x.len(), x.len() as f64 / cap.rate as f64);
         let x = &x[x.len() / 4..x.len() * 3 / 4];
-        let r = rate as f64;
+        let r = cap.rate as f64;
         println!(
             "  input {}: rms {:.1} dBFS, 1 kHz {:.1} dBFS, 1.5 kHz {:.1} dBFS",
             k + 1,
             db(rms(x)),
             db(tone(x, 1000.0, r)),
             db(tone(x, 1500.0, r))
+        );
+    }
+}
+
+/// Steady tones played at `rate` (the device's, or another one the OS
+/// converts), recorded: per channel, the tone's level, SINAD (everything but
+/// the tone, against the tone) and the level where an upsampler's first image
+/// lands. 997 Hz left, 17,997 Hz right, -6 dBFS.
+fn tones(n: &str, input: &str, rate: u32) {
+    let d = device(n);
+    let dev_rate = device_rate(&d);
+    let cap = Capture::start(&device(input), 4.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let ch = d.default_output_config().unwrap().channels() as usize;
+    let cfg = cpal::StreamConfig { channels: ch as u16, sample_rate: rate, buffer_size: cpal::BufferSize::Default };
+    const HZ: [f64; 2] = [997.0, 17_997.0];
+    let mut i = 0u64;
+    let s = d
+        .build_output_stream(
+            cfg,
+            move |x: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                for f in x.chunks_mut(ch) {
+                    let t = i as f64 / rate as f64;
+                    for (k, v) in f.iter_mut().enumerate() {
+                        *v = (0.5 * (std::f64::consts::TAU * HZ[k.min(1)] * t).sin()) as f32;
+                    }
+                    i += 1;
+                }
+            },
+            |e| eprintln!("{e}"),
+            None,
+        )
+        .unwrap();
+    s.play().unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    drop(s);
+    let cr = cap.rate as f64;
+    println!("{n} at {dev_rate} Hz, played at {rate} Hz; recorded from {input} at {} Hz; tones -6 dBFS", cap.rate);
+    for (k, hz) in HZ.iter().enumerate() {
+        let x = cap.channel(k);
+        // One second from the middle of the tone.
+        let x = &x[(1.5 * cr) as usize..(2.5 * cr) as usize];
+        // The tone fitted by least squares at its frequency, then taken off.
+        let w = std::f64::consts::TAU * hz / cr;
+        let (mut cc, mut ss, mut cs, mut xc, mut xs) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (j, &v) in x.iter().enumerate() {
+            let (c, s) = ((w * j as f64).cos(), (w * j as f64).sin());
+            cc += c * c;
+            ss += s * s;
+            cs += c * s;
+            xc += v as f64 * c;
+            xs += v as f64 * s;
+        }
+        let det = cc * ss - cs * cs;
+        let (a, b) = ((xc * ss - xs * cs) / det, (xs * cc - xc * cs) / det);
+        let rest: Vec<f32> = x.iter().enumerate().map(|(j, &v)| (v as f64 - a * (w * j as f64).cos() - b * (w * j as f64).sin()) as f32).collect();
+        let tone_rms = (a * a + b * b).sqrt() / std::f64::consts::SQRT_2;
+        // An upsampler from `rate`: the first image at rate - hz, folded at
+        // the capture's Nyquist frequency.
+        let img = rate as f64 - hz;
+        let img = if img > cr / 2.0 { cr - img } else { img };
+        let img_note = if rate == cap.rate { String::new() } else { format!(", at {img:.0} Hz (the first image of {rate} Hz) {:.1} dBFS", db(tone(x, img, cr))) };
+        println!(
+            "  {} Hz: tone {:.2} dBFS rms; the rest {:.1} dBFS rms (SINAD {:.1} dB){img_note}; peak {:.2} dBFS",
+            hz,
+            db(tone_rms),
+            db(rms(&rest)),
+            db(tone_rms) - db(rms(&rest)),
+            db(peak(x))
         );
     }
 }
@@ -265,14 +346,14 @@ fn offline(rate: u32, studio: bool, block: usize, secs: f64) -> Vec<f32> {
     out.iter().step_by(2).copied().collect()
 }
 
-fn song(n: &str, asked: u32, out: &str, tag: &str, chan: usize, console: bool) {
+fn song(n: &str, input: &str, asked: u32, out: &str, tag: &str, chan: usize, console: bool) {
     let studio = !console;
     let d = device(n);
     let dev_rate = device_rate(&d);
     let mut rep = String::new();
     let _ = writeln!(rep, "# {tag}: onset song ({}), device at {dev_rate} Hz, engine asked for {asked} Hz", if studio { "studio track" } else { "console pulse" });
     // The capture runs first, at the device's rate (it doesn't change it).
-    let cap = Capture::start(&d, SONG_SECS + 4.0);
+    let cap = Capture::start(&device(input), SONG_SECS + 4.0);
     std::thread::sleep(Duration::from_millis(500));
     let tap = Arc::new(OutputTap::new(1 << 21));
     let mut e = Engine::start(EngineConfig { sample_rate: asked, buffer_frames: None, device_name: Some(n.into()) });
@@ -309,7 +390,7 @@ fn song(n: &str, asked: u32, out: &str, tag: &str, chan: usize, console: bool) {
     drop(e);
     std::thread::sleep(Duration::from_millis(300));
     let dev_after = device_rate(&device(n));
-    let _ = writeln!(rep, "stream: {rate} Hz, \"{info}\"; callbacks {cb_min}..{cb_max} frames; device {dev_rate} Hz before, {dev_after} Hz after; capture {} Hz, {} ch", cap.rate, cap.ch);
+    let _ = writeln!(rep, "stream: {rate} Hz, \"{info}\"; callbacks {cb_min}..{cb_max} frames; device {dev_rate} Hz before, {dev_after} Hz after; capture ({input}) {} Hz, {} ch", cap.rate, cap.ch);
     let _ = writeln!(rep, "underruns {underruns}, overloads {overloads}; tap set before the first callback: {} (tap {written} frames, engine {frames})", tap_set && written == frames);
     let (l, r) = (cap.channel(chan), cap.channel(chan + 1));
     let mut copy = std::collections::VecDeque::new();
@@ -328,13 +409,34 @@ fn song(n: &str, asked: u32, out: &str, tag: &str, chan: usize, console: bool) {
     // The stream's clock: frames rendered per second of the host's clock.
     let _ = writeln!(rep, "stream clock: {:.1} frames/s over the run (the rate the device consumes)", clock_hz);
 
+    write_wav(&format!("{out}/{tag}-capture.wav"), cap.rate, &[l.clone(), r.clone()]);
+    write_wav(&format!("{out}/{tag}-engine-copy.wav"), rate, std::slice::from_ref(&copy));
+    if cap.rate != rate {
+        // The OS converted the stream to the device's rate (WASAPI shared
+        // mode does): no sample-for-sample null. Pitch and onsets are in
+        // seconds, so they are measured on the recording at its own rate,
+        // from where the first note starts in the 48 kHz render.
+        let _ = writeln!(rep, "the stream ({rate} Hz) is not at the capture's rate ({} Hz): the OS resampled it; no null", cap.rate);
+        let ref48 = offline(48_000, studio, 512, SONG_SECS);
+        let _ = writeln!(rep, "## what the engine handed the device (its copy, from stream frame 0)");
+        measure(&copy[..n_song.min(copy.len())], rate, &ref48, &mut rep);
+        let cr = cap.rate as f64;
+        let first = |x: &[f32], r: f64| onsets(x, r).first().copied();
+        if let (Some(a), Some(b)) = (first(&ref48, 48_000.0), first(&l, cr)) {
+            let from = (b - a * cr / 48_000.0).floor().max(0.0) as usize;
+            let n = (SONG_SECS * cr) as usize;
+            let _ = writeln!(rep, "## the recording at {} Hz, from {:.3} ms (its first onset put on the render's)", cap.rate, from as f64 / cr * 1e3);
+            measure(&l[from..(from + n).min(l.len())], cap.rate, &ref48, &mut rep);
+            let _ = writeln!(rep, "recording: peak {:.2} dBFS, clipped samples {}", db(peak(&l)), l.iter().filter(|v| v.abs() >= 0.9999).count());
+        }
+        println!("{rep}");
+        std::fs::write(format!("{out}/{tag}.txt"), &rep).unwrap();
+        return;
+    }
+
     // The recording against the engine's copy.
     let _ = writeln!(rep, "the recording (inputs {}, {}): {} frames, {} exactly zero; null against the engine's copy:", chan + 1, chan + 2, l.len(), l.iter().filter(|v| v.to_bits() == 0).count());
     let nl = null(&l, &copy[..n_song.min(copy.len())], rate, &mut rep);
-    let mut cap_ch = vec![l.clone()];
-    cap_ch.push(r.clone());
-    write_wav(&format!("{out}/{tag}-capture.wav"), rate, &cap_ch);
-    write_wav(&format!("{out}/{tag}-engine-copy.wav"), rate, std::slice::from_ref(&copy));
 
     if let (Some((cb_at, lat_ns, cbs, fr)), Some(lag)) = (first_cb, nl) {
         let (cap_at, in_lat) = cap.first.lock().unwrap().unwrap();
@@ -428,14 +530,15 @@ fn test_signal(rate: u32) -> (Vec<f32>, [f64; 3]) {
     (x, [clicks_at, sweep_at, song_at])
 }
 
-fn file(n: &str, out: &str, tag: &str, chan: usize) {
+fn file(n: &str, input: &str, out: &str, tag: &str, chan: usize) {
     let d = device(n);
     let rate = device_rate(&d);
     let (sig, parts) = test_signal(rate);
     write_wav(&format!("{out}/testfile-{rate}.wav"), rate, &[sig.clone(), sig.clone()]);
     let mut rep = String::new();
     let _ = writeln!(rep, "# {tag}: test file at {rate} Hz ({:.2} s: clicks at {:.2} s, sweep at {:.2} s, song at {:.2} s)", sig.len() as f64 / rate as f64, parts[0], parts[1], parts[2]);
-    let cap = Capture::start(&d, sig.len() as f64 / rate as f64 + 3.0);
+    let cap = Capture::start(&device(input), sig.len() as f64 / rate as f64 + 3.0);
+    let _ = writeln!(rep, "capture: {input}, {} Hz, {} ch", cap.rate, cap.ch);
     std::thread::sleep(Duration::from_millis(500));
     // Opened as the engine's stream is: the device's channels, f32, its rate.
     let ch = d.default_output_config().unwrap().channels() as usize;
@@ -467,11 +570,22 @@ fn file(n: &str, out: &str, tag: &str, chan: usize) {
     let _ = writeln!(rep, "right:");
     null(&r, &sig, rate, &mut rep);
     if let Some(lag) = lag {
-        // Each part on its own (the left channel).
+        // Each part on its own (the left channel), as recorded and with the
+        // path's gain taken off.
+        let g = gain(&l[lag..lag + sig.len()], &sig);
         for (k, (a, b)) in [(parts[0], parts[1]), (parts[1], parts[2]), (parts[2], sig.len() as f64 / rate as f64)].iter().enumerate() {
             let (a, b) = ((a * rate as f64) as usize, (b * rate as f64) as usize);
             let res: Vec<f32> = (a..b).map(|i| l[lag + i] - sig[i]).collect();
-            let _ = writeln!(rep, "  {}: residual rms {:.1} dBFS, peak {:.1} dBFS", ["clicks", "sweep", "song"][k], db(rms(&res)), db(peak(&res)));
+            let res_g: Vec<f32> = (a..b).map(|i| (l[lag + i] as f64 - g * sig[i] as f64) as f32).collect();
+            let _ = writeln!(
+                rep,
+                "  {}: residual rms {:.1} dBFS, peak {:.1} dBFS; gain off: rms {:.1} dBFS, peak {:.1} dBFS",
+                ["clicks", "sweep", "song"][k],
+                db(rms(&res)),
+                db(peak(&res)),
+                db(rms(&res_g)),
+                db(peak(&res_g))
+            );
         }
     }
     write_wav(&format!("{out}/{tag}-loopback.wav"), rate, &[l, r]);
@@ -512,7 +626,7 @@ fn null(cap: &[f32], want: &[f32], rate: u32, rep: &mut String) -> Option<usize>
     let exact = got.iter().zip(want).filter(|(a, b)| a == b).count();
     let lsb = 1.0 / (1u32 << 23) as f32;
     let within = res.iter().filter(|v| v.abs() <= 0.5 * lsb + f32::EPSILON * 0.5).count();
-    let g = got.iter().zip(want).map(|(a, b)| *a as f64 * *b as f64).sum::<f64>() / want.iter().map(|b| (*b as f64).powi(2)).sum::<f64>();
+    let g = gain(got, want);
     // Drift: the best lag again on the last stretch with sound.
     let last = want.iter().rposition(|v| v.abs() > 1e-3).unwrap_or(w0).saturating_sub(8192).max(w0);
     let lag_end = best(last, lag);
@@ -533,12 +647,22 @@ fn null(cap: &[f32], want: &[f32], rate: u32, rep: &mut String) -> Option<usize>
         lag_end - lag,
         (last - w0) as f64 / r
     );
+    if (g - 1.0).abs() > 1e-6 {
+        // A gain in the path (an OS volume below full): the null with it taken off.
+        let res_g: Vec<f32> = got.iter().zip(want).map(|(a, b)| (*a as f64 - g * *b as f64) as f32).collect();
+        let _ = writeln!(rep, "  with the gain taken off: residual rms {:.1} dBFS, peak {:.1} dBFS", db(rms(&res_g)), db(peak(&res_g)));
+    }
     // Where the residual is largest, and what it holds.
     let (imax, vmax) = res.iter().enumerate().fold((0, 0f32), |m, (i, v)| if v.abs() > m.1 { (i, v.abs()) } else { m });
     if vmax > lsb {
         let _ = writeln!(rep, "  largest difference {:.3e} at {:.4} s (want {:.6}, got {:.6})", vmax, imax as f64 / r, want[imax], got[imax]);
     }
     Some(lag_u)
+}
+
+/// The least-squares gain from `want` to `got`.
+fn gain(got: &[f32], want: &[f32]) -> f64 {
+    got.iter().zip(want).map(|(a, b)| *a as f64 * *b as f64).sum::<f64>() / want.iter().map(|b| (*b as f64).powi(2)).sum::<f64>()
 }
 
 /// The note starts, in samples: the half-height crossing (interpolated) of
@@ -585,8 +709,8 @@ fn pitch(x: &[f32], near: f64, rate: f64) -> f64 {
 
 /// Amplitude of the component at `hz` (as a sine's rms).
 fn tone(x: &[f32], hz: f64, rate: f64) -> f64 {
-    // Hann window: coherent gain 0.5.
-    bin(x, hz, rate).sqrt() / (0.5 * x.len() as f64) / std::f64::consts::SQRT_2
+    // Hann window: coherent gain 0.5; a sine of amplitude A gives |X| = A N / 4.
+    4.0 * bin(x, hz, rate).sqrt() / x.len() as f64 / std::f64::consts::SQRT_2
 }
 
 fn cents(a: f64, b: f64) -> f64 {
