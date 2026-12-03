@@ -121,7 +121,11 @@ impl Engine {
         let core = core::Core::new(cfg.sample_rate, rx, gtx, shared.clone(), epoch);
         let e = Self {
             tx,
-            reconfig: Arc::new(host::Reconfig { cfg: Mutex::new(None), err: Arc::default() }),
+            reconfig: Arc::new(host::Reconfig {
+                cfg: Mutex::new(None),
+                err: Arc::default(),
+                rate: std::sync::atomic::AtomicU32::new(cfg.sample_rate),
+            }),
             garbage: grx,
             shared,
             epoch,
@@ -132,7 +136,6 @@ impl Engine {
             held_entered: 0,
             sent: 0,
             dropped: 0,
-            sample_rate: cfg.sample_rate,
             cfg,
         };
         (e, core)
