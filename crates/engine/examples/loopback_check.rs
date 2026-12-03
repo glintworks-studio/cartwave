@@ -10,6 +10,14 @@
 //!   ... -- song DEVICE ASK OUT TAG CH [console]
 //!   ... -- file DEVICE OUT TAG CH
 //!   any of them: --in CAPTURE_DEVICE (WASAPI: the interface's "Loopback")
+//!   ... -- formats                   (Windows) each endpoint's device and mix format, volume
+//!   ... -- at-rate RATE BACK LOG --ep ENDPOINT [--ep ...] -- CMD ARGS [+ CMD ARGS ...]
+//!                                    (Windows) the endpoints' default format at RATE for the
+//!                                    commands, then at BACK, whatever they did; each change
+//!                                    logged with its time to LOG. List every endpoint of the
+//!                                    interface: they share a clock and move together.
+//!   ... -- selftest [OUT ...]        the analysis on made-up recordings: a clean A/A and
+//!                                    planted faults, each of which must be caught
 //!
 //! `song`: the onset song (a held A3, then short notes at uneven times up to
 //! 19 s; the tests' `rate::tests::STARTS`) through the engine asked for ASK
@@ -36,6 +44,13 @@ use std::time::{Duration, Instant};
 
 fn main() {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
+    // Commands whose arguments carry other commands are dispatched first.
+    match a.first().map(String::as_str) {
+        Some("at-rate") => return at_rate(&a[1..]),
+        Some("selftest") => return selftest(),
+        Some("formats") => return formats(),
+        _ => {}
+    }
     // `--in NAME`: the device recorded from. CoreAudio has one device with
     // inputs and outputs; WASAPI lists an interface's loopback as its own
     // capture endpoint. Default: the output device itself.
@@ -271,7 +286,7 @@ fn tones(n: &str, input: &str, rate: u32) {
         let tone_rms = (a * a + b * b).sqrt() / std::f64::consts::SQRT_2;
         // An upsampler from `rate`: the first image at rate - hz, folded at
         // the capture's Nyquist frequency.
-        let img = rate as f64 - hz;
+        let img = (rate as f64 - hz).rem_euclid(cr);
         let img = if img > cr / 2.0 { cr - img } else { img };
         let img_note = if rate == cap.rate { String::new() } else { format!(", at {img:.0} Hz (the first image of {rate} Hz) {:.1} dBFS", db(tone(x, img, cr))) };
         println!(
@@ -467,7 +482,9 @@ fn song(n: &str, input: &str, asked: u32, out: &str, tag: &str, chan: usize, con
 
 /// The held note's pitch and every onset of `x` (the song from its first
 /// frame, at `rate`) against the 48 kHz render `ref48`, scaled to `rate`.
-fn measure(x: &[f32], rate: u32, ref48: &[f32], rep: &mut String) {
+/// The held note's cents from the render's, and the onset errors if every
+/// onset was found.
+fn measure(x: &[f32], rate: u32, ref48: &[f32], rep: &mut String) -> (f64, Option<Vec<f64>>) {
     let fr = rate as f64;
     let chip_hz = chip::tables::CPU_HZ_NTSC / (16.0 * 508.0);
     let p48 = pitch(&ref48[48_000..96_000], 220.0, 48_000.0);
@@ -491,7 +508,9 @@ fn measure(x: &[f32], rate: u32, ref48: &[f32], rep: &mut String) {
         let _ = writeln!(rep, "onsets, s from frame 0 (kernel delay off): {}", at.join(", "));
         let nominal: Vec<String> = STARTS.iter().map(|&t| format!("{:.5}", t as f64 / 1920.0)).collect();
         let _ = writeln!(rep, "nominal note times, s (before the 60 Hz frame tick): {}", nominal.join(", "));
+        return (cents(px, p48), Some(off));
     }
+    (cents(px, p48), None)
 }
 
 // ───────────── the test file ─────────────
@@ -593,11 +612,531 @@ fn file(n: &str, input: &str, out: &str, tag: &str, chan: usize) {
     std::fs::write(format!("{out}/{tag}.txt"), &rep).unwrap();
 }
 
+// ───────────── the device's own rate (Windows) ─────────────
+
+/// Every active endpoint's device format (the property store's and the
+/// policy's), mix format and endpoint volume.
+#[cfg(windows)]
+fn formats() {
+    for ep in win::endpoints().unwrap() {
+        println!("{}", ep.name);
+        match win::stored_format(&ep) {
+            Ok(f) => println!("  device format (property store): {}", win::describe(&f)),
+            Err(e) => println!("  device format (property store): {e}"),
+        }
+        match win::policy_format(&ep.id) {
+            Ok((d, m)) => println!("  device format (policy): {}; mix format: {}", win::describe(&d), win::describe(&m)),
+            Err(e) => println!("  policy: {e}"),
+        }
+        match win::volume(&ep) {
+            Ok(v) => println!("  endpoint volume: {v}"),
+            Err(e) => println!("  endpoint volume: {e}"),
+        }
+    }
+}
+
+/// `at-rate RATE BACK LOG --ep ENDPOINT [--ep ...] -- CMD ARGS [+ CMD ARGS ...]`:
+/// sets each endpoint's default format (Windows' Sound settings, Advanced)
+/// to RATE, runs each command as a child process of this tool, then sets
+/// every endpoint to BACK (the format otherwise as found), whatever the
+/// commands did, and checks it reads BACK. Every change goes to LOG with its
+/// time.
+#[cfg(windows)]
+fn at_rate(a: &[String]) {
+    let rate: u32 = a.first().and_then(|s| s.parse().ok()).unwrap_or_else(|| usage());
+    let back: u32 = a.get(1).and_then(|s| s.parse().ok()).unwrap_or_else(|| usage());
+    let log = a.get(2).cloned().unwrap_or_else(|| usage());
+    let split = a.iter().position(|s| s == "--").unwrap_or_else(|| usage());
+    let eps: Vec<String> = a[3..split].chunks(2).map(|c| if c.len() == 2 && c[0] == "--ep" { c[1].clone() } else { usage() }).collect();
+    let cmds: Vec<Vec<String>> = a[split + 1..].split(|s| s == "+").filter(|c| !c.is_empty()).map(<[String]>::to_vec).collect();
+    if eps.is_empty() || cmds.is_empty() {
+        usage()
+    }
+    let note = |s: String| {
+        let line = format!("{} | {s}", win::now());
+        println!("[at-rate] {line}");
+        let mut old = std::fs::read_to_string(&log).unwrap_or_default();
+        old.push_str(&line);
+        old.push('\n');
+        if let Err(e) = std::fs::write(&log, old) {
+            eprintln!("[at-rate] can't write {log}: {e}");
+        }
+    };
+    let reads = |n: &str| win::endpoint(n).and_then(|ep| win::stored_format(&ep)).map(|f| win::describe(&f)).unwrap_or_else(|e| e);
+    // Every endpoint's device and mix format, read before any is written:
+    // an interface's endpoints share a clock, and setting one can move the
+    // others with it.
+    type Found = (String, Vec<u16>, Vec<u8>, Vec<u8>);
+    let mut found: Vec<Found> = Vec::new();
+    for n in &eps {
+        match win::endpoint(n).and_then(|ep| win::policy_format(&ep.id).map(|(d, m)| (ep.id.clone(), d, m))) {
+            Ok((id, d, m)) => {
+                note(format!("{n} | found: {}", win::describe(&d)));
+                found.push((n.clone(), id, d, m));
+            }
+            Err(e) => {
+                println!("[at-rate] {n}: {e}; nothing changed");
+                return;
+            }
+        }
+    }
+    let said = |r: &Result<(), String>| match r {
+        Ok(()) => "ok".to_string(),
+        Err(e) => format!("FAILED {e}"),
+    };
+    let mut set = 0;
+    let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for (n, id, dev, mix) in &found {
+            let (nd, nm) = (win::with_rate(dev, rate), win::with_rate(mix, rate));
+            set += 1;
+            let r = win::set_format(id, &nd, &nm);
+            std::thread::sleep(Duration::from_millis(500));
+            note(format!("{n} | {} -> {} | set {} | reads now: {}", win::describe(dev), win::describe(&nd), said(&r), reads(n)));
+            r?;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        for (n, ..) in &found {
+            note(format!("{n} | before the commands, reads: {}", reads(n)));
+        }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        for c in &cmds {
+            println!("[at-rate] running: {}", c.join(" "));
+            match std::process::Command::new(&exe).args(c).status() {
+                Ok(s) if s.success() => {}
+                Ok(s) => println!("[at-rate] {} ended: {s}", c[0]),
+                Err(e) => println!("[at-rate] {} didn't start: {e}", c[0]),
+            }
+        }
+        Ok::<(), String>(())
+    }));
+    match &body {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => println!("[at-rate] stopped: {e}"),
+        Err(_) => println!("[at-rate] stopped: a panic"),
+    }
+    // Back to BACK, each in the format it was found in otherwise; every one
+    // that was set (or tried), newest first. Twice if one doesn't read back.
+    for round in 0..2 {
+        for (n, id, dev, mix) in found.iter().take(set).rev() {
+            let (bd, bm) = (win::with_rate(dev, back), win::with_rate(mix, back));
+            let r = win::set_format(id, &bd, &bm);
+            std::thread::sleep(Duration::from_millis(500));
+            note(format!("{n} | put back: -> {} | {} | reads now: {}", win::describe(&bd), said(&r), reads(n)));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        // The final state from two sources: the stored format, and the
+        // rate a client is offered (cpal's default config).
+        let mut all = true;
+        for (n, ..) in &found {
+            let stored = win::endpoint(n).and_then(|ep| win::stored_format(&ep)).map(|f| u32::from_le_bytes([f[4], f[5], f[6], f[7]])).unwrap_or(0);
+            let offered = cpal::default_host().devices().unwrap().find(|d| name(d) == *n).and_then(|d| d.default_output_config().or_else(|_| d.default_input_config()).ok()).map(|c| c.sample_rate()).unwrap_or(0);
+            let ok = stored == back && offered == back;
+            all &= ok;
+            note(format!("{n} | final check: stored {stored} Hz, a client is offered {offered} Hz: {}", if ok { "BACK" } else { "NOT BACK" }));
+        }
+        if all {
+            break;
+        }
+        if round == 0 {
+            println!("[at-rate] not all back; once more");
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn formats() {
+    eprintln!("Windows only (elsewhere: set-rate)");
+}
+
+#[cfg(not(windows))]
+fn at_rate(_: &[String]) {
+    eprintln!("Windows only (elsewhere: set-rate)");
+}
+
+/// Hand-written COM calls (no crate added): the MMDevice API, the endpoint
+/// volume, and the policy interface the Sound control panel sets an
+/// endpoint's default format with (undocumented; its layout is the one in
+/// public use since Windows 7). Formats are raw WAVEFORMATEX(TENSIBLE) bytes.
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+
+    #[repr(C)]
+    struct Guid(u32, u16, u16, [u8; 8]);
+    #[repr(C)]
+    struct PropKey(Guid, u32);
+    /// PROPVARIANT: the tag, then a union of up to two pointers.
+    #[repr(C)]
+    struct PropVariant {
+        vt: u16,
+        _r: [u16; 3],
+        a: usize,
+        b: usize,
+    }
+
+    type Hr = i32;
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> Hr;
+        fn CoCreateInstance(clsid: *const Guid, outer: *mut c_void, ctx: u32, iid: *const Guid, out: *mut *mut c_void) -> Hr;
+        fn CoTaskMemFree(p: *mut c_void);
+        fn PropVariantClear(p: *mut PropVariant) -> Hr;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(t: *mut [u16; 8]);
+    }
+
+    const CLSID_ENUMERATOR: Guid = Guid(0xBCDE0395, 0xE52F, 0x467C, [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E]);
+    const IID_ENUMERATOR: Guid = Guid(0xA95664D2, 0x9614, 0x4F35, [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6]);
+    const IID_ENDPOINT_VOLUME: Guid = Guid(0x5CDF2C82, 0x841E, 0x4546, [0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A]);
+    const CLSID_POLICY: Guid = Guid(0x870AF99C, 0x171D, 0x4F9E, [0xAF, 0x0D, 0xE6, 0x3D, 0xF4, 0x0C, 0x2B, 0xC9]);
+    const IID_POLICY: Guid = Guid(0xF8679F50, 0x850A, 0x41CF, [0x9C, 0x72, 0x43, 0x0F, 0x29, 0x02, 0x90, 0xC8]);
+    const PKEY_FRIENDLY_NAME: PropKey = PropKey(Guid(0xA45C254E, 0xDF1C, 0x4EFD, [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0]), 14);
+    const PKEY_DEVICE_FORMAT: PropKey = PropKey(Guid(0xF19F064D, 0x082C, 0x4E27, [0xBC, 0x73, 0x68, 0x82, 0xA1, 0xBB, 0x8E, 0x4C]), 0);
+    const CLSCTX_ALL: u32 = 23;
+
+    /// An interface pointer, released on drop.
+    struct Com(*mut c_void);
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let f: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(slot(self.0, 2));
+                    f(self.0);
+                }
+            }
+        }
+    }
+
+    /// Entry `n` of the object's vtable.
+    unsafe fn slot(p: *mut c_void, n: usize) -> *const c_void {
+        *(*(p as *const *const *const c_void)).add(n)
+    }
+
+    fn ok(hr: Hr, what: &str) -> Result<(), String> {
+        if hr < 0 {
+            Err(format!("{what}: HRESULT 0x{:08X}", hr as u32))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn create(clsid: &Guid, iid: &Guid) -> Result<Com, String> {
+        unsafe {
+            // Apartment-threaded, as cpal's own calls; "already initialised
+            // otherwise" is fine too.
+            CoInitializeEx(null_mut(), 2);
+            let mut p = null_mut();
+            ok(CoCreateInstance(clsid, null_mut(), CLSCTX_ALL, iid, &mut p), "CoCreateInstance")?;
+            Ok(Com(p))
+        }
+    }
+
+    pub struct Endpoint {
+        pub name: String,
+        /// The endpoint id, NUL-terminated UTF-16.
+        pub id: Vec<u16>,
+        dev: Com,
+    }
+
+    unsafe fn wide(p: *const u16) -> Vec<u16> {
+        let mut v = Vec::new();
+        let mut i = 0;
+        while *p.add(i) != 0 {
+            v.push(*p.add(i));
+            i += 1;
+        }
+        v.push(0);
+        v
+    }
+
+    fn property(dev: &Com, key: &PropKey) -> Result<PropVariant, String> {
+        unsafe {
+            let mut store = null_mut();
+            let open: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> Hr = std::mem::transmute(slot(dev.0, 4));
+            ok(open(dev.0, 0, &mut store), "OpenPropertyStore")?;
+            let store = Com(store);
+            let mut v = PropVariant { vt: 0, _r: [0; 3], a: 0, b: 0 };
+            let get: unsafe extern "system" fn(*mut c_void, *const PropKey, *mut PropVariant) -> Hr = std::mem::transmute(slot(store.0, 5));
+            ok(get(store.0, key, &mut v), "IPropertyStore::GetValue")?;
+            Ok(v)
+        }
+    }
+
+    /// Every active endpoint, outputs and captures.
+    pub fn endpoints() -> Result<Vec<Endpoint>, String> {
+        let e = create(&CLSID_ENUMERATOR, &IID_ENUMERATOR)?;
+        let mut out = Vec::new();
+        unsafe {
+            let mut coll = null_mut();
+            let enumerate: unsafe extern "system" fn(*mut c_void, i32, u32, *mut *mut c_void) -> Hr = std::mem::transmute(slot(e.0, 3));
+            ok(enumerate(e.0, 2, 1, &mut coll), "EnumAudioEndpoints")?;
+            let coll = Com(coll);
+            let mut n = 0u32;
+            let count: unsafe extern "system" fn(*mut c_void, *mut u32) -> Hr = std::mem::transmute(slot(coll.0, 3));
+            ok(count(coll.0, &mut n), "GetCount")?;
+            let item: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> Hr = std::mem::transmute(slot(coll.0, 4));
+            for i in 0..n {
+                let mut d = null_mut();
+                ok(item(coll.0, i, &mut d), "Item")?;
+                let dev = Com(d);
+                let mut idp: *mut u16 = null_mut();
+                let get_id: unsafe extern "system" fn(*mut c_void, *mut *mut u16) -> Hr = std::mem::transmute(slot(dev.0, 5));
+                ok(get_id(dev.0, &mut idp), "GetId")?;
+                let id = wide(idp);
+                CoTaskMemFree(idp as *mut c_void);
+                let mut v = property(&dev, &PKEY_FRIENDLY_NAME)?;
+                let name = if v.vt == 31 { String::from_utf16_lossy(&wide(v.a as *const u16)[..]).trim_end_matches('\0').to_string() } else { "?".into() };
+                PropVariantClear(&mut v);
+                out.push(Endpoint { name, id, dev });
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn endpoint(name: &str) -> Result<Endpoint, String> {
+        let mut v: Vec<Endpoint> = endpoints()?.into_iter().filter(|e| e.name == name).collect();
+        match v.len() {
+            1 => Ok(v.remove(0)),
+            n => Err(format!("{n} active endpoints named {name}")),
+        }
+    }
+
+    unsafe fn format_at(p: *const u8) -> Vec<u8> {
+        let extra = std::ptr::read_unaligned(p.add(16) as *const u16) as usize;
+        std::slice::from_raw_parts(p, 18 + extra).to_vec()
+    }
+
+    /// The endpoint's device format as stored (PKEY_AudioEngine_DeviceFormat).
+    pub fn stored_format(ep: &Endpoint) -> Result<Vec<u8>, String> {
+        let mut v = property(&ep.dev, &PKEY_DEVICE_FORMAT)?;
+        // VT_BLOB: the size, then the data.
+        let f = if v.vt == 65 && v.b != 0 { Ok(unsafe { format_at(v.b as *const u8) }) } else { Err(format!("no stored format (type {})", v.vt)) };
+        unsafe { PropVariantClear(&mut v) };
+        f
+    }
+
+    /// The device format and the mix format, through the policy interface.
+    pub fn policy_format(id: &[u16]) -> Result<(Vec<u8>, Vec<u8>), String> {
+        let p = create(&CLSID_POLICY, &IID_POLICY)?;
+        unsafe {
+            let mut m: *mut u8 = null_mut();
+            let mix: unsafe extern "system" fn(*mut c_void, *const u16, *mut *mut u8) -> Hr = std::mem::transmute(slot(p.0, 3));
+            ok(mix(p.0, id.as_ptr(), &mut m), "GetMixFormat")?;
+            let mixf = format_at(m);
+            CoTaskMemFree(m as *mut c_void);
+            let mut d: *mut u8 = null_mut();
+            let dev: unsafe extern "system" fn(*mut c_void, *const u16, i32, *mut *mut u8) -> Hr = std::mem::transmute(slot(p.0, 4));
+            ok(dev(p.0, id.as_ptr(), 0, &mut d), "GetDeviceFormat")?;
+            let devf = format_at(d);
+            CoTaskMemFree(d as *mut c_void);
+            Ok((devf, mixf))
+        }
+    }
+
+    /// Sets the endpoint's default (device) format and its mix format.
+    pub fn set_format(id: &[u16], dev: &[u8], mix: &[u8]) -> Result<(), String> {
+        let p = create(&CLSID_POLICY, &IID_POLICY)?;
+        unsafe {
+            let set: unsafe extern "system" fn(*mut c_void, *const u16, *const u8, *const u8) -> Hr = std::mem::transmute(slot(p.0, 6));
+            ok(set(p.0, id.as_ptr(), dev.as_ptr(), mix.as_ptr()), "SetDeviceFormat")
+        }
+    }
+
+    /// The same format at another rate.
+    pub fn with_rate(f: &[u8], rate: u32) -> Vec<u8> {
+        let mut f = f.to_vec();
+        let align = u16::from_le_bytes([f[12], f[13]]) as u32;
+        f[4..8].copy_from_slice(&rate.to_le_bytes());
+        f[8..12].copy_from_slice(&(rate * align).to_le_bytes());
+        f
+    }
+
+    pub fn describe(f: &[u8]) -> String {
+        let u16_at = |i: usize| u16::from_le_bytes([f[i], f[i + 1]]);
+        let rate = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
+        let (tag, ch, bits) = (u16_at(0), u16_at(2), u16_at(14));
+        // WAVE_FORMAT_EXTENSIBLE: the valid bits and the subformat's first field.
+        let (kind, valid) = if tag == 0xFFFE && f.len() >= 40 { (u16_at(24), u16_at(18)) } else { (tag, bits) };
+        let kind = match kind {
+            1 => "PCM",
+            3 => "float",
+            _ => "other",
+        };
+        format!("{rate} Hz, {valid}-bit {kind} (in {bits}), {ch} ch")
+    }
+
+    pub fn volume(ep: &Endpoint) -> Result<String, String> {
+        unsafe {
+            let mut p = null_mut();
+            let activate: unsafe extern "system" fn(*mut c_void, *const Guid, u32, *mut c_void, *mut *mut c_void) -> Hr = std::mem::transmute(slot(ep.dev.0, 3));
+            ok(activate(ep.dev.0, &IID_ENDPOINT_VOLUME, CLSCTX_ALL, null_mut(), &mut p), "Activate")?;
+            let v = Com(p);
+            let f32_get: unsafe extern "system" fn(*mut c_void, *mut f32) -> Hr = std::mem::transmute(slot(v.0, 8));
+            let (mut level, mut scalar) = (0f32, 0f32);
+            ok(f32_get(v.0, &mut level), "GetMasterVolumeLevel")?;
+            let f32_get: unsafe extern "system" fn(*mut c_void, *mut f32) -> Hr = std::mem::transmute(slot(v.0, 9));
+            ok(f32_get(v.0, &mut scalar), "GetMasterVolumeLevelScalar")?;
+            let mut n = 0u32;
+            let count: unsafe extern "system" fn(*mut c_void, *mut u32) -> Hr = std::mem::transmute(slot(v.0, 5));
+            ok(count(v.0, &mut n), "GetChannelCount")?;
+            let chan: unsafe extern "system" fn(*mut c_void, u32, *mut f32) -> Hr = std::mem::transmute(slot(v.0, 12));
+            let mut per = Vec::new();
+            for i in 0..n {
+                let mut x = 0f32;
+                ok(chan(v.0, i, &mut x), "GetChannelVolumeLevel")?;
+                per.push(format!("{x:+.4}"));
+            }
+            let mut mute = 0i32;
+            let get_mute: unsafe extern "system" fn(*mut c_void, *mut i32) -> Hr = std::mem::transmute(slot(v.0, 15));
+            ok(get_mute(v.0, &mut mute), "GetMute")?;
+            let mut hw = 0u32;
+            let support: unsafe extern "system" fn(*mut c_void, *mut u32) -> Hr = std::mem::transmute(slot(v.0, 19));
+            ok(support(v.0, &mut hw), "QueryHardwareSupport")?;
+            let (mut lo, mut hi, mut step) = (0f32, 0f32, 0f32);
+            let range: unsafe extern "system" fn(*mut c_void, *mut f32, *mut f32, *mut f32) -> Hr = std::mem::transmute(slot(v.0, 20));
+            ok(range(v.0, &mut lo, &mut hi, &mut step), "GetVolumeRange")?;
+            Ok(format!(
+                "master {level:+.4} dB (scalar {scalar:.4}), channels [{}] dB, mute {}, range {lo:+.2}..{hi:+.2} dB step {step:.4}, hardware support mask 0x{hw:X} (1 volume, 2 mute, 4 meter)",
+                per.join(", "),
+                mute != 0
+            ))
+        }
+    }
+
+    /// The local time, to the millisecond.
+    pub fn now() -> String {
+        let mut t = [0u16; 8];
+        unsafe { GetLocalTime(&mut t) };
+        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} local", t[0], t[1], t[3], t[4], t[5], t[6], t[7])
+    }
+}
+
+// ───────────── the tool's own proof ─────────────
+
+/// The analysis on made-up recordings, no device: a clean A/A (the signal
+/// itself, and the signal through a -3.01 dB 24-bit path) must null, and
+/// each planted fault must be caught by the check meant for it. Writes the
+/// output to the paths given, too.
+fn selftest() {
+    let mut rep = String::new();
+    let mut fails = 0;
+    let mut check = |rep: &mut String, what: &str, pass: bool| {
+        let _ = writeln!(rep, "{} {what}", if pass { "PASS" } else { "FAIL" });
+        fails += usize::from(!pass);
+    };
+    let rate = 48_000;
+    let (sig, _) = test_signal(rate);
+    let lag = 12_345usize;
+    let path = |x: &[f32], g: f64, q24: bool| -> Vec<f32> {
+        let mut c = vec![0f32; lag];
+        c.extend(x.iter().map(|&v| {
+            let y = v as f64 * g;
+            (if q24 { (y * 8_388_608.0).round() / 8_388_608.0 } else { y }) as f32
+        }));
+        c.extend(std::iter::repeat_n(0.0, rate as usize));
+        c
+    };
+    let g = std::f64::consts::FRAC_1_SQRT_2;
+
+    let _ = writeln!(rep, "# A/A 1: the test file recorded as itself");
+    let n = null_stats(&path(&sig, 1.0, false), &sig, rate, &mut rep).unwrap();
+    check(&mut rep, "lag found exactly, every sample bit-equal, gain 0 dB, no drift", n.lag == lag && n.exact == sig.len() && n.gain_db == 0.0 && n.drift == 0);
+
+    let _ = writeln!(rep, "# A/A 2: through a 1/sqrt(2) gain and 24-bit rounding (the M2's loopback at 48 kHz)");
+    let n = null_stats(&path(&sig, g, true), &sig, rate, &mut rep).unwrap();
+    check(&mut rep, "gain -3.0103 dB, residual (gain off) under -140 dBFS, no drift", n.lag == lag && (n.gain_db + 3.0103).abs() < 1e-3 && n.peak_g < -140.0 && n.rms_g < -145.0 && n.drift == 0);
+
+    let _ = writeln!(rep, "# fault 1: one -60 dBFS click planted at 6.000 s");
+    let mut c = path(&sig, g, true);
+    c[lag + 6 * rate as usize] += 1e-3;
+    let n = null_stats(&c, &sig, rate, &mut rep).unwrap();
+    check(&mut rep, "found at 6.000 s, residual peak (gain off) -60 dBFS", (n.worst_at - 6.0).abs() < 1e-6 && (n.peak_g + 60.0).abs() < 0.1);
+
+    let _ = writeln!(rep, "# fault 2: one sample dropped at 7.000 s (a lost frame)");
+    let mut c = path(&sig, g, true);
+    c.remove(lag + 7 * rate as usize);
+    let n = null_stats(&c, &sig, rate, &mut rep).unwrap();
+    check(&mut rep, "drift -1 frame", n.drift == -1);
+
+    let _ = writeln!(rep, "# fault 3: a 0.1 dB louder path");
+    let n = null_stats(&path(&sig, 10f64.powf(0.1 / 20.0), true), &sig, rate, &mut rep).unwrap();
+    check(&mut rep, "gain +0.100 dB", (n.gain_db - 0.1).abs() < 1e-3);
+
+    let _ = writeln!(rep, "# fault 4: the signal 0.2 dB louder from 5 s on (a level step)");
+    let mut c = path(&sig, g, true);
+    for v in &mut c[lag + 5 * rate as usize..] {
+        *v *= 10f32.powf(0.2 / 20.0);
+    }
+    let n = null_stats(&c, &sig, rate, &mut rep).unwrap();
+    check(&mut rep, "residual (gain off) above -60 dBFS", n.peak_g > -60.0);
+
+    let ref48 = offline(48_000, true, 512, SONG_SECS);
+    let _ = writeln!(rep, "# onsets A/A: the 48 kHz render against itself");
+    let (c0, off) = measure(&ref48, 48_000, &ref48, &mut rep);
+    check(&mut rep, "pitch 0 cents, every onset error 0", c0.abs() < 1e-3 && off.as_ref().is_some_and(|o| o.iter().all(|v| v.abs() < 1e-9)));
+
+    let _ = writeln!(rep, "# fault 5: one sample inserted at 10.000 s (the notes after it late)");
+    let mut x = ref48.clone();
+    x.insert(10 * 48_000, x[10 * 48_000]);
+    x.pop();
+    let (_, off) = measure(&x, 48_000, &ref48, &mut rep);
+    let late = off.as_ref().map(|o| o.iter().zip(STARTS).filter(|(v, s)| *s as f64 / 1920.0 > 10.0 && (*v - 1.0).abs() < 1e-3).count());
+    let early = off.as_ref().map(|o| o.iter().zip(STARTS).filter(|(v, s)| (*s as f64 / 1920.0) < 10.0 && v.abs() < 1e-9).count());
+    let after = STARTS.iter().filter(|&&s| s as f64 / 1920.0 > 10.0).count();
+    check(&mut rep, "the notes after 10 s are +1.000 sample late, the ones before exact", late == Some(after) && early == Some(STARTS.len() - after));
+
+    let _ = writeln!(rep, "# fault 6: the song 5 cents sharp (read at 48 kHz, made at 48,138.9 Hz)");
+    let sharp = 48_000.0 * 2f64.powf(5.0 / 1200.0);
+    let x: Vec<f32> = (0..ref48.len())
+        .map(|i| {
+            let t = i as f64 * sharp / 48_000.0;
+            let (k, fr) = (t as usize, t.fract() as f32);
+            if k + 1 < ref48.len() {
+                ref48[k] * (1.0 - fr) + ref48[k + 1] * fr
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let (c5, _) = measure(&x, 48_000, &ref48, &mut rep);
+    check(&mut rep, "pitch +5.0 cents", (c5 - 5.0).abs() < 0.05);
+
+    let _ = writeln!(rep, "\n{} check(s) failed", fails);
+    println!("{rep}");
+    for p in std::env::args().skip(2) {
+        std::fs::write(&p, &rep).unwrap();
+    }
+    if fails > 0 {
+        std::process::exit(1);
+    }
+}
+
 // ───────────── analysis ─────────────
 
+/// What a null found (for `selftest`'s checks).
+struct Null {
+    lag: usize,
+    exact: usize,
+    gain_db: f64,
+    /// The best lag at the end minus the one at the start, frames.
+    drift: i64,
+    /// The residual with the gain taken off, dBFS.
+    rms_g: f64,
+    peak_g: f64,
+    /// Where the residual (as recorded) is largest, s.
+    worst_at: f64,
+}
+
 /// Aligns `cap` with `want` (capture frame = want frame + lag) and reports
-/// the null: residual level, exactness, gain, drift, clipping. The lag.
+/// the null: residual level, exactness, gain, drift, clipping.
 fn null(cap: &[f32], want: &[f32], rate: u32, rep: &mut String) -> Option<usize> {
+    null_stats(cap, want, rate, rep).map(|n| n.lag)
+}
+
+fn null_stats(cap: &[f32], want: &[f32], rate: u32, rep: &mut String) -> Option<Null> {
     let first = |x: &[f32], from: usize| x[from..].iter().position(|v| v.abs() > 1e-3).map(|p| p + from);
     let (Some(w0), Some(c0)) = (first(want, 0), first(cap, 0)) else {
         let _ = writeln!(rep, "  null: no signal in the capture (peak {:.1} dBFS)", db(peak(cap)));
@@ -647,9 +1186,9 @@ fn null(cap: &[f32], want: &[f32], rate: u32, rep: &mut String) -> Option<usize>
         lag_end - lag,
         (last - w0) as f64 / r
     );
+    let res_g: Vec<f32> = got.iter().zip(want).map(|(a, b)| (*a as f64 - g * *b as f64) as f32).collect();
     if (g - 1.0).abs() > 1e-6 {
         // A gain in the path (an OS volume below full): the null with it taken off.
-        let res_g: Vec<f32> = got.iter().zip(want).map(|(a, b)| (*a as f64 - g * *b as f64) as f32).collect();
         let _ = writeln!(rep, "  with the gain taken off: residual rms {:.1} dBFS, peak {:.1} dBFS", db(rms(&res_g)), db(peak(&res_g)));
     }
     // Where the residual is largest, and what it holds.
@@ -657,7 +1196,14 @@ fn null(cap: &[f32], want: &[f32], rate: u32, rep: &mut String) -> Option<usize>
     if vmax > lsb {
         let _ = writeln!(rep, "  largest difference {:.3e} at {:.4} s (want {:.6}, got {:.6})", vmax, imax as f64 / r, want[imax], got[imax]);
     }
-    Some(lag_u)
+    // With a gain in the path the difference above is the gain's; a fault
+    // shows where the residual with the gain off is largest.
+    let (gmax, gv) = res_g.iter().enumerate().fold((0, 0f32), |m, (i, v)| if v.abs() > m.1 { (i, v.abs()) } else { m });
+    if (g - 1.0).abs() > 1e-6 && gv > 0.0 {
+        let _ = writeln!(rep, "  largest difference with the gain off {:.3e} at {:.4} s", gv, gmax as f64 / r);
+    }
+    let worst = if (g - 1.0).abs() > 1e-6 { gmax } else { imax };
+    Some(Null { lag: lag_u, exact, gain_db: 20.0 * g.log10(), drift: lag_end - lag, rms_g: db(rms(&res_g)), peak_g: db(peak(&res_g)), worst_at: worst as f64 / r })
 }
 
 /// The least-squares gain from `want` to `got`.
