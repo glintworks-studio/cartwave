@@ -46,6 +46,25 @@ Layout:
 - `crates/ui`: the library (views, theme, state; reusable in a plugin host).
 - `crates/app`: the standalone window (the `cartwave` executable). `--render-demo DIR` renders the demo offline to WAV.
 
+## macOS: why Cartwave isn't notarised by Apple (yet)
+
+Cartwave is free and open source. On a Mac, an app only opens without warnings if its developer
+pays Apple $99 every year for a developer membership and sends each release to Apple for
+notarisation. There is no free route for an open-source project like ours: Apple's fee waiver
+covers only nonprofits, schools and government bodies.
+
+We don't think a yearly fee should stand between free software and the people who use it. So until
+donations or sponsorship cover it, Cartwave's macOS builds are not notarised. Every build is made
+in public, from this repository, by our automated builds, and you can build it yourself from
+source.
+
+**Opening it the first time (macOS 15 and later):**
+
+1. Open Cartwave. macOS says it can't verify the developer; click **Done**.
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway**
+   next to Cartwave.
+3. Confirm with your password. From then on it opens normally.
+
 ## Controls
 
 | Where | Input | Action |
