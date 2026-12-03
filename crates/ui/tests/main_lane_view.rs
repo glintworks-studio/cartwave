@@ -4,6 +4,9 @@
 //! the mouse. The pictures are left in the build folder's `tmp`.
 
 use ui::automation::{AutoOwner, Envelope, Pt};
+use ui::theme::tokens::AUTO_POINT_D;
+use ui::views::main_track::MainLane;
+use ui::views::{gfx, lane_grid};
 use ui::{tempo, AppEvent, AppState, Signals};
 use vizia::backend::{BackendContext, WindowDescription};
 use vizia::events::EventManager;
@@ -79,6 +82,44 @@ impl App {
             (px[i], px[i + 1], px[i + 2])
         }
     }
+
+    /// Main's lane area as its view draws it (device px, whole: `gfx::snap`
+    /// of the view's bounds), from the layout, not from the picture.
+    fn main_lane_rect(&mut self) -> vg::Rect {
+        let cx = self.cx.context();
+        let all: Vec<Entity> = (&cx.tree).into_iter().collect();
+        let ecx = EventContext::new(cx);
+        let e = all.into_iter().find(|e| ecx.get_view_with::<MainLane>(*e).is_some()).expect("Main's lane view");
+        let b = self.cx.cache().get_bounds(e);
+        gfx::snap(vg::Rect::from_xywh(b.x, b.y, b.w, b.h))
+    }
+
+    /// The device-px columns of the grid lines drawn in a lane over `r`: the
+    /// grid in effect, by the drawing's own maths (`lane_grid::each_line`),
+    /// each line a hairline wide.
+    fn grid_columns(&self, r: vg::Rect) -> Vec<i32> {
+        let s = self.scale;
+        let (view, ticks) = self.s.arrangement.with_untracked(|a| (a.view, a.grid().ticks));
+        let hl = gfx::hairline(s) as i32;
+        let mut cols = vec![];
+        lane_grid::each_line(&view, ticks, r.left, r.width(), s, |x, _| cols.extend(x as i32..x as i32 + hl));
+        cols
+    }
+
+    /// The device-px columns the breakpoint dots of Main's tempo envelope
+    /// cover over `r`: `AUTO_POINT_D` wide round each point's x, and a pixel
+    /// each side for their antialiasing.
+    fn dot_columns(&self, r: vg::Rect) -> Vec<i32> {
+        let s = self.scale;
+        let (view, ts) = self.s.arrangement.with_untracked(|a| (a.view, a.automation.get(&key()).map(|e| e.points.iter().map(|p| p.t).collect::<Vec<_>>()).unwrap_or_default()));
+        let reach = AUTO_POINT_D * 0.5 * s + 1.0;
+        let mut cols = vec![];
+        for t in ts {
+            let x = r.left + view.tick_to_x(t as f64) as f32 * s;
+            cols.extend((x - reach).floor() as i32..(x + reach).ceil() as i32);
+        }
+        cols
+    }
 }
 
 fn key() -> (AutoOwner, String) {
@@ -124,15 +165,33 @@ fn mains_lane_on_screen() {
             a.auto_lane_choose(MAIN, 0, 1);
         });
         app.s.lane_scroll.set(0.0);
+        app.frame();
+        // The grid lines' columns (T33: the grid in effect, here 1/16 at
+        // the default zoom) and the breakpoint's, from the layout and the
+        // drawing's own maths.
+        let area = app.main_lane_rect();
+        let grid = app.grid_columns(area);
+        let dots = app.dot_columns(area);
         let px = app.draw(&format!("song_tempo_{scale}x"));
         let on = row(&px);
         assert_eq!(off - on, 73.0, "{scale}x: the row gives a lane's height, a row and a hairline");
-        // The lane: 72 px of #111111 (Bar and beat lines aside) and the
-        // row hairline, from 73 px under the row's top.
+        // The lane: 72 px of #111111 and the row hairline, from 73 px under
+        // the row's top. Every device column of the lane is checked but the
+        // grid lines' and the breakpoint's own: in each, the rows are the
+        // ground, and the line (170 BPM is the middle of 40 ... 300) with a
+        // few rows of its antialiasing round 35.5 px; nothing else anywhere.
         let top = on + 73.0;
-        let band: Vec<_> = (0..72).map(|k| px(lane_x, top + k as f32)).collect();
-        let foreign = band.iter().filter(|p| **p != BAND && **p != LINE).count();
-        assert!(foreign <= 4, "{scale}x: {foreign} rows of the band are neither its ground nor the line: {band:?}");
+        let cols: Vec<i32> = (area.left as i32..area.right as i32).filter(|c| !grid.contains(c) && !dots.contains(c)).collect();
+        assert!(!grid.is_empty() && cols.len() * 2 > area.width() as usize, "{scale}x: {} of {} columns are lines", grid.len(), area.width());
+        for c in cols {
+            let band: Vec<_> = (0..72).map(|k| px(c as f32 / scale, top + k as f32)).collect();
+            let foreign = band.iter().filter(|p| **p != BAND && **p != LINE).count();
+            assert!(foreign <= 4, "{scale}x, device column {c}: {foreign} rows of the band are neither its ground nor the line: {band:?}");
+            let away: Vec<_> = (0..72).filter(|k| (*k as f32 - 35.5).abs() > 2.5 && band[*k] != BAND).map(|k| (k, band[k])).collect();
+            assert!(away.is_empty(), "{scale}x, device column {c}: away from the line, (row, colour) not the ground: {away:?}");
+            let y: Vec<f32> = (0..72).filter(|k| band[*k] == LINE).map(|k| k as f32).collect();
+            assert!(!y.is_empty() && (y.iter().sum::<f32>() / y.len() as f32 - 35.5).abs() <= 1.5, "{scale}x, device column {c}: the line is at {y:?}");
+        }
         assert_eq!(px(lane_x, top + 72.0), HAIRLINE, "{scale}x: the hairline");
         // The line: 170 BPM is the middle of 40 ... 300.
         let y: Vec<f32> = (0..72).map(|k| k as f32).filter(|k| px(lane_x, top + k) == LINE).collect();
