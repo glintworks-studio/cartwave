@@ -1,7 +1,8 @@
 # VISION: Cartwave
 
-*Draft for CEO sign-off · 2026-11-25, updated 2026-11-26 (the meeting) · Owners: Product (Marcus)
-and Design (Sam) · Sound design: Mika Torres*
+*Draft for CEO sign-off · 2026-11-25, updated 2026-11-26 (the meeting) and 2026-12-03 (the new
+direction: the hardware target and the checker, hardware export, phases A–D; **draft, waiting for
+the CEO's sign-off**) · Owners: Product (Marcus) and Design (Sam) · Sound design: Mika Torres*
 
 **Every prompt, spec and review starts from this page.** If a change conflicts with it,
 the change is wrong, or this page needs updating first, with the CEO's sign-off.
@@ -17,12 +18,21 @@ the change is wrong, or this page needs updating first, with the CEO's sign-off.
 ---
 
 ## The one-liner
-**Make chiptune music as easily as in Ableton, with the power of a modern retro-sound
-instrument, and real-hardware authenticity whenever you want it.**
+**Cartwave is a chiptune DAW with Ableton's workflow:** make chiptune music as easily as in
+Ableton, with the power of a modern retro-sound instrument, and a song that plays on the real
+console whenever you want it.
 
 ## Who it's for
 Indie game developers and musicians who already know a modern DAW. **Ableton Live is the
-only workflow reference.** Tracker conventions are not a design input.
+only workflow reference.** Tracker conventions are not a design input: purists get frame-level
+control through the piano roll's effect lane (phase B), not through a tracker view.
+
+Three audiences, each with its own must (the creators research, December 2026):
+- **Hardware purists and homebrew game developers** must get a file that runs on the console
+  and sounds the same as the editor: the checker and hardware export (phase A).
+- **Chip-sound producers** must get the chip inside their DAW: the plugin and MIDI input
+  (phase B).
+- **Newcomers** must not meet hexadecimal on day one: the newcomer path (every phase).
 
 ## The three pillars
 1. **As easy as Ableton.** If an Ableton user reaches for a behaviour (a double-click, a
@@ -30,8 +40,10 @@ only workflow reference.** Tracker conventions are not a design input.
 2. **As powerful as a professional retro instrument library.** Rich, playable sounds:
    polyphony, layering, modulation, effects and a big preset library, across many classic
    sound chips over time.
-3. **Authentic when you want it.** Load a hardware profile, lock a track, and it plays
-   exactly like the real chip.
+3. **Authentic when you want it.** Give the project a hardware target, and a checker tells
+   you, exactly, anything the real console can't play. When the checker is clear, the song
+   you hear is the song the console plays: the export runs the same sound engine as the
+   editor.
 
 ## Design principles
 1. **Copy behaviour, never identity.** We match Ableton's *workflow conventions*, not its
@@ -40,10 +52,12 @@ only workflow reference.** Tracker conventions are not a design input.
    one of them goes.
 3. **Nothing pretends to work.** A control that does nothing in the current state is hidden
    or clearly disabled, with the reason on hover (in the status bar: there are no tooltips).
-4. **Authenticity is opt-in, per track.** Studio tracks are the default. The rules apply only
-   where the user chose them.
-5. **Warn, don't surprise.** Any action that would break an active hardware profile asks
-   first, and offers a way forward, not just "are you sure?".
+4. **Authenticity is opt-in, per project, and never a lock.** A project has no hardware
+   target by default. With one, nothing is blocked: the checker marks what the hardware can't
+   do, and only a **strict** export refuses.
+5. **Warn, don't surprise, and never be wrong.** The checker says why, and offers a way
+   forward (Fit to hardware, where one applies). Its rules are exact: a rule the real hardware
+   doesn't have is a bug (creators object to *wrong* restrictions more than to any).
 6. **Ask only when it matters.** No dialog when nothing conflicts.
 7. **Game-ready output.** Seamless loops, stems and sensible loudness are core features.
 8. **Fast and glitch-free on ordinary computers.** PERF.md and ENGINE.md budgets are
@@ -55,11 +69,17 @@ only workflow reference.** Tracker conventions are not a design input.
 *Decided 2026-11-26:* principle 9 is open core (it was "open source"); hover help goes to the
 status bar (principle 3).
 
+*Decided 2026-12-03 (draft):* principles 4 and 5 are rewritten for the checker (they were
+"authenticity is opt-in, per track" and "any action that would break an active profile asks
+first").
+
 ## The core model
 
 ### Tracks are instruments
-There are two kinds of track: **studio tracks** (the default: no hardware rules) and
-**hardware-locked tracks** (🔒, below). "Studio" means *unrestricted*, not a pricing tier.
+Every track is an instrument. In a project with a **hardware target** (below), a track plays
+on one of the console's real **channels**; any track can instead be a **studio track** (no
+channel: unrestricted). "Studio" means *unrestricted*, not a pricing tier. There are no
+locked tracks.
 
 - **Studio tracks are unlimited, as in Ableton:** any number of tracks, unlimited polyphony
   and unlimited effects per track. The only limit is the computer's CPU, which a CPU meter
@@ -77,11 +97,12 @@ There are two kinds of track: **studio tracks** (the default: no hardware rules)
 ### Instruments
 - **Chip Synth** is the main instrument. Its **Voice** selector picks the sound source:
   **Pulse · Triangle · Noise · VRC6 Pulse · VRC6 Saw**. A preset remembers its voice.
-- **DPCM Sampler** is a separate instrument. **FM Synth** arrives with the arcade board.
-- **Studio-only controls:** Unison, Detune and pulse-width drift. A locked track never shows
-  them.
-- **On a locked track** the voice is fixed to the real channel, only that channel's controls
-  are shown, and the device is drawn **dimmed** (labels stay readable, ≥ 4.5:1).
+- **DPCM Sampler** is a separate instrument. **FM Synth** arrives with the Genesis.
+- **Studio-only controls:** Unison, Detune and pulse-width drift. They always work; on a track
+  that plays on a hardware channel the checker marks them (the console has none).
+- **On a hardware channel** the voice is the channel's, and the device shows which of its
+  controls the console has. Nothing is dimmed or hidden for being "not hardware": it is
+  marked by the checker instead.
 - Reference: `docs/design/meeting-2026-11-26/workflow-chip-synth.*` (locked for layout).
 
 *Built in 4a:* a track is typed by its voice (Pulse, Triangle, Noise, DPCM, VRC6 Pulse, Saw:
@@ -100,61 +121,89 @@ the macros (format 9).
 Every track runs **MIDI effects → instrument → audio effects**. Devices are dragged from the
 browser onto any track, including Main.
 - **MIDI effects:** **Chip Arp** (chords into frame-locked arpeggios), **Chord** and **Scale**.
-  On a locked track they are allowed only if the result stays one note at a time; otherwise
-  they ask first.
-- **Audio effects:** **Compressor, Limiter, Delay and Reverb.** **None on locked tracks** (the
-  real chip has none): adding one asks first (**Unlock track** · **Cancel**). **Always allowed
-  on Main**, which comes after the chip mix.
+  On a hardware channel the checker marks a result that isn't one note at a time.
+- **Audio effects:** **Compressor, Limiter, Delay and Reverb.** Allowed on every track; on a
+  hardware channel the checker marks them (the real chip has none). **Always allowed on
+  Main**, which comes after the chip mix; the hardware export bypasses Main.
 
 *Built in 4a:* no MIDI or audio effects exist yet, and Main has no device slot (its OUT badge
 and output device only). **To change in the device-chain batch** (MIDI effects, then audio
 effects).
 
 *Decided 2026-11-26:* this section is new; it answers the "first effects set" question.
+*Changed 2026-12-03 (draft):* effects on hardware channels are marked by the checker instead of
+asking to unlock.
 
-### Hardware profiles and locked tracks
-- A **hardware profile** is a rulebook for one real console setup: which chips, how many
-  channels of each kind, and what each channel can do. The first profiles are **2A03** and
-  **2A03 + VRC6**. More consoles arrive as more profiles.
-- **Authentic presets** belong to a profile and live in the browser's **Hardware** folder.
-  Loading one puts the project under that profile (if it isn't already) and **locks the
-  track**: 🔒 2A03 / 🔒 VRC6, shown on the track header and on the preset in the browser.
-- **A locked track follows the real chip:** one note at a time, only the controls the
-  hardware has, no audio effects, and MIDI effects only while the result stays one note at a
-  time. Unavailable controls are hidden, not broken.
-- **Locked tracks in the mixer:** the fader is pinned at 0 dB and the pan centred. Locking a
-  track whose fader or pan isn't neutral asks to reset them; unlocking restores them.
-- **Click the lock to unlock:** the track becomes a studio track that sounds the same, with
-  polyphony and effects.
+### The hardware target and the checker
+*Decided 2026-12-03 (draft): this section replaces "Hardware profiles and locked tracks".*
+
+- A project can have a **hardware target**: one real console setup. The first targets are
+  **NES (2A03)** and **Famicom + VRC6**. More consoles arrive as more targets. The default is
+  **none** (a studio project).
+- **The checker** marks everything in the project the target can't play: too many tracks for
+  its channels, a chord on a channel, a note outside a channel's range, studio-only controls,
+  effects, a fader or pan the console doesn't have, DPCM that doesn't fit, a song too large
+  for the export. **Warn by default:** nothing is blocked, the marks sit where the problem is
+  (track header, note, device, mixer strip) and in one report. **A strict export refuses**
+  while any mark remains, and says which.
+- **The rules are exact.** Every rule is the real hardware's, cited from its documentation
+  (`docs/specs/phase-a-checker-export.md`). Something the hardware does, even oddly (a VRC6
+  saw rate above 42, a triangle at period 0), is not marked as an error. A rule that is wrong
+  is a bug, fixed like one.
+- **Channels:** under a target, each track plays on one of the console's channels (assigned
+  automatically, changeable in the track header), or is a studio track. A studio track is
+  heard in the editor and marked by the checker: it isn't in the hardware export.
+- **The checker is the list of differences.** When it is clear, what you hear is what the
+  console plays. Every mark is something the editor plays that the hardware export won't.
+- **Authentic presets** belong to a target and live in the browser's **Hardware** folder.
+  Loading one sets the project's target (if it has none) and puts the track on a channel.
 - **Channel budget**, shown for the project: e.g. *Pulse 2/2 · Triangle 1/1 · Noise 1/1 ·
   DPCM 0/1 · VRC6 Pulse 1/2 · Saw 0/1*. It turns red when over.
-  **All tracks locked + within budget = the song plays on real hardware.**
+  **Checker clear = the song plays on real hardware.**
 - **One expansion chip per project**, as on a real cartridge.
 - **The Main track** is pinned at the bottom: a black strip (black is reserved for it), PEAK,
-  and a master fader that **always works, even when every track is locked**. Main's devices
-  come after the chip mix (above). Reference: `docs/design/meeting-2026-11-26/main-track.*`.
-- **Under the hood:** locked tracks share one virtual console and its real (non-linear)
-  mixer. Studio tracks each get their own chip instance, a normal mixer and effects.
-- **Profile warnings:** any action that would break the active profile asks first. Examples:
-  adding an effect to a locked track, adding a chord, a note outside the chip's range, a
-  third pulse track, a preset from a different expansion chip. The options: **Unlock track** ·
-  **Fit to hardware** (where one applies) · **Cancel**.
+  and a master fader that always works. Main's devices come after the chip mix (above).
+  Reference: `docs/design/meeting-2026-11-26/main-track.*`.
+- **Under the hood:** tracks on hardware channels play through **one virtual console**: our
+  own 6502 sound engine running in our emulator, with the console's real (non-linear) mixer
+  ("Editor = export", below). Studio tracks each get their own chip instance, a normal mixer
+  and effects.
+- **Fit to hardware** stays wherever one applies (fold a note into range, reduce a chord, the
+  last note wins). It is offered by the checker's mark, not forced by a dialog.
+- **No locks.** Locked tracks (🔒), "Reset and lock", pinned faders and pans, and the dialogs
+  that asked before breaking a profile are gone. Faders and pans work on every track; on a
+  hardware channel the checker marks a fader that isn't at 0 dB or a pan that isn't centred.
+- **Old projects move over and sound exactly the same:** a locked track becomes a track on the
+  same channel, the profile becomes the target, and every corpus project renders to the same
+  hash before and after (the spec says how this is proven).
 
-*Built in 4a:* the locked fader and pan, "Reset and lock", restore on unlock, and the Main
-track (black strip, PEAK, a master fader after the whole mix) are done (UX.md §4e). The Main
-row was built from the prompt's text because its board was missing (RUNLOG B4A-D1, D15); the
-board is now in the pack. **To check against `main-track.*` in 4b's visual fixups.** The
-authentic presets are today the channel layouts (B4A-D14); **the Hardware folder comes in the
-Presets + Browser batch.**
+*Built in 4a (superseded by the draft above):* the locked fader and pan, "Reset and lock",
+restore on unlock, and the Main track (black strip, PEAK, a master fader after the whole mix)
+(UX.md §4e); the channel budget and profile warnings. The Main track, the budget and Fit to
+hardware carry over; the locks and their dialogs go in phase A.
 
-*Decided 2026-11-26:* locked tracks in the mixer, the Main track, effects on locked tracks
-and the Hardware folder.
+### Editor = export
+*Decided 2026-12-03 (draft).*
+- **Hardware playback in the editor runs our own 6502 sound engine** inside our emulator: the
+  same machine code, the same song data and the same emulated console as the exported file.
+  **The song you hear is the export.**
+- **Our own engine**, written for Cartwave and open source with the app (MIT OR Apache-2.0).
+  No borrowed engine: their licences decide what we may ship, and a borrowed driver is the
+  reason editors and exports disagree.
+- Every feature the editor offers on a hardware channel exists in the engine; a feature that
+  costs CPU or ROM is only included when the song uses it. The engine's size and CPU time per
+  frame are measured and shown (the spec sets the budget).
+- **Hardware export, in the first build:** **NSF and NSFe**, and an **NES ROM** that plays the
+  song on a console or a flash cartridge, for the **2A03** and the **VRC6**.
+- Tested, not promised: the editor's hardware render equals the exported NSF played in our
+  emulator, bit for bit, and matches the NSF played by NSFPlay within a stated tolerance (the
+  spec).
 
 ### Importing MIDI (drag and drop)
 - Drag a `.mid` over the arrangement and a **live ghost preview** shows the tracks to be
   added: one per MIDI part, with its name and note count, at the drop position. Drop on
   empty space for new tracks, or onto an existing track to put the clip there.
-- Parts that would break the active profile show a warning **while dragging**.
+- Parts the checker would mark under the project's target show a warning **while dragging**.
 - On drop, a dialog appears **only if something conflicts**:
   - **Import as studio tracks** (recommended): plays everything as written.
   - **Fit to hardware**: assigns channels, folds notes into range, and reduces chords, with
@@ -171,8 +220,16 @@ and the Hardware folder.
 - Channels become tracks, instrument sequences become macros, and effects become frame-tick
   automation.
 - **NSF import is not allowed:** an NSF is a ROM rip (the ROM rule, "Sound systems").
+- **Round-trip (phase C):** export to FamiStudio and FamiTracker text as well, so a song can
+  go to the trackers and their engines and come back.
 
 *Decided 2026-11-26:* this section is new.
+
+*2026-12-03 (draft), NSF export and the "never NSF" rule:* the 2026-11-26 decision forbids NSF
+**import**, and it stands: reading an NSF means running someone's game code and lifting its
+music. **Exporting** an NSF is a different act: the file holds only the user's own song and
+our own engine, written by us. So Cartwave writes NSFs and never reads them. The
+2026-11-26 record said "tracker import (never NSF)"; that was about import only.
 
 ### Automation (as in Ableton)
 - **Arrangement automation:** every track has automation lanes for any parameter
@@ -182,24 +239,24 @@ and the Hardware folder.
 - **Clip envelopes:** automation that lives inside a clip and moves with it.
 - **Touching an automated control** overrides it until playback re-engages the automation
   (the standard re-enable behaviour). The control shows clearly that it's automated.
-- **Hardware-locked tracks automate authentically:** values are quantised to the
+- **Tracks on hardware channels automate authentically:** values are quantised to the
   register's real steps (e.g. volume 0–15) and applied on the console's 60 Hz frame tick,
   which is exactly how game sound drivers did it. Studio tracks automate smoothly.
 - Automation is undoable, saved in the project, and rendered identically in export.
 - **Tempo automation** is in the first build, as in Ableton. It doesn't break any hardware
-  profile: game drivers changed tempo freely, and notes on locked tracks are already
+  target: game drivers changed tempo freely, and notes on hardware channels are already
   quantised to the console's frame tick.
 
 ### Time signatures and tempo (exactly as in Ableton)
 - **Real hardware has no idea what a time signature is.** The chips just play register
   writes on each frame tick, so any meter (3/4, 6/8, 5/4, 7/8, …) and any **mid-song
   change** plays back on the real console. Time signatures therefore **never** trigger a
-  profile warning.
+  checker mark.
 - Behaviour matches Ableton: a project time signature, plus **time-signature change
   markers** on the timeline. The ruler, grid, snap, bars.beats clock, loop brace, MIDI
   import and export all follow the signature in force.
 - The only real hardware limit on timing is the **frame tick** (60 Hz): note starts on
-  locked tracks land on frame boundaries, as they always have. That's tempo resolution, not
+  hardware channels land on frame boundaries, as they always have. That's tempo resolution, not
   meter. (A "frame-locked tempo" helper stays in IDEAS.md.)
 
 ### Scales (piano roll)
@@ -213,45 +270,55 @@ and the Hardware folder.
 - Scale has no effect on drum and sample rows (noise kits, DPCM).
 - *Proposed:* suggest a scale when a MIDI file is imported.
 
-### Sound systems (profile roadmap)
-Each new system ships as **an emulator + a hardware profile + an idiomatic preset set**,
-built clean-room from public documentation. A system is done only when its presets sound
-the way that hardware was commonly used. The NES/Famicom system is part of the free open
-core; the systems after it are paid **Emulations** (see "Company, product and business
-model").
+### Sound systems (target roadmap)
+Each new system ships as **an emulator + a hardware target with its checker rules + an
+idiomatic preset set**, built clean-room from public documentation, and, where the console
+has a homebrew route, a hardware export. A system is done only when its presets sound the way
+that hardware was commonly used. **The whole Famicom is part of the free open core**; the
+consoles after it are paid **Emulations** (see "Company, product and business model").
 
 | Order | System | Chips | Character |
 |---|---|---|---|
-| 1 (done) | NES / Famicom | 2A03, + VRC6 | Pulses, triangle bass, noise drums, 1-bit samples |
-| 2 | **Late-'80s arcade FM board** (the setup heard in Konami's 1989 Turtles *arcade* game; confirmed) | **YM2151** (8-voice, 4-operator FM) + **K007232** (PCM) + **µPD7759** (ADPCM speech) | FM brass, slap bass, e-pianos, bells, sampled drums, voice |
-| 3 | **SNES** | S-DSP (8 sample voices, BRR samples, ADSR, echo with FIR filter) | Sampled orchestra, pads and choirs, the famous echo |
+| 1 (2A03 + VRC6 done; the rest in phase C) | NES / Famicom | 2A03, + VRC6; then N163, FDS, VRC7, MMC5, Sunsoft 5B | Pulses, triangle bass, noise drums, 1-bit samples; the expansions' saws, wavetables and FM |
+| 2 | **Sega Genesis / Mega Drive** | YM2612 (6-voice, 4-operator FM) + SN76489 (PSG) | FM bass and brass, the PSG's squares and noise, sampled drums on channel 6 |
+| 3 | **Game Boy** | DMG APU (two pulses, a 32-step wave channel, noise) | Thin pulses, wavetable bass, noise drums |
+| 4 | **SNES** | S-DSP (8 sample voices, BRR samples, ADSR, echo with FIR filter) | Sampled orchestra, pads and choirs, the famous echo |
+
+*Decided 2026-12-03 (draft):* Genesis, then Game Boy, then SNES, the order the creators research
+found the clearest demand and homebrew pipelines for. **The late-'80s arcade FM board (YM2151 +
+K007232 + µPD7759) is dropped from the plan**, and with it the FM Synth's arrival "with the
+arcade board" (FM now arrives with the Genesis).
 
 - **Presets per system** follow that hardware's common idioms, for example:
   - NES: thin-duty leads, triangle kick-bass, noise hats
-  - arcade FM: FM brass, slap bass, bell and e-piano patches, sampled drums
+  - Genesis: FM bass, brass and bells, PSG hats
+  - Game Boy: thin-duty leads, wave-channel bass
   - SNES: strings, choir and pads through the echo
 
   Every preset is our own creation. **We never extract patches, samples or music from game
   ROMs.**
-- Sample-based systems (the arcade PCM chips, the SNES) need **our own sample library**,
+- Sample-based systems (the SNES, the Genesis's sample channel) need **our own sample library**,
   recorded or synthesised, and listed in ASSETS.md. That's a content effort as well as an
   engineering one.
-- **Naming:** profiles are named after the hardware ("YM2151 + PCM arcade"), never after a
-  game or publisher. "Konami", "TMNT" and game titles don't appear in the product.
+- **Naming:** targets are named after the hardware ("Genesis (YM2612 + SN76489)"), never
+  after a game or publisher. Publishers and game titles don't appear in the product.
 
 **The authenticity method:**
 - **Never translate or paraphrase GPL code.**
 - Accurate open-source cores serve as **external reference oracles**, kept outside the repo:
   feed both the same register writes, diff the audio, then Mika reviews by ear.
-- Where a permissively licensed core exists, use it: **ymfm (BSD-3) for the arcade board's
-  YM2151.**
+- Where a permissively licensed core exists, use it: **ymfm (BSD-3)** covers the Genesis's
+  YM2612.
+- **Sound engines for hardware export are our own** (the 6502 engine first), never a borrowed
+  driver.
 
 **Reference listening:** a fan MIDI of copyrighted game music may be used **privately, by ear,
 only**. It lives in `reference-private/`, which is git-ignored, and never appears in the repo, screenshots, demos, fixtures or release
 notes. Presets are never tuned to copy a specific game's sound.
 
 *Decided 2026-11-26:* the authenticity method, reference listening, ymfm for the YM2151, and
-paid Emulations after the NES.
+paid Emulations after the NES. *Changed 2026-12-03 (draft):* the YM2151 is dropped; ymfm is
+for the YM2612; the full Famicom is free.
 
 ## Presets and the browser
 
@@ -271,8 +338,8 @@ entries to add in the Presets + Browser batch**, with Mika's bank.
 ### The browser (Live's structure)
 - **Sidebar:** **Collections / Library / Places**.
 - **Library:** **Sounds** (by role: Leads, Basses, Arps, Pads, Bells & Keys, FX, Game
-  Sounds), **Drums**, **Instruments**, **Hardware** (authentic presets by profile; loading one
-  locks the track), **Audio Effects**, **MIDI Effects**, **Clips**, **Samples**.
+  Sounds), **Drums**, **Instruments**, **Hardware** (authentic presets by target; loading one
+  sets the target and puts the track on a channel), **Audio Effects**, **MIDI Effects**, **Clips**, **Samples**.
 - **Places:** User Library, Current Project, Imported Projects.
 - **Folders with expand and collapse are the main way to browse;** tags only power search.
 - Select to preview; double-click or drag to load.
@@ -297,7 +364,7 @@ Browser, Save Preset As…), UX.md §4g.
 ## The mixer view
 - **Machined knobs, plastic fader caps,** and 24 px M/S keys in the mixer's darker key style.
 - **Warm meters:** warm white → amber → orange → red above 0 dB; **PEAK** per channel;
-  **VOICES n / ∞** on studio tracks, the hardware channel on locked tracks.
+  **VOICES n / ∞** on studio tracks, the hardware channel on tracks that play on one.
 - **The channel-budget bar** across the top, **two-digit number slots**, and wider strips that
   scroll sideways.
 - Reference: `docs/design/meeting-2026-11-26/mixer.*` and `knobs.*` (option A);
@@ -312,12 +379,17 @@ Browser, Save Preset As…), UX.md §4g.
 - Seamless loops, stems and the game export, as today.
 - **Loudness targets** are an export setting (e.g. "Game: −16 LUFS / −1 dBTP").
 - **Authentic export** bypasses Main's devices, so the file is exactly the chip mix.
+- **Hardware export (phase A, in the first build):** **NSF**, **NSFe** (track names and
+  lengths) and an **NES ROM** (iNES), for the 2A03 and the Famicom + VRC6. They contain the
+  song and our own 6502 sound engine. **Warn** exports what the hardware can play and lists
+  what was left out; **Strict** refuses while the checker has any mark. Formats, limits and
+  the ROM's mapper are in `docs/specs/phase-a-checker-export.md`.
 
 *Built in 4a:* the export applies Main's master gain after the mix and writes it to the JSON;
 there are no loudness targets and no devices on Main yet. **To change in the export polish**
 (authentic export once Main has devices).
 
-*Decided 2026-11-26:* this section is new.
+*Decided 2026-11-26:* this section is new. *Decided 2026-12-03 (draft):* hardware export.
 
 ## The app shell (baseline for a real app)
 - **Native menus.** On macOS the system menu bar: App, File, Edit, Create, View, Window, Help.
@@ -331,7 +403,7 @@ there are no loudness targets and no devices on Main yet. **To change in the exp
 - **Settings window** (Preferences on macOS): Audio (device, buffer size, sample rate),
   Display (frame-rate cap), Editing (default grid, follow playhead), Files (autosave,
   recovery), Warnings ("don't ask again" resets).
-- **Project settings:** hardware profile, output filter. The chip and filter move **out of
+- **Project settings:** hardware target, output filter. The chip and filter move **out of
   the top bar**. **Tempo lives in the top bar**, as in the reference, with the time signature
   next to it (not in Project Settings).
 - **Ableton-standard editing**, including: double-click a note to delete it, double-click
@@ -343,11 +415,21 @@ there are no loudness targets and no devices on Main yet. **To change in the exp
 The emulator, band-limited synthesis, the real-time engine (zero-dropout architecture), the
 Vizia rendering and performance work, the piano roll, undo, the file format with its
 migrations, the asset provenance, and seamless loop and stem export. What changes is the
-model above them: fixed hardware lanes become instrument tracks, plus profiles.
+model above them: fixed hardware lanes became instrument tracks, and profiles with locks
+become a hardware target with a checker.
 
 ## Not in the first build (confirm)
-Audio recording tracks, third-party plugin hosting, exporting to real-hardware music
-formats. The arcade FM and SNES systems come after the app shell is solid. See IDEAS.md.
+Audio recording tracks and third-party plugin hosting. The next consoles (phase D) come after
+the Famicom is complete. See IDEAS.md. *(2026-12-03, draft: hardware export moved into the
+first build; it was listed here.)*
+
+## Dropped (2026-12-03, draft)
+- **Locks:** locked tracks (🔒), "Reset and lock", pinned faders and pans, unlocking, and the
+  dialogs that asked before breaking a profile. The hardware target and the checker replace
+  them.
+- **The arcade board (YM2151 + K007232 + µPD7759).**
+- **Studio and Analog instruments** (stays dropped): Cartwave is a chiptune DAW with Ableton's
+  workflow, not a general synth workstation.
 
 ## Company, product and business model
 - **Company: Glintworks.** Website **glintworks.studio**: one domain that hosts every product
@@ -367,11 +449,13 @@ formats. The arcade FM and SNES systems come after the app shell is solid. See I
     letterforms.
   - Reference: `docs/design/meeting-2026-11-26/glintworks-logo.*` (column A).
 - **Business model: open core.**
-  - **Free and open source forever** (MIT OR Apache-2.0): the app, the NES/Famicom engine and
-    profile, the core effects, and a genuinely good starter preset bank. **A free feature is
-    never moved behind a paywall.**
+  - **Free and open source forever** (MIT OR Apache-2.0): the app, **the full Famicom** (the
+    2A03 and every expansion: VRC6, N163, FDS, VRC7, MMC5, Sunsoft 5B) with its targets, the
+    hardware export and our 6502 sound engine, the core effects, and a genuinely good starter
+    preset bank. **A free feature is never moved behind a paywall.**
+  - **A free NES plugin** (VST3 and CLAP, then AU; phase B).
   - **Paid extensions**, from private repos under a commercial licence:
-    - **Emulations** (the arcade FM board, the SNES, future systems);
+    - **Emulations** (the Genesis, the Game Boy, the SNES, future systems);
     - **premium effects;**
     - **Cartridges:** premium preset banks, kits, templates and genre packs, under a content
       licence.
@@ -383,7 +467,8 @@ formats. The arcade FM and SNES systems come after the app shell is solid. See I
   (the rename prompt, 2026-11-27); the code rename is done (RENAME.md).
 
 *Decided 2026-11-26:* this section is new. It answers open questions 1 (business model) and 3
-(product name).
+(product name). *Decided 2026-12-03 (draft):* the full Famicom is free; a free NES plugin;
+Emulations are the next consoles.
 
 ## Open questions for the CEO
 1. ~~Business model~~: **decided 2026-11-26**, open core ("Company, product and business
@@ -395,9 +480,30 @@ formats. The arcade FM and SNES systems come after the app shell is solid. See I
 
 *Decided 2026-11-25:* studio tracks are unlimited (tracks, voices, effects). Time
 signatures and tempo work exactly as in Ableton, including mid-song changes and tempo
-automation. The second system is the 1989 arcade FM board.
+automation. The second system is the 1989 arcade FM board *(dropped 2026-12-03, draft)*.
 
-## Build roadmap (decided 2026-11-26; replaces the order from Batch 4a)
+## Build roadmap (draft 2026-12-03; replaces the order of 2026-11-26)
+- **A: the route to hardware.** The hardware target and the checker (exact rules for the 2A03
+  and VRC6, warn by default, strict export refuses); old projects migrate and sound the same;
+  our own 6502 sound engine plays hardware tracks in the editor ("editor = export"); NSF,
+  NSFe and NES ROM export. Spec: `docs/specs/phase-a-checker-export.md`.
+- **B: the producer's DAW.** A frame-level **effect lane** in the piano roll (arpeggio speed,
+  slides, vibrato, duty, cuts, with readable names); **MIDI input and recording**; **the
+  plugin** (VST3 and CLAP, then AU).
+- **C: the whole Famicom.** N163, FDS, VRC7, MMC5 and Sunsoft 5B, with their real
+  combination rules; **round-trip** with FamiStudio and FamiTracker text (import and export).
+- **D: the next consoles:** Genesis, then Game Boy, then SNES (paid Emulations).
+- **Alongside every phase: the newcomer path:** templates per style, a first-run guide and
+  plain-language hover help (the status bar), so a newcomer never meets hexadecimal on day
+  one.
+
+Tracker import moves into phase C's round-trip; recording and MIDI input into phase B. Work
+already planned that isn't above (the device chain, time signatures and scales, the export
+polish, the Metal backend) keeps its place in the queue between phases; the order of
+2026-11-26 is kept below for the record.
+
+<details><summary>The order of 2026-11-26 (replaced)</summary>
+
 1. **4a** (done, merged: tracks as instruments, hardware profiles and locks, the Main track);
 2. **the authenticity A/B pass;**
 3. **4b** (built on `batch4b/mixer`, BATCH4B.md: visual fixups, the mixer view, audible stereo
@@ -413,6 +519,8 @@ automation. The second system is the 1989 arcade FM board.
 11. **the Metal backend;**
 12. **the arcade board** (ymfm);
 13. **the SNES.**
+
+</details>
 
 ## How we work from here
 1. **Every prompt starts with VISION.md.** Claude reads it first.
@@ -442,5 +550,20 @@ automation. The second system is the 1989 arcade FM board.
 - The browser in Live's structure (replacing the flat one) and the in-instrument preset picker;
   presets credited to Jeffrey Scott Frederick.
 - The mixer view; tracker import (never NSF); the authenticity method; reference listening.
-- The roadmap above. Reference boards: `docs/design/meeting-2026-11-26/` (its README gives
+- The roadmap of 2026-11-26. Reference boards: `docs/design/meeting-2026-11-26/` (its README gives
   each board's status).
+
+*2026-12-03, CEO, the meeting of 2026-12-02/03, from the creators research
+(`reviews/2026-12-creators/`), **draft for sign-off** on branch `factory/vision-checker`:*
+- **The checker replaces locks:** a hardware target (NES 2A03, Famicom + VRC6); the checker
+  warns by default and a strict export refuses; the rules are exact; no locked tracks, "Reset
+  and lock" or pinned faders; old projects move over and sound exactly the same.
+- **Hardware export in the first build:** NSF/NSFe and an NES ROM, for the 2A03 and the VRC6
+  (one-way, approved by the CEO). NSF import stays forbidden; export is not import.
+- **Editor = export:** our own 6502 sound engine in our emulator; no borrowed engine.
+- **The roadmap A–D** and the newcomer path alongside every phase.
+- **Business:** the full Famicom is free; other consoles are paid Emulations; Cartridges are
+  paid; a free NES plugin.
+- **Next consoles:** Genesis, then Game Boy, then SNES; the arcade board (YM2151) is dropped.
+- **Studio and Analog instruments stay dropped:** Cartwave is a chiptune DAW with Ableton's
+  workflow.
