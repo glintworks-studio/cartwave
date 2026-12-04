@@ -16,11 +16,12 @@
 //! the engine's APU and VRC6 writes (register, value, order) equal the Rust
 //! driver's; only their cycle within the frame differs.
 //!
-//! Not wired into playback (T49) or export (T50, T51). `no_std`, no
-//! allocation.
+//! Playback and the WAV export play through it ([`console`], T49); the
+//! NSF and the ROM are T50 and T51. `no_std`, no allocation.
 
 pub mod asm;
 pub mod compile;
+pub mod console;
 pub mod engine;
 
 #[cfg(test)]
@@ -118,6 +119,7 @@ impl DmcReader {
 }
 
 /// 2 KiB of RAM, 32 KiB of ROM at $8000, and the caller stub.
+#[derive(Clone)]
 struct Mem {
     ram: [u8; 0x800],
     rom: [u8; 0x8000],
@@ -258,6 +260,7 @@ pub enum RunError {
 }
 
 /// The console as an NSF player sees it, running our engine.
+#[derive(Clone)]
 pub struct Machine {
     pub cpu: Cpu,
     mem: Mem,
@@ -277,6 +280,21 @@ impl Machine {
             cpu,
             mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None, dmc: DmcReader { bits: 8, ..DmcReader::default() }, regs: [None; SOUND_REGS] },
         }
+    }
+
+    /// Power-on again with the same ROM: RAM cleared, the CPU at cycle 0,
+    /// the DMC's reader idle, no register written. No allocation.
+    pub fn reset(&mut self) {
+        let mut cpu = Cpu::new();
+        cpu.s = 0xFD;
+        self.cpu = cpu;
+        let m = &mut self.mem;
+        m.ram = [0; 0x800];
+        m.n = 0;
+        m.start = 0;
+        m.stray = None;
+        m.dmc = DmcReader { bits: 8, ..DmcReader::default() };
+        m.regs = [None; SOUND_REGS];
     }
 
     /// Calls the routine at `addr` with A and X set; the writes it made

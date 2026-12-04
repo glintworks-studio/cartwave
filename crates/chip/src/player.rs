@@ -12,6 +12,8 @@
 
 use crate::blep::MAX_FRAMES;
 use crate::driver::{Driver, Song, Writes};
+use crate::engine6502::compile::FrameTick;
+use crate::engine6502::console::Console;
 use crate::samples;
 use crate::synth::Synth;
 use crate::tables::{CPU_CYCLES_PER_FRAME_X2, CPU_HZ_NTSC};
@@ -94,6 +96,10 @@ pub struct Player {
     jumped: bool,
     /// Tempo automation: the song's map, while it has one.
     tempo: tempo::Clock,
+    /// Our 6502 engine with the song compiled (T49): its register writes
+    /// play, each at its cycle, while they equal the driver's
+    /// (`engine6502::console`). `None`: the driver's, at the tick.
+    pub console: Option<Console>,
 }
 
 impl Player {
@@ -115,6 +121,7 @@ impl Player {
             prev_tick_pos: None,
             jumped: false,
             tempo: tempo::Clock::OFF,
+            console: None,
         };
         p.set_bpm(150.0);
         p
@@ -269,13 +276,20 @@ impl Player {
         }
     }
 
-    fn frame_tick(&mut self, song: &Song) {
+    fn frame_tick(&mut self, song: &Song, cycle: u64) {
         let (prev, pos, wrapped) = self.tick_positions();
         self.jumped = false;
         self.writes.clear();
-        self.driver.tick_from(song, prev, pos, wrapped.unwrap_or(pos), self.playing, &mut self.writes);
+        let from = wrapped.unwrap_or(pos);
+        self.driver.tick_from(song, prev, pos, from, self.playing, &mut self.writes);
+        let engine = match self.console.as_mut() {
+            Some(c) => c.tick(&FrameTick { prev, pos, from, playing: self.playing }, self.writes.as_slice(), cycle).then_some(&*c),
+            None => None,
+        };
         for &(a, v) in self.writes.as_slice() {
-            self.synth.write(a, v);
+            if !engine.is_some_and(|c| c.covers(a)) {
+                self.synth.write(a, v);
+            }
         }
         self.prev_tick_pos = if self.playing { Some(pos) } else { None };
     }
@@ -294,16 +308,29 @@ impl Player {
             let end = self.synth.cycle_for_samples(chunk.len());
             while self.next_tick_x2 / 2 < end {
                 let t = self.next_tick_x2 / 2;
+                self.engine_writes_until(t);
                 self.synth.run_until(t);
                 self.sync_tempo(song);
                 let (prev, pos, wrapped) = self.tick_positions();
                 hook.tick(&self.synth.rom, t, prev, pos, wrapped, self.playing);
-                self.frame_tick(song);
+                self.frame_tick(song, t);
                 self.next_tick_x2 += CPU_CYCLES_PER_FRAME_X2;
             }
+            self.engine_writes_until(end);
             self.synth.render(chunk);
             self.sync_tempo(song);
             hook.chunk(&self.synth.rom, end, chunk);
+        }
+    }
+
+    /// Plays the engine's queued writes made before CPU cycle `end`, each at
+    /// its cycle.
+    fn engine_writes_until(&mut self, end: u64) {
+        if let Some(c) = self.console.as_mut() {
+            while let Some((at, a, v)) = c.next_before(end) {
+                self.synth.run_until(at);
+                self.synth.write(a, v);
+            }
         }
     }
 
