@@ -103,7 +103,7 @@ fn render_lufs(p: &Preset) -> f64 {
     if let Some(prof) = p.profile {
         pr.target = prof;
         pr.filter = ui::tracks::default_filter(prof);
-        pr.arrangement.lock_track(lane, ui::tracks::channels_of(p.voice)[0]);
+        pr.arrangement.set_channel(lane, ui::tracks::channels_of(p.voice)[0]);
     }
     bank::apply(&mut pr.arrangement, lane, p);
     let ph = bank::phrase_for(&p.phrase);

@@ -201,10 +201,10 @@ impl AppState {
                 unlock: Some("Import as studio tracks (recommended)"),
                 fit: Some("Fit to hardware"),
                 fit_arp: Some("Fit to hardware, chords as arpeggios"),
-                default: Some(Choice::Unlock),
+                default: Some(Choice::Studio),
             };
             match self.warn(WarnKind::MidiImport, &q) {
-                Choice::Unlock => Mode::Studio,
+                Choice::Studio => Mode::Studio,
                 Choice::Fit => Mode::Fit { arp: false },
                 Choice::FitArp => Mode::Fit { arp: true },
                 Choice::Cancel => return self.set_status(format!("Import of {name} cancelled")),

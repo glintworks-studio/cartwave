@@ -283,7 +283,7 @@ mod tests {
             a.insert_track(i, v, colour);
         }
         let locked = a.insert_track(order.len(), VoiceKind::Triangle, colour);
-        a.lock_track(locked, 2);
+        a.set_channel(locked, 2);
         for t in 0..a.lanes.len() {
             save_track_to(&path, &a, t).expect("the track has an instrument").unwrap();
         }

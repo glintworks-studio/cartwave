@@ -673,7 +673,7 @@ impl AppState {
             }
             // A locked track's fader and pan don't take typed values (§5.3).
             RenameTarget::Volume(lane) | RenameTarget::Pan(lane) if self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.locked())) => {
-                let help = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.channel)).map(crate::tracks::locked_help).unwrap_or_default();
+                let help = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.channel)).map(crate::tracks::channel_help).unwrap_or_default();
                 return self.set_status(help);
             }
             RenameTarget::Volume(lane) | RenameTarget::Pan(lane) => {
@@ -838,7 +838,7 @@ impl AppState {
                 }
                 v
             }
-            MenuSite::Badge(lane) => self.lock_menu_items(lane),
+            MenuSite::Badge(lane) => self.channel_menu_items(lane),
             MenuSite::Piano(_) => {
                 let notes = self.s.piano.with_untracked(|p| !p.sel.is_empty());
                 vec![
@@ -858,14 +858,15 @@ impl AppState {
                 let cur = crate::file::parse_hex(&self.settings.default_track_colour).ok().map(state::rgb_hex);
                 colour_grid(cur, MenuAction::DefaultTrackColour)
             }
-            MenuSite::Problems => self
-                .s
-                .problems
-                .get_untracked()
-                .into_iter()
-                .flat_map(|p| wrap_lines(&p, MESSAGE_WRAP))
-                .map(|p| MenuItem::new(MenuAction::Info, p))
-                .collect(),
+            MenuSite::Problems => {
+                let mut v = Vec::new();
+                if self.s.checked.with_untracked(|c| !c.report.is_clear()) {
+                    v.push(MenuItem::new(MenuAction::CheckerReport, "Open the checker report…"));
+                    v.push(MenuItem::new(MenuAction::Separator, ""));
+                }
+                v.extend(self.s.problems.get_untracked().into_iter().flat_map(|p| wrap_lines(&p, MESSAGE_WRAP)).map(|p| MenuItem::new(MenuAction::Info, p)));
+                v
+            }
             MenuSite::Message => wrap_lines(&self.s.status.get_untracked(), MESSAGE_WRAP).into_iter().map(|l| MenuItem::new(MenuAction::Info, l)).collect(),
             MenuSite::Spectrum => {
                 let cur = crate::views::chrome::SpectrumStyle::from_key(&self.settings.spectrum_style);
@@ -966,7 +967,7 @@ impl AppState {
             }
             SubMenu::InsertTrack => chip::voice::VoiceKind::ALL.iter().map(|&k| MenuItem::new(MenuAction::InsertTrack(k), crate::tracks::kind_name(k))).collect(),
             SubMenu::Shapes(at) => self.s.arrangement.with_untracked(|a| crate::lane_shapes::menu(a, at)),
-            SubMenu::Lock(lane) => self.lock_menu_items(lane),
+            SubMenu::Lock(lane) => self.channel_menu_items(lane),
             SubMenu::Voices(lane) => {
                 let cur = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(0, |l| l.voices));
                 [0u16, 1, 2, 3, 4, 6, 8, 12, 16]
@@ -1045,7 +1046,7 @@ impl AppState {
             MenuAction::InsertTrack(k) => self.insert_track(Some(k)),
             MenuAction::DuplicateTrack(l) => self.duplicate_tracks(Some(l)),
             MenuAction::DeleteTrack(l) => self.delete_tracks(Some(l)),
-            MenuAction::LockTrack(l, c) => self.lock_track_cmd(cx, l, c),
+            MenuAction::SetChannel(l, c) => self.set_channel_cmd(cx, l, c),
             MenuAction::SetVoices(l, n) => {
                 self.s.arrangement.update(|a| {
                     if let Some(t) = a.lanes.get_mut(l) {
@@ -1106,6 +1107,7 @@ impl AppState {
             }
             MenuAction::PresetReveal(_) => reveal(crate::user_presets::file_path()),
             MenuAction::SpectrumStyle(st) => cx.emit(crate::AppEvent::SetSpectrumStyle(st)),
+            MenuAction::CheckerReport => cx.emit(crate::AppEvent::ReportOpen),
             MenuAction::Sub(_) | MenuAction::Separator | MenuAction::Info => {}
         }
     }

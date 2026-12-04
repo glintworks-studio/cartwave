@@ -86,7 +86,7 @@ pub fn channels_of(k: VoiceKind) -> &'static [usize] {
 
 /// Hover help on a console track's fader (phase A spec §2, §9 answer 2):
 /// it works and is heard in the editor; the export plays at 0 dB.
-pub fn locked_help(c: usize) -> String {
+pub fn channel_help(c: usize) -> String {
     format!("Fader: heard in the editor · on the {} the hardware export plays at 0 dB (the checker marks any other level, K-08)", channel_name(c))
 }
 
@@ -404,7 +404,7 @@ impl Arrangement {
     /// reset: the fader, pan, unison and notes stay, and the checker marks
     /// what the hardware won't play the same way (K-06, K-08, N-01). The
     /// caller has checked the channel is free and of the track's type.
-    pub fn lock_track(&mut self, i: usize, c: usize) {
+    pub fn set_channel(&mut self, i: usize, c: usize) {
         let Some(t) = self.lanes.get_mut(i) else { return };
         t.channel = Some(c);
         t.short = short_for(t);
@@ -422,7 +422,7 @@ impl Arrangement {
         let free = self.first_free_channel(target, k);
         let i = self.insert_track(at, k, color);
         if let Some(c) = free {
-            self.lock_track(i, c);
+            self.set_channel(i, c);
         }
         i
     }
@@ -446,7 +446,7 @@ impl Arrangement {
 
     /// Unlocks track `i`: a studio track that sounds the same; its fader
     /// and pan stay where they are (format 12 keeps no "before lock" values).
-    pub fn unlock_track(&mut self, i: usize) {
+    pub fn make_studio(&mut self, i: usize) {
         let Some(t) = self.lanes.get_mut(i) else { return };
         if t.channel.take().is_some() {
             t.short = short_for(t);
@@ -462,7 +462,7 @@ impl Arrangement {
             if let Some(c) = self.lanes[i].channel {
                 let empty = !self.clips.iter().any(|x| x.lane == i);
                 if !p.has_channel(c) && (empty || p == Target::None) {
-                    self.unlock_track(i);
+                    self.make_studio(i);
                 }
             }
         }
@@ -777,13 +777,13 @@ mod tests {
         let mut a = studio_project();
         let i = 8;
         a.lanes[i].vol_db = -6.0;
-        a.unlock_track(0);
-        a.lock_track(i, 0);
+        a.make_studio(0);
+        a.set_channel(i, 0);
         assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (-6.0, 0, Some(0)));
         assert_eq!(a.gains(Target::FamicomVrc6)[0], db_to_gain(-6.0), "the fader is heard in the editor (§9 answer 2)");
         let c = crate::checker::adapter::check_project(&a, Target::FamicomVrc6, 0.0, false);
         assert!(c.track_marks(i).any(|f| f.rule == crate::checker::Rule::K08), "the checker marks it");
-        a.unlock_track(i);
+        a.make_studio(i);
         assert_eq!((a.lanes[i].vol_db, a.lanes[i].channel), (-6.0, None));
     }
 

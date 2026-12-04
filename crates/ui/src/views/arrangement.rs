@@ -278,6 +278,7 @@ impl Arrangement {
         .bind(s.drag_preset, |mut h| h.needs_redraw())
         .bind(s.midi_drag, |mut h| h.needs_redraw())
         .bind(s.target, |mut h| h.needs_redraw())
+        .bind(s.checked, |mut h| h.needs_redraw())
         .bind(s.guide, |mut h| h.needs_redraw())
         // Per-frame redraws only while easing is in flight.
         .bind(s.frame, move |mut h| {
@@ -1164,6 +1165,7 @@ impl View for Arrangement {
             anim.retain(|id, _| a.clips.iter().any(|c| c.id == *id));
 
             let px_per_tick = view.px_per_tick as f32 * s;
+            let marked_clips = self.s.checked.with_untracked(|k| k.marked_clips());
             let paints: Vec<(bool, ClipPaint)> = a
                 .clips
                 .iter()
@@ -1218,6 +1220,7 @@ impl View for Arrangement {
                             px_per_tick,
                             visible: (rect.left, rect.right),
                             scale: s,
+                            marked: marked_clips.binary_search(&c.id).is_ok(),
                         },
                     ))
                 })
@@ -1254,6 +1257,7 @@ impl View for Arrangement {
                             v.to_bits().hash(&mut h);
                         }
                         p.name.hash(&mut h);
+                        p.marked.hash(&mut h);
                         p.inst.hash(&mut h);
                         p.len_ticks.hash(&mut h);
                         for n in p.notes {

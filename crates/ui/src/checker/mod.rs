@@ -28,6 +28,7 @@ use chip::pitch::{self, Osc};
 use chip::voice::VoiceKind;
 
 pub mod adapter;
+pub mod panel;
 pub mod project;
 #[cfg(test)]
 mod tests;

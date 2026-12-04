@@ -38,6 +38,61 @@ impl Checked {
     }
 }
 
+impl Checked {
+    /// Ids of the marked notes of clip `clip` (computed once per draw).
+    pub fn marked_notes(&self, clip: u32) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .report
+            .marks()
+            .filter_map(|f| match f.place {
+                Place::Note { track, note } => self.notes.get(track).and_then(|v| v.get(note)).copied().filter(|(c, _)| *c == clip).map(|(_, n)| n),
+                _ => None,
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// The clips with a marked note, sorted.
+    pub fn marked_clips(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .report
+            .marks()
+            .filter_map(|f| match f.place {
+                Place::Note { track, note } => self.notes.get(track).and_then(|v| v.get(note)).map(|(c, _)| *c),
+                _ => None,
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Whether clip `clip` has a marked note (its header carries the mark).
+    pub fn clip_marked(&self, clip: u32) -> bool {
+        self.report.marks().any(|f| match f.place {
+            Place::Note { track, note } => self.notes.get(track).and_then(|v| v.get(note)).is_some_and(|(c, _)| *c == clip),
+            _ => false,
+        })
+    }
+
+    /// Whether track `i` has a mark on one of its devices (a MIDI or audio
+    /// effect, or a studio control of its instrument).
+    pub fn device_marked(&self, i: usize) -> bool {
+        self.report.marks().any(|f| match f.place {
+            Place::Device { track, .. } => track == i,
+            Place::Track(t) => t == i && f.rule == super::Rule::K06,
+            _ => false,
+        })
+    }
+
+    /// Whether track `i`'s mixer strip (fader, pan) carries a mark.
+    pub fn strip_marked(&self, i: usize) -> bool {
+        self.report.marks().any(|f| f.place == Place::Strip(i))
+    }
+}
+
 /// The track a place belongs to, if any.
 pub fn track_of(p: Place) -> Option<usize> {
     match p {
@@ -147,7 +202,7 @@ mod tests {
         for i in 5..8 {
             assert!(k.track_marks(i).any(|f| f.rule == Rule::C01), "track {i}");
         }
-        a.unlock_track(2);
+        a.make_studio(2);
         let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
         assert!(k.track_marks(2).any(|f| f.rule == Rule::C03));
         assert!(check_project(&a, Target::None, 0.0, false).report.findings.is_empty());
@@ -170,5 +225,26 @@ mod tests {
         assert!(k.track_marks(0).any(|f| f.rule == Rule::K06 && f.studio));
         assert!(k.track_marks(1).any(|f| f.rule == Rule::K08 && !f.studio), "the fader: a Mark");
         assert!(k.track_marks(3).any(|f| f.rule == Rule::K08 && f.studio), "pan: a studio feature");
+    }
+
+    /// T58: the marks reach what draws them: the note, its clip, the
+    /// device (a studio control), the strip; a clean track has none.
+    #[test]
+    fn marks_reach_notes_clips_devices_and_strips() {
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 0, 960);
+        let c = a.clip_mut(id).unwrap();
+        let note = |id, pitch| crate::notes::Note { id, start: 0, len: 240, pitch, volume: None, fx: Default::default() };
+        c.notes = vec![note(1, 60), note(2, 64)];
+        c.next_note_id = 3;
+        a.lanes[0].unison.voices = 3;
+        a.lanes[1].vol_db = -3.0;
+        let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
+        assert_eq!(k.marked_notes(id).len(), 1);
+        assert_eq!(k.marked_clips(), vec![id]);
+        assert!(k.clip_marked(id) && !k.clip_marked(id + 1));
+        assert!(k.device_marked(0) && !k.device_marked(1), "K-06 on Pulse 1's device");
+        assert!(k.strip_marked(1) && !k.strip_marked(0));
+        assert!(!k.device_marked(3) && !k.strip_marked(3));
     }
 }

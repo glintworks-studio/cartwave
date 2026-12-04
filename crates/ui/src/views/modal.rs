@@ -400,7 +400,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
                 choice(cx, p.label(), chip == p, true, move || AppEvent::SetProfile(p));
             }
         });
-        note(cx, "The real console locked tracks follow (Batch 4a): its channels are the budget below. Studio tracks are never limited. One expansion chip per project, as on a cartridge.");
+        note(cx, "The tracks on the console's channels follow the target: its channels are the budget below. Studio tracks are never limited. One expansion chip per project, as on a cartridge.");
     });
     // The channel budget (§5.4), VISION.md's form; a type over budget in red.
     let budget = Memo::new(move |_| {
@@ -420,7 +420,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
         if b.stray > 0 {
             note(cx, format!("{} track(s) are on channels this target doesn't have: they play as studio tracks, marked. Pick another channel or Studio from their badges, or pick another target.", b.stray));
         } else if b.over() {
-            note(cx, "Over budget: more locked tracks than real channels.");
+            note(cx, "Over budget: more tracks than real channels of a type.");
         } else if !b.rows.is_empty() {
             note(cx, "All tracks locked and within budget: the song plays on the real hardware.");
         }
@@ -509,6 +509,7 @@ impl Backdrop {
     pub fn new(cx: &mut Context, close: AppEvent) -> Handle<'_, Self> {
         let close: fn() -> AppEvent = match close {
             AppEvent::ExportClose => || AppEvent::ExportClose,
+            AppEvent::ReportClose => || AppEvent::ReportClose,
             _ => || AppEvent::CloseModal,
         };
         Self { close }.build(cx, |_| {})

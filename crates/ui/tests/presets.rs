@@ -30,7 +30,7 @@ fn project_for(i: usize) -> Project {
     if let Some(prof) = p.profile {
         pr.target = prof;
         pr.filter = ui::tracks::default_filter(prof);
-        pr.arrangement.lock_track(lane, ui::tracks::channels_of(p.voice)[0]);
+        pr.arrangement.set_channel(lane, ui::tracks::channels_of(p.voice)[0]);
     }
     ui::preset_ui::apply_view(&mut pr.arrangement, lane, &view(i, &[]).unwrap());
     let ph = bank::phrase_for(&p.phrase);
@@ -94,7 +94,7 @@ fn pb_b2_voice_switch_is_one_undo_step() {
     assert_eq!(a.lanes[lane].voice, VoiceKind::Pulse);
     assert_eq!(a.lanes[lane].params, before.params);
     // A locked track's voice is its channel's.
-    a.lock_track(lane, 0);
+    a.set_channel(lane, 0);
     assert!(!a.set_voice(lane, VoiceKind::Noise));
     assert_eq!(a.lanes[lane].voice, VoiceKind::Pulse);
 }
@@ -128,7 +128,7 @@ fn pb_b3_a_preset_remembers_its_voice_and_a_lock_keeps_its_channel() {
     // A locked track keeps its channel and ignores studio-only controls.
     let mut r = studio_track(VoiceKind::Pulse);
     r.target = Target::Nes2A03;
-    r.arrangement.lock_track(0, 1);
+    r.arrangement.set_channel(0, 1);
     let v = pv("Supersquare");
     assert!(v.studio_only() && v.fits(1));
     ui::preset_ui::apply_view(&mut r.arrangement, 0, &v);

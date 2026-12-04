@@ -50,7 +50,7 @@ pub fn project_for(p: &Preset, locked: bool) -> Project {
     }
     if locked {
         let chan = ui::tracks::channels_of(p.voice)[0];
-        pr.arrangement.lock_track(lane, chan);
+        pr.arrangement.set_channel(lane, chan);
     }
     bank::apply(&mut pr.arrangement, lane, p);
     let ph = bank::phrase_for(&p.phrase);

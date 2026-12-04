@@ -25,7 +25,7 @@ fn main() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut p = file::load(&root.join("docs/songs/v9/demo_band.chipdaw")).expect("the demo band");
     for i in 4..p.arrangement.lanes.len().min(8) {
-        p.arrangement.unlock_track(i);
+        p.arrangement.make_studio(i);
     }
     let a = &mut p.arrangement;
     let bar = ui::state::TICKS_PER_BAR;
@@ -76,7 +76,7 @@ fn main() {
 
     // One lane of 2,000 breakpoints.
     let mut q = file::load(&root.join("docs/songs/v9/demo_band.chipdaw")).unwrap();
-    q.arrangement.unlock_track(0);
+    q.arrangement.make_studio(0);
     let id = q.arrangement.lanes[0].id;
     let pts: Vec<Pt> = (0..2000u32).map(|k| Pt::new(k * bar / 16, -20.0 + 18.0 * ((k % 32) as f32 / 31.0))).collect();
     let key = (AutoOwner::Track(id), "track.gain".to_string());
