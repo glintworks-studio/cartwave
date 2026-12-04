@@ -14,7 +14,7 @@ use vizia::vg;
 use super::clip::{self, ClipAnim, ClipPaint};
 use super::gfx::{self, Face};
 use super::chrome::TrackRow;
-use super::lane_grid::{self, Line};
+use super::lane_grid;
 
 mod carry;
 #[cfg(test)]
@@ -906,21 +906,17 @@ impl Arrangement {
         }
 
         // The grid in effect over the rows, as in the lanes (`lane_grid`;
-        // hairlines stop at each row's hairline).
-        let [bar_line, beat_line, fine_line] = [Line::Bar, Line::Beat, Line::Fine].map(|l| gfx::fill(l.color()));
-        let grid_top = lanes_top.max(rect.top);
-        let grid_h = lanes_bottom - grid_top;
-        lane_grid::each_line(&view, a.grid().ticks, rect.left, rect.width(), s, |x, line| {
-            let ink = match line {
-                Line::Bar => &bar_line,
-                Line::Beat => &beat_line,
-                Line::Fine => &fine_line,
-            };
-            canvas.draw_rect(vg::Rect::from_xywh(x, grid_top, hl, grid_h), ink);
-        });
-        // Row hairlines stay on top of the grid.
+        // hairlines stop at each row's hairline): one draw call, and
+        // only the part in `rect` (64 rows reach far below it).
+        let grid_top = lanes_top.round();
+        let grid_bottom = row_y(a.lanes.len()).round();
+        lane_grid::draw_lines(canvas, &view, a.grid().ticks, (rect.left, rect.width(), s), (grid_top, grid_bottom, hl), rect, |l| Some(l.color()));
+        // Row hairlines stay on top of the grid (those in `rect`).
         for i in 1..=a.lanes.len() {
             let y1 = row_y(i).round();
+            if y1 < rect.top || y1 - hl > rect.bottom {
+                continue;
+            }
             canvas.draw_rect(vg::Rect::from_ltrb(rect.left, y1 - hl, rect.right, y1), &gfx::fill(LINE));
         }
         let _ = loop_end;

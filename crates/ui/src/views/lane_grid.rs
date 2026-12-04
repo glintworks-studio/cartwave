@@ -75,6 +75,62 @@ pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, mut f: 
     }
 }
 
+/// The grid's lines over `left .. left + w` and `top .. bottom` (whole device
+/// px), each `hl` wide, in the colour `ink` gives each kind (`None`: not
+/// drawn), as one triangle mesh: two triangles per line, its corners'
+/// positions and colours. Only the lines in `clip` are added, cut to it, so a
+/// tall view (64 rows) or a wide one costs what its visible part does.
+pub fn mesh(
+    view: &Viewport,
+    ticks: u32,
+    (left, w, s): (f32, f32, f32),
+    (top, bottom, hl): (f32, f32, f32),
+    clip: vg::Rect,
+    ink: impl Fn(Line) -> Option<Rgba>,
+) -> (Vec<vg::Point>, Vec<vg::Color>) {
+    let (top, bottom) = (top.max(clip.top).round(), bottom.min(clip.bottom).round());
+    let (mut pos, mut col) = (vec![], vec![]);
+    if bottom > top {
+        each_line(view, ticks, left, w, s, |x, line| {
+            let Some(c) = ink(line) else { return };
+            if x + hl <= clip.left || x >= clip.right {
+                return;
+            }
+            let (l, r) = (x, x + hl);
+            pos.extend([(l, top), (r, top), (l, bottom), (r, top), (r, bottom), (l, bottom)].map(vg::Point::from));
+            col.extend([c.c4f().to_color(); 6]);
+        });
+    }
+    (pos, col)
+}
+
+/// Draws the grid's lines (`mesh`) in one draw call, whatever their number.
+/// Every edge is on a whole device pixel, so there is nothing to antialias or
+/// tessellate, and the pixels are those of a rect per line on a GPU canvas
+/// and a CPU one (the colours per corner are 8-bit, as a rect's are drawn).
+/// A path of many rects measured slower than the rects on a GPU canvas (T33).
+pub fn draw_lines(
+    canvas: &vg::Canvas,
+    view: &Viewport,
+    ticks: u32,
+    across: (f32, f32, f32),
+    down: (f32, f32, f32),
+    clip: vg::Rect,
+    ink: impl Fn(Line) -> Option<Rgba>,
+) {
+    let (pos, col) = mesh(view, ticks, across, down, clip, ink);
+    if pos.is_empty() {
+        return;
+    }
+    let mut b = vg::vertices::Builder::new(vg::vertices::VertexMode::Triangles, pos.len(), 0, vg::vertices::BuilderFlags::HAS_COLORS);
+    b.positions().copy_from_slice(&pos);
+    if let Some(c) = b.colors() {
+        c.copy_from_slice(&col);
+    }
+    // No shader: the corners' own colours, blended over what is there.
+    canvas.draw_vertices(&b.detach(), vg::BlendMode::Dst, &vg::Paint::default());
+}
+
 /// The lines Main's row shows: its bars only (the board), and as a lane in
 /// Automation Mode every line the lanes show, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,6 +378,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// 64 rows of 72 px seen through a 1440 x 900 view, scrolled half way
+    /// down: (view, rows' top, rows' bottom) in device px at scale `s`.
+    fn tall(s: f32) -> (vg::Rect, f32, f32) {
+        let view = vg::Rect::from_xywh(0.0, 0.0, (1440.0 * s).round(), (900.0 * s).round());
+        let top = (-2000.0 * s).round();
+        (view, top, top + (64.0 * 72.0 * s).round())
+    }
+
+    /// Every grid in every mode, over the zooms the s64 scenes pass through.
+    fn every_grid(mut f: impl FnMut(&Arrangement, f32)) {
+        for s in [1.0f32, 1.25, 1.5, 2.0] {
+            for ppb in [Viewport::MIN_PX_PER_BAR, 24.0, 40.0, 92.0, 160.0, 320.0, 640.0] {
+                for (adaptive, triplet) in [(false, false), (false, true), (true, false), (true, true)] {
+                    for snap in Snap::ALL {
+                        let mut a = song(true, ppb, 1234.5);
+                        a.snap = snap;
+                        a.grid_opts.adaptive = adaptive;
+                        a.grid_opts.triplet = triplet;
+                        f(&a, s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw cost (T33): the grid over 64 rows is one draw call, however many
+    /// lines it has, and only the lines in the view, cut to it.
+    #[test]
+    fn the_grid_is_one_draw_and_only_what_is_seen() {
+        every_grid(|a, s| {
+            let (view, top, bottom) = tall(s);
+            let hl = gfx::hairline(s);
+            let mut rec = vg::PictureRecorder::new();
+            let c = rec.begin_recording(view, false);
+            draw_lines(c, &a.view, a.grid().ticks, (view.left, view.width(), s), (top, bottom, hl), view, |l| Some(l.color()));
+            let ops = rec.finish_recording_as_picture(None).unwrap().approximate_op_count();
+            let mut seen = 0;
+            each_line(&a.view, a.grid().ticks, view.left, view.width(), s, |x, _| seen += usize::from(x + hl > view.left && x < view.right));
+            let what = format!("scale {s}, {} px per bar, {}", a.view.px_per_bar(), a.grid_label());
+            assert!(ops <= 1, "{what}: {ops} draws for {seen} lines");
+            let (pos, _) = mesh(&a.view, a.grid().ticks, (view.left, view.width(), s), (top, bottom, hl), view, |l| Some(l.color()));
+            assert_eq!(pos.len(), 6 * seen, "{what}: two triangles per line seen");
+            for p in &pos {
+                assert!(p.x >= view.left - hl && p.x <= view.right + hl && p.y >= view.top && p.y <= view.bottom, "{what}: {p:?} outside the view");
+            }
+        });
+    }
+
+    /// The fills are the pixels a rect per line drew (T33's drawing).
+    #[test]
+    fn the_batched_grid_draws_the_same_pixels() {
+        every_grid(|a, s| {
+            let (view, top, bottom) = tall(s);
+            let hl = gfx::hairline(s);
+            let draw = |batched: bool| {
+                let mut surface = vg::surfaces::raster_n32_premul((view.width() as i32, view.height() as i32)).unwrap();
+                let c = surface.canvas();
+                c.clear(vg::Color::from_rgb(0x17, 0x17, 0x17));
+                if batched {
+                    draw_lines(c, &a.view, a.grid().ticks, (view.left, view.width(), s), (top, bottom, hl), view, |l| Some(l.color()));
+                } else {
+                    each_line(&a.view, a.grid().ticks, view.left, view.width(), s, |x, line| {
+                        c.draw_rect(vg::Rect::from_xywh(x, top.max(view.top), hl, bottom - top.max(view.top)), &gfx::fill(line.color()));
+                    });
+                }
+                let img = surface.image_snapshot();
+                let px = img.peek_pixels().unwrap();
+                (0..view.width() as i32).flat_map(|x| [0, view.height() as i32 / 2, view.height() as i32 - 1].map(|y| px.get_color((x, y)))).collect::<Vec<_>>()
+            };
+            let (new, old) = (draw(true), draw(false));
+            let off: Vec<_> = (0..new.len()).filter(|i| new[*i] != old[*i]).map(|i| (i / 3, new[i], old[i])).take(4).collect();
+            assert!(off.is_empty(), "scale {s}, {} px per bar, {}: (x, drawn, a rect per line) {off:?}", a.view.px_per_bar(), a.grid_label());
+        });
     }
 
     /// Main's row follows as a lane, and is its board outside Automation Mode.
