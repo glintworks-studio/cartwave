@@ -130,7 +130,7 @@ pub fn heard_for_mask(p: &Project, mask: u8) -> Vec<bool> {
     if mask == 0 {
         crate::tracks::audible(&p.arrangement, &p.mute, &p.solo)
     } else {
-        p.arrangement.lanes.iter().map(|l| mask & (1 << l.channel().0) != 0).collect()
+        p.arrangement.lanes.iter().map(|l| mask & (1 << l.layout_chan().0) != 0).collect()
     }
 }
 
@@ -402,7 +402,7 @@ pub struct Report {
 pub fn studio_automation_note(p: &Project) -> Option<String> {
     let a = &p.arrangement;
     let mut parts = Vec::new();
-    for l in a.lanes.iter().filter(|l| l.lock.is_none()) {
+    for l in a.lanes.iter().filter(|l| l.channel.is_none()) {
         let owner = crate::automation::AutoOwner::Track(l.id);
         let names: Vec<String> = a
             .automation

@@ -46,6 +46,7 @@ pub mod tracks;
 pub mod track_ui;
 pub mod warn;
 pub mod tap;
+pub mod target;
 pub mod tempo;
 pub mod testing;
 #[cfg(test)]
@@ -125,7 +126,7 @@ pub struct Signals {
     pub audio: Signal<AudioStats>,
     /// Shown in the transport bar when the audio device has a problem.
     pub audio_msg: Signal<String>,
-    pub chip: Signal<SoundChip>,
+    pub chip: Signal<Target>,
     pub stats: Signal<FrameStats>,
     /// Incremented once per animation tick; views that animate bind to it.
     pub frame: Signal<u64>,
@@ -225,7 +226,7 @@ impl Signals {
 /// leaves unsaved changes too).
 #[derive(Clone, Debug, PartialEq)]
 struct Extras {
-    chip: SoundChip,
+    chip: Target,
     filter: FilterMode,
     filter_auto: bool,
     loop_start: u32,
@@ -580,7 +581,7 @@ pub enum AppEvent {
     CloseModal,
     SetSetting(Set),
     /// Project Settings: the hardware profile (asks first if VRC6 clips would go silent).
-    SetProfile(SoundChip),
+    SetProfile(Target),
     SetFilter(FilterPick),
     /// An editor got the mouse (Edit-menu commands act on it).
     EditorFocus(Ctx),
@@ -752,7 +753,7 @@ impl Model for AppState {
                 let lane = self.s.lane_sel.get_untracked();
                 // Studio tracks only: a locked track hides these (and ignores them).
                 self.s.arrangement.update(|a| {
-                    if let Some(l) = a.lanes.get_mut(lane).filter(|l| l.lock.is_none()) {
+                    if let Some(l) = a.lanes.get_mut(lane).filter(|l| l.channel.is_none()) {
                         let mut u = l.unison;
                         match f {
                             views::dial::UniField::Voices => u.voices = *v,
@@ -1496,7 +1497,7 @@ impl AppState {
             self.s.arrangement.with_untracked(|a| {
                 let mut cursor = 0;
                 for l in &a.lanes {
-                    match l.lock {
+                    match l.channel {
                         Some(c) => {
                             let kind = chip::voice::VoiceKind::of_lane(c);
                             let dac = (chan_levels[c].clamp(0.0, 1.0) * kind.full_scale() as f32).round() as u8;
@@ -1611,7 +1612,7 @@ impl AppState {
         // Auditions play on the console channel of the selected track when
         // the preset suits it, else on its own voice's.
         let lane = match self.preset_target(None) {
-            Some(t) => self.s.arrangement.with_untracked(|a| a.lanes[t].channel().0),
+            Some(t) => self.s.arrangement.with_untracked(|a| a.lanes[t].layout_chan().0),
             None => pr.voice.lane(),
         };
         let lane = if pr.fits(lane) { lane } else { pr.voice.lane() };
@@ -1745,7 +1746,7 @@ impl AppState {
         });
         self.s.arrangement.update(|a| {
             if let Some(l) = a.lanes.get_mut(track.0) {
-                let Chan(chan) = l.channel();
+                let Chan(chan) = l.layout_chan();
                 let mut row = engine::Params::default();
                 row.values[chan] = l.params;
                 for &(id, v) in params {
@@ -1784,7 +1785,7 @@ impl AppState {
     /// lanes' instruments, and asks before it changes the hardware profile.
     fn apply_layout(&mut self, cx: &mut EventContext, i: usize) {
         let Some(l) = chip::presets::LAYOUTS.get(i) else { return };
-        let want = if l.vrc6 { SoundChip::WithVrc6 } else { SoundChip::Base2A03 };
+        let want = if l.vrc6 { Target::FamicomVrc6 } else { Target::Nes2A03 };
         let cur = self.s.chip.get_untracked();
         let _ = cx;
         let mut studio = false;
@@ -1855,7 +1856,7 @@ impl AppState {
         self.set_status(format!("Layout: {}", l.name));
     }
 
-    fn set_chip(&mut self, chip: SoundChip) {
+    fn set_chip(&mut self, chip: Target) {
         self.s.chip.set(chip);
         // Clips on lanes that just went silent leave the selection (F-04).
         {
@@ -2075,8 +2076,8 @@ impl AppState {
         self.s.arrangement.with_untracked(|a| {
             let l = a.lanes.get(track.0)?;
             let mut p = engine::Params::default();
-            p.values[l.channel().0] = l.params;
-            Some((l.channel(), p))
+            p.values[l.layout_chan().0] = l.params;
+            Some((l.layout_chan(), p))
         })
     }
 
@@ -2511,7 +2512,7 @@ pub fn build_ui(cx: &mut Context) {
     hover::find_view_on_return(cx);
 
     // The default chip; the default output filter follows it.
-    let chip = SoundChip::WithVrc6;
+    let chip = Target::FamicomVrc6;
     let mut settings = file::load_settings();
     // Dev hook: `CARTWAVE_OVERVIEW=0` starts with the Overview hidden (the
     // earlier scenario suites' coordinates; not saved unless changed).
@@ -2589,7 +2590,7 @@ pub fn build_ui(cx: &mut Context) {
         settings: Signal::new(settings.clone()),
         audio_devices: Signal::new(Vec::new()),
         audio_info: Signal::new(String::new()),
-        filter_state: Signal::new((FilterMode::default_for(chip == SoundChip::WithVrc6), true)),
+        filter_state: Signal::new((FilterMode::default_for(chip == Target::FamicomVrc6), true)),
         recovery_msg: Signal::new(""),
         rename: Signal::new(None),
         guide: Signal::new(false),
@@ -2645,7 +2646,7 @@ pub fn build_ui(cx: &mut Context) {
         song_version: 0,
         filter: tests
             .filter
-            .unwrap_or(FilterMode::default_for(chip == SoundChip::WithVrc6)),
+            .unwrap_or(FilterMode::default_for(chip == Target::FamicomVrc6)),
         filter_manual: tests.filter.is_some(),
         note_ons: [0; 8],
         studio_note_ons: Vec::new(),
@@ -2864,7 +2865,7 @@ impl AppState {
         if let Some(g) = self.tests.gain {
             self.send(Command::Gain(g));
         }
-        let vrc6 = self.s.chip.get_untracked() == SoundChip::WithVrc6;
+        let vrc6 = self.s.chip.get_untracked() == Target::FamicomVrc6;
         self.send(Command::Vrc6(vrc6));
         self.send_all_params();
         if self.tests.pilot || self.tests.avsync || self.tests.matching {
@@ -3491,7 +3492,7 @@ impl AppState {
             Err(e) => return self.set_status(e),
         };
         let profile = self.s.chip.get_untracked();
-        let vrc6 = profile == SoundChip::WithVrc6;
+        let vrc6 = profile == Target::FamicomVrc6;
         let imp = midi::arrange(&song, vrc6);
         let mut p = self.project();
         let mut instruments = p.arrangement.instruments.clone();
@@ -3696,7 +3697,7 @@ impl AppState {
         }
         let Some((lane, notes_mid)) = self.s.arrangement.with_untracked(|a| {
             a.clip(id).map(|c| {
-                let kind = RowKind::for_lane(a.lanes[c.lane].channel().0);
+                let kind = RowKind::for_lane(a.lanes[c.lane].layout_chan().0);
                 let rows: Vec<u32> = c.audible_notes().map(|n| kind.row_of(n.pitch)).collect();
                 let mid = if rows.is_empty() {
                     match kind {
@@ -3756,7 +3757,7 @@ impl AppState {
         self.auto_over = Some((start, done + 1));
         if done % 2 == 0 {
             let target = self.s.arrangement.with_untracked(|a| {
-                a.lanes.iter().enumerate().find(|(_, l)| l.lock.is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
+                a.lanes.iter().enumerate().find(|(_, l)| l.channel.is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
             });
             if let Some((lane, db)) = target {
                 // A hand on the fader: a tiny move, as SetLaneVolume does.
@@ -4025,7 +4026,7 @@ impl AppState {
         let clipboard = self.clipboard.clone();
         let mut new = Vec::new();
         self.s.arrangement.update(|a| {
-            let chan = a.clip(id).map_or(Chan(0), |c| a.lanes[c.lane].channel());
+            let chan = a.clip(id).map_or(Chan(0), |c| a.lanes[c.lane].layout_chan());
             let _rule = notes::rule_scope(true);
             let Some(c) = a.clip_mut(id) else { return };
             let kind = RowKind::for_lane(chan.0);
@@ -4281,7 +4282,7 @@ impl AppState {
 
     /// Project Settings: the hardware profile. Switching VRC6 off while its
     /// lanes have clips asks first (F-04, principle 5).
-    fn set_profile(&mut self, cx: &mut EventContext, chip: SoundChip) {
+    fn set_profile(&mut self, cx: &mut EventContext, chip: Target) {
         if chip == self.s.chip.get_untracked() {
             return;
         }

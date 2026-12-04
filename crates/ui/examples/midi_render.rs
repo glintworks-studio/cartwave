@@ -23,7 +23,7 @@ use chip::voice::VoiceKind;
 use ui::bank;
 use ui::file::Project;
 use ui::midi_tracks::{self, Mode, Target};
-use ui::state::{SoundChip, PPQ};
+use ui::state::{Target as HwTarget, PPQ};
 use ui::theme::tokens::Rgba;
 
 fn main() {
@@ -35,11 +35,11 @@ fn main() {
     let (input, output) = (Path::new(&args[1]), Path::new(&args[2]));
     let flag = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).map(|s| s.as_str());
     let profile = match flag("--profile").unwrap_or("none") {
-        "vrc6" => SoundChip::WithVrc6,
-        "2a03" => SoundChip::Base2A03,
-        _ => SoundChip::StudioOnly,
+        "vrc6" => HwTarget::FamicomVrc6,
+        "2a03" => HwTarget::Nes2A03,
+        _ => HwTarget::None,
     };
-    let studio = args.iter().any(|a| a == "--studio") || profile == SoundChip::StudioOnly;
+    let studio = args.iter().any(|a| a == "--studio") || profile == HwTarget::None;
 
     let bytes = std::fs::read(input).expect("read the .mid");
     let song = ui::midi::parse(&bytes).expect("parse the .mid");
@@ -62,9 +62,9 @@ fn main() {
     let mut used: std::collections::HashMap<String, usize> = Default::default();
     for lane in 0..pr.arrangement.lanes.len() {
         let t = &pr.arrangement.lanes[lane];
-        let (voice, locked) = (t.voice, t.lock.is_some());
+        let (voice, locked) = (t.voice, t.channel.is_some());
         let cands: Vec<&bank::Preset> = if locked {
-            all.iter().filter(|p| p.profile.is_some_and(|pp| pp == profile || pp == SoundChip::Base2A03) && p.voice == voice).collect()
+            all.iter().filter(|p| p.profile.is_some_and(|pp| pp == profile || pp == HwTarget::Nes2A03) && p.voice == voice).collect()
         } else {
             let role = match voice {
                 VoiceKind::Triangle => "Basses",

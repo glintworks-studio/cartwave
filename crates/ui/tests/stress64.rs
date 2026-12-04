@@ -11,7 +11,7 @@ fn stress64_renders_512_voices_faster_than_real_time() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/batch4a/songs/stress64.chipdaw");
     let p = file::load(&path).expect("loads");
     assert_eq!(p.arrangement.lanes.len(), 64);
-    assert!(p.arrangement.lanes.iter().all(|l| l.lock.is_none()));
+    assert!(p.arrangement.lanes.iter().all(|l| l.channel.is_none()));
     let shape = p.arrangement.rack_shape();
     assert_eq!(shape.len(), 64);
     assert!(shape.iter().all(|s| s.pool >= 8), "{shape:?}");

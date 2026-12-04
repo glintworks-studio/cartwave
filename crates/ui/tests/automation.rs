@@ -31,7 +31,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
 #[test]
 fn au07_locked_lanes_play_the_quantised_envelope_frame_by_frame() {
     let mut p = scale_test();
-    let lane = p.arrangement.lanes.iter().position(|l| l.lock == Some(0)).expect("a Pulse 1 track");
+    let lane = p.arrangement.lanes.iter().position(|l| l.channel == Some(0)).expect("a Pulse 1 track");
     let id = p.arrangement.lanes[lane].id;
     let vol = Envelope::new(vec![Pt::new(0, 15.0), Pt::new(7680, 1.0)]);
     let duty = Envelope::new(vec![Pt::new(0, 0.0), Pt { t: 7680, v: 3.0, c: 0.5 }]);
@@ -377,7 +377,7 @@ fn pan_automation_never_heard_off_centre_exports_in_mono() {
     assert_eq!((over.1, render::hash(&over.0)), (1, render::hash(&plain.0)), "overridden: the knob plays");
     let mut p = scale_test();
     let locked = export::render_channels(&p);
-    let id = p.arrangement.lanes.iter().find(|l| l.lock.is_some()).unwrap().id;
+    let id = p.arrangement.lanes.iter().find(|l| l.channel.is_some()).unwrap().id;
     *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.pan".into())) = Envelope::new(vec![Pt::new(0, 50.0)]);
     let x = export::render_channels(&p);
     assert_eq!((x.1, render::hash(&x.0)), (1, render::hash(&locked.0)), "a locked track has no pan");

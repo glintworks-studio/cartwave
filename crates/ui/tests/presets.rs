@@ -15,7 +15,7 @@ use chip::voice::VoiceKind;
 use ui::bank;
 use ui::file::Project;
 use ui::history::{Doc, History};
-use ui::state::{Clip, SoundChip, Unison, TICKS_PER_BAR};
+use ui::state::{Clip, Target, Unison, TICKS_PER_BAR};
 use ui::theme::tokens::Rgba;
 use ui::user_presets::{view, PresetView};
 
@@ -53,7 +53,7 @@ fn pb_b1_every_preset_loads_renders_without_clipping_and_has_provenance() {
         let lane = &pr.arrangement.lanes[0];
         assert!(p.fits_voice(lane.voice), "{}: voice {:?}", p.name, lane.voice);
         assert_eq!(pr.arrangement.instruments.lane(0).unwrap().name, p.inst.name, "{}", p.name);
-        assert_eq!(lane.lock.is_some(), p.authentic(), "{}", p.name);
+        assert_eq!(lane.channel.is_some(), p.authentic(), "{}", p.name);
         let (x, _) = ui::export::render_channels(&pr);
         assert!(x.iter().all(|v| v.is_finite()), "{}", p.name);
         let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
@@ -127,17 +127,17 @@ fn pb_b3_a_preset_remembers_its_voice_and_a_lock_keeps_its_channel() {
     assert_eq!(q.arrangement.lanes[0].voice, VoiceKind::Triangle);
     // A locked track keeps its channel and ignores studio-only controls.
     let mut r = studio_track(VoiceKind::Pulse);
-    r.chip = SoundChip::Base2A03;
+    r.chip = Target::Nes2A03;
     r.arrangement.lock_track(0, 1);
     let v = pv("Supersquare");
     assert!(v.studio_only() && v.fits(1));
     ui::preset_ui::apply_view(&mut r.arrangement, 0, &v);
-    assert_eq!((r.arrangement.lanes[0].lock, r.arrangement.lanes[0].unison), (Some(1), Unison::default()));
+    assert_eq!((r.arrangement.lanes[0].channel, r.arrangement.lanes[0].unison), (Some(1), Unison::default()));
     // Authentic presets: the Hardware folder's, locking under their profile.
     let hw = pv("Duty Lead");
-    assert_eq!(hw.profile, Some(SoundChip::Base2A03));
+    assert_eq!(hw.profile, Some(Target::Nes2A03));
     assert!(!hw.studio_only());
-    assert_eq!(pv("Saw Brass").profile, Some(SoundChip::WithVrc6));
+    assert_eq!(pv("Saw Brass").profile, Some(Target::FamicomVrc6));
 }
 
 /// ◀ ▶ (§6.2): the app commits the first step and amends the others while

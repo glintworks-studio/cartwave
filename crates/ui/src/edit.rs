@@ -687,7 +687,7 @@ impl AppState {
             }
             // A locked track's fader and pan don't take typed values (§5.3).
             RenameTarget::Volume(lane) | RenameTarget::Pan(lane) if self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.locked())) => {
-                let help = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.lock)).map(crate::tracks::locked_help).unwrap_or_default();
+                let help = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.channel)).map(crate::tracks::locked_help).unwrap_or_default();
                 return self.set_status(help);
             }
             RenameTarget::Volume(lane) | RenameTarget::Pan(lane) => {

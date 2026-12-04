@@ -22,13 +22,13 @@ fn main() {
                 // track's sound changed.
                 let mut q = p.clone();
                 for l in &q.arrangement.lanes {
-                    if l.lock.is_none() {
+                    if l.channel.is_none() {
                         q.mute.set(l.id, true);
                         q.solo.set(l.id, false);
                     }
                 }
                 let c = ui::render::hash(&ui::export::render_channels(&q).0);
-                let studio = p.arrangement.lanes.iter().filter(|l| l.lock.is_none()).count();
+                let studio = p.arrangement.lanes.iter().filter(|l| l.channel.is_none()).count();
                 println!("{line}\t{r:#018x}\t{:#018x}\t{ch}\t{c:#018x}\t{studio}", ui::render::hash(&x));
             }
             Err(e) => println!("{line}\terror\t{e}"),

@@ -132,11 +132,11 @@ impl AppState {
         let profile = self.s.chip.get_untracked();
         self.s.arrangement.with_untracked(|a| {
             let Some(t) = a.lanes.get(lane) else { return Vec::new() };
-            let mut v = vec![MenuItem::new(MenuAction::LockTrack(lane, None), "Studio (unlocked)").checked(t.lock.is_none())];
+            let mut v = vec![MenuItem::new(MenuAction::LockTrack(lane, None), "Studio (unlocked)").checked(t.channel.is_none())];
             v.push(MenuItem::sep());
             let chans: Vec<usize> = tracks::channels_of(t.voice).iter().copied().filter(|&c| profile.has_channel(c)).collect();
             if chans.is_empty() {
-                let why = if profile == crate::state::SoundChip::StudioOnly {
+                let why = if profile == crate::state::Target::None {
                     "The project has no hardware profile: pick one in File > Project Settings… to lock tracks.".to_string()
                 } else {
                     format!("{} has no {} channel.", profile.label(), tracks::kind_name(t.voice))
@@ -149,7 +149,7 @@ impl AppState {
                     Some(o) => format!("{}  ({})", tracks::channel_name(c), a.lanes[o.0].name),
                     None => tracks::channel_name(c).to_string(),
                 };
-                let mut it = MenuItem::new(MenuAction::LockTrack(lane, Some(c)), label).checked(t.lock == Some(c));
+                let mut it = MenuItem::new(MenuAction::LockTrack(lane, Some(c)), label).checked(t.channel == Some(c));
                 if let Some(o) = owner {
                     it = it.off_if(true, &format!("Taken by \"{}\": unlock that track first.", a.lanes[o.0].name));
                 }
@@ -164,7 +164,7 @@ impl AppState {
     /// lock" / Cancel); chords on it are a profile conflict and ask too. One
     /// undo step restores the lock state and the old values.
     pub(crate) fn lock_track_cmd(&mut self, cx: &mut EventContext, lane: usize, chan: Option<usize>) {
-        let Some((name, db, pan, lock, voice)) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.vol_db, l.pan, l.lock, l.voice))) else { return };
+        let Some((name, db, pan, lock, voice)) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.vol_db, l.pan, l.channel, l.voice))) else { return };
         match chan {
             None => {
                 if lock.is_none() {
@@ -203,7 +203,7 @@ impl AppState {
             }
         }
         if crate::dev::enabled() {
-            let l = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.lock, l.vol_db, l.pan)));
+            let l = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.channel, l.vol_db, l.pan)));
             eprintln!("dev: lock track {lane} -> {l:?}");
         }
     }
@@ -257,11 +257,11 @@ pub fn fold_into_range(chan: Chan, pitch: u8) -> u8 {
 /// Every note on a locked track (in the profile) that the hardware can't
 /// play as written: a chord or overlap (one note at a time), a pitch out of
 /// the channel's range, a DPCM row with no sample.
-pub fn conflicts(a: &crate::state::Arrangement, chip: crate::state::SoundChip) -> Vec<Conflict> {
+pub fn conflicts(a: &crate::state::Arrangement, chip: crate::state::Target) -> Vec<Conflict> {
     let mut out = Vec::new();
     for c in &a.clips {
         let Some(t) = a.lanes.get(c.lane) else { continue };
-        let Some(chan) = t.lock else { continue };
+        let Some(chan) = t.channel else { continue };
         if !chip.has_channel(chan) {
             continue;
         }
@@ -333,7 +333,7 @@ impl AppState {
             let mut tracks: Vec<usize> = these.iter().map(|c| c.track).collect();
             tracks.dedup();
             let names: Vec<String> = self.s.arrangement.with_untracked(|a| {
-                tracks.iter().filter_map(|&t| a.lanes.get(t).map(|l| format!("\"{}\" ({})", l.name, tracks::channel_name(l.lock.unwrap_or(0))))).collect()
+                tracks.iter().filter_map(|&t| a.lanes.get(t).map(|l| format!("\"{}\" ({})", l.name, tracks::channel_name(l.channel.unwrap_or(0))))).collect()
             });
             let who = names.join(", ");
             let (title, text, unlock, fit) = match kind {
@@ -431,9 +431,9 @@ impl AppState {
     /// Switching to profile `to` (§5.5): the tracks locked to channels it
     /// lacks are listed; unlock them (studio tracks, still playing), keep
     /// them locked (dimmed and silent until you switch back), or cancel.
-    pub(crate) fn profile_switch_ok(&mut self, to: crate::state::SoundChip) -> bool {
+    pub(crate) fn profile_switch_ok(&mut self, to: crate::state::Target) -> bool {
         let stranded: Vec<(usize, String)> = self.s.arrangement.with_untracked(|a| {
-            a.lanes.iter().enumerate().filter(|(_, l)| l.lock.is_some_and(|c| !to.has_channel(c))).map(|(i, l)| (i, format!("\"{}\" ({})", l.name, tracks::channel_name(l.lock.unwrap_or(0))))).collect()
+            a.lanes.iter().enumerate().filter(|(_, l)| l.channel.is_some_and(|c| !to.has_channel(c))).map(|(i, l)| (i, format!("\"{}\" ({})", l.name, tracks::channel_name(l.channel.unwrap_or(0))))).collect()
         });
         if stranded.is_empty() {
             return true;

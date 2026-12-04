@@ -65,7 +65,7 @@ impl PickerView {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
         let lane = s.lane_sel.get_untracked();
         let lib = bank::library();
-        let (voice, lock) = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or((chip::voice::VoiceKind::Pulse, None), |l| (l.voice, l.lock)));
+        let (voice, lock) = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or((chip::voice::VoiceKind::Pulse, None), |l| (l.voice, l.channel)));
         let mut roots: Vec<(String, Folder)> = Vec::new();
         // A locked track: its channel's authentic presets first (§6.3).
         if let Some(c) = lock {

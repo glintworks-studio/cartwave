@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use vizia::prelude::*;
 
 use crate::midi_tracks::{self, Conflict, Mode, PlannedPart, Target};
-use crate::state::{SoundChip, TICKS_PER_BAR};
+use crate::state::{Target as HwTarget, TICKS_PER_BAR};
 use crate::warn::{Choice, WarnKind};
 use crate::AppState;
 
@@ -209,7 +209,7 @@ impl AppState {
                 Choice::FitArp => Mode::Fit { arp: true },
                 Choice::Cancel => return self.set_status(format!("Import of {name} cancelled")),
             }
-        } else if chip == SoundChip::StudioOnly {
+        } else if chip == HwTarget::None {
             Mode::Studio
         } else {
             // Everything fits the profile: locked tracks, no question.

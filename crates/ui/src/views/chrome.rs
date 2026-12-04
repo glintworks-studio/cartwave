@@ -348,7 +348,7 @@ impl SpectrumBox {
             self.s.arrangement.with_untracked(|a| {
                 self.s.meters.with_untracked(|m| {
                     for (i, t) in a.lanes.iter().enumerate() {
-                        let c = t.channel().0;
+                        let c = t.layout_chan().0;
                         l[c] = l[c].max(m.level_of(i));
                     }
                 })
@@ -1207,7 +1207,7 @@ impl TrackRow {
                             l.height,
                             l.pan,
                             l.vol_db,
-                            l.lock,
+                            l.channel,
                             l.voice,
                             // Batch 5: the fader / pan automation marks.
                             ["track.gain", "track.pan"].map(|id| crate::automation::mark(a, crate::automation::AutoOwner::Track(l.id), id))
@@ -1224,7 +1224,7 @@ impl TrackRow {
                 let text = s.arrangement.map(move |a| {
                     let inst = a.instruments.lane(lane).map(|i| i.label()).unwrap_or_default();
                     let Some(l) = a.lanes.get(lane) else { return String::new() };
-                    let kind = match l.lock {
+                    let kind = match l.channel {
                         Some(c) => format!("locked to the {}", crate::tracks::channel_name(c)),
                         None => format!("studio {}", crate::tracks::kind_name(l.voice)),
                     };
@@ -1656,7 +1656,7 @@ fn badge_rect(l: &HeaderLayout, b: &(&'static str, bool, bool), s: f32) -> vg::R
 pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
     let chip = s.chip.get_untracked();
     s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
-        Some(l) => match l.lock {
+        Some(l) => match l.channel {
             Some(c) => (crate::tracks::channel_badge(c), true, !chip.has_channel(c)),
             None => (crate::tracks::kind_badge(l.voice), false, false),
         },
@@ -1856,7 +1856,7 @@ impl View for VolumeFader {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.lock));
+        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel));
         event.map(|we, meta| match we {
             // Locked (§5.3): pinned at 0 dB, disabled; the help says why.
             WindowEvent::MouseEnter if lock.is_some() => {
@@ -2008,7 +2008,7 @@ impl View for PanSlider {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.lock));
+        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel));
         event.map(|we, meta| match we {
             WindowEvent::MouseEnter if lock.is_some() => {
                 cx.emit(AppEvent::HoverHelp(format!("Pan: centred while locked to the {} (the console's output is mono)", crate::tracks::channel_name(lock.unwrap_or(0)))));

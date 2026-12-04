@@ -28,7 +28,7 @@ use chip::voice::VoiceKind;
 
 use crate::midi::MidiSong;
 use crate::notes::{Note, NoteFx, RowKind};
-use crate::state::{Arrangement, Clip, SoundChip, MAX_SONG_TICKS, PPQ, TICKS_PER_BAR};
+use crate::state::{Arrangement, Clip, Target as HwTarget, MAX_SONG_TICKS, PPQ, TICKS_PER_BAR};
 
 /// (start, end, pitch, velocity) at 960 PPQ.
 pub type Span = (u32, u32, u8, u8);
@@ -152,8 +152,8 @@ fn range_of(c: usize) -> Option<(u8, u8)> {
 
 /// The channels each part would get under profile `p` (free ones of its
 /// type, in part order), given the song's tracks: `None` = no free channel.
-pub fn channels_for(parts: &[PlannedPart], a: &Arrangement, p: SoundChip) -> Vec<Option<usize>> {
-    let mut taken: Vec<usize> = a.lanes.iter().filter_map(|l| l.lock).collect();
+pub fn channels_for(parts: &[PlannedPart], a: &Arrangement, p: HwTarget) -> Vec<Option<usize>> {
+    let mut taken: Vec<usize> = a.lanes.iter().filter_map(|l| l.channel).collect();
     parts
         .iter()
         .map(|part| {
@@ -174,8 +174,8 @@ pub fn channels_for(parts: &[PlannedPart], a: &Arrangement, p: SoundChip) -> Vec
 
 /// What each part would break under profile `p` (empty: it fits). Under no
 /// profile (studio only) nothing conflicts.
-pub fn conflicts(parts: &[PlannedPart], a: &Arrangement, p: SoundChip) -> Vec<Vec<Conflict>> {
-    if p == SoundChip::StudioOnly {
+pub fn conflicts(parts: &[PlannedPart], a: &Arrangement, p: HwTarget) -> Vec<Vec<Conflict>> {
+    if p == HwTarget::None {
         return vec![Vec::new(); parts.len()];
     }
     let chans = channels_for(parts, a, p);
@@ -298,11 +298,11 @@ fn fold(notes: &mut [Span], range: Option<(u8, u8)>) -> usize {
 /// indices of the tracks that got clips. Every existing clip and track keeps
 /// its content (new tracks shift the ones below them, as Insert Track does).
 #[allow(clippy::too_many_arguments)]
-pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Target, mode: Mode, p: SoundChip, bpm: f32, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (String, Vec<usize>) {
+pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Target, mode: Mode, p: HwTarget, bpm: f32, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (String, Vec<usize>) {
     let mut report = Vec::new();
     let mut lanes = Vec::new();
     let chans = match mode {
-        Mode::Fit { .. } if p != SoundChip::StudioOnly => channels_for(parts, a, p),
+        Mode::Fit { .. } if p != HwTarget::None => channels_for(parts, a, p),
         _ => vec![None; parts.len()],
     };
     // Under a profile with nothing conflicting the parts arrive locked; with
@@ -354,7 +354,7 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Targe
                 how.push_str(&format!("{moved} notes folded into range, "));
             }
             match chan {
-                Some(c) if (!onto || a.lanes[lane].lock.is_none()) && a.lanes[lane].voice == VoiceKind::of_lane(c) && a.channel_owner(crate::ids::Chan(c)).is_none() => {
+                Some(c) if (!onto || a.lanes[lane].channel.is_none()) && a.lanes[lane].voice == VoiceKind::of_lane(c) && a.channel_owner(crate::ids::Chan(c)).is_none() => {
                     a.lock_track(lane, c);
                     how.push_str(&format!("locked to {}", crate::tracks::channel_name(c)));
                 }
@@ -405,12 +405,12 @@ mod tests {
     fn studio_only_never_conflicts_and_a_profile_finds_chords_range_and_budget() {
         let a = Arrangement::new_project();
         let parts = vec![chordy(), p("Bass", VoiceKind::Triangle, vec![(0, 960, 10, 100)])];
-        assert!(!any_conflict(&conflicts(&parts, &a, SoundChip::StudioOnly)));
+        assert!(!any_conflict(&conflicts(&parts, &a, HwTarget::None)));
         let mut locked = Arrangement::empty(); // every channel taken
-        let c = conflicts(&parts, &locked, SoundChip::WithVrc6);
+        let c = conflicts(&parts, &locked, HwTarget::FamicomVrc6);
         assert_eq!(c[0], vec![Conflict::NoChannel]);
         locked.lanes.truncate(1); // only Pulse 1 taken
-        let c = conflicts(&parts, &locked, SoundChip::Base2A03);
+        let c = conflicts(&parts, &locked, HwTarget::Nes2A03);
         assert_eq!(c[0], vec![Conflict::Chords]);
         assert!(matches!(c[1][..], [Conflict::Range(1)]), "{c:?}");
     }
@@ -444,11 +444,11 @@ mod tests {
         let before = a.clip(c0).unwrap().clone();
         let parts = vec![chordy(), p("Bass", VoiceKind::Triangle, vec![(0, 960, 40, 100)])];
         let mut col = |_| Rgba::hex(0x4FA8E0);
-        let (rep, lanes) = import(&mut a, &parts, 2 * TICKS_PER_BAR, Target::End, Mode::Studio, SoundChip::StudioOnly, 150.0, &mut col);
+        let (rep, lanes) = import(&mut a, &parts, 2 * TICKS_PER_BAR, Target::End, Mode::Studio, HwTarget::None, 150.0, &mut col);
         assert_eq!(a.lanes.len(), before_tracks + 2);
         assert_eq!(lanes, vec![before_tracks, before_tracks + 1]);
         assert_eq!(a.lanes[before_tracks].name, "Keys");
-        assert!(a.lanes[before_tracks..].iter().all(|l| l.lock.is_none()), "studio tracks");
+        assert!(a.lanes[before_tracks..].iter().all(|l| l.channel.is_none()), "studio tracks");
         let keys = a.clips.iter().find(|c| c.lane == before_tracks).unwrap();
         assert_eq!((keys.start_ticks, keys.notes.len()), (2 * TICKS_PER_BAR, 4), "as written, at the drop bar");
         assert_eq!(*a.clip(c0).unwrap(), before, "the old clip is untouched");
@@ -461,7 +461,7 @@ mod tests {
         let n = a.lanes.len();
         let parts = vec![chordy(), p("Bass", VoiceKind::Triangle, vec![(0, 960, 40, 100)])];
         let mut col = |_| Rgba::hex(0x4FA8E0);
-        let (_, lanes) = import(&mut a, &parts, 0, Target::Onto(1), Mode::Studio, SoundChip::StudioOnly, 150.0, &mut col);
+        let (_, lanes) = import(&mut a, &parts, 0, Target::Onto(1), Mode::Studio, HwTarget::None, 150.0, &mut col);
         assert_eq!(lanes, vec![1, 2]);
         assert_eq!(a.lanes.len(), n + 1);
         assert_eq!(a.lanes[2].name, "Bass");
@@ -473,8 +473,8 @@ mod tests {
         let parts = vec![chordy(), p("Bass", VoiceKind::Triangle, vec![(0, 960, 10, 100)])];
         let mut col = |_| Rgba::hex(0x4FA8E0);
         let n = a.lanes.len();
-        let (rep, lanes) = import(&mut a, &parts, 0, Target::End, Mode::Fit { arp: false }, SoundChip::Base2A03, 150.0, &mut col);
-        assert_eq!((a.lanes[lanes[0]].lock, a.lanes[lanes[1]].lock), (Some(0), Some(2)), "{rep}");
+        let (rep, lanes) = import(&mut a, &parts, 0, Target::End, Mode::Fit { arp: false }, HwTarget::Nes2A03, 150.0, &mut col);
+        assert_eq!((a.lanes[lanes[0]].channel, a.lanes[lanes[1]].channel), (Some(0), Some(2)), "{rep}");
         let keys = a.clips.iter().find(|c| c.lane == n).unwrap();
         assert_eq!(keys.notes.len(), 2, "the chord reduced");
         let bass = a.clips.iter().find(|c| c.lane == n + 1).unwrap();
@@ -482,7 +482,7 @@ mod tests {
         assert!(bass.notes[0].pitch >= lo, "folded into the triangle's range");
         // Arpeggios.
         let mut b = Arrangement::new_project();
-        let (_, l2) = import(&mut b, &parts[..1], 0, Target::End, Mode::Fit { arp: true }, SoundChip::Base2A03, 150.0, &mut col);
+        let (_, l2) = import(&mut b, &parts[..1], 0, Target::End, Mode::Fit { arp: true }, HwTarget::Nes2A03, 150.0, &mut col);
         let arp = b.clips.iter().find(|c| c.lane == l2[0]).unwrap();
         assert!(arp.notes.len() > 20, "a beat of 40-tick steps plus the D");
     }
@@ -496,8 +496,8 @@ mod tests {
         a.lanes.clear();
         let parts: Vec<PlannedPart> = (0..5).map(|i| p(&format!("Lead {i}"), VoiceKind::Pulse, vec![(0, 960, 60 + i as u8, 100)])).collect();
         let mut col = |_| Rgba::hex(0x4FA8E0);
-        let (rep, lanes) = import(&mut a, &parts, 0, Target::End, Mode::Fit { arp: false }, SoundChip::WithVrc6, 150.0, &mut col);
-        let locks: Vec<Option<usize>> = lanes.iter().map(|&l| a.lanes[l].lock).collect();
+        let (rep, lanes) = import(&mut a, &parts, 0, Target::End, Mode::Fit { arp: false }, HwTarget::FamicomVrc6, 150.0, &mut col);
+        let locks: Vec<Option<usize>> = lanes.iter().map(|&l| a.lanes[l].channel).collect();
         assert_eq!(locks, vec![Some(0), Some(1), Some(5), Some(6), Some(7)], "{rep}");
         assert_eq!(a.lanes[lanes[4]].voice, VoiceKind::Saw);
         assert!(rep.contains("locked to"), "{rep}");

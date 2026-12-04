@@ -26,7 +26,7 @@ impl App {
     fn new() -> App {
         let mut app = App::bare();
         app.s.arrangement.update(|a| {
-            a.lanes[0].lock = None;
+            a.lanes[0].channel = None;
             a.set_auto_mode(true);
             let o = AutoOwner::Track(a.lanes[0].id);
             for id in ["track.gain", "track.pan"] {

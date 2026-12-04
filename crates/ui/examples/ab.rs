@@ -111,7 +111,7 @@ fn project(name: &str) -> ui::file::Project {
 /// song (export's path: from the start to the loop end plus a 2 s tail).
 fn log_song(name: &str) -> (Log, Vec<f32>, FilterMode) {
     let p = project(name);
-    assert!(p.arrangement.lanes.iter().all(|l| l.lock.is_some()), "{name}: only console (locked) tracks can be logged");
+    assert!(p.arrangement.lanes.iter().all(|l| l.channel.is_some()), "{name}: only console (locked) tracks can be logged");
     let heard = ui::tracks::audible(&p.arrangement, &p.mute, &p.solo);
     let (mut m, snap) = ui::tracks::offline_mixdown(&p, SR as u32, &heard, true);
     let rom = m.player.synth.rom.to_vec();

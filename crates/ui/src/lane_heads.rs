@@ -244,7 +244,7 @@ mod tests {
 
     fn song() -> (Arrangement, AutoOwner) {
         let mut a = crate::mock::demo_arrangement();
-        a.lanes[0].lock = None;
+        a.lanes[0].channel = None;
         let o = AutoOwner::Track(a.lanes[0].id);
         for (id, v) in [("track.gain", -6.0), ("track.pan", 20.0)] {
             *a.automation.edit(&(o, id.to_string())) = Envelope::new(vec![Pt::new(0, v), Pt::new(960, v)]);

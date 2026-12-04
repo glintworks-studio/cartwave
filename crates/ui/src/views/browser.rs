@@ -159,7 +159,7 @@ pub fn drag_state(s: &Signals, lane: usize) -> Option<(bool, bool)> {
                 let Some(p) = d.preset().and_then(|p| s.user_presets.with_untracked(|u| crate::user_presets::view(p, u))) else { return false };
                 // A studio track takes any preset (it switches voice); a
                 // locked one a preset of its channel with no studio-only control.
-                match l.lock {
+                match l.channel {
                     None => true,
                     Some(c) => p.kinds & lane_kind(c) != 0 && !p.studio_only(),
                 }

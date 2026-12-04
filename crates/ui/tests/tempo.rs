@@ -154,12 +154,13 @@ fn without_a_playing_envelope_the_render_is_the_plain_one() {
 }
 
 /// Saved and reloaded, every point, value and curve, and the same sound:
-/// format 11, which a build from before it refuses as a newer file.
+/// format 11 brought it (a build from before it refuses it as a newer
+/// file); saved as format 12 now.
 #[test]
 fn tempo_automation_round_trips_in_format_11() {
     let p = beats(2, &[Pt::new(0, 70.5), Pt { t: TICKS_PER_BAR, v: 200.25, c: 0.3 }, Pt::new(2 * TICKS_PER_BAR, 90.0)]);
     let text = file::to_string(&p);
-    assert!(text.contains("\"version\": 11") && text.contains("\"song.tempo\""));
+    assert!(text.contains(&format!("\"version\": {}", file::VERSION)) && text.contains("\"song.tempo\""));
     let q = file::from_str(&text).unwrap();
     assert_eq!(q.arrangement.automation.envs, p.arrangement.automation.envs);
     assert_eq!(render::hash(&export::render(&q)), render::hash(&export::render(&p)));

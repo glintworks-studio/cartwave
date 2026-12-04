@@ -20,9 +20,13 @@
 //! speed), 10 (Batch 5: **automation**: envelopes per track parameter and
 //! the Main gain, and the lanes each track shows; a version 9 file has none
 //! and sounds exactly as before), 11 (tempo automation: an envelope of the
-//! Main parameter `song.tempo`, docs/tempo/SPEC.md. **Only a project that has
-//! one is written as version 11**; every other is still version 10, byte for
-//! byte, and opens in version 10 builds).
+//! Main parameter `song.tempo`, docs/tempo/SPEC.md; only a project that had
+//! one was written as version 11, every other as version 10), 12 (phase A
+//! spec §2, §4: **the hardware target and channels**. `profile` is now
+//! `target` and a track's `lock` its `channel`, with the same values;
+//! `before_lock` is gone: it was never heard, so a file that has it opens
+//! without it and the load report lists it. Every project saves as version
+//! 12; older files open and sound exactly as before).
 //!
 //! JSON via serde: human-readable, diffable, and easy to migrate. The
 //! in-memory model is converted to and from the file structs below, so the
@@ -40,19 +44,21 @@ use serde::{Deserialize, Serialize};
 use crate::instruments::{KitPiece, LaneInstrument};
 use crate::notes::{self, Note};
 use chip::instrument::{Instrument, Seq, Vibrato, KIT_ZONES, NONE, SEQ_LEN};
-use crate::state::{default_lanes, Arrangement, Clip, SoundChip};
+use crate::state::{default_lanes, Arrangement, Clip, Target};
 
 /// The `format` field of every project file. It keeps the working title: it
 /// identifies the format, not the app, and every file ever saved has it
 /// (RENAME.md, RN-D).
 pub const FORMAT: &str = "chipdaw";
-/// The format version this build writes for a project without tempo
-/// automation.
-pub const VERSION: u32 = 10;
-/// ...and for one with it: version 10 plus that envelope.
+/// The format version this build writes (every project, from format 12).
+pub const VERSION: u32 = VERSION_TARGET;
+/// Version 11: version 10 plus a tempo envelope (written only for a project
+/// that had one).
 pub const VERSION_TEMPO: u32 = 11;
+/// Version 12: the hardware target and channels (`target`, `channel`).
+pub const VERSION_TARGET: u32 = 12;
 /// The newest format version this build reads.
-pub const NEWEST: u32 = VERSION_TEMPO;
+pub const NEWEST: u32 = VERSION_TARGET;
 /// A new project's format (the display's indicators, the export default).
 pub const DEFAULT_PROJECT_RATE: u32 = 48_000;
 pub const DEFAULT_BIT_DEPTH: u16 = 24;
@@ -79,7 +85,7 @@ pub fn is_project_extension(ext: &str) -> bool {
 pub struct Project {
     pub arrangement: Arrangement,
     pub bpm: f32,
-    pub chip: SoundChip,
+    pub chip: Target,
     pub filter: FilterMode,
     /// The filter follows the chip (the user hasn't picked one).
     pub filter_auto: bool,
@@ -105,7 +111,7 @@ impl Project {
     /// locked lanes on the default band, 2A03 + VRC6, the Famicom filter.
     /// Tests, demo songs and tools that build a song lane by lane start here.
     pub fn new_legacy() -> Self {
-        Self { arrangement: Arrangement::empty(), chip: SoundChip::WithVrc6, filter: FilterMode::default_for(true), ..Self::new_empty() }
+        Self { arrangement: Arrangement::empty(), chip: Target::FamicomVrc6, filter: FilterMode::default_for(true), ..Self::new_empty() }
     }
 
     /// File > New (Batch 4a): studio tracks, no hardware profile (VISION.md
@@ -114,8 +120,8 @@ impl Project {
         Self {
             arrangement: Arrangement::new_project(),
             bpm: 150.0,
-            chip: SoundChip::StudioOnly,
-            filter: crate::tracks::default_filter(SoundChip::StudioOnly),
+            chip: Target::None,
+            filter: crate::tracks::default_filter(Target::None),
             filter_auto: true,
             loop_end_ticks: 32 * crate::state::TICKS_PER_BAR,
             loop_start_ticks: 0,
@@ -171,8 +177,12 @@ struct FileV7 {
     format: String,
     version: u32,
     bpm: f32,
-    /// The hardware profile: "none", "nes" or "famicom+vrc6".
-    profile: String,
+    /// Versions 7–11: the hardware profile, "none", "nes" or "famicom+vrc6".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
+    /// Version 12: the hardware target (the profile's keys).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
     /// "auto" (follows the profile), or "nes", "nes+440", "famicom", "off".
     filter: String,
     loop_end: u32,
@@ -239,14 +249,20 @@ struct TrackV7 {
     name: String,
     /// "pulse", "triangle", "noise", "dpcm", "vrc6_pulse" or "saw".
     voice: String,
-    /// A locked track's channel: "2a03_p1", "2a03_p2", "2a03_tri",
-    /// "2a03_noise", "2a03_dpcm", "vrc6_p1", "vrc6_p2", "vrc6_saw".
+    /// Versions 7–11: a locked track's channel: "2a03_p1", "2a03_p2",
+    /// "2a03_tri", "2a03_noise", "2a03_dpcm", "vrc6_p1", "vrc6_p2",
+    /// "vrc6_saw" (`target::CHANNEL_KEYS`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lock: Option<String>,
+    /// Version 12: the channel the track plays on (the same keys); none: a
+    /// studio track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
     /// The Voices setting (most voices at once), when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     voices: Option<u16>,
-    /// The fader (dB) and pan a locked track had before locking.
+    /// Versions 7–11: the fader (dB) and pan a locked track had before
+    /// locking. Read only to list it in the load report (never written).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before_lock: Option<(DbValue, i8)>,
     color: String,
@@ -283,18 +299,9 @@ const VOICE_KEYS: [(VoiceKind, &str); 6] = [
     (VoiceKind::Vrc6Pulse, "vrc6_pulse"),
     (VoiceKind::Saw, "saw"),
 ];
-const CHANNEL_KEYS: [&str; 8] = ["2a03_p1", "2a03_p2", "2a03_tri", "2a03_noise", "2a03_dpcm", "vrc6_p1", "vrc6_p2", "vrc6_saw"];
 
 fn voice_key(k: VoiceKind) -> &'static str {
     VOICE_KEYS.iter().find(|v| v.0 == k).map_or("pulse", |v| v.1)
-}
-
-fn profile_key(p: SoundChip) -> &'static str {
-    match p {
-        SoundChip::StudioOnly => "none",
-        SoundChip::Base2A03 => "nes",
-        SoundChip::WithVrc6 => "famicom+vrc6",
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -579,17 +586,6 @@ pub fn parse_hex(t: &str) -> Result<crate::theme::tokens::Rgba, String> {
 
 // ───────────────────────────── Save / load ─────────────────────────────
 
-/// The format version `p` is written as. A build from before version 11
-/// refuses a tempo envelope as a file from a newer build, instead of as a
-/// damaged one; files without it keep opening there.
-fn version_of(p: &Project) -> u32 {
-    if p.arrangement.automation.has(crate::automation::AutoOwner::Main, crate::tempo::ID) {
-        VERSION_TEMPO
-    } else {
-        VERSION
-    }
-}
-
 /// The project as file text (pretty-printed JSON, one note per line).
 pub fn to_string(p: &Project) -> String {
     let a = &p.arrangement;
@@ -601,9 +597,10 @@ pub fn to_string(p: &Project) -> String {
             id: l.id,
             name: l.name.clone(),
             voice: voice_key(l.voice).into(),
-            lock: l.lock.map(|c| CHANNEL_KEYS[c.min(7)].into()),
+            lock: None,
+            channel: l.channel.map(|c| crate::target::channel_key(c).into()),
             voices: (l.voices > 0).then_some(l.voices),
-            before_lock: l.before_lock.map(|(db, pan)| (DbValue::of(db).unwrap_or(DbValue::Db(0.0)), pan)),
+            before_lock: None,
             color: hex_text(crate::state::rgb_hex(l.color)),
             mute: p.mute.contains(l.id),
             solo: p.solo.contains(l.id),
@@ -634,9 +631,10 @@ pub fn to_string(p: &Project) -> String {
     let instruments = a.instruments.entries.iter().map(|e| InstV2 { id: Some(e.id), ..lane_inst_to_file(&e.inst) }).collect();
     let f = FileV7 {
         format: FORMAT.into(),
-        version: version_of(p),
+        version: VERSION,
         bpm: p.bpm,
-        profile: profile_key(p.chip).into(),
+        profile: None,
+        target: Some(p.chip.key().into()),
         filter: if p.filter_auto { "auto".into() } else { filter_key(p.filter).into() },
         loop_end: p.loop_end_ticks,
         instruments,
@@ -739,12 +737,12 @@ pub fn from_str(text: &str) -> Result<Project, String> {
     let f: FileV1 = serde_json::from_str(text).map_err(|e| format!("The project file is damaged: {e}"))?;
 
     let chip = match f.chip.as_str() {
-        "2A03" => SoundChip::Base2A03,
-        "2A03+VRC6" => SoundChip::WithVrc6,
+        "2A03" => Target::Nes2A03,
+        "2A03+VRC6" => Target::FamicomVrc6,
         other => return Err(format!("Unknown chip \"{other}\".")),
     };
     let (filter, filter_auto) = match f.filter.as_str() {
-        "auto" => (FilterMode::default_for(chip == SoundChip::WithVrc6), true),
+        "auto" => (FilterMode::default_for(chip == Target::FamicomVrc6), true),
         key => (
             FilterMode::ALL
                 .into_iter()
@@ -848,13 +846,14 @@ pub fn from_str(text: &str) -> Result<Project, String> {
 /// explicit choice: the render stays bit-identical. Empty VRC6 lanes under
 /// the NES profile become studio tracks (a lock onto a channel the profile
 /// lacks would show as a problem in every such project). A lane whose fader
-/// or pan wasn't at 0 dB / centre (format 6) is locked at 0 dB / centre like
-/// any locked track, its values kept for unlocking, and the report says so.
+/// or pan wasn't at 0 dB / centre (format 6) is put on its channel at 0 dB /
+/// centre like any locked track; the report lists a dropped fader (a pan
+/// wasn't heard yet), and format 12 keeps no "before lock" values (spec §4).
 fn legacy_tracks(p: &mut Project, params: &Params, mute: u8, solo: u8) {
     let a = &mut p.arrangement;
     let vrc6_clips = a.clips.iter().any(|c| c.lane >= chip::driver::LANE_V1);
-    if p.chip == SoundChip::WithVrc6 && !vrc6_clips {
-        p.chip = SoundChip::Base2A03;
+    if p.chip == Target::FamicomVrc6 && !vrc6_clips {
+        p.chip = Target::Nes2A03;
         if p.filter_auto {
             p.filter_auto = false;
             p.filter = FilterMode::default_for(true);
@@ -871,22 +870,31 @@ fn legacy_tracks(p: &mut Project, params: &Params, mute: u8, solo: u8) {
         let in_profile = p.chip.has_channel(i);
         let empty = !a.clips.iter().any(|c| c.lane == i);
         if !in_profile && empty {
-            l.lock = None;
+            l.channel = None;
             l.short = crate::tracks::short_for(l);
         } else if l.vol_db != 0.0 || l.pan != 0 {
             // Pan isn't heard yet (Batch 4b): only a fader changes the sound.
             if l.vol_db != 0.0 {
                 p.load_report.push(format!(
-                    "{}: locked to its channel, so it plays at the chip's level now (its fader was at {}); unlock it to get that back.",
+                    "{}: on its channel, so it plays at the chip's level now (its fader was at {}, not kept: format 12).",
                     l.name,
                     crate::state::format_db(l.vol_db)
                 ));
             }
-            l.before_lock = Some((l.vol_db, l.pan));
             l.vol_db = 0.0;
             l.pan = 0;
         }
     }
+}
+
+/// The load report's line for a dropped "before lock" fader and pan.
+fn before_lock_dropped(name: &str, db: f32, pan: i8) -> String {
+    let pan = match pan {
+        0 => "C".to_string(),
+        p if p < 0 => format!("{}L", -(p as i32)),
+        p => format!("{p}R"),
+    };
+    format!("{name}: the fader and pan it had before it was locked ({}, {pan}) were never heard and aren't kept (format 12).", crate::state::format_db(db))
 }
 
 /// Reads and checks the clips (any version) against the tracks.
@@ -972,12 +980,17 @@ fn load_samples(samples: &[SampleV2]) -> Result<Vec<Option<crate::dpcm::UserSamp
 fn from_v7(text: &str) -> Result<Project, String> {
     use crate::instruments::{Entry, InstrumentTable, MAX_INSTRUMENTS};
     let f: FileV7 = serde_json::from_str(text).map_err(|e| format!("The project file is damaged: {e}"))?;
-    let chip = match f.profile.as_str() {
-        "none" => SoundChip::StudioOnly,
-        "nes" => SoundChip::Base2A03,
-        "famicom+vrc6" => SoundChip::WithVrc6,
-        other => return Err(format!("Unknown hardware profile \"{other}\".")),
+    // Version 12 names the profile `target` and a track's lock its
+    // `channel`; each version has only its own names.
+    let v12 = f.version >= VERSION_TARGET;
+    let damaged = |what: &str| format!("The project file is damaged: {what}");
+    let chip = match (v12, &f.profile, &f.target) {
+        (false, Some(k), None) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware profile \"{k}\"."))?,
+        (true, None, Some(k)) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
+        (false, _, _) => return Err(damaged("a version 7–11 file has one `profile` and no `target`.")),
+        (true, _, _) => return Err(damaged("a version 12 file has one `target` and no `profile`.")),
     };
+    let mut load_report = Vec::new();
     let (filter, filter_auto) = match f.filter.as_str() {
         "auto" => (crate::tracks::default_filter(chip), true),
         key => (FilterMode::ALL.into_iter().find(|m| filter_key(*m) == key).ok_or_else(|| format!("Unknown filter \"{key}\"."))?, false),
@@ -1006,15 +1019,18 @@ fn from_v7(text: &str) -> Result<Project, String> {
         if t.id == 0 || t.id >= crate::state::MAX_ID || arrangement.lanes.iter().any(|l| l.id == t.id) {
             return Err(format!("Track {} has a bad or repeated id {}.", n + 1, t.id));
         }
-        let lock = match &t.lock {
+        if v12 && (t.lock.is_some() || t.before_lock.is_some()) || !v12 && t.channel.is_some() {
+            return Err(damaged(&format!("track {} mixes version 12 and older fields (`channel`, `lock`, `before_lock`).", n + 1)));
+        }
+        let lock = match t.channel.as_ref().or(t.lock.as_ref()) {
             None => None,
             Some(k) => {
-                let c = CHANNEL_KEYS.iter().position(|x| x == k).ok_or_else(|| format!("Track {} is locked to an unknown channel \"{k}\".", n + 1))?;
+                let c = crate::target::channel_of_key(k).ok_or_else(|| format!("Track {} is on an unknown channel \"{k}\".", n + 1))?;
                 if chip::voice::VoiceKind::of_lane(c) != voice {
-                    return Err(format!("Track {} is a {} track locked to a {} channel.", n + 1, crate::tracks::kind_name(voice), crate::tracks::kind_name(VoiceKind::of_lane(c))));
+                    return Err(format!("Track {} is a {} track on a {} channel.", n + 1, crate::tracks::kind_name(voice), crate::tracks::kind_name(VoiceKind::of_lane(c))));
                 }
                 if std::mem::replace(&mut taken[c], true) {
-                    return Err(format!("Two tracks are locked to {}.", crate::tracks::channel_name(c)));
+                    return Err(format!("Two tracks are on {}.", crate::tracks::channel_name(c)));
                 }
                 Some(c)
             }
@@ -1026,11 +1042,13 @@ fn from_v7(text: &str) -> Result<Project, String> {
             None => crate::tracks::kind_name(voice).into(),
         };
         let mut l = crate::state::Lane::studio(t.id, voice, if name.is_empty() { fallback } else { name }, parse_hex(&t.color)?);
-        l.lock = lock;
+        l.channel = lock;
         l.short = crate::tracks::short_for(&l);
         l.voices = t.voices.unwrap_or(0);
+        // Format 12 drops the fader and pan saved at lock time: never heard
+        // while locked, so restoring them would change the sound (spec §4).
         if let Some((db, pan)) = &t.before_lock {
-            l.before_lock = Some((db.db()?, (*pan).clamp(-crate::state::PAN_MAX, crate::state::PAN_MAX)));
+            load_report.push(before_lock_dropped(&l.name, db.db()?, *pan));
         }
         let chan = l.chan();
         let mut row = Params::default();
@@ -1103,7 +1121,7 @@ fn from_v7(text: &str) -> Result<Project, String> {
         },
         rate: if PROJECT_RATES.contains(&f.rate) { f.rate } else { return Err(format!("Unsupported project sample rate {} Hz.", f.rate)) },
         bits: if BIT_DEPTHS.contains(&f.bits) { f.bits } else { return Err(format!("Unsupported project bit depth {}.", f.bits)) },
-        load_report: Vec::new(),
+        load_report,
     })
 }
 
@@ -1662,7 +1680,7 @@ mod tests {
         Project {
             arrangement: a,
             bpm: 133.5,
-            chip: SoundChip::Base2A03,
+            chip: Target::Nes2A03,
             filter: FilterMode::NesWith440,
             filter_auto: false,
             loop_end_ticks: 16 * crate::state::TICKS_PER_BAR,
@@ -1678,7 +1696,7 @@ mod tests {
     }
 
     /// The parts of a project that are saved (view, selection: not).
-    type SavedParts = (Vec<Arc<Clip>>, u32, f32, SoundChip, FilterMode, bool, (u32, u32, bool), TrackSet, TrackSet, Vec<crate::state::Lane>, f32, (u32, u16));
+    type SavedParts = (Vec<Arc<Clip>>, u32, f32, Target, FilterMode, bool, (u32, u32, bool), TrackSet, TrackSet, Vec<crate::state::Lane>, f32, (u32, u16));
 
     fn saved_parts(p: &Project) -> SavedParts {
         (
@@ -1724,21 +1742,22 @@ mod tests {
     #[test]
     fn the_file_is_readable_json_with_one_note_per_line() {
         let text = to_string(&sample_project());
-        assert!(text.starts_with("{\n  \"format\": \"chipdaw\",\n  \"version\": 10,"));
+        assert!(text.starts_with("{\n  \"format\": \"chipdaw\",\n  \"version\": 12,"));
         assert!(text.contains("{ \"id\": 1, \"start\": 0,"), "{}", &text[..2000]);
         assert!(text.contains("\"volume\": 7 }"));
         assert!(!text.contains("\"fx\""), "empty effects are not written");
         let v: serde_json::Value = serde_json::from_str(&text).expect("still valid JSON");
         assert_eq!(v["tracks"][2]["params"], serde_json::json!({}), "triangle has no controls");
-        assert_eq!(v["tracks"][0]["lock"], "2a03_p1");
-        assert_eq!(v["profile"], "nes");
+        assert_eq!(v["tracks"][0]["channel"], "2a03_p1");
+        assert_eq!(v["target"], "nes");
+        assert!(v.get("profile").is_none() && v["tracks"][0].get("lock").is_none(), "format 12 has only its own names");
     }
 
     #[test]
     fn newer_version_fails_with_a_clear_message() {
-        let text = to_string(&sample_project()).replacen("\"version\": 10,", "\"version\": 12,", 1);
+        let text = to_string(&sample_project()).replacen("\"version\": 12,", "\"version\": 13,", 1);
         let err = from_str(&text).unwrap_err();
-        assert!(err.contains("newer Cartwave") && err.contains("version 12"), "{err}");
+        assert!(err.contains("newer Cartwave") && err.contains("version 13"), "{err}");
         // A future file with effects on a note is refused by version first;
         // and even with version 1, unknown note fields are rejected.
         let fx = to_string(&sample_project()).replacen("\"volume\": 7 }", "\"volume\": 7, \"fx\": { \"arp\": [0, 4, 7] } }", 1);
@@ -1785,7 +1804,7 @@ mod tests {
         // A locked track (the legacy layout's Pulse 1): monophonic.
         let mut legacy = Project::new_empty();
         legacy.arrangement = Arrangement::empty();
-        legacy.chip = SoundChip::WithVrc6;
+        legacy.chip = Target::FamicomVrc6;
         let mut text = to_string(&legacy);
         text = text.replacen(
             "\"clips\": []",

@@ -51,7 +51,7 @@ fn song(p: &Project, channels: u16, max_seconds: f64) -> Vec<f32> {
 pub(crate) fn pan_automated(a: &crate::state::Arrangement) -> bool {
     const MAX: i32 = engine::studio::PAN_MAX as i32;
     for l in &a.lanes {
-        if l.lock.is_some() {
+        if l.channel.is_some() {
             continue;
         }
         let (envs, pts) = a.automation.engine_track(l);

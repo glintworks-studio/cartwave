@@ -378,7 +378,7 @@ fn v6_dir() -> std::path::PathBuf {
 
 #[test]
 fn version_6_files_render_bit_identically_in_version_7() {
-    use ui::state::SoundChip;
+    use ui::state::Target;
     let mut bad = Vec::new();
     for &(name, want_r, want_e) in V6 {
         let text = std::fs::read_to_string(v6_dir().join(format!("{name}.chipdaw"))).unwrap();
@@ -390,15 +390,15 @@ fn version_6_files_render_bit_identically_in_version_7() {
         for (i, l) in p.arrangement.lanes.iter().enumerate() {
             let has_clips = p.arrangement.clips.iter().any(|c| c.lane == i);
             if p.chip.has_channel(i) || has_clips {
-                assert_eq!(l.lock, Some(i), "{name}: track {i} locked to its channel");
+                assert_eq!(l.channel, Some(i), "{name}: track {i} locked to its channel");
             } else {
-                assert_eq!(l.lock, None, "{name}: an empty VRC6 track under NES is a studio track");
+                assert_eq!(l.channel, None, "{name}: an empty VRC6 track under NES is a studio track");
             }
         }
         if text.contains("\"chip\": \"2A03+VRC6\"") {
-            assert_eq!(p.chip, if vrc6_clips { SoundChip::WithVrc6 } else { SoundChip::Base2A03 }, "{name}: the profile");
+            assert_eq!(p.chip, if vrc6_clips { Target::FamicomVrc6 } else { Target::Nes2A03 }, "{name}: the profile");
         } else {
-            assert_eq!(p.chip, SoundChip::Base2A03, "{name}");
+            assert_eq!(p.chip, Target::Nes2A03, "{name}");
         }
         // Saved as version 7 and reloaded: still the same sound and tracks.
         let v7 = file::to_string(&p);
@@ -427,9 +427,9 @@ fn version_6_files_render_bit_identically_in_version_7() {
 #[test]
 fn an_unused_vrc6_opens_as_nes_with_its_filter_kept() {
     let p = file::load(&v6_dir().join("v6_vrc6_unused.chipdaw")).unwrap();
-    assert_eq!(p.chip, ui::state::SoundChip::Base2A03);
+    assert_eq!(p.chip, ui::state::Target::Nes2A03);
     assert_eq!((p.filter, p.filter_auto), (engine::FilterMode::Famicom, false));
-    assert!(p.arrangement.lanes[5..].iter().all(|l| l.lock.is_none()));
+    assert!(p.arrangement.lanes[5..].iter().all(|l| l.channel.is_none()));
     assert!(!ui::tracks::budget(&p.arrangement, p.chip).over());
     // 2A03 with VRC6 clips: locked to channels the profile lacks (over budget).
     let q = file::load(&v6_dir().join("v6_2a03_vrc6_clips.chipdaw")).unwrap();
@@ -437,18 +437,23 @@ fn an_unused_vrc6_opens_as_nes_with_its_filter_kept() {
     assert!(ui::state::lane_off(q.chip, &q.arrangement, 5));
 }
 
-/// A v6 track at -3 dB is locked like every other, so it plays at the chip's
-/// level now: the load report says so and unlocking brings -3 dB back.
+/// A v6 track at -3 dB is put on its channel like every other, so it plays
+/// at the chip's level now: the load report says so, and lists the -3 dB as
+/// dropped (format 12 keeps no "before lock" values; phase A spec §4).
 #[test]
-fn a_v6_fader_is_reported_and_restored_on_unlock() {
+fn a_v6_fader_is_reported_and_dropped() {
     let p = file::load(&v6_dir().join("v6_fader_minus3.chipdaw")).unwrap();
-    assert!(p.load_report.iter().any(|l| l.contains("Lead") && l.contains("−3.0 dB")), "{:?}", p.load_report);
-    assert_eq!((p.arrangement.lanes[0].vol_db, p.arrangement.lanes[0].before_lock), (0.0, Some((-3.0, 0))));
+    assert!(p.load_report.iter().any(|l| l.contains("Lead") && l.contains("−3.0 dB") && l.contains("plays at the chip's level") && l.contains("not kept")), "{:?}", p.load_report);
+    assert_eq!((p.arrangement.lanes[0].vol_db, p.arrangement.lanes[0].channel), (0.0, Some(0)));
     // It renders as the 0 dB song (the demo) now.
     assert_eq!(render::hash(&export::render(&p)), 0x5080530f47f64c64);
-    let mut q = p.clone();
+    // Saved as version 12 there is nothing to restore: the fader stays.
+    let text = file::to_string(&p);
+    assert!(!text.contains("before_lock") && text.contains("\"channel\": \"2a03_p1\""));
+    let mut q = file::from_str(&text).unwrap();
+    assert!(q.load_report.is_empty(), "{:?}", q.load_report);
     q.arrangement.unlock_track(0);
-    assert_eq!(q.arrangement.lanes[0].vol_db, -3.0);
+    assert_eq!(q.arrangement.lanes[0].vol_db, 0.0);
 }
 
 /// Version 7 files (docs/songs/v7, written by the build before Batch 4b,
@@ -641,7 +646,7 @@ fn version_9_files_render_bit_identically_in_version_10() {
         let p = file::from_str(&text).unwrap();
         assert!(p.arrangement.automation.envs.is_empty(), "{name}");
         let v10 = file::to_string(&p);
-        assert!(v10.contains("\"version\": 10") && !v10.contains("\"automation\"") && !v10.contains("\"auto_lanes\""), "{name}: nothing new written");
+        assert!(v10.contains(&format!("\"version\": {}", file::VERSION)) && !v10.contains("\"automation\"") && !v10.contains("\"auto_lanes\""), "{name}: nothing new written");
         let again = file::from_str(&v10).unwrap();
         if !rendered_before("v9", "channels", (want_r, want_e, want_ch), &p) {
             let r = render::hash(&render::render(&p, secs(&p)));
@@ -718,16 +723,41 @@ fn text_of(dir: &str, name: &str) -> String {
     std::fs::read_to_string(dir.join(format!("{name}.cartwave"))).unwrap().replace("\r\n", "\n")
 }
 
+/// Format 12 (phase A spec §4): an older (7–11) file's text as this build
+/// saves it. The version is 12, `profile` is `target`, each track's `lock` is
+/// its `channel` (same values), `before_lock` is gone; nothing else changes.
+fn as_v12(text: &str) -> serde_json::Value {
+    let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+    let o = v.as_object_mut().unwrap();
+    o.insert("version".into(), file::VERSION_TARGET.into());
+    let profile = o.remove("profile").expect("a version 7-11 file has a profile");
+    o.insert("target".into(), profile);
+    for t in o["tracks"].as_array_mut().unwrap() {
+        let t = t.as_object_mut().unwrap();
+        t.remove("before_lock");
+        if let Some(c) = t.remove("lock") {
+            t.insert("channel".into(), c);
+        }
+    }
+    v
+}
+
 /// The files of `list` render and export as pinned, and are saved as they
-/// were, byte for byte.
+/// were except for the format 12 renames (`as_v12`), and as version 12 once
+/// more, byte for byte, after a reload.
 fn assert_pinned(dir: &str, list: &[(&str, u64, u64, u16)]) {
     let mut bad = Vec::new();
     for &(name, want_r, want_e, want_ch) in list {
         let text = text_of(dir, name);
         assert!(text.contains(&format!("\"version\": {}", &dir[1..])), "{name} is a {dir} file");
         let p = file::from_str(&text).unwrap();
-        if file::to_string(&p) != text {
+        let saved = file::to_string(&p);
+        let want = if dir == "v12" { serde_json::from_str(&text).unwrap() } else { as_v12(&text) };
+        if serde_json::from_str::<serde_json::Value>(&saved).unwrap() != want {
             bad.push(format!("{name}: saved differently"));
+        }
+        if file::to_string(&file::from_str(&saved).unwrap()) != saved {
+            bad.push(format!("{name}: saved differently after a reload"));
         }
         if !rendered_before(dir, "channels", (want_r, want_e, want_ch), &p) {
             let r = render::hash(&render::render(&p, secs(&p)));
@@ -742,26 +772,27 @@ fn assert_pinned(dir: &str, list: &[(&str, u64, u64, u16)]) {
 }
 
 /// T5 (format 11): version 10 files open and render exactly as before the
-/// bump, and are saved as they were: still version 10.
+/// bump, and are saved as they were (from format 12 with its renames).
 #[test]
-fn version_10_files_render_and_save_identically_in_version_11() {
+fn version_10_files_render_and_save_identically() {
     assert_pinned("v10", V10);
 }
 
-/// The migration 10 -> 11 is exact: a tempo envelope added to a version 10
-/// file changes the version and adds that one record, nothing else; taken
-/// away again, it is the version 10 file.
+/// The migration 10 -> 11 was exact, and stays so in format 12: a tempo
+/// envelope added to a version 10 file adds that one record, nothing else
+/// (beyond format 12's renames); taken away again, it is the version 10 file
+/// as format 12 saves it.
 #[test]
-fn a_tempo_envelope_makes_a_version_10_file_version_11_and_back() {
+fn a_tempo_envelope_adds_one_record_and_back() {
     use ui::automation::{AutoOwner, Envelope, Pt};
     let key = (AutoOwner::Main, "song.tempo".to_string());
     for &(name, ..) in V10 {
         let v10 = text_of("v10", name);
         let mut p = file::from_str(&v10).unwrap();
+        let plain = file::to_string(&p);
         *p.arrangement.automation.edit(&key) = Envelope::new(vec![Pt::new(0, 70.5), Pt { t: 3840, v: 200.25, c: 0.3 }, Pt::new(3840, 90.0)]);
         let v11 = file::to_string(&p);
-        let [mut a, mut b] = [&v10, &v11].map(|t| serde_json::from_str::<serde_json::Value>(t).unwrap());
-        assert_eq!((a["version"].take(), b["version"].take()), (10.into(), 11.into()), "{name}");
+        let (a, mut b) = (as_v12(&v10), serde_json::from_str::<serde_json::Value>(&v11).unwrap());
         let list = b["automation"].as_array_mut().unwrap();
         let n = list.iter().position(|r| r["param"] == "song.tempo").unwrap();
         assert_eq!(list.remove(n)["points"].as_array().unwrap().len(), 3, "{name}");
@@ -776,7 +807,7 @@ fn a_tempo_envelope_makes_a_version_10_file_version_11_and_back() {
         assert_eq!(file::to_string(&q), v11, "{name}: saved again as it was");
         // Its last point deleted: an empty envelope is none.
         p.arrangement.automation.edit(&key).points.clear();
-        assert_eq!(file::to_string(&p), v10, "{name}");
+        assert_eq!(file::to_string(&p), plain, "{name}");
     }
 }
 
@@ -800,7 +831,113 @@ fn version_11_files_render_as_pinned() {
 /// check, with its own newest version: a version 11 file gets it there.
 #[test]
 fn a_newer_file_is_refused_cleanly() {
-    let newer = r#"{ "format": "chipdaw", "version": 12, "something": "this build can't know" }"#;
+    let newer = r#"{ "format": "chipdaw", "version": 13, "something": "this build can't know" }"#;
     let e = file::from_str(newer).unwrap_err();
-    assert!(e.contains("newer Cartwave (file format version 12)") && e.contains("reads format 11") && e.contains("Update Cartwave"), "{e}");
+    assert!(e.contains("newer Cartwave (file format version 13)") && e.contains("reads format 12") && e.contains("Update Cartwave"), "{e}");
+}
+
+/// The console hash (phase A spec §4): the export with every studio track
+/// muted, as `examples/corpus_hashes.rs` prints it.
+fn console_hash(p: &file::Project) -> u64 {
+    let mut q = p.clone();
+    for l in &q.arrangement.lanes {
+        if l.channel.is_none() {
+            q.mute.set(l.id, true);
+            q.solo.set(l.id, false);
+        }
+    }
+    render::hash(&export::render_channels(&q).0)
+}
+
+/// T43 (format 12, phase A spec §4 steps 3–4): one file of every older
+/// version (1–11) opens, renders, exports and plays its console tracks with
+/// the same hashes after being saved as version 12 and reopened; the
+/// version 12 text has none of the old names, and saves again unchanged.
+#[test]
+fn every_old_version_saves_as_version_12_with_the_same_hashes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs");
+    let files = [
+        ("scale_test.chipdaw", 1),
+        ("v2/demo_band.chipdaw", 2),
+        ("v3/showcase.chipdaw", 3),
+        ("v4/layout_2.chipdaw", 4),
+        ("v5/volumes_mixed.chipdaw", 5),
+        ("v6/v6_fader_minus3.chipdaw", 6),
+        ("v7/v6_rows_pan_mute.chipdaw", 7),
+        ("v8/v8_studio_unison_panned.chipdaw", 8),
+        ("v9/v9_studio_presets.chipdaw", 9),
+        ("v10/v10_locked_automation.cartwave", 10),
+        ("v11/v11_tempo_studio.cartwave", 11),
+    ];
+    for (rel, version) in files {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(text.contains(&format!("\"version\": {version},")), "{rel} is a version {version} file");
+        let p = file::from_str(&text).unwrap();
+        let hashes = |p: &file::Project| (render::hash(&render::render(p, 4.0)), render::hash(&export::render_channels(p).0), console_hash(p));
+        let before = hashes(&p);
+        let v12 = file::to_string(&p);
+        assert!(v12.contains("\"version\": 12,") && v12.contains("\"target\": ") && !v12.contains("\"profile\"") && !v12.contains("\"lock\"") && !v12.contains("before_lock"), "{rel}");
+        let q = file::from_str(&v12).unwrap();
+        assert!(q.load_report.is_empty(), "{rel}: {:?}", q.load_report);
+        assert_eq!(q.chip, p.chip, "{rel}");
+        assert_eq!(q.arrangement.lanes, p.arrangement.lanes, "{rel}");
+        assert_eq!(hashes(&q), before, "{rel}: render, export and console hashes");
+        assert_eq!(file::to_string(&q), v12, "{rel}: saved again unchanged");
+    }
+}
+
+/// T43: a version 7–11 track's `before_lock` (fader and pan saved at lock
+/// time) was never heard; the file opens without it, sounds the same, and
+/// the load report lists the values.
+#[test]
+fn a_dropped_before_lock_is_listed_in_the_load_report() {
+    let text = std::fs::read_to_string(v7_dir().join("v6_rows_pan_mute.chipdaw")).unwrap();
+    assert!(text.contains("before_lock"));
+    let p = file::from_str(&text).unwrap();
+    let lines: Vec<&String> = p.load_report.iter().filter(|l| l.contains("before it was locked") && l.contains("aren't kept")).collect();
+    assert_eq!(lines.len(), text.matches("\"before_lock\"").count(), "{:?}", p.load_report);
+    let (r, e, ..) = V7.iter().copied().find(|v| v.0 == "v6_rows_pan_mute").map(|v| (v.1, v.2, 0)).unwrap();
+    assert_eq!((render::hash(&render::render(&p, secs(&p))), render::hash(&export::render(&p))), (r, e));
+}
+
+/// T43: each version has only its own names. A version 12 file with
+/// `profile`, `lock` or `before_lock`, or an older one with `target` or
+/// `channel`, is a damaged file; a channel of the wrong voice type, an
+/// unknown channel or target, and two tracks on one channel are refused.
+#[test]
+fn version_12_names_are_checked() {
+    let v12 = file::to_string(&file::from_str(&text_of("v10", "demo_band")).unwrap());
+    assert!(file::from_str(&v12).is_ok());
+    let bad = [
+        v12.replacen("\"target\"", "\"profile\"", 1),
+        v12.replacen("\"channel\"", "\"lock\"", 1),
+        v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_p1\",\n      \"before_lock\": [-3.0, 0]", 1),
+        v12.replacen("\"version\": 12", "\"version\": 11", 1),
+        v12.replacen("\"target\": \"famicom+vrc6\"", "\"target\": \"vrc7\"", 1),
+        v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_p9\"", 1),
+        v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_tri\"", 1),
+        v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_p2\"", 1),
+    ];
+    for (i, b) in bad.iter().enumerate() {
+        assert_ne!(b, &v12, "case {i} changed the text");
+        assert!(file::from_str(b).is_err(), "case {i} is refused");
+    }
+}
+
+/// Version 12 files (docs/songs/v12, written by this build from the version
+/// 10 and 11 corpus; HASHES.txt there): the same hashes as those files.
+const V12: &[(&str, u64, u64, u16)] = &[
+    ("demo_band", 0x0c984c632801ef74, 0x5080530f47f64c64, 1),
+    ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
+    ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
+    ("v9_vrc6_presets", 0x46f06620c5da356b, 0x9fbc48ceb2fd9300, 1),
+    ("v10_locked_automation", 0x4b13d5e85c71ac3f, 0x5ec9b959b7159274, 1),
+    ("v10_studio_automation", 0x7ee17d1822b914e8, 0xf0eec5407ba648cb, 2),
+    ("v11_tempo_locked", 0xdbce1db00fc5e5e9, 0x8fef8e9e285ee76a, 1),
+    ("v11_tempo_studio", 0xe35d6e2d60168de6, 0x6ed28408772a4222, 2),
+];
+
+#[test]
+fn version_12_files_render_as_pinned() {
+    assert_pinned("v12", V12);
 }

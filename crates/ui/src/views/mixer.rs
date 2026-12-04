@@ -772,7 +772,7 @@ impl Strip {
         if self.main() {
             return None;
         }
-        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.lock))
+        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel))
     }
 
     fn set_db(&self, cx: &mut EventContext, db: f32) {
@@ -810,11 +810,11 @@ impl Strip {
         }
         self.s.arrangement.with_untracked(|a| {
             let l = &a.lanes[self.lane.min(a.lanes.len().saturating_sub(1))];
-            let badge = match l.lock {
+            let badge = match l.channel {
                 Some(c) => crate::tracks::channel_badge(c).to_string(),
                 None => crate::tracks::kind_badge(l.voice).to_uppercase(),
             };
-            StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, locked: l.lock.is_some(), w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
+            StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, locked: l.channel.is_some(), w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
         })
     }
 }
@@ -1142,7 +1142,7 @@ impl View for BudgetBar {
         let base = gfx::baseline_for_center(&f, r.center_y()).round();
         let mut x = r.left + 16.0 * s;
         let title = chip.label().to_uppercase();
-        let title = if chip == crate::state::SoundChip::StudioOnly { "NO HARDWARE PROFILE".to_string() } else { title.replace("NES (2A03)", "NES \u{B7} 2A03") };
+        let title = if chip == crate::state::Target::None { "NO HARDWARE PROFILE".to_string() } else { title.replace("NES (2A03)", "NES \u{B7} 2A03") };
         x += gfx::draw_text_tracked(canvas, &title, x.round(), base, &f, 0.1 * 11.0 * s, INK_LO) + 16.0 * s - 0.1 * 11.0 * s;
         let budget = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
         let parts = budget.parts(false);
@@ -1163,7 +1163,7 @@ impl View for BudgetBar {
             x += 4.0 * s;
             put(count, &mut x, if *over_part { OVER_INK } else { INK_HI });
         }
-        let status = if chip == crate::state::SoundChip::StudioOnly {
+        let status = if chip == crate::state::Target::None {
             "Studio tracks only: no channel budget".to_string()
         } else if over {
             "Over budget: some locked tracks have no channel".to_string()

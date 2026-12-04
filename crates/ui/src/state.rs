@@ -95,9 +95,10 @@ impl Clip {
 pub type TrackParams = [i8; chip::driver::ParamId::ALL.len()];
 
 /// A track (Batch 4a: **a track is an instrument** of one voice type). A
-/// *studio* track (`lock: None`) plays through its own pool of voices; a
-/// *locked* track is bound to one real channel of the project's hardware
-/// profile and plays through the full chip emulator (`tracks.rs`).
+/// *studio* track (`channel: None`) plays through its own pool of voices; a
+/// track on a channel of the project's hardware target plays through the
+/// full chip emulator (`tracks.rs`). Until the checker UI (T45) the app still
+/// calls a track on a channel *locked*.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lane {
     /// Stable id (never reused in a project): the engine's studio rack, the
@@ -105,14 +106,12 @@ pub struct Lane {
     pub id: u32,
     /// The voice type (Pulse, Triangle, Noise, DPCM, VRC6 Pulse, Saw).
     pub voice: chip::voice::VoiceKind,
-    /// The console channel (0..8, `chip::driver::LANE_*`) a locked track is
-    /// bound to; `None`: a studio track.
-    pub lock: Option<usize>,
+    /// The console channel the track plays on (0..`target::CHANNELS`,
+    /// `chip::driver::LANE_*`; format 12, the lock before); `None`: a studio
+    /// track.
+    pub channel: Option<usize>,
     /// The Voices setting: most voices at once (0 = unlimited; studio tracks).
     pub voices: u16,
-    /// The fader and pan before locking (locking pins them at 0 dB and
-    /// centre; unlocking restores them).
-    pub before_lock: Option<(f32, i8)>,
     /// The channel controls (the inspector's dials).
     pub params: TrackParams,
     /// The track's name: the hardware channel's by default, renamable
@@ -169,9 +168,8 @@ impl Lane {
         Self {
             id: chan as u32 + 1,
             voice: chip::voice::VoiceKind::of_lane(chan),
-            lock: Some(chan),
+            channel: Some(chan),
             voices: 0,
-            before_lock: None,
             params: engine::Params::default().values[chan],
             name: name.into(),
             short,
@@ -188,9 +186,8 @@ impl Lane {
         Self {
             id,
             voice,
-            lock: None,
+            channel: None,
             voices: 0,
-            before_lock: None,
             params: engine::Params::default().values[voice.lane()],
             name,
             short: crate::tracks::kind_short(voice),
@@ -205,18 +202,18 @@ impl Lane {
     /// The console lane whose controls and register layout this track uses:
     /// its channel when locked, else its type's first channel. The dials,
     /// `ParamId::for_lane` and `range` take this.
-    pub fn channel(&self) -> Chan {
-        Chan(self.lock.unwrap_or(self.voice.lane()))
+    pub fn layout_chan(&self) -> Chan {
+        Chan(self.channel.unwrap_or(self.voice.lane()))
     }
 
-    /// `channel()` as a plain number, for the boundary where the file and
+    /// `layout_chan()` as a plain number, for the boundary where the file and
     /// the chip crate take one.
     pub fn chan(&self) -> usize {
-        self.channel().0
+        self.layout_chan().0
     }
 
     pub fn locked(&self) -> bool {
-        self.lock.is_some()
+        self.channel.is_some()
     }
 
     /// The row's pitch: its height plus the hairline under it.
@@ -760,7 +757,7 @@ impl Arrangement {
 
     /// The channel of the track at row `t`; `None` past the last track.
     pub fn channel_of(&self, t: TrackIx) -> Option<Chan> {
-        self.lanes.get(t.0).map(Lane::channel)
+        self.lanes.get(t.0).map(Lane::layout_chan)
     }
 
     /// The automation lanes shown under track `i` (`usize::MAX`: Main) now
@@ -1007,7 +1004,7 @@ impl Arrangement {
         // The track layout decides where every clip plays (console channel or
         // studio voices).
         for l in &self.lanes {
-            (l.id, l.lock, l.voice, l.voices, l.unison.voices).hash(&mut h);
+            (l.id, l.channel, l.voice, l.voices, l.unison.voices).hash(&mut h);
         }
         self.editing.hash(&mut h);
         self.editing_notes.hash(&mut h);
@@ -2150,58 +2147,19 @@ pub struct AudioStats {
     pub edit_tick_ms: f32,
 }
 
-/// The project's **hardware profile** (Batch 4a §5): which real channels
-/// locked tracks can use. (The type keeps its old name: before the model
-/// change it was the chip setting, and the two older values are the NES and
-/// Famicom + VRC6 profiles.)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SoundChip {
-    /// None (studio only): no real channels; every track is a studio track.
-    StudioOnly,
-    /// NES (2A03): Pulse 1, Pulse 2, Triangle, Noise, DPCM.
-    Base2A03,
-    /// Famicom + VRC6: the 2A03 plus VRC6 Pulse 1, Pulse 2 and Saw.
-    WithVrc6,
-}
-
-/// The hardware profile (the same type).
-pub type Profile = SoundChip;
+/// The project's hardware target (format 12; the hardware profile before):
+/// `crate::target`.
+pub use crate::target::Target;
 
 /// F-04 / Batch 4a: a track locked to a channel the profile doesn't have is
 /// silent, so it is drawn dimmed and can't be edited ("nothing pretends to
 /// work"); the status bar lists it as a problem. Studio tracks are never off.
-pub fn lane_off(chip: SoundChip, a: &Arrangement, lane: usize) -> bool {
-    a.lanes.get(lane).and_then(|l| l.lock).is_some_and(|c| !chip.has_channel(c))
+pub fn lane_off(chip: Target, a: &Arrangement, lane: usize) -> bool {
+    a.lanes.get(lane).and_then(|l| l.channel).is_some_and(|c| !chip.has_channel(c))
 }
 
 /// What a dimmed track says on hover.
 pub const VRC6_OFF_HINT: &str = "This track is locked to a channel the project's hardware profile doesn't have. Change the profile in File > Project Settings…, or unlock the track (its badge).";
-
-impl SoundChip {
-    pub const ALL: [SoundChip; 3] = [SoundChip::StudioOnly, SoundChip::Base2A03, SoundChip::WithVrc6];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            SoundChip::StudioOnly => "None (studio only)",
-            SoundChip::Base2A03 => "NES (2A03)",
-            SoundChip::WithVrc6 => "Famicom + VRC6",
-        }
-    }
-
-    /// Whether the profile has console channel `c` (0..8).
-    pub fn has_channel(self, c: usize) -> bool {
-        match self {
-            SoundChip::StudioOnly => false,
-            SoundChip::Base2A03 => c < chip::driver::LANE_V1,
-            SoundChip::WithVrc6 => c < chip::driver::LANES,
-        }
-    }
-
-    /// The console's VRC6 is plugged in.
-    pub fn vrc6(self) -> bool {
-        self == SoundChip::WithVrc6
-    }
-}
 
 /// Debug overlay stats (F3).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

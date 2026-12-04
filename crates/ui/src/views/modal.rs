@@ -10,7 +10,7 @@ use crate::HelpExt;
 
 use crate::file::Settings;
 use crate::notes::Grid;
-use crate::state::{Snap, SoundChip};
+use crate::state::{Snap, Target};
 use crate::{AppEvent, Signals};
 use engine::FilterMode;
 
@@ -396,7 +396,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
     Binding::new(cx, s.chip, move |cx| {
         let chip = s.chip.get();
         row(cx, "Hardware profile", |cx| {
-            for p in SoundChip::ALL {
+            for p in Target::ALL {
                 choice(cx, p.label(), chip == p, true, move || AppEvent::SetProfile(p));
             }
         });

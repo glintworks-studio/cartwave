@@ -1044,7 +1044,7 @@ impl View for PianoRoll {
             let Some(c) = a.clip(cid) else { return };
             let lane = c.lane;
             let color = a.lanes[lane].color;
-            let chan = a.lanes[lane].channel();
+            let chan = a.lanes[lane].layout_chan();
             let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0));
             let px = |v: f32| v * s;
 
