@@ -347,13 +347,17 @@ fn heights_pan_and_volume_are_saved_from_version_6() {
     assert!(saved.contains("\"volume_db\": \"-inf\"") && saved.contains("\"pan\": -25") && saved.contains("\"height\": 144.0"), "{saved}");
     let again = file::from_str(&saved).unwrap();
     assert_eq!(again.arrangement.lanes, p.arrangement.lanes);
-    // Pan is saved but not heard yet (stereo mixing is Batch 4): only the
-    // volumes change the render.
+    // The height isn't heard; the volumes are. Pan off centre on a track
+    // with a channel is a studio feature (phase A spec §2, K-08; T45 replaces
+    // "pan is pinned on a locked track"): it plays as a studio track, panned.
+    let mut height_only = file::from_str(&text).unwrap();
+    height_only.arrangement.lanes[0].height = 144.0;
+    assert_eq!(render::hash(&export::render(&height_only)), render::hash(&base));
+    assert_ne!(render::hash(&export::render(&again)), render::hash(&base));
     let mut pan_only = file::from_str(&text).unwrap();
     pan_only.arrangement.lanes[1].pan = -25;
-    pan_only.arrangement.lanes[0].height = 144.0;
-    assert_eq!(render::hash(&export::render(&pan_only)), render::hash(&base));
-    assert_ne!(render::hash(&export::render(&again)), render::hash(&base));
+    assert_eq!((pan_only.arrangement.lanes[1].channel.is_some(), pan_only.arrangement.lanes[1].console()), (true, None));
+    assert_eq!(ui::tracks::channels(&pan_only.arrangement), 2, "heard panned: a stereo project");
     // Out-of-range heights are clamped to the 4 px steps.
     let odd = saved.replacen("\"height\": 144.0", "\"height\": 1000.0", 1);
     assert_eq!(file::from_str(&odd).unwrap().arrangement.lanes[0].height, 300.0);
@@ -398,23 +402,23 @@ fn version_6_files_render_bit_identically_in_version_7() {
         let vrc6_clips = p.arrangement.clips.iter().any(|c| c.lane >= 5);
         for (i, l) in p.arrangement.lanes.iter().enumerate() {
             let has_clips = p.arrangement.clips.iter().any(|c| c.lane == i);
-            if p.chip.has_channel(i) || has_clips {
+            if p.target.has_channel(i) || has_clips {
                 assert_eq!(l.channel, Some(i), "{name}: track {i} locked to its channel");
             } else {
                 assert_eq!(l.channel, None, "{name}: an empty VRC6 track under NES is a studio track");
             }
         }
         if text.contains("\"chip\": \"2A03+VRC6\"") {
-            assert_eq!(p.chip, if vrc6_clips { Target::FamicomVrc6 } else { Target::Nes2A03 }, "{name}: the profile");
+            assert_eq!(p.target, if vrc6_clips { Target::FamicomVrc6 } else { Target::Nes2A03 }, "{name}: the profile");
         } else {
-            assert_eq!(p.chip, Target::Nes2A03, "{name}");
+            assert_eq!(p.target, Target::Nes2A03, "{name}");
         }
         // Saved as version 7 and reloaded: still the same sound and tracks.
         let v7 = file::to_string(&p);
         assert!(v7.contains(&format!("\"version\": {}", file::VERSION)) && v7.contains("\"tracks\""), "{name}");
         let again = file::from_str(&v7).unwrap();
         assert_eq!(again.arrangement.lanes, p.arrangement.lanes, "{name}");
-        assert_eq!((again.chip, again.filter, again.filter_auto), (p.chip, p.filter, p.filter_auto), "{name}");
+        assert_eq!((again.target, again.filter, again.filter_auto), (p.target, p.filter, p.filter_auto), "{name}");
         assert_eq!((&again.mute, &again.solo), (&p.mute, &p.solo), "{name}");
         if !rendered_before("v6", "export", (want_r, want_e, 1), &p) {
             let r = render::hash(&render::render(&p, secs(&p)));
@@ -436,14 +440,14 @@ fn version_6_files_render_bit_identically_in_version_7() {
 #[test]
 fn an_unused_vrc6_opens_as_nes_with_its_filter_kept() {
     let p = file::load(&v6_dir().join("v6_vrc6_unused.chipdaw")).unwrap();
-    assert_eq!(p.chip, ui::state::Target::Nes2A03);
+    assert_eq!(p.target, ui::state::Target::Nes2A03);
     assert_eq!((p.filter, p.filter_auto), (engine::FilterMode::Famicom, false));
     assert!(p.arrangement.lanes[5..].iter().all(|l| l.channel.is_none()));
-    assert!(!ui::tracks::budget(&p.arrangement, p.chip).over());
+    assert!(!ui::tracks::budget(&p.arrangement, p.target).over());
     // 2A03 with VRC6 clips: locked to channels the profile lacks (over budget).
     let q = file::load(&v6_dir().join("v6_2a03_vrc6_clips.chipdaw")).unwrap();
-    assert!(ui::tracks::budget(&q.arrangement, q.chip).over());
-    assert!(ui::state::lane_off(q.chip, &q.arrangement, 5));
+    assert!(ui::tracks::budget(&q.arrangement, q.target).over());
+    assert!(ui::state::lane_off(q.target, &q.arrangement, 5));
 }
 
 /// A v6 track at -3 dB is put on its channel like every other, so it plays
@@ -889,7 +893,7 @@ fn every_old_version_saves_as_version_12_with_the_same_hashes() {
         assert!(v12.contains("\"version\": 12,") && v12.contains("\"target\": ") && !v12.contains("\"profile\"") && !v12.contains("\"lock\"") && !v12.contains("before_lock"), "{rel}");
         let q = file::from_str(&v12).unwrap();
         assert!(q.load_report.is_empty(), "{rel}: {:?}", q.load_report);
-        assert_eq!(q.chip, p.chip, "{rel}");
+        assert_eq!(q.target, p.target, "{rel}");
         assert_eq!(q.arrangement.lanes, p.arrangement.lanes, "{rel}");
         assert_eq!(hashes(&q), before, "{rel}: render, export and console hashes");
         assert_eq!(file::to_string(&q), v12, "{rel}: saved again unchanged");

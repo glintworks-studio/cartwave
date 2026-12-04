@@ -160,7 +160,7 @@ Stored **in the project file** (v5 since the design pass).
 
 | Setting | Default | Notes | Pri | CEO |
 |---|---|---|---|---|
-| Hardware profile | **None (studio only)** for a new project (4a); NES (2A03) / Famicom + VRC6 | The channel budget is shown under it (§4e). Switching to a profile without a channel in use lists the tracks and asks: Unlock tracks / Switch anyway / Cancel (P5) | M | ✓ · **done** (4a) |
+| Hardware target | **None (studio only)** for a new project (4a); NES (2A03) / Famicom + VRC6 | The channel budget is shown under it (§4e). Switching never asks (phase A spec §2, T45): tracks on channels the new target lacks keep them and the checker marks them (C-01) | M | ✓ · **done** (4a; T45) |
 | Output filter | Profile's default (NES / Famicom / Off for None) | Moves here from the top bar | M | ✓ · **done** |
 | Tempo | — | **Not here: it lives in the top bar** (decision 1, R116) | — | ✓ |
 | Time signature | — | **Not here: the top bar**, next to tempo (decision 1, R116) | L | ✓ |
@@ -253,11 +253,11 @@ VISION.md "The core model". Code: `tracks.rs` (model), `track_ui.rs` (commands, 
 |---|---|---|---|
 | M1 | **A track is an instrument** of one voice type (Pulse, Triangle, Noise, DPCM, VRC6 Pulse, Saw; *2026-11-26: becomes Chip Synth with a Voice selector plus the DPCM Sampler in the Presets + Browser + device panel batch, VISION.md "Instruments"*). **Studio** (default): unlimited tracks, unlimited polyphony (a pool of voices grown from the UI thread; the quietest voice is stolen if a pool is ever full), fader and pan work. **Locked**: bound to one real channel, the full chip emulator, monophonic (the last note wins), fader at 0 dB and pan centred | M | done |
 | M2 | **Voices ▸** (studio tracks): Unlimited, 1 … 16: a cap on the track's voices | S | done |
-| M3 | **The badge**: locked: the lock and the channel ("2A03 P1", "VRC6 SAW"); studio: the type ("PULSE"); an amber warning mark when the track is locked to a channel the profile lacks. A click opens the lock menu | M | done |
-| M4 | **Locking** a track whose fader isn't at 0 dB or pan isn't centred asks ("This track's fader is at −6.0 dB. Locking resets it to 0 dB and centre": Reset and lock / Cancel); one undo step restores lock, fader and pan. **Unlocking** restores the fader and pan from before locking | M | done |
-| M5 | **Locked header**: the fader thumb at 0 dB, disabled (40% opacity); a lock glyph instead of the dB value; pan centred and disabled; hover help "Locked to the 2A03 Pulse 1: level comes from the chip's Volume register (Inspector > Volume)" | M | done |
+| M3 | **The badge** (T45): the track's channel ("2A03 P1", "VRC6 SAW") or, as a studio track, its type ("PULSE"); no lock. The amber warning mark when the checker marks the track (its header, notes, devices or strip) or its channel is one the target lacks. A click opens the channel menu | M | done (T45) |
+| M4 | *Retired by T45 (phase A spec §2):* putting a track on a channel resets nothing and asks nothing (no "Reset and lock"); the fader and pan stay, and the checker marks them (K-08) | M | retired (T45) |
+| M5 | *Retired by T45:* no locked header. The fader and pan work on every track; on a console track the fader is heard in the editor and the export plays at 0 dB (spec §9 answer 2); hover help says so | M | retired (T45) |
 | M6 | **The channel budget** (`Pulse 2/2 · Triangle 1/1 · …`), red when over: in Project Settings, and compact in the TRACKS cell (`P 2/2 · T 1/1 · …`, hover help in full). One expansion chip per project | M | done |
-| M7 | **Profile warnings** ask before an action breaks the profile: a chord or overlap on a locked track (Unlock / Fit: the last note wins / Cancel), a note outside the channel's range (Fit: by octaves / Cancel), DPCM notes without a sample (Fit: removed / Cancel), a layout for another chip (Switch profile / Load on studio tracks / Cancel), a profile without a channel in use (Unlock tracks / Switch anyway / Cancel). "Don't ask again" (Settings ▸ Warnings resets it). No dialog when nothing conflicts; an old file over budget is a status-bar problem | M | done |
+| M7 | *Retired by T45:* no ask-first dialogs for a chord, a range, a DPCM row or a target switch: the checker marks the note or track and the status bar's problem list is its report (rule, message, then the Info lines). Layout and preset questions about another chip setup stay (M8, W2) | M | retired (T45) |
 | M8 | **Authentic presets** are the channel layouts: loading one puts the project under its profile and locks the tracks it fills (B4A-D14). *Presets batch: 42 authentic presets in the browser's Hardware folder (by profile and channel), the layouts there as Bands (§4g W2)* | L | done |
 | M9 | **The Main track**: pinned at the bottom of the track list (Live 12 manual, ch. 18 Mixing, §18.4: "the bottom end of the Arrangement View"; never scrolling is ours), a black strip, "Main", OUT and the output device, PEAK (held; a click resets), the master fader (−inf … +6 dB) applied after the whole mix, saved in the project and the export JSON. It follows the header layouts. Its lane: the grid and the playhead (Batch 5: master automation) | M | done |
 | M10 | **Migration**: older projects open with every track locked to its channel; rendered audio is bit-identical (golden render and v2…v6 hashes) | M | done |
@@ -276,7 +276,7 @@ B4B-D4…D27; the rundown: BATCH4B.md.
 | S4 | **MIDI import as tracks**: File ▸ Import ▸ MIDI File… adds the parts as new tracks after the last; a `.mid` dragged over the window shows its parts as ghost clips that follow the cursor (onto a track at the cursor's bar, or new tracks under the last), with the conflicts it would cause named in the status bar while dragging; Esc or leaving the window changes nothing | M | done |
 | S5 | **The import dialog only on conflict** (a chord or overlap on a locked track, a part outside its channel): Studio tracks / Fit (with "chords as arpeggios") / Cancel / Don't ask again. No profile, or nothing conflicting: no dialog | M | done |
 | S6 | **The mixer view** (Tab, View ▸ Mixer; the two view keys show which is up): a 152 px strip per track (the Main strip 176 px, pinned right), scrolling sideways; per strip the colour bar, the two-digit number and name, the pan knob (machined), M / S, the plastic fader cap on its scale, stereo LED meters (warm palette) with PEAK (held; a click resets), VOICES in use / the cap, the dB readout (double-click to type). The channel-budget bar across the top. **One model with the headers**: a change in either shows in both and is one undo step | M | done |
-| S7 | **Locked strips** follow M5: the fader parked at 0 dB and dimmed, the knob veiled, a lock instead of the readout's value, no typed values, the reason on hover | M | done |
+| S7 | *Retired by T45:* no locked strips; every strip's fader and pan work | M | retired (T45) |
 | S8 | **Header meters** in the pan grey with a white **clip mark** that lights past 0 dBFS and holds until clicked (VISUAL-SPEC §13) | M | done |
 
 ## 4g. Presets, the browser and the device panel (Presets + Browser batch)
@@ -340,7 +340,7 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 | T4 | Drag header | Reorder (R88: drag a track by its title bar, Live 12 §6.1 item 11, §18.2); a 2 px line shows where it lands; clips move with their track; one undo step | M (model) | ✓ · **done** (4a) |
 | T5 | M / S | Mute / solo (today); Cmd-click solo adds (R143) | S | ✓ · **done** (B3) |
 | T6 | Del with a track selected | Delete track (R86) | M (model) | ✓ · **done** (4a) |
-| T7 | Click the badge | The lock menu: Studio (unlocked) and the profile's channels of the track's type; a taken channel is disabled and names its owner (§4e) | L | ✓ · **done** (4a) |
+| T7 | Click the badge | The channel menu (phase A spec §2, T45): the target's channels of the track's type (P1, P2, …), then Studio; a taken channel is disabled and names its track. A new track takes the first free channel of its type | L | ✓ · **done** (4a; T45) |
 | T8 | Volume meter-fader | **Polish 2:** a vertical fader in **dB** (−inf … +6 dB, position `(dB + 48) / 54`): a gain after the chip on every track (RUNLOG P2-D4). Drag (press sets the value) or wheel (1 dB); **double-click the dB value to type it** (`-3`, `-3 dB`, `−3`, `+2.5`, `-inf`; Enter commits, Esc cancels, a click away commits; clamped; one undo step; unsaved mark; P2-R31). The post-fader meter fills from the bottom on the same scale, hot at 0 dB, never past the thumb. dB scale marks (0 6 12 24) on rows ≥ 96 px | S | polish 2 · **done** |
 | T9 | Pan | **Polish 2:** editable and saved (−50 … +50, shown 50L … C … 50R): drag, wheel, or double-click the value to type `C`, `0`, `25L`, `30R`, `-25`, `+25`. **Heard since Batch 4b** on studio tracks (§4f S1) | L | polish 2 · **done** (heard: 4b) |
 | T10 | Strip | Lights on each note-on and fades over ~250 ms; toned down ~20% (polish 2) | S | design pass · **done** |
@@ -464,9 +464,9 @@ saved file or screenshot), or as `crates/ui/tests` unit tests where marked [unit
 | B4A-02 (C2, MC-D15) | Hover a colour, Esc: the old colour, nothing unsaved; hover A, pick B, Ctrl+Z: the original colour |
 | B4A-03 (A4, R28) | Ctrl-click toggles a clip (no copies); Shift-click selects the range; Ctrl-drag still copies |
 | B4A-04 (AT-13) | Ctrl+Shift+T adds a studio track below track 1; drag it above track 1 (clips move with tracks); Delete removes it; a colour from the header menu is saved |
-| B4A-05 (M3, M4) | The badge's menu (a taken channel disabled); lock with "Reset and lock" (0 dB / C, old values kept); one Ctrl+Z restores; unlocking restores the fader and pan |
-| B4A-06 (M7) | Switching Famicom + VRC6 → NES with a locked VRC6 track asks: Unlock / Switch anyway / Cancel each do what they say |
-| B4A-07 (M7) | A chord on a locked track asks: Fit (no overlaps), Unlock (the chord on a studio track), Cancel (the edit undone) |
+| B4A-05 (M3, T45) | The channel menu (a taken channel disabled); choosing a channel resets nothing (fader and pan kept, K-08 marked). Test: `tracks::tests::a_channel_resets_nothing_and_studio_keeps_the_mix` |
+| B4A-06 (M7, T45) | Switching Famicom + VRC6 → NES with a VRC6 track on its channel asks nothing; the checker marks it (C-01). Test: `checker::adapter::tests::the_target_and_channels_reach_the_checker` |
+| B4A-07 (M7, T45) | A chord on a track with a channel asks nothing; the checker marks the note (N-01) with Fit: the last note wins. Test: `checker::adapter::tests::a_chord_on_a_channel_marks_its_note` |
 | B4A-08 (M9) | Three wheel notches on the Main fader: −3 dB, saved; PEAK's hover help |
 | B4A-09 (T3, M2) | Insert Track ▸ Noise from the header menu; Voices ▸ 4; Ctrl+D on a selected track duplicates it with its clip |
 | [unit] (Batch 4a) | `engine::mixdown::tests` (bit-identity without studio tracks, 8-voice chords, quietest-voice stealing, the Voices cap, pool growth, Main gain), `core::studio_rack_plays_and_grows_without_allocating`, `chip::voice::tests` (one implementation; a lone voice = the console within 0.1 dB), `tracks::tests` (names, insert/delete/move/duplicate, lock/unlock, budget, mute/solo), `params::tests`, `palette::black_is_reserved_for_main`, `warn::tests`, `edit::colour_preview_tests`, `selection_tests`, `tests/glyphs.rs`, `tests/migration.rs` (v6 → v7 hashes, the profile rules, the −3 dB report) |
@@ -475,7 +475,7 @@ saved file or screenshot), or as `crates/ui/tests` unit tests where marked [unit
 | B4B-M3 (S5) | A drop onto track 2 at bar 3 that conflicts with its lock: the dialog; Fit with "chords as arpeggios" puts the parts there, no overlaps |
 | B4B-M4 (S4) | A drag that ends with Esc changes nothing and asks nothing |
 | B4B-X1 (S6) | Tab shows the mixer; its fader, pan, M / S and a typed value change the same track as the headers, one undo step each; Tab returns |
-| B4B-X2 (S7) | A locked strip: the fader doesn't move, a typed value is refused, the hover help gives the reason |
+| B4B-X2 (S7, T45) | Every strip's fader moves; on a console track the checker marks it (K-08). Test: `tracks::tests::a_channel_resets_nothing_and_studio_keeps_the_mix` |
 | B4B-U1 (S3) | Unison 4 and Detune 15 set in the inspector on a studio track are saved; a locked track shows no VOICES row |
 | B4B-C1 (S8) | A track driven past 0 dBFS lights its clip mark white; it holds; a click resets it |
 | [unit] (Batch 4b) | `engine::mixdown::tests::b4b_*` (pan law, the mono path bit-identical, a panned track, unison, drift, gain staging, idle voices), `tests/batch4b.rs` (the stereo golden hash, stereo exports and stems, unison determinism), `tests/migration.rs` (v7 corpus hashes, a v7 panned track heard), `midi_tracks::tests`, `header_layout::number_column_follows_the_largest_number`, `topbar::overhang_*`, `mixer::tests` |

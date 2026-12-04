@@ -81,7 +81,7 @@ impl App {
         app.ids = ids;
         app.s.time_sel.set(None);
         app.send(AppEvent::Commit);
-        let chip = app.s.chip.get_untracked();
+        let chip = app.s.target.get_untracked();
         app.s.arrangement.with_untracked(|a| {
             assert!(a.lanes.len() >= 6, "the scenario needs six tracks");
             assert!((0..4).all(|l| !state::lane_off(chip, a, l)), "the scenario: tracks 0–3 take edits");
@@ -260,9 +260,9 @@ fn paste_skips_a_dimmed_track_and_says_so() {
     let mut app = App::new();
     // The profile switch itself asks first in a native dialog (which a test
     // can't answer): the 2A03 alone, as switching anyway leaves it.
-    app.s.chip.set(Target::Nes2A03);
+    app.s.target.set(Target::Nes2A03);
     app.send(AppEvent::Commit);
-    let chip = app.s.chip.get_untracked();
+    let chip = app.s.target.get_untracked();
     let (open4, off5) = app.s.arrangement.with_untracked(|a| (!state::lane_off(chip, a, 4), state::lane_off(chip, a, 5)));
     assert!(open4 && off5, "the scenario: track 4 takes edits, track 5 is dimmed");
     app.select(&[app.ids[0], app.ids[1]]);

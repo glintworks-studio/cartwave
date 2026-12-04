@@ -54,7 +54,7 @@ mod tests {
 
     fn extras(p: &Project) -> Extras {
         Extras {
-            chip: p.chip,
+            target: p.target,
             filter: p.filter,
             filter_auto: p.filter_auto,
             loop_start: p.loop_start_ticks,
@@ -68,7 +68,7 @@ mod tests {
     }
 
     fn doc(p: &Project) -> Doc {
-        let song = SongState { chip: p.chip, loop_start: p.loop_start_ticks, loop_end: p.loop_end_ticks, loop_on: p.loop_on };
+        let song = SongState { target: p.target, loop_start: p.loop_start_ticks, loop_end: p.loop_end_ticks, loop_on: p.loop_on };
         Doc::of(&p.arrangement, p.bpm, p.arrangement.console_params()).with_song(song)
     }
 

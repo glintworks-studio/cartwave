@@ -17,10 +17,10 @@
 //!
 //! The input types are the checker's own, so it doesn't depend on how the
 //! project model stores them: an adapter (T45) builds a [`Song`] from the
-//! project. [`Target`] mirrors the model's target (T43, `target.rs`) value for
-//! value; channels are the driver's lanes (`chip::driver::LANE_*`).
+//! project. [`Target`] is the model's (T43, `target.rs`); channels are the
+//! driver's lanes (`chip::driver::LANE_*`).
 //!
-//! Not wired into the UI (T45). No allocation concerns: this runs on the UI
+//! The app builds its [`Song`] in `checker::adapter` (T45). No allocation concerns: this runs on the UI
 //! thread, never the audio thread.
 
 use chip::driver::{LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_SAW, LANE_TRI, LANE_V1, LANE_V2};
@@ -28,6 +28,7 @@ use chip::pitch::{self, Osc};
 use chip::voice::VoiceKind;
 
 pub mod adapter;
+pub mod project;
 #[cfg(test)]
 mod tests;
 
@@ -61,34 +62,8 @@ pub const SAW_RATE_CLEAN_MAX: u8 = 42;
 // The input: a description of the song
 // ----------------------------------------------------------------------------
 
-/// The hardware target. The same three values as the model's (T43
-/// `crate::target::Target`), so the adapter maps them one to one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Target {
-    /// No console: a studio project. The checker has nothing to say.
-    None,
-    /// NES (2A03): Pulse 1, Pulse 2, Triangle, Noise, DMC.
-    Nes2A03,
-    /// Famicom + VRC6: the 2A03's five plus VRC6 Pulse 1, VRC6 Pulse 2, Saw.
-    FamicomVrc6,
-}
-
-impl Target {
-    /// Whether the target has console channel `c` (0..`LANES`), as T43's
-    /// `Target::has_channel` (C-01).
-    pub fn has_channel(self, c: usize) -> bool {
-        match self {
-            Target::None => false,
-            Target::Nes2A03 => c < LANE_V1,
-            Target::FamicomVrc6 => c < LANES,
-        }
-    }
-
-    /// The target's channels of voice type `v`, in order (C-01).
-    pub fn channels_of(self, v: VoiceKind) -> impl Iterator<Item = usize> {
-        (0..LANES).filter(move |&c| self.has_channel(c) && VoiceKind::of_lane(c) == v)
-    }
-}
+/// The hardware target: the model's own (T43, `crate::target`).
+pub use crate::target::Target;
 
 /// An expansion chip (C-04). Phase A has one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -28,7 +28,7 @@ fn project_for(i: usize) -> Project {
     pr.arrangement.instruments.lanes.clear();
     let lane = pr.arrangement.insert_track(0, p.voice, Rgba::hex(0x4FA8E0));
     if let Some(prof) = p.profile {
-        pr.chip = prof;
+        pr.target = prof;
         pr.filter = ui::tracks::default_filter(prof);
         pr.arrangement.lock_track(lane, ui::tracks::channels_of(p.voice)[0]);
     }
@@ -127,7 +127,7 @@ fn pb_b3_a_preset_remembers_its_voice_and_a_lock_keeps_its_channel() {
     assert_eq!(q.arrangement.lanes[0].voice, VoiceKind::Triangle);
     // A locked track keeps its channel and ignores studio-only controls.
     let mut r = studio_track(VoiceKind::Pulse);
-    r.chip = Target::Nes2A03;
+    r.target = Target::Nes2A03;
     r.arrangement.lock_track(0, 1);
     let v = pv("Supersquare");
     assert!(v.studio_only() && v.fits(1));

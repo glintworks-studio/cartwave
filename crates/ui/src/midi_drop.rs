@@ -109,7 +109,7 @@ impl AppState {
             return;
         }
         let Ok(plan) = self.midi_plan_for(path) else { return };
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         let conflicts = self.s.arrangement.with_untracked(|a| midi_tracks::conflicts(&plan, a, chip));
         let ghosts = plan
             .iter()
@@ -184,7 +184,7 @@ impl AppState {
             Err(e) => return self.set_status(e),
         };
         self.midi_plan = None;
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         let conflicts = self.s.arrangement.with_untracked(|a| midi_tracks::conflicts(&plan, a, chip));
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let mode = if midi_tracks::any_conflict(&conflicts) {

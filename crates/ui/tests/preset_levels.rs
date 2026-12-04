@@ -101,7 +101,7 @@ fn render_lufs(p: &Preset) -> f64 {
     pr.arrangement.instruments.lanes.clear();
     let lane = pr.arrangement.insert_track(0, p.voice, Rgba::hex(0x4FA8E0));
     if let Some(prof) = p.profile {
-        pr.chip = prof;
+        pr.target = prof;
         pr.filter = ui::tracks::default_filter(prof);
         pr.arrangement.lock_track(lane, ui::tracks::channels_of(p.voice)[0]);
     }

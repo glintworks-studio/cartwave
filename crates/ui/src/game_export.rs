@@ -402,7 +402,7 @@ pub struct Report {
 pub fn studio_automation_note(p: &Project) -> Option<String> {
     let a = &p.arrangement;
     let mut parts = Vec::new();
-    for l in a.lanes.iter().filter(|l| l.channel.is_none()) {
+    for l in a.lanes.iter().filter(|l| l.console().is_none()) {
         let owner = crate::automation::AutoOwner::Track(l.id);
         let names: Vec<String> = a
             .automation

@@ -128,7 +128,11 @@ pub struct Signals {
     pub audio: Signal<AudioStats>,
     /// Shown in the transport bar when the audio device has a problem.
     pub audio_msg: Signal<String>,
-    pub chip: Signal<Target>,
+    pub target: Signal<Target>,
+    /// The checker's report on the project (phase A spec §3; T45): the
+    /// marks on the track headers and the report panel. Recomputed when
+    /// what it reads changes (`sync_checker`).
+    pub checked: Signal<std::sync::Arc<checker::adapter::Checked>>,
     pub stats: Signal<FrameStats>,
     /// Incremented once per animation tick; views that animate bind to it.
     pub frame: Signal<u64>,
@@ -228,7 +232,7 @@ impl Signals {
 /// leaves unsaved changes too).
 #[derive(Clone, Debug, PartialEq)]
 struct Extras {
-    chip: Target,
+    target: Target,
     filter: FilterMode,
     filter_auto: bool,
     loop_start: u32,
@@ -409,6 +413,8 @@ pub struct AppState {
     bpm_rename_at: (f32, f32, f32),
     /// The track gains the engine has (it starts at unity).
     sent_gains: [f32; 8],
+    /// What the checker last read (`sync_checker`).
+    checked_key: Option<u64>,
     /// Buffer underruns seen so far and when the count last rose (the
     /// status bar's dropout problem).
     underruns_seen: (u64, Option<Instant>),
@@ -692,8 +698,9 @@ impl Model for AppState {
                 // Polish 2 §3: the track volume in dB (a post-chip gain; the
                 // engine hears it from `sync_gains`). Undo groups a drag.
                 let db = if *db == f32::NEG_INFINITY { *db } else { db.clamp(state::VOL_DB_MIN_TYPED, state::VOL_DB_MAX) };
-                // A locked track's fader is pinned at 0 dB (§5.3).
-                if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| !l.locked() && l.vol_db != db)) {
+                // Every track's fader works (spec §2; on a console track the
+                // checker marks it, K-08, and the export plays at 0 dB).
+                if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| l.vol_db != db)) {
                     self.s.arrangement.update(|a| a.lanes[*lane].vol_db = db);
                     self.sync_gains();
                     self.auto_touch_track(TrackIx(*lane), "track.gain", if db.is_finite() { db } else { automation::DB_FLOOR });
@@ -701,7 +708,9 @@ impl Model for AppState {
             }
             AppEvent::SetLanePan(lane, pan) => {
                 let pan = (*pan).clamp(-state::PAN_MAX, state::PAN_MAX);
-                if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| !l.locked() && l.pan != pan)) {
+                // Pan works on every track: off centre is a studio feature
+                // (K-08), so a track with a channel plays as a studio track.
+                if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| l.pan != pan)) {
                     self.s.arrangement.update(|a| a.lanes[*lane].pan = pan);
                     self.auto_touch_track(TrackIx(*lane), "track.pan", pan as f32);
                 }
@@ -753,9 +762,10 @@ impl Model for AppState {
             }
             AppEvent::SetUnison(f, v) => {
                 let lane = self.s.lane_sel.get_untracked();
-                // Studio tracks only: a locked track hides these (and ignores them).
+                // Any track (spec §2): on a track with a channel, Unison or
+                // Drift is a studio feature: it plays as a studio track (K-06).
                 self.s.arrangement.update(|a| {
-                    if let Some(l) = a.lanes.get_mut(lane).filter(|l| l.channel.is_none()) {
+                    if let Some(l) = a.lanes.get_mut(lane) {
                         let mut u = l.unison;
                         match f {
                             views::dial::UniField::Voices => u.voices = *v,
@@ -1503,7 +1513,7 @@ impl AppState {
             self.s.arrangement.with_untracked(|a| {
                 let mut cursor = 0;
                 for l in &a.lanes {
-                    match l.channel {
+                    match l.console() {
                         Some(c) => {
                             let kind = chip::voice::VoiceKind::of_lane(c);
                             let dac = (chan_levels[c].clamp(0.0, 1.0) * kind.full_scale() as f32).round() as u8;
@@ -1641,7 +1651,7 @@ impl AppState {
     fn assign_preset_to_clip(&mut self, clip: u32, p: usize) {
         let Some(pr) = self.preset(p) else { return };
         let Some(lane) = self.s.arrangement.with_untracked(|a| a.clip(clip).map(|c| c.lane)) else { return };
-        if self.s.arrangement.with_untracked(|a| state::lane_off(self.s.chip.get_untracked(), a, lane)) {
+        if self.s.arrangement.with_untracked(|a| state::lane_off(self.s.target.get_untracked(), a, lane)) {
             return self.set_status(state::VRC6_OFF_HINT.into());
         }
         // A clip's instrument plays on its track's voice (it can't switch it).
@@ -1792,14 +1802,14 @@ impl AppState {
     fn apply_layout(&mut self, cx: &mut EventContext, i: usize) {
         let Some(l) = chip::presets::LAYOUTS.get(i) else { return };
         let want = if l.vrc6 { Target::FamicomVrc6 } else { Target::Nes2A03 };
-        let cur = self.s.chip.get_untracked();
+        let cur = self.s.target.get_untracked();
         let _ = cx;
         let mut studio = false;
         if cur != want {
             // §5.5: a layout (an authentic band) for another chip setup asks:
             // put the project under its profile, or load it on studio tracks.
             let text = format!(
-                "The layout \"{}\" is made for {}. This project's hardware profile is {}.\n\nFit to hardware switches the profile to {} and locks the tracks to its channels. Or load it on studio tracks: the presets, no locks.",
+                "The layout \"{}\" is made for {}. This project's hardware target is {}.\n\nFit to hardware switches the target to {} and puts the tracks on its channels. Or load it on studio tracks: the presets, no channels.",
                 l.name,
                 want.label(),
                 cur.label(),
@@ -1808,12 +1818,7 @@ impl AppState {
             let fit = format!("Switch to {}", want.label());
             let q = warn::Ask { title: "A layout for another chip setup", text: &text, unlock: Some("Load on studio tracks"), fit: Some(&fit), fit_arp: None, default: None };
             match self.warn(warn::WarnKind::Expansion, &q) {
-                warn::Choice::Fit => {
-                    if !self.profile_switch_ok(want) {
-                        return;
-                    }
-                    self.set_chip(want);
-                }
+                warn::Choice::Fit => self.set_target(want),
                 warn::Choice::Unlock => studio = true,
                 warn::Choice::FitArp | warn::Choice::Cancel => return,
             }
@@ -1837,7 +1842,7 @@ impl AppState {
         // profile's channels gets its preset on the track locked to it; a
         // channel without one gets a new track, locked to it. Tracks that
         // locked here go to 0 dB and centre (remembered for unlocking).
-        let chip_now = self.s.chip.get_untracked();
+        let chip_now = self.s.target.get_untracked();
         for (chan, name) in l.lanes.iter().enumerate() {
             if !chip_now.has_channel(chan) {
                 continue;
@@ -1862,8 +1867,8 @@ impl AppState {
         self.set_status(format!("Layout: {}", l.name));
     }
 
-    fn set_chip(&mut self, chip: Target) {
-        self.s.chip.set(chip);
+    fn set_target(&mut self, chip: Target) {
+        self.s.target.set(chip);
         // Clips on lanes that just went silent leave the selection (F-04).
         {
             self.s.arrangement.update(|a| {
@@ -2026,6 +2031,21 @@ impl AppState {
         }
     }
 
+    /// Runs the checker when what it reads changed (the notes, the tracks'
+    /// channels, faders, pans and unison, automation, samples, the target,
+    /// Main): the marks and the report follow every edit.
+    fn sync_checker(&mut self) {
+        let target = self.s.target.get_untracked();
+        let (main_db, filter) = (self.s.master_db.get_untracked(), self.filter != FilterMode::Off);
+        let key = self.s.arrangement.with_untracked(|a| checker_key(a, target, main_db, filter));
+        if self.checked_key == Some(key) {
+            return;
+        }
+        self.checked_key = Some(key);
+        let checked = self.s.arrangement.with_untracked(|a| checker::adapter::check_project(a, target, main_db, filter));
+        self.s.checked.set(std::sync::Arc::new(checked));
+    }
+
     /// Sends the track volumes to the engine when they changed (a fader
     /// drag, a typed value, undo, a project load).
     fn sync_gains(&mut self) {
@@ -2182,6 +2202,7 @@ impl AppState {
         };
         self.s.dial_state.set_if_changed(st);
         self.sync_gains();
+        self.sync_checker();
         self.pump_key = Some(self.s.arrangement.with_untracked(|a| a.content_key()));
         self.sync_tracks();
         let mut key = self.pump_key.take().unwrap_or_default();
@@ -2300,15 +2321,19 @@ impl AppState {
             }
             // Batch 4a §5.5: a project over its hardware profile's budget
             // (an old file can arrive that way) is a persistent problem.
-            let chip = self.s.chip.get_untracked();
+            let chip = self.s.target.get_untracked();
             let b = self.s.arrangement.with_untracked(|a| tracks::budget(a, chip));
             if b.over() {
                 let mut m = format!("Over the {} channel budget: {}.", chip.label(), b.text(false));
                 if b.stray > 0 {
-                    m += &format!(" {} track(s) are locked to channels the profile doesn't have and are silent (their badges show a warning).", b.stray);
+                    m += &format!(" {} track(s) are on channels the target doesn't have and are silent (their badges show a mark).", b.stray);
                 }
                 problems.push(m);
             }
+            // T45: the checker's report (phase A spec §3). Its marks are
+            // warnings (the export won't play these the same way); the
+            // report lists them with their rule, then the hardware facts.
+            problems.extend(checker_lines(&self.s.checked.get_untracked().report));
             self.s.problems.set_if_changed(problems);
             let _ = &self.device_notice;
             // The stats change on every refresh and only the F3 overlay shows
@@ -2560,7 +2585,8 @@ pub fn build_ui(cx: &mut Context) {
         out_device: Signal::new("No output".into()),
         audio: Signal::new(AudioStats::default()),
         audio_msg: Signal::new(String::new()),
-        chip: Signal::new(chip),
+        target: Signal::new(chip),
+        checked: Signal::new(std::sync::Arc::new(checker::adapter::Checked::default())),
         stats: Signal::new(FrameStats::default()),
         frame: Signal::new(0),
         stress: Signal::new(false),
@@ -2684,7 +2710,7 @@ pub fn build_ui(cx: &mut Context) {
         draw_hold: draw_hold::DrawHold::default(),
         editor: Ctx::Arrangement,
         saved: s.arrangement.with_untracked(|a| saved::Saved::of(a, Doc::of(a, 150.0, instruments::default_params()), Extras {
-            chip,
+            target: chip,
             filter: FilterMode::default_for(true),
             filter_auto: true,
             loop_start: 0,
@@ -2720,6 +2746,7 @@ pub fn build_ui(cx: &mut Context) {
         auto_over: None,
         bpm_rename_at: (0.0, 0.0, 0.0),
         sent_gains: [1.0; 8],
+        checked_key: None,
         underruns_seen: (0, None),
         auto_rec: Default::default(),
     };
@@ -2871,7 +2898,7 @@ impl AppState {
         if let Some(g) = self.tests.gain {
             self.send(Command::Gain(g));
         }
-        let vrc6 = self.s.chip.get_untracked() == Target::FamicomVrc6;
+        let vrc6 = self.s.target.get_untracked() == Target::FamicomVrc6;
         self.send(Command::Vrc6(vrc6));
         self.send_all_params();
         if self.tests.pilot || self.tests.avsync || self.tests.matching {
@@ -3253,7 +3280,7 @@ impl AppState {
     /// The undoable song settings (F-33).
     fn song_state(&self) -> history::SongState {
         let x = self.extras();
-        history::SongState { chip: x.chip, loop_start: x.loop_start, loop_end: x.loop_end, loop_on: x.loop_on }
+        history::SongState { target: x.target, loop_start: x.loop_start, loop_end: x.loop_end, loop_on: x.loop_on }
     }
 
     /// Records an undo step if the document changed (dropped while a gesture
@@ -3317,8 +3344,8 @@ impl AppState {
         self.s.arrangement.update(|a| d.apply_to(a));
         self.prune_heads();
         let now = self.song_state();
-        if now.chip != d.song.chip {
-            self.set_chip(d.song.chip);
+        if now.target != d.song.target {
+            self.set_target(d.song.target);
         }
         if (now.loop_start, now.loop_end) != (d.song.loop_start, d.song.loop_end) {
             self.set_song_loop(d.song.loop_start as f64, d.song.loop_end as f64, false);
@@ -3333,7 +3360,7 @@ impl AppState {
             self.s.transport.update(|t| t.bpm = d.bpm);
         }
         // Conflicts that came back with an undo don't ask again.
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         self.conflicts_seen = self.s.arrangement.with_untracked(|a| track_ui::conflicts(a, chip));
         // Track controls came back with the tracks: show and send them.
         let lane = self.s.lane_sel.get_untracked();
@@ -3367,7 +3394,7 @@ impl AppState {
         Project {
             arrangement: self.s.arrangement.get_untracked(),
             bpm: tr.bpm,
-            chip: self.s.chip.get_untracked(),
+            target: self.s.target.get_untracked(),
             filter: self.filter,
             filter_auto: !self.filter_manual,
             loop_end_ticks: if self.clip_looping {
@@ -3420,8 +3447,8 @@ impl AppState {
         self.send(Command::Bpm(p.bpm as f64));
         self.send(Command::LoopStart(p.loop_start_ticks as f64));
         self.send(Command::LoopEnd(self.engine_loop_end(p.loop_end_ticks as f64)));
-        self.s.chip.set(p.chip);
-        self.send(Command::Vrc6(p.chip.vrc6()));
+        self.s.target.set(p.target);
+        self.send(Command::Vrc6(p.target.vrc6()));
         self.filter = p.filter;
         self.filter_manual = !p.filter_auto;
         self.send(Command::Filter(self.filter));
@@ -3432,7 +3459,7 @@ impl AppState {
         self.s.master_db.set(p.master_db);
         self.s.master_peak.set(0.0);
         self.rack_ctls.clear();
-        self.conflicts_seen = self.s.arrangement.with_untracked(|a| track_ui::conflicts(a, p.chip));
+        self.conflicts_seen = self.s.arrangement.with_untracked(|a| track_ui::conflicts(a, p.target));
         self.send_all_params();
         let lane = self.s.lane_sel.get_untracked().min(self.s.arrangement.with_untracked(|a| a.lanes.len().saturating_sub(1)));
         self.s.lane_sel.set(lane);
@@ -3497,7 +3524,7 @@ impl AppState {
             Ok(s) => s,
             Err(e) => return self.set_status(e),
         };
-        let profile = self.s.chip.get_untracked();
+        let profile = self.s.target.get_untracked();
         let vrc6 = profile == Target::FamicomVrc6;
         let imp = midi::arrange(&song, vrc6);
         let mut p = self.project();
@@ -3759,7 +3786,7 @@ impl AppState {
         if dev::enabled() {
             eprintln!("dev: open piano roll {id}");
         }
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         if self.s.arrangement.with_untracked(|a| a.clip(id).is_some_and(|c| state::lane_off(chip, a, c.lane))) {
             return self.set_status(state::VRC6_OFF_HINT.into());
         }
@@ -3825,7 +3852,7 @@ impl AppState {
         self.auto_over = Some((start, done + 1));
         if done % 2 == 0 {
             let target = self.s.arrangement.with_untracked(|a| {
-                a.lanes.iter().enumerate().find(|(_, l)| l.channel.is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
+                a.lanes.iter().enumerate().find(|(_, l)| l.console().is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
             });
             if let Some((lane, db)) = target {
                 // A hand on the fader: a tiny move, as SetLaneVolume does.
@@ -4239,7 +4266,7 @@ impl AppState {
             (tr.loop_start_ticks, tr.loop_end_ticks)
         };
         Extras {
-            chip: self.s.chip.get_untracked(),
+            target: self.s.target.get_untracked(),
             filter: self.filter,
             filter_auto: !self.filter_manual,
             loop_start: loop_start as u32,
@@ -4362,15 +4389,13 @@ impl AppState {
     /// Project Settings: the hardware profile. Switching VRC6 off while its
     /// lanes have clips asks first (F-04, principle 5).
     fn set_profile(&mut self, cx: &mut EventContext, chip: Target) {
-        if chip == self.s.chip.get_untracked() {
+        if chip == self.s.target.get_untracked() {
             return;
         }
-        // §5.5: tracks locked to channels the new profile lacks ask first.
+        // No question first (spec §2): tracks on channels the new target
+        // lacks keep them, and the checker marks them (C-01).
         let _ = cx;
-        if !self.profile_switch_ok(chip) {
-            return;
-        }
-        self.set_chip(chip);
+        self.set_target(chip);
         self.commit();
     }
 
@@ -4379,7 +4404,7 @@ impl AppState {
         match m {
             None => {
                 self.filter_manual = false;
-                self.filter = tracks::default_filter(self.s.chip.get_untracked());
+                self.filter = tracks::default_filter(self.s.target.get_untracked());
             }
             Some(m) => {
                 self.filter_manual = true;
@@ -4569,7 +4594,7 @@ impl AppState {
             // Keys: the focused editor handles these itself.
             Action::SelectAll | Action::OpenClip if !menu => return false,
             Action::SelectAll => {
-                let chip = self.s.chip.get_untracked();
+                let chip = self.s.target.get_untracked();
                 self.s.arrangement.update(|a| a.selection = a.clips.iter().filter(|c| !state::lane_off(chip, a, c.lane)).map(|c| c.id).collect());
             }
             Action::OpenClip => return false,
@@ -4914,4 +4939,30 @@ impl AppState {
             }
         }
     }
+}
+
+/// What the checker reads, hashed (`AppState::sync_checker`).
+fn checker_key(a: &state::Arrangement, target: Target, main_db: f32, filter: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (a.content_key(), a.automation.content_hash(), target, main_db.to_bits(), filter).hash(&mut h);
+    for l in &a.lanes {
+        (&l.name, l.channel, l.vol_db.to_bits(), l.pan, l.unison.voices, l.unison.detune, l.unison.drift, l.params).hash(&mut h);
+    }
+    a.samples.iter().map(|s| s.is_some()).collect::<Vec<_>>().hash(&mut h);
+    h.finish()
+}
+
+/// The checker's report as status-bar problem lines (T45): nothing while it
+/// has no mark; else a summary, each mark with its rule ("K-08 · …"), then
+/// the Info lines the report states once.
+pub fn checker_lines(r: &checker::Report) -> Vec<String> {
+    let marks: Vec<&checker::Finding> = r.marks().collect();
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![format!("The checker: {} mark(s): the hardware export won't play these as you hear them.", marks.len())];
+    out.extend(marks.iter().map(|f| format!("{} · {}", f.rule.id(), f.message)));
+    out.extend(r.infos().map(|f| format!("{} · Info · {}", f.rule.id(), f.message)));
+    out
 }

@@ -45,7 +45,7 @@ pub fn project_for(p: &Preset, locked: bool) -> Project {
     // An authentic preset plays under its profile (its output filter), on a
     // locked track or, for the comparison, on a studio track.
     if let Some(prof) = p.profile {
-        pr.chip = prof;
+        pr.target = prof;
         pr.filter = ui::tracks::default_filter(prof);
     }
     if locked {

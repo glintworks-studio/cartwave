@@ -84,15 +84,10 @@ pub fn channels_of(k: VoiceKind) -> &'static [usize] {
     }
 }
 
-/// Hover help on a locked track's fader (§5.3).
+/// Hover help on a console track's fader (phase A spec §2, §9 answer 2):
+/// it works and is heard in the editor; the export plays at 0 dB.
 pub fn locked_help(c: usize) -> String {
-    let what = match c {
-        2 => "the chip's own level (the triangle has no Volume register)",
-        4 => "the chip's own level (the DPCM has no Volume register)",
-        7 => "the chip's Rate register (Inspector > Rate)",
-        _ => "the chip's Volume register (Inspector > Volume)",
-    };
-    format!("Locked to the {}: level comes from {what}", channel_name(c))
+    format!("Fader: heard in the editor · on the {} the hardware export plays at 0 dB (the checker marks any other level, K-08)", channel_name(c))
 }
 
 /// The output filter a profile starts with (UX.md §3): the console's own
@@ -220,7 +215,7 @@ pub fn audible(a: &Arrangement, mute: &TrackSet, solo: &TrackSet) -> Vec<bool> {
 pub fn console_mute(a: &Arrangement, heard: &[bool]) -> u8 {
     let mut m = 0u8;
     for (l, &h) in a.lanes.iter().zip(heard) {
-        if let (Some(c), false) = (l.channel, h) {
+        if let (Some(c), false) = (l.console(), h) {
             m |= 1 << c;
         }
     }
@@ -404,19 +399,31 @@ impl Arrangement {
         true
     }
 
-    /// Locks track `i` to console channel `c`: the fader goes to 0 dB and pan
-    /// to centre (format 12 keeps no "before lock" values: spec §4). The
-    /// caller has checked the channel is free, of the track's type, and asked
-    /// about the reset.
+    /// Puts track `i` on console channel `c` (phase A spec §2). Nothing is
+    /// reset: the fader, pan, unison and notes stay, and the checker marks
+    /// what the hardware won't play the same way (K-06, K-08, N-01). The
+    /// caller has checked the channel is free and of the track's type.
     pub fn lock_track(&mut self, i: usize, c: usize) {
         let Some(t) = self.lanes.get_mut(i) else { return };
         t.channel = Some(c);
         t.short = short_for(t);
-        t.vol_db = 0.0;
-        t.pan = 0;
-        // A locked track is monophonic: overlapping notes are trimmed by the
-        // engine's last-note rule; the clips themselves are left as they are
-        // (the caller fits them first if the user chose to).
+    }
+
+    /// The first free channel of `k` under `target` (spec §2: a new track
+    /// takes it), or `None` when every one is taken (a studio track).
+    pub fn first_free_channel(&self, target: Target, k: VoiceKind) -> Option<usize> {
+        target.channels_of(k).find(|&c| self.channel_owner(crate::ids::Chan(c)).is_none())
+    }
+
+    /// Insert Track under `target` (spec §2): a new track of `k` at `at`,
+    /// on the first free channel of its type (none free: a studio track).
+    pub fn insert_track_on(&mut self, target: Target, at: usize, k: VoiceKind, color: crate::theme::tokens::Rgba) -> usize {
+        let free = self.first_free_channel(target, k);
+        let i = self.insert_track(at, k, color);
+        if let Some(c) = free {
+            self.lock_track(i, c);
+        }
+        i
     }
 
     /// The Voice selector (PRESETS_PROMPT.md §4.2): studio track `i` plays
@@ -460,16 +467,11 @@ impl Arrangement {
         }
     }
 
-    /// Whether a track's fader or pan would change on locking (§5.2 asks).
-    pub fn lock_resets(&self, i: usize) -> bool {
-        self.lanes.get(i).is_some_and(|t| t.channel.is_none() && (t.vol_db != 0.0 || t.pan != 0))
-    }
-
     /// The console's channel controls (each locked track's into its channel).
     pub fn console_params(&self) -> engine::Params {
         let mut p = engine::Params::default();
         for l in &self.lanes {
-            if let Some(c) = l.channel {
+            if let Some(c) = l.console() {
                 p.values[c] = l.params;
             }
         }
@@ -481,7 +483,7 @@ impl Arrangement {
     pub fn gains(&self) -> [f32; 8] {
         let mut g = [1.0; 8];
         for l in &self.lanes {
-            if let Some(c) = l.channel {
+            if let Some(c) = l.console() {
                 g[c] = db_to_gain(l.vol_db);
             }
         }
@@ -494,13 +496,13 @@ impl Arrangement {
     pub fn rack_shape(&self) -> Vec<RackSlot> {
         // Runs on every content change (each frame of a note drag): nothing
         // to resolve or build without studio tracks (B4A-D26).
-        if self.lanes.iter().all(|l| l.channel.is_some()) {
+        if self.lanes.iter().all(|l| l.console().is_some()) {
             return Vec::new();
         }
         let snap = self.studio_lanes(&self.resolved_clips(), &crate::instruments::bank(&self.instruments, None));
         self.lanes
             .iter()
-            .filter(|l| l.channel.is_none())
+            .filter(|l| l.console().is_none())
             .map(|l| {
                 // Unison voices come from the track's pool (and count against
                 // its Voices cap): each note needs `unison` of them.
@@ -517,7 +519,7 @@ impl Arrangement {
         self.lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.channel.is_none())
+            .filter(|(_, l)| l.console().is_none())
             .map(|(i, l)| {
                 let notes: Vec<(u32, Vec<engine::NoteInput>)> = clips
                     .iter()
@@ -546,7 +548,7 @@ impl Arrangement {
             .map(|c| c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect())
             .collect();
         let console = clips.iter().zip(&notes).filter_map(|(c, n)| {
-            let chan = self.lanes.get(c.lane)?.channel?;
+            let chan = self.lanes.get(c.lane)?.console()?;
             Some(ClipInput {
                 lane: chan,
                 start: c.start_ticks,
@@ -558,7 +560,7 @@ impl Arrangement {
         });
         let mut lane_inst = [chip::instrument::NONE; engine::LANES];
         for (i, l) in self.lanes.iter().enumerate() {
-            if let Some(c) = l.channel {
+            if let Some(c) = l.console() {
                 lane_inst[c] = b.of(self.instruments.lane_id(i));
             }
         }
@@ -572,7 +574,7 @@ impl Arrangement {
             if envs.is_empty() {
                 continue;
             }
-            match l.channel {
+            match l.console() {
                 Some(c) => {
                     let base = auto_points.len() as u32;
                     auto[c] = envs.into_iter().map(|e| chip::auto::AutoEnv { start: e.start + base, ..e }).collect();
@@ -602,7 +604,7 @@ impl Arrangement {
 /// is mono. Exports follow it: a mono WAV (byte-identical to before) or a
 /// stereo one, the mix and every stem alike.
 pub fn channels(a: &Arrangement) -> u16 {
-    if a.lanes.iter().any(|l| l.channel.is_none() && l.pan != 0) || crate::export::pan_automated(a) {
+    if a.lanes.iter().any(|l| l.console().is_none() && l.pan != 0) || crate::export::pan_automated(a) {
         2
     } else {
         1
@@ -767,20 +769,80 @@ mod tests {
         assert_eq!(a.clips.iter().filter(|c| c.lane == 2).count(), 0, "Pulse 2's clips stayed");
     }
 
+    /// Replaces B4A's "lock resets the mix" (phase A spec §2): putting a
+    /// track on a channel resets nothing; the checker marks the fader (K-08).
     #[test]
-    fn lock_resets_the_mix_and_unlock_keeps_it() {
+    fn a_channel_resets_nothing_and_studio_keeps_the_mix() {
         let mut a = studio_project();
         let i = 8;
         a.lanes[i].vol_db = -6.0;
-        a.lanes[i].pan = 20;
-        assert!(a.lock_resets(i));
-        // Channel 0 is taken by the legacy Pulse 1: unlock it first.
         a.unlock_track(0);
         a.lock_track(i, 0);
-        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (0.0, 0, Some(0)));
-        // Format 12 keeps no "before lock" values (phase A spec §4).
+        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (-6.0, 0, Some(0)));
+        assert_eq!(a.gains()[0], db_to_gain(-6.0), "the fader is heard in the editor (§9 answer 2)");
+        let c = crate::checker::adapter::check_project(&a, Target::FamicomVrc6, 0.0, false);
+        assert!(c.track_marks(i).any(|f| f.rule == crate::checker::Rule::K08), "the checker marks it");
         a.unlock_track(i);
-        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (0.0, 0, None));
+        assert_eq!((a.lanes[i].vol_db, a.lanes[i].channel), (-6.0, None));
+    }
+
+    /// Spec §2 "Where a track plays": a channel and no studio feature plays
+    /// on the console; Unison, Drift or pan off centre play it as a studio
+    /// track (its own voices), and taking the feature away puts it back.
+    #[test]
+    fn a_studio_feature_plays_a_channel_track_as_a_studio_track() {
+        let mut a = Arrangement::empty();
+        a.add_clip(0, 0, 960);
+        assert_eq!(a.lanes[0].console(), Some(0));
+        assert!(a.rack_shape().is_empty(), "every track on the console");
+        for f in [|l: &mut Lane| l.unison.voices = 2, |l: &mut Lane| l.unison.drift = 3, |l: &mut Lane| l.pan = 10] {
+            let mut b = a.clone();
+            f(&mut b.lanes[0]);
+            assert_eq!(b.lanes[0].channel, Some(0), "it keeps its channel");
+            assert_eq!(b.lanes[0].console(), None);
+            assert!(b.lanes[0].studio_feature().is_some());
+            assert_eq!(b.rack_shape().iter().map(|r| r.id).collect::<Vec<_>>(), vec![b.lanes[0].id], "a studio track");
+            assert_eq!(b.console_params().values[0], engine::Params::default().values[0], "not on the console");
+            let snap = b.song_snapshot(1);
+            assert_eq!(snap.studio.len(), 1);
+        }
+        // Detune alone (one voice) is never heard: not a studio feature.
+        let mut b = a.clone();
+        b.lanes[0].unison.detune = 20;
+        assert_eq!(b.lanes[0].console(), Some(0));
+        // A muted studio-routed channel track isn't in the console mute mask.
+        b.lanes[0].pan = -5;
+        let heard: Vec<bool> = (0..b.lanes.len()).map(|i| i != 0).collect();
+        assert_eq!(console_mute(&b, &heard) & 1, 0);
+        assert_eq!(channels(&b), 2, "panned: the project is stereo");
+    }
+
+    /// Spec §2 "Channel assignment": a new track takes the first free
+    /// channel of its type; none free (or no target): a studio track.
+    #[test]
+    fn a_new_track_takes_the_first_free_channel_of_its_type() {
+        let mut a = Arrangement::new_project();
+        let c = Rgba::hex(0x123456);
+        // A new project's four tracks are studio tracks; under NES the first
+        // Pulse takes P1, the next P2, the third none.
+        let i = a.insert_track_on(Target::Nes2A03, 0, VoiceKind::Pulse, c);
+        assert_eq!(a.lanes[i].channel, Some(0));
+        let j = a.insert_track_on(Target::Nes2A03, 0, VoiceKind::Pulse, c);
+        assert_eq!(a.lanes[j].channel, Some(1));
+        let k = a.insert_track_on(Target::Nes2A03, 0, VoiceKind::Pulse, c);
+        assert_eq!(a.lanes[k].channel, None, "both pulses taken");
+        let s = a.insert_track_on(Target::Nes2A03, 0, VoiceKind::Saw, c);
+        assert_eq!(a.lanes[s].channel, None, "NES has no saw");
+        let v = a.insert_track_on(Target::FamicomVrc6, 0, VoiceKind::Saw, c);
+        assert_eq!(a.lanes[v].channel, Some(chip::driver::LANE_SAW));
+        let n = a.insert_track_on(Target::None, 0, VoiceKind::Noise, c);
+        assert_eq!(a.lanes[n].channel, None, "no target: studio");
+        // Two tracks never share a channel.
+        let mut taken: Vec<usize> = a.lanes.iter().filter_map(|l| l.channel).collect();
+        taken.sort();
+        let len = taken.len();
+        taken.dedup();
+        assert_eq!(taken.len(), len);
     }
 
     #[test]

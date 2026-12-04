@@ -686,7 +686,7 @@ impl Strip {
                     h.needs_redraw()
                 }
             })
-            .bind(s.chip, |mut h| h.needs_redraw())
+            .bind(s.target, |mut h| h.needs_redraw())
     }
 
     fn main(&self) -> bool {
@@ -768,11 +768,10 @@ impl Strip {
         self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0.0, |l| l.vol_db))
     }
 
+    /// Nothing is pinned (phase A spec §2): the fader and pan work on every
+    /// track; on a console track the checker marks them (K-08).
     fn lock(&self) -> Option<usize> {
-        if self.main() {
-            return None;
-        }
-        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel))
+        None
     }
 
     fn set_db(&self, cx: &mut EventContext, db: f32) {
@@ -814,7 +813,7 @@ impl Strip {
                 Some(c) => crate::tracks::channel_badge(c).to_string(),
                 None => crate::tracks::kind_badge(l.voice).to_uppercase(),
             };
-            StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, locked: l.channel.is_some(), w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
+            StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, locked: false, w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
         })
     }
 }
@@ -1125,7 +1124,7 @@ impl View for BudgetBar {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, _| {
             if let WindowEvent::MouseMove(..) = we {
-                cx.emit(AppEvent::HoverHelp("The channel budget: how many of the hardware profile's channels the locked tracks use · the profile is in File > Project Settings".into()));
+                cx.emit(AppEvent::HoverHelp("The channel budget: how many of the hardware target's channels the tracks use · the target is in File > Project Settings".into()));
             }
         });
     }
@@ -1137,7 +1136,7 @@ impl View for BudgetBar {
         canvas.draw_rect(vg::Rect::from_xywh(r.left + 6.0 * s, r.bottom, r.width() - 12.0 * s, gfx::hairline(s)), &gfx::fill(Rgba::white(0.05)));
         canvas.draw_rrect(rr, &gfx::fill(RECESS));
         gfx::inner_shadow(canvas, &rr, 0.0, s, s, Rgba::black(0.7));
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         let f = gfx::font(Face::SemiBold, 11.0 * s);
         let base = gfx::baseline_for_center(&f, r.center_y()).round();
         let mut x = r.left + 16.0 * s;
@@ -1284,7 +1283,7 @@ pub fn build(cx: &mut Context, s: Signals) {
             .top(Pixels(BUDGET_TOP))
             .height(Pixels(BUDGET_H))
             .bind(s.arrangement, |mut h| h.needs_redraw())
-            .bind(s.chip, |mut h| h.needs_redraw());
+            .bind(s.target, |mut h| h.needs_redraw());
         StripsArea { s, bar_drag: None }
             .build(cx, move |cx| {
                 HStack::new(cx, move |cx| {

@@ -49,7 +49,7 @@ fn main() {
     let mut pr = Project::new_empty();
     pr.arrangement.lanes.clear();
     pr.arrangement.instruments.lanes.clear();
-    pr.chip = profile;
+    pr.target = profile;
     pr.filter = ui::tracks::default_filter(profile);
     pr.bpm = bpm;
     let mode = if studio { Mode::Studio } else { Mode::Fit { arp: false } };
