@@ -208,6 +208,58 @@ fn opcode(op: Op, m: M) -> Option<u8> {
     }
 }
 
+/// Every mnemonic.
+pub const OPS: [Op; 56] = {
+    use Op::*;
+    [
+        ADC, AND, ASL, BCC, BCS, BEQ, BIT, BMI, BNE, BPL, BRK, BVC, BVS, CLC, CLD, CLI, CLV, CMP, CPX, CPY, DEC, DEX, DEY, EOR, INC, INX, INY, JMP, JSR, LDA, LDX, LDY, LSR, NOP, ORA, PHA, PHP, PLA, PLP, ROL, ROR, RTI, RTS, SBC, SEC, SED, SEI, STA, STX, STY, TAX, TAY, TSX, TXA, TXS, TYA,
+    ]
+};
+
+const MODES: [M; 12] = [M::Imp, M::Imm, M::Zp, M::ZpX, M::ZpY, M::Abs, M::AbsX, M::AbsY, M::IzX, M::IzY, M::Ind, M::Rel];
+
+/// Writes the instruction at `code[at]` (loaded at `org`) as assembly
+/// text, e.g. `LDA ($02),Y`; returns its length in bytes. An opcode that
+/// isn't official, or cut short, is written as a data byte (length 1).
+pub fn disassemble<W: core::fmt::Write>(code: &[u8], at: usize, org: u16, w: &mut W) -> Result<usize, core::fmt::Error> {
+    let c = code[at];
+    let found = OPS.iter().find_map(|&op| MODES.iter().find(|&&m| opcode(op, m) == Some(c)).map(|&m| (op, m)));
+    let Some((op, m)) = found else {
+        write!(w, ".byte ${c:02X}")?;
+        return Ok(1);
+    };
+    let len = match m {
+        M::Imp => 1,
+        M::Abs | M::AbsX | M::AbsY | M::Ind => 3,
+        _ => 2,
+    };
+    if at + len > code.len() {
+        write!(w, ".byte ${c:02X}")?;
+        return Ok(1);
+    }
+    let b = code.get(at + 1).copied().unwrap_or(0);
+    let wd = u16::from_le_bytes([b, code.get(at + 2).copied().unwrap_or(0)]);
+    write!(w, "{op:?}")?;
+    match m {
+        M::Imp => {}
+        M::Imm => write!(w, " #${b:02X}")?,
+        M::Zp => write!(w, " ${b:02X}")?,
+        M::ZpX => write!(w, " ${b:02X},X")?,
+        M::ZpY => write!(w, " ${b:02X},Y")?,
+        M::Abs => write!(w, " ${wd:04X}")?,
+        M::AbsX => write!(w, " ${wd:04X},X")?,
+        M::AbsY => write!(w, " ${wd:04X},Y")?,
+        M::IzX => write!(w, " (${b:02X},X)")?,
+        M::IzY => write!(w, " (${b:02X}),Y")?,
+        M::Ind => write!(w, " (${wd:04X})")?,
+        M::Rel => {
+            let to = (org as i32 + at as i32 + 2 + b as i8 as i32) as u16;
+            write!(w, " ${to:04X}")?
+        }
+    }
+    Ok(len)
+}
+
 /// The opcode for `op` with the addressing mode of `am`, if the 6502 has it.
 pub fn encoding(op: Op, am: Am) -> Option<u8> {
     let m = match am {

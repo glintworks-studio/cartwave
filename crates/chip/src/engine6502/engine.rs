@@ -318,6 +318,45 @@ impl Engine {
         &self.marks[..self.n_marks]
     }
 
+    /// The engine's listing: per instruction its address, bytes and text,
+    /// each routine headed by its name; the volume table as data. (The
+    /// spec's §6.1 asks for one beside the code; ours is made from the
+    /// assembled bytes, so it can't drift from them.)
+    pub fn listing<W: core::fmt::Write>(&self, w: &mut W) -> core::fmt::Result {
+        let code = self.code();
+        writeln!(w, "; Cartwave 6502 sound engine, {} build: {} bytes at ${ORG:04X}; INIT ${:04X}, PLAY ${:04X}; song data at ${:04X}", if self.vrc6 { "VRC6" } else { "2A03" }, code.len(), self.init, self.play, self.song)?;
+        let data = self.marks().iter().find(|m| m.0 == "scale table").map_or(code.len(), |m| (m.1 - ORG) as usize);
+        let mut at = 0;
+        while at < code.len() {
+            let addr = ORG + at as u16;
+            for m in self.marks().iter().filter(|m| m.1 == addr) {
+                writeln!(w, "; ---- {}", m.0)?;
+            }
+            if at >= data {
+                let n = (code.len() - at).min(16);
+                write!(w, "${addr:04X}  .byte")?;
+                for (k, b) in code[at..at + n].iter().enumerate() {
+                    write!(w, "{}${b:02X}", if k == 0 { " " } else { "," })?;
+                }
+                writeln!(w)?;
+                at += n;
+                continue;
+            }
+            let mut text = Text::default();
+            let len = super::asm::disassemble(code, at, ORG, &mut text)?;
+            write!(w, "${addr:04X}  ")?;
+            for k in 0..3 {
+                match code.get(at + k).filter(|_| k < len) {
+                    Some(b) => write!(w, "{b:02X} ")?,
+                    None => write!(w, "   ")?,
+                }
+            }
+            writeln!(w, " {}", text.as_str())?;
+            at += len;
+        }
+        Ok(())
+    }
+
     /// The routine `addr` is in.
     pub fn routine_at(&self, addr: u16) -> &'static str {
         self.marks().iter().rev().find(|m| m.1 <= addr).map_or("?", |m| m.0)
@@ -1459,6 +1498,32 @@ pub fn build_for(vrc6: bool) -> Engine {
     let mut bytes = [0u8; super::asm::MAX_BYTES];
     bytes[..code.len()].copy_from_slice(code);
     Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h, marks, n_marks }
+}
+
+/// One instruction's text (no allocation).
+#[derive(Default)]
+struct Text {
+    buf: [u8; 24],
+    len: usize,
+}
+
+impl Text {
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("?")
+    }
+}
+
+impl core::fmt::Write for Text {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let b = s.as_bytes();
+        let end = self.len + b.len();
+        if end > self.buf.len() {
+            return Err(core::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(b);
+        self.len = end;
+        Ok(())
+    }
 }
 
 /// Stores A in the VRC6 register `off` of the lane's channel: $9000 + off

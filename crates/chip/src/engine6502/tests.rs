@@ -799,3 +799,73 @@ fn a_loop_where_a_lane_differs_is_refused() {
     assert_eq!(e, CompileError::Unsupported("a loop where a lane's state differs from the loop's start"));
     assert!(super::compile::compile_loop(&inp, &ticks, Some(60), 0x8C00, &mut data).is_err());
 }
+
+/// The disassembler reads back every official opcode the assembler emits.
+#[test]
+fn the_disassembler_reads_every_opcode_back() {
+    use super::asm::{disassemble, encoding, OPS};
+    let mut n = 0;
+    for op in OPS {
+        for (am, len, text) in [
+            (Am::Imp, 1, std::format!("{op:?}")),
+            (Am::Imm(0x34), 2, std::format!("{op:?} #$34")),
+            (Am::Zp(0x34), 2, std::format!("{op:?} $34")),
+            (Am::ZpX(0x34), 2, std::format!("{op:?} $34,X")),
+            (Am::ZpY(0x34), 2, std::format!("{op:?} $34,Y")),
+            (Am::Abs(0x1234.into()), 3, std::format!("{op:?} $1234")),
+            (Am::AbsX(0x1234.into()), 3, std::format!("{op:?} $1234,X")),
+            (Am::AbsY(0x1234.into()), 3, std::format!("{op:?} $1234,Y")),
+            (Am::IzX(0x34), 2, std::format!("{op:?} ($34,X)")),
+            (Am::IzY(0x34), 2, std::format!("{op:?} ($34),Y")),
+            (Am::Ind(0x1234.into()), 3, std::format!("{op:?} ($1234)")),
+        ] {
+            if let Some(c) = encoding(op, am) {
+                let mut s = std::string::String::new();
+                assert_eq!(disassemble(&[c, 0x34, 0x12], 0, 0x8000, &mut s).unwrap(), len);
+                assert_eq!(s, text);
+                n += 1;
+            }
+        }
+        // Branches: to the address after the operand plus the displacement.
+        let mut a = Asm::new(0x8000);
+        let l = a.label();
+        a.i(Op::NOP, Am::Imp);
+        a.bind(l);
+        if encoding(op, Am::Rel(l)).is_some() {
+            a.i(op, Am::Rel(l));
+            let code = a.finish();
+            let mut s = std::string::String::new();
+            assert_eq!(disassemble(code, 1, 0x8000, &mut s).unwrap(), 2);
+            assert_eq!(s, std::format!("{op:?} $8001"));
+            n += 1;
+        }
+    }
+    assert_eq!(n, 151);
+}
+
+/// The listing covers every byte of each build, names every routine, and
+/// decodes all the code (only the volume table is data).
+#[test]
+fn the_listing_covers_the_engine() {
+    for vrc6 in [false, true] {
+        let e = engine::build_for(vrc6);
+        let mut s = std::string::String::new();
+        e.listing(&mut s).unwrap();
+        for m in e.marks() {
+            assert!(s.contains(&std::format!("; ---- {}\n", m.0)), "{}", m.0);
+        }
+        let (mut bytes, mut data) = (0, false);
+        for line in s.lines().filter(|l| l.starts_with('$')) {
+            let addr = u16::from_str_radix(&line[1..5], 16).unwrap();
+            assert_eq!(addr as usize, engine::ORG as usize + bytes, "{line}");
+            if line[7..].starts_with(".byte") {
+                data = true;
+                bytes += line[13..].split(',').count();
+            } else {
+                assert!(!data, "code after the table: {line}");
+                bytes += line[7..16].split_whitespace().count();
+            }
+        }
+        assert_eq!(bytes, e.code().len());
+    }
+}
