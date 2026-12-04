@@ -931,11 +931,11 @@ fn snapshots_resume_exactly() {
     for s in &snaps {
         let mut f = Box::new(Machine::new(&eng, &data[..st.bytes]));
         f.restore(s);
-        for k in s.frame..frames {
+        for (k, want) in all.iter().enumerate().skip(s.frame) {
             f.wait_until(frame_cycle(k));
             f.call(eng.play, 0, 0).unwrap();
             let got: Vec<(u16, u8)> = f.writes().iter().map(|x| (x.0, x.1)).collect();
-            assert_eq!(got, all[k], "from the snapshot before frame {}, frame {k}", s.frame);
+            assert_eq!(&got, want, "from the snapshot before frame {}, frame {k}", s.frame);
         }
     }
 }
