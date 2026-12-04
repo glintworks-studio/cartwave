@@ -5,9 +5,9 @@
 14:10:46.897 vizia WindowEvent::MouseMove(400, 270)
 14:10:46.897 vizia WindowEvent::MouseLeave
 14:10:47.480 vizia WindowEvent::MouseLeave
-14:10:47.983 IDropTarget::DragEnter screen (1618, 381) client (10, 150) files=Some(["<home>\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"])
+14:10:47.983 IDropTarget::DragEnter screen (1618, 381) client (10, 150) files=Some(["%USERPROFILE%\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"])
 14:10:47.983 IDropTarget::DragOver  screen (1618, 381) client (10, 150)
-14:10:47.984 vizia Model: OsDrag::Enter { files: ["<home>\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"], x: 10, y: 150 }
+14:10:47.984 vizia Model: OsDrag::Enter { files: ["%USERPROFILE%\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"], x: 10, y: 150 }
 14:10:47.984 vizia Model: OsDrag::Over { x: 10, y: 150 }
 14:10:47.985 vizia WindowEvent::MouseMove(400, 270)
 14:10:48.037 IDropTarget::DragOver  screen (1618, 381) client (10, 150)
@@ -112,15 +112,15 @@
 14:10:49.397 IDropTarget::DragOver  screen (1948, 531) client (340, 300)
 14:10:49.397 vizia Model: OsDrag::Over { x: 340, y: 300 }
 14:10:49.397 vizia WindowEvent::MouseMove(400, 270)
-14:10:49.430 IDropTarget::Drop      screen (1948, 531) client (340, 300) files=["<home>\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"]
-14:10:49.431 vizia Model: OsDrag::Drop { files: ["<home>\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"], x: 340, y: 300 }
+14:10:49.430 IDropTarget::Drop      screen (1948, 531) client (340, 300) files=["%USERPROFILE%\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"]
+14:10:49.431 vizia Model: OsDrag::Drop { files: ["%USERPROFILE%\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"], x: 340, y: 300 }
 14:10:49.431 vizia WindowEvent::MouseMove(400, 270)
 14:10:49.432 vizia WindowEvent::MouseEnter
 14:10:49.432 vizia WindowEvent::MouseMove(340, 300)
 14:10:49.899 vizia WindowEvent::MouseLeave
-14:10:50.367 IDropTarget::DragEnter screen (1618, 381) client (10, 150) files=Some(["<home>\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"])
+14:10:50.367 IDropTarget::DragEnter screen (1618, 381) client (10, 150) files=Some(["%USERPROFILE%\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"])
 14:10:50.367 IDropTarget::DragOver  screen (1618, 381) client (10, 150)
-14:10:50.367 vizia Model: OsDrag::Enter { files: ["<home>\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"], x: 10, y: 150 }
+14:10:50.367 vizia Model: OsDrag::Enter { files: ["%USERPROFILE%\\AppData\\Local\\Temp\\claude\\0cedf1fbf734bfc1\\00e0c06a-44b0-4ccb-ba4e-fd2025156eee\\scratchpad\\probe_drop.mid"], x: 10, y: 150 }
 14:10:50.368 vizia Model: OsDrag::Over { x: 10, y: 150 }
 14:10:50.368 vizia WindowEvent::MouseMove(340, 300)
 14:10:50.400 IDropTarget::DragOver  screen (1686, 381) client (78, 150)

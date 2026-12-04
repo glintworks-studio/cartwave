@@ -1,6 +1,6 @@
 dev: mode on; test hooks: [match, autoplay, audiolog, quit_after]; buffer Some(256); filter None
 dev: project format 48000 24
-dev: CARTWAVE_PROJECT <home>\AppData\Local\Temp\cartwave-b4c-audio\fx_s64u.chipdaw (64 clips)
+dev: CARTWAVE_PROJECT %USERPROFILE%\AppData\Local\Temp\cartwave-b4c-audio\fx_s64u.chipdaw (64 clips)
 dev: spectrum style bars (settings)
 dev: help Volume: drag to change · double-click the value to type it in dB
 # summary: 1800 s, device "VX3211-2K (NVIDIA High Definition Audio) · 48000 Hz · 2 ch · requested 256 frames"

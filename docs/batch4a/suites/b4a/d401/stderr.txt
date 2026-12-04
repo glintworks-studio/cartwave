@@ -1,4 +1,4 @@
 dev: mode on; test hooks: []; buffer None; filter None
 dev: project format 48000 16
-dev: CHIPDAW_PROJECT <home>\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\b4a\b401.chipdaw (4 clips)
+dev: CHIPDAW_PROJECT %USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\b4a\b401.chipdaw (4 clips)
 dev: spectrum style bars (settings)

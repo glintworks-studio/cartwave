@@ -1,5 +1,5 @@
-   Compiling ui v0.1.0 (<home>\Documents\c++\pixelwide_studio\chipdaw\crates\ui)
-   Compiling app v0.1.0 (<home>\Documents\c++\pixelwide_studio\chipdaw\crates\app)
+   Compiling ui v0.1.0 (%USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\crates\ui)
+   Compiling app v0.1.0 (%USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\crates\app)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 6.00s
      Running unittests src\main.rs (target\debug\build\app/ca4123c416ea5afa\out\cartwave-ca4123c416ea5afa.exe)
 

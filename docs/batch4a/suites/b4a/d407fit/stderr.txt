@@ -1,6 +1,6 @@
 dev: mode on; test hooks: []; buffer None; filter None
 dev: project format 48000 24
-dev: CHIPDAW_PROJECT <home>\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\b4a\b407w_fit.chipdaw (1 clips)
+dev: CHIPDAW_PROJECT %USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\b4a\b407w_fit.chipdaw (1 clips)
 dev: spectrum style bars (settings)
 dev: open piano roll 1
 dev: piano roll bounds 8 480 1424 408 scale 1.00
