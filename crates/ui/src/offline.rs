@@ -53,6 +53,27 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
     (m, snap)
 }
 
+/// T49, "editor = export": a project with a hardware target plays its
+/// console through our 6502 engine (`engine::console`), for the next
+/// `samples` output samples of `m`, started as it will play, stopping after
+/// `stop_at` samples (a multiple of 64) if given. Studio-only projects, and
+/// a song the compiler refuses, keep the driver's writes. Returns whether
+/// the engine was installed.
+pub fn console_engine(p: &Project, m: &mut Mixdown, snap: &SongSnapshot, samples: usize, stop_at: Option<usize>) -> bool {
+    if p.chip == crate::target::Target::None {
+        return false;
+    }
+    let rate = m.player.synth.sample_rate();
+    let frames = (samples as f64 / rate * chip::tables::FRAME_HZ_NTSC) as usize + 2;
+    match engine::console::build(&m.player, &snap.view(), frames, stop_at) {
+        Ok(c) => {
+            m.player.console = Some(c);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// What is rendered: a whole mixdown, or the console's player alone.
 pub trait Source {
     fn player(&mut self) -> &mut Player;

@@ -12,8 +12,14 @@ use chip::player::{Player, TickHook};
 /// `player` will make (set up and started as it will play: its tempo, loop,
 /// channel controls, mute and solo), the transport stopped after
 /// `stop_at` output samples (a multiple of 64) if given. The player plays
-/// through it from its next tick when given it (`Player::console`).
+/// through it from its next tick when given it (`Player::console`). Refused
+/// for a song with no console notes.
 pub fn build(player: &Player, song: &Song, frames: usize, stop_at: Option<usize>) -> Result<Console, CompileError> {
+    // No console notes: nothing for the engine to play (the studio tracks
+    // of a console project keep their sound, power-up writes and all).
+    if song.lanes.iter().all(|l| l.is_empty()) {
+        return Err(CompileError::Unsupported("no console notes"));
+    }
     let mut p = Box::new(player.clone());
     p.console = None;
     let mut ticks: Vec<FrameTick> = Vec::with_capacity(frames);

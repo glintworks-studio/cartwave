@@ -17,6 +17,7 @@ pub fn render(p: &Project, secs: f64) -> Vec<f32> {
     let (mut m, snap) = offline::mixdown(p, SAMPLE_RATE, &heard, false);
     Start { loop_end: Some(p.loop_end_ticks as f64), ..Default::default() }.play(&mut m.player);
     let frames = (secs * SAMPLE_RATE as f64) as usize;
+    offline::console_engine(p, &mut m, &snap, frames, None);
     offline::render(&mut Mix(&mut m, &snap), Span { frames, block: CHUNK, channels: 1, stop: Stop::Never })
 }
 
