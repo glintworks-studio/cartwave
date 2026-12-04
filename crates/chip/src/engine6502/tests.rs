@@ -517,8 +517,10 @@ fn pitch_macros_slide_clamp_and_release_on_both_chips() {
 #[test]
 fn the_engine_fits_its_budgets() {
     let e = engine::build();
-    // Spec §6.3: engine code ≤ 2,500 bytes, ≤ 16 zero page, ≤ 160 RAM.
-    assert!(e.code().len() <= 2500, "{} bytes", e.code().len());
+    // Spec §6.3 (the 2A03 code limit as amended on 2026-12-04): engine code
+    // ≤ 3,000 bytes, ≤ 16 zero page, ≤ 160 RAM.
+    std::println!("2A03 build: {} bytes of code, {} of RAM", e.code().len(), e.ram_bytes());
+    assert!(e.code().len() <= 3000, "{} bytes", e.code().len());
     const { assert!(engine::ZP_BYTES <= 16) };
     const { assert!(engine::RAM_BYTES <= 160) };
     // All five lanes busy with macros every frame: the per-frame cost.
@@ -640,6 +642,7 @@ fn vrc6_power_up_tails_mute_and_a_missing_chip() {
 fn the_vrc6_engine_fits_its_budgets() {
     let e = engine::build_for(true);
     // Spec §6.3, + VRC6: engine code ≤ 3,200 bytes, ≤ 16 zero page, ≤ 200 RAM.
+    std::println!("VRC6 build: {} bytes of code, {} of RAM", e.code().len(), e.ram_bytes());
     assert!(e.code().len() <= 3200, "{} bytes", e.code().len());
     assert!(e.ram_bytes() <= 200);
     const { assert!(engine::RAM_BYTES_VRC6 <= 200) };
