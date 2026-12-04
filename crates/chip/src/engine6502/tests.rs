@@ -603,3 +603,28 @@ fn the_vrc6_engine_fits_its_budgets() {
     std::println!("every lane busy (VRC6): average {} cycles, peak {}", o.total / o.frames as u64, o.peak);
     assert!(o.peak < 29_780 / 3, "peak {}", o.peak);
 }
+
+/// Song data that would pass $FFFF is refused (it doesn't fit the 6502's
+/// address space), never wrapped: whatever buffer the caller hands over.
+#[test]
+fn song_data_past_the_address_space_is_refused() {
+    let bank = [Instrument { vibrato: Vibrato { depth: 40, period: 6, delay: 2 }, ..Instrument::PLAIN }];
+    let p1: Vec<Note> = (0..40).map(|i| Note { inst: 0, ..Note::new(i * 120, i * 120 + 100, 40 + (i % 30) as u8) }).collect();
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    let mut p = player(150.0);
+    p.play();
+    let mut ticks: Vec<FrameTick> = Vec::new();
+    trace_player(&mut p, &song, 400, |t, _| ticks.push(*t));
+    let d = &p.driver;
+    let inp = Input { song: &song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
+    let mut out = std::vec![0u8; 0x10000];
+    let n = compile(&inp, &ticks, 0x8000, &mut out).unwrap().bytes;
+    // The same data loaded so that it ends exactly at $FFFF fits; one byte later doesn't.
+    let fit = (0x10000 - n) as u16;
+    assert_eq!(compile(&inp, &ticks, fit, &mut out).unwrap().bytes, n);
+    for base in [fit + 1, fit + 37, 0xFFF0, 0xFFFF] {
+        assert_eq!(compile(&inp, &ticks, base, &mut out).unwrap_err(), CompileError::TooBig, "at ${base:04X}");
+    }
+}
