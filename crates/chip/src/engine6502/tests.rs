@@ -869,3 +869,73 @@ fn the_listing_covers_the_engine() {
         assert_eq!(bytes, e.code().len());
     }
 }
+
+/// Seeking (spec §6.1): a snapshot every 960 ticks, loaded into a fresh
+/// machine, plays on with exactly the writes of the run from the start;
+/// its registers are the last values written before it.
+#[test]
+fn snapshots_resume_exactly() {
+    let bank = bank();
+    let vb = vrc6_bank();
+    let insts: Vec<Instrument> = bank.iter().chain(vb.iter()).copied().collect();
+    let p1: Vec<Note> = (0..12).map(|i| Note { inst: (i % 3) as u8, ..Note::new(i * 400, i * 400 + 300, 60 + (i % 7) as u8) }).collect();
+    let tri = [Note::new(0, 2000, 45), Note::new(2400, 4800, 40)];
+    let d: Vec<Note> = (0..20).map(|i| Note::new(i * 240, i * 240 + 100, 36 + (i % 4) as u8)).collect();
+    let v1 = [Note { inst: 6, ..Note::new(0, 3000, 60) }];
+    let saw: Vec<Note> = (0..10).map(|i| Note { inst: 4 + (i % 4) as u8, ..Note::new(i * 480, i * 480 + 400, 40 + (i % 5) as u8) }).collect();
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    lanes[LANE_TRI] = &tri;
+    lanes[LANE_DMC] = &d;
+    lanes[LANE_V1] = &v1;
+    lanes[LANE_SAW] = &saw;
+    let song = Song { instruments: &insts, ..Song::plain(lanes) };
+    let mut p = player(140.0);
+    p.play();
+    let frames = 400;
+    let mut ticks: Vec<FrameTick> = Vec::new();
+    trace_player(&mut p, &song, frames, |t, _| ticks.push(*t));
+    let dr = &p.driver;
+    let inp = Input { song: &song, params: &dr.params, mute: dr.mute, solo: dr.solo, samples: dr.samples(), vrc6: dr.vrc6 };
+    let eng = engine::build_for(uses_vrc6(&inp));
+    let mut data = std::vec![0u8; 0x8000 - (eng.song - 0x8000) as usize];
+    let st = compile(&inp, &ticks, eng.song, &mut data).unwrap();
+    let mut at = [0usize; 16];
+    let n = snapshot_frames(&ticks, 960.0, &mut at);
+    assert!(n >= 4, "{n} snapshots");
+    // The run from the start: each frame's writes, and the snapshots.
+    let mut m = Box::new(Machine::new(&eng, &data[..st.bytes]));
+    m.call(eng.init, 0, 0).unwrap();
+    let mut all: Vec<Vec<(u16, u8)>> = Vec::new();
+    let mut snaps = Vec::new();
+    let mut regs = [None; SOUND_REGS];
+    for w in m.writes() {
+        regs[reg_index(w.0).unwrap()] = Some(w.1);
+    }
+    for k in 0..frames {
+        if at[..n].contains(&k) {
+            let s = m.snapshot(k);
+            assert_eq!(s.regs, regs, "registers before frame {k}");
+            snaps.push(s);
+        }
+        m.wait_until(frame_cycle(k));
+        m.call(eng.play, 0, 0).unwrap();
+        all.push(m.writes().iter().map(|x| (x.0, x.1)).collect());
+        for w in m.writes() {
+            regs[reg_index(w.0).unwrap()] = Some(w.1);
+        }
+    }
+    let busy = all.iter().filter(|w| !w.is_empty()).count();
+    std::println!("{busy} of {frames} frames write; snapshots before {:?}", &at[..n]);
+    assert!(busy > frames / 4, "{busy} frames write");
+    for s in &snaps {
+        let mut f = Box::new(Machine::new(&eng, &data[..st.bytes]));
+        f.restore(s);
+        for k in s.frame..frames {
+            f.wait_until(frame_cycle(k));
+            f.call(eng.play, 0, 0).unwrap();
+            let got: Vec<(u16, u8)> = f.writes().iter().map(|x| (x.0, x.1)).collect();
+            assert_eq!(got, all[k], "from the snapshot before frame {}, frame {k}", s.frame);
+        }
+    }
+}

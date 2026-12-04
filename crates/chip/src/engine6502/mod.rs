@@ -128,6 +128,62 @@ struct Mem {
     /// A write the engine must never make (ROM, or past the log).
     stray: Option<(u16, u8)>,
     dmc: DmcReader,
+    /// Each sound register's last value (`reg_index`).
+    regs: [Option<u8>; SOUND_REGS],
+}
+
+/// The APU's 24 registers and the VRC6's 10 ($9003 included).
+pub const SOUND_REGS: usize = 34;
+
+/// A sound register's index in [`Snapshot::regs`]: $4000-$4017 are 0-23,
+/// then $9000-$9003, $A000-$A002, $B000-$B002.
+pub fn reg_index(addr: u16) -> Option<usize> {
+    match addr {
+        0x4000..=0x4017 => Some((addr - 0x4000) as usize),
+        0x9000..=0x9003 => Some(24 + (addr - 0x9000) as usize),
+        0xA000..=0xA002 => Some(28 + (addr - 0xA000) as usize),
+        0xB000..=0xB002 => Some(31 + (addr - 0xB000) as usize),
+        _ => None,
+    }
+}
+
+/// The engine's state before a frame (spec §6.1, seeking in the editor):
+/// its zero page and RAM, and the last value written to each sound
+/// register. Load it and run PLAY on: the writes are those of a run from
+/// the song's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The frame it is taken before.
+    pub frame: usize,
+    pub zp: [u8; engine::ZP_BYTES],
+    /// The engine's RAM from [`engine::RAM`] (its first `ram_bytes`).
+    pub ram: [u8; SNAP_RAM],
+    /// `None`: never written.
+    pub regs: [Option<u8>; SOUND_REGS],
+}
+
+/// RAM a snapshot holds (the VRC6 build's, the larger).
+pub const SNAP_RAM: usize = engine::RAM_BYTES_VRC6;
+
+/// The frames at which the song position first reaches each multiple of
+/// `every` ticks after the start (4 bars: the caller's meter and PPQ), for
+/// [`Machine::snapshot`]; returns how many went into `out`.
+pub fn snapshot_frames(ticks: &[FrameTick], every: f64, out: &mut [usize]) -> usize {
+    let mut n = 0;
+    let mut next = every;
+    for (k, t) in ticks.iter().enumerate() {
+        if n == out.len() || every <= 0.0 {
+            break;
+        }
+        if t.pos >= next {
+            out[n] = k;
+            n += 1;
+            while next <= t.pos {
+                next += every;
+            }
+        }
+    }
+    n
 }
 
 impl Bus for Mem {
@@ -144,6 +200,9 @@ impl Bus for Mem {
         if addr < 0x2000 {
             self.ram[addr as usize & 0x7FF] = v;
             return;
+        }
+        if let Some(i) = reg_index(addr) {
+            self.regs[i] = Some(v);
         }
         if matches!(addr, 0x4010..=0x4013 | 0x4015) {
             self.dmc.write(addr, v, cycle);
@@ -216,7 +275,7 @@ impl Machine {
         cpu.s = 0xFD;
         Self {
             cpu,
-            mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None, dmc: DmcReader { bits: 8, ..DmcReader::default() } },
+            mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None, dmc: DmcReader { bits: 8, ..DmcReader::default() }, regs: [None; SOUND_REGS] },
         }
     }
 
@@ -262,6 +321,25 @@ impl Machine {
             self.mem.dmc.idle(self.cpu.cycle, cycle);
             self.cpu.cycle = cycle;
         }
+    }
+
+    /// The engine's state now, as the snapshot before `frame`.
+    pub fn snapshot(&self, frame: usize) -> Snapshot {
+        let mut zp = [0; engine::ZP_BYTES];
+        zp.copy_from_slice(&self.mem.ram[..engine::ZP_BYTES]);
+        let mut ram = [0; SNAP_RAM];
+        let at = engine::RAM as usize;
+        ram.copy_from_slice(&self.mem.ram[at..at + SNAP_RAM]);
+        Snapshot { frame, zp, ram, regs: self.mem.regs }
+    }
+
+    /// Loads a snapshot's engine state (the registers are the caller's to
+    /// write to its APU: [`Snapshot::regs`]).
+    pub fn restore(&mut self, s: &Snapshot) {
+        self.mem.ram[..engine::ZP_BYTES].copy_from_slice(&s.zp);
+        let at = engine::RAM as usize;
+        self.mem.ram[at..at + SNAP_RAM].copy_from_slice(&s.ram);
+        self.mem.regs = s.regs;
     }
 
     /// The last call's APU and VRC6 writes: (register, value, cycle from the call).
