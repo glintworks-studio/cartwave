@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use ui::bank::{self, Preset};
 use ui::file::Project;
-use ui::state::{Clip, SoundChip, TICKS_PER_BAR};
+use ui::state::{Clip, Target, TICKS_PER_BAR};
 use ui::theme::tokens::Rgba;
 
 /// A project playing preset `p`'s phrase: on a studio track, or (`locked`)
@@ -389,8 +389,8 @@ table{border-collapse:collapse;width:100%}td{padding:4px 8px;border-bottom:1px s
     );
     for (k, p) in all.iter().enumerate() {
         let auth = match p.profile {
-            Some(SoundChip::Base2A03) => "🔒 2A03",
-            Some(SoundChip::WithVrc6) => "🔒 VRC6",
+            Some(Target::Nes2A03) => "🔒 2A03",
+            Some(Target::FamicomVrc6) => "🔒 VRC6",
             _ => "–",
         };
         prov.push_str(&format!(

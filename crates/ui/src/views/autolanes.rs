@@ -84,7 +84,7 @@ pub fn lanes(a: &Arrangement) -> Vec<LaneGeo> {
             let Some(param) = reg.iter().find(|p| p.id == id).cloned() else { continue };
             let key = (owner, id);
             let overridden = a.automation.overridden.contains(&key);
-            out.push(LaneGeo { track: i, k, key, param, top: top + l.pitch() * (k + 1) as f32, h: l.pitch() - state::ROW_HAIRLINE, stepped: l.lock.is_some(), overridden });
+            out.push(LaneGeo { track: i, k, key, param, top: top + l.pitch() * (k + 1) as f32, h: l.pitch() - state::ROW_HAIRLINE, stepped: l.channel.is_some(), overridden });
         }
     }
     out

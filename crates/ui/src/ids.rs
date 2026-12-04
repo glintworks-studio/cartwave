@@ -36,11 +36,11 @@ mod tests {
         let n = a.lanes.len();
         let id = a.lanes.iter().map(|l| l.id).max().unwrap_or(0) + 1;
         a.lanes.push(crate::state::Lane::studio(id, VoiceKind::Pulse, "Lead".into(), a.lanes[0].color));
-        assert_eq!(a.lanes[n].channel(), Chan(LANE_P1));
+        assert_eq!(a.lanes[n].layout_chan(), Chan(LANE_P1));
         assert_eq!(a.channel_of(TrackIx(n)), Some(Chan(LANE_P1)));
         assert_eq!(a.channel_of(TrackIx(LANE_TRI)), Some(Chan(LANE_TRI)));
         assert_eq!(a.channel_of(TrackIx(n + 1)), None);
         // The plain number stays for the file's boundary, and agrees.
-        assert_eq!(a.lanes[LANE_SAW].chan(), a.lanes[LANE_SAW].channel().0);
+        assert_eq!(a.lanes[LANE_SAW].chan(), a.lanes[LANE_SAW].layout_chan().0);
     }
 }

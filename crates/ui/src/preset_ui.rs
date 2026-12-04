@@ -11,7 +11,7 @@ use chip::voice::VoiceKind;
 use vizia::prelude::*;
 
 use crate::ids::{Chan, TrackIx};
-use crate::state::SoundChip;
+use crate::state::Target;
 use crate::user_presets::PresetView;
 use crate::warn::{Choice, WarnKind};
 use crate::{bank, tracks, AppState};
@@ -21,7 +21,7 @@ use crate::{bank, tracks, AppState};
 /// track's) and its Unison / Detune / Drift.
 pub fn apply_view(a: &mut crate::state::Arrangement, lane: usize, p: &PresetView) {
     let Some(t) = a.lanes.get(lane) else { return };
-    let studio = t.lock.is_none();
+    let studio = t.channel.is_none();
     if studio && !p.fits(t.voice.lane()) {
         a.set_voice(lane, p.voice);
     }
@@ -29,7 +29,7 @@ pub fn apply_view(a: &mut crate::state::Arrangement, lane: usize, p: &PresetView
     let clips = a.clips.clone();
     a.instruments.prune(&clips);
     if let Some(l) = a.lanes.get_mut(lane) {
-        let Chan(chan) = l.channel();
+        let Chan(chan) = l.layout_chan();
         let mut row = engine::Params::default();
         row.values[chan] = l.params;
         for &(id, v) in &p.params {
@@ -68,7 +68,7 @@ impl AppState {
     /// channel's type with no studio-only control.
     pub(crate) fn preset_fits(&self, p: &PresetView, lane: usize) -> bool {
         self.s.arrangement.with_untracked(|a| {
-            a.lanes.get(lane).is_some_and(|l| match l.lock {
+            a.lanes.get(lane).is_some_and(|l| match l.channel {
                 None => true,
                 Some(c) => p.fits(c) && !p.studio_only(),
             })
@@ -108,13 +108,13 @@ impl AppState {
         if how == Load::Commit {
             self.commit();
         }
-        let (name, lock) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.lock)).unwrap_or_default());
+        let (name, lock) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.channel)).unwrap_or_default());
         self.set_status(match lock {
             Some(c) if pr.profile.is_some() => format!("{} loaded on \"{name}\", locked to the {}", pr.name, tracks::channel_name(c)),
             _ => format!("{} loaded on \"{name}\"", pr.name),
         });
         if crate::dev::enabled() {
-            let (voice, lock, inst) = self.s.arrangement.with_untracked(|a| (a.lanes[lane].voice, a.lanes[lane].lock, a.instruments.lane(lane).map(|i| i.name.clone())));
+            let (voice, lock, inst) = self.s.arrangement.with_untracked(|a| (a.lanes[lane].voice, a.lanes[lane].channel, a.instruments.lane(lane).map(|i| i.name.clone())));
             eprintln!("dev: preset {p} \"{}\" on track {lane}: voice {voice:?} lock {lock:?} instrument {inst:?} profile {:?}", pr.name, self.s.chip.get_untracked());
         }
         true
@@ -124,7 +124,7 @@ impl AppState {
     /// (another voice, or Unison / Detune / Drift) it asks: Unlock track ·
     /// Cancel (VISION.md principle 5).
     fn load_studio(&mut self, lane: usize, pr: &PresetView) -> bool {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.lock));
+        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.channel));
         if let Some(c) = lock {
             if !pr.fits(c) || pr.studio_only() {
                 let name = self.s.arrangement.with_untracked(|a| a.lanes[lane].name.clone());
@@ -155,10 +155,10 @@ impl AppState {
     /// chip), if no channel of the type is free, or (4a's rules) if the
     /// track's fader or pan isn't neutral or it has chords.
     fn load_authentic(&mut self, cx: &mut EventContext, lane: usize, pr: &PresetView) -> bool {
-        let want = pr.profile.unwrap_or(SoundChip::Base2A03);
+        let want = pr.profile.unwrap_or(Target::Nes2A03);
         let chans = tracks::channels_of(pr.voice);
         let cur = self.s.chip.get_untracked();
-        let (lock, voice, tname) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.lock, l.voice, l.name.clone()))).unwrap_or((None, pr.voice, String::new()));
+        let (lock, voice, tname) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.channel, l.voice, l.name.clone()))).unwrap_or((None, pr.voice, String::new()));
         // A track locked to another type of channel can't take it.
         if let Some(c) = lock {
             if !chans.contains(&c) {
@@ -169,7 +169,7 @@ impl AppState {
         let _ = voice;
         // The profile.
         if !chans.iter().any(|&c| cur.has_channel(c)) {
-            if cur != SoundChip::StudioOnly {
+            if cur != Target::None {
                 // Another chip setup (§5.5): switch, load unlocked, or cancel.
                 let text = format!(
                     "\"{}\" is an authentic preset for {}. This project's hardware profile is {}.\n\nSwitch the profile to {} and lock the track to its channel, or load the preset on the track without a lock.",
@@ -245,7 +245,7 @@ impl AppState {
     /// track of another channel the track unlocks first.
     fn load_unlocked(&mut self, lane: usize, pr: &PresetView) -> bool {
         self.s.arrangement.update(|a| {
-            if a.lanes.get(lane).and_then(|l| l.lock).is_some_and(|c| !pr.fits(c)) {
+            if a.lanes.get(lane).and_then(|l| l.channel).is_some_and(|c| !pr.fits(c)) {
                 a.unlock_track(lane);
             }
             apply_view(a, lane, pr);
@@ -268,7 +268,7 @@ impl AppState {
         };
         let n = list.len() as i32;
         let Some(pos) = list.iter().position(|&p| p == cur) else { return };
-        let locked = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.lock.is_some()));
+        let locked = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.channel.is_some()));
         let next = (1..n).map(|k| list[((pos as i32 + dir * k).rem_euclid(n)) as usize]).find(|&p| {
             !locked || self.preset(p).is_some_and(|v| self.preset_fits(&v, lane))
         });

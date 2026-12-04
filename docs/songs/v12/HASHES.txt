@@ -1,0 +1,12 @@
+Version 12 corpus (the hardware target and channels, T43), written by the build that brought format 12
+with crates/ui/examples/v12corpus.rs from docs/songs/v10 and v11. (file, render::render hash,
+export::render_channels hash, channels): each equals the hashes of the version 10 or 11 file it came from.
+
+    ("demo_band", 0x0c984c632801ef74, 0x5080530f47f64c64, 1),
+    ("v10_locked_automation", 0x4b13d5e85c71ac3f, 0x5ec9b959b7159274, 1),
+    ("v10_studio_automation", 0x7ee17d1822b914e8, 0xf0eec5407ba648cb, 2),
+    ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
+    ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
+    ("v9_vrc6_presets", 0x46f06620c5da356b, 0x9fbc48ceb2fd9300, 1),
+    ("v11_tempo_locked", 0xdbce1db00fc5e5e9, 0x8fef8e9e285ee76a, 1),
+    ("v11_tempo_studio", 0xe35d6e2d60168de6, 0x6ed28408772a4222, 2),

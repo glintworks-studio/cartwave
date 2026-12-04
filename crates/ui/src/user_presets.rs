@@ -194,7 +194,7 @@ pub struct PresetView {
     /// Studio-only controls (factory presets; user presets: the default).
     pub unison: crate::state::Unison,
     /// An authentic preset's hardware profile (Hardware: it locks the track).
-    pub profile: Option<crate::state::SoundChip>,
+    pub profile: Option<crate::state::Target>,
     pub user: bool,
 }
 

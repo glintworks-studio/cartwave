@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn automation_mode_keeps_lanes_a_locked_track_cannot_show() {
         let (mut p, owner, saved, mut h) = saved_project();
-        assert!(p.arrangement.lanes[0].lock.is_some(), "a locked track has no volume lane");
+        assert!(p.arrangement.lanes[0].channel.is_some(), "a locked track has no volume lane");
         let before = file::to_string(&p);
         p.arrangement.set_auto_mode(true);
         assert_eq!(p.arrangement.auto_lanes(0).len(), 1, "its first channel control is shown");

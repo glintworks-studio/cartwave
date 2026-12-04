@@ -11,7 +11,7 @@ use std::sync::Once;
 
 use ui::notes::Note;
 use ui::shortcuts::Action;
-use ui::state::{self, Clip, SoundChip, TimeSel, PPQ, TICKS_PER_BAR};
+use ui::state::{self, Clip, Target, TimeSel, PPQ, TICKS_PER_BAR};
 use ui::{AppEvent, AppState, Signals};
 use vizia::events::EventManager;
 use vizia::prelude::*;
@@ -260,7 +260,7 @@ fn paste_skips_a_dimmed_track_and_says_so() {
     let mut app = App::new();
     // The profile switch itself asks first in a native dialog (which a test
     // can't answer): the 2A03 alone, as switching anyway leaves it.
-    app.s.chip.set(SoundChip::Base2A03);
+    app.s.chip.set(Target::Nes2A03);
     app.send(AppEvent::Commit);
     let chip = app.s.chip.get_untracked();
     let (open4, off5) = app.s.arrangement.with_untracked(|a| (!state::lane_off(chip, a, 4), state::lane_off(chip, a, 5)));

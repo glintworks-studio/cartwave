@@ -392,7 +392,7 @@ impl Automation {
     /// parameters the track has now, never an overridden one.
     pub fn engine_track(&self, lane: &Lane) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
         let owner = AutoOwner::Track(lane.id);
-        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.lock.is_some() });
+        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.channel.is_some() });
         let mut envs = Vec::new();
         let mut pts = Vec::new();
         for ((o, id), e) in &self.envs {
@@ -433,7 +433,7 @@ impl Automation {
     /// The lanes track `l` shows in Automation Mode, in order: the project's,
     /// or else its default lane; only parameters it has now. No allocation.
     pub fn lanes_of<'a>(&'a self, l: &Lane) -> impl Iterator<Item = &'a String> + use<'a> {
-        let (owner, kind, locked) = (AutoOwner::Track(l.id), l.voice, l.lock.is_some());
+        let (owner, kind, locked) = (AutoOwner::Track(l.id), l.voice, l.channel.is_some());
         let valid = move |id: &&String| valid_for(id, kind, locked);
         let shown = self.shown.get(&owner).map_or(&[][..], Vec::as_slice);
         let list = if shown.iter().any(|id| valid(&id)) { shown } else { self.by_default.get(&owner).map_or(&[][..], std::slice::from_ref) };
@@ -611,7 +611,7 @@ pub fn registry_for(lanes: &[Lane], owner: AutoOwner) -> Option<Vec<Param>> {
         AutoOwner::Main => Some(params::registry(Owner::Main)),
         AutoOwner::Track(id) => {
             let l = lanes.iter().find(|l| l.id == id)?;
-            Some(params::registry(Owner::Track { kind: l.voice, locked: l.lock.is_some() }))
+            Some(params::registry(Owner::Track { kind: l.voice, locked: l.channel.is_some() }))
         }
     }
 }
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn au06_override_and_re_enable() {
         let mut lane = crate::state::Lane::studio(5, chip::voice::VoiceKind::Pulse, "T".into(), crate::theme::tokens::Rgba::hex(0x4FA8E0));
-        lane.lock = None;
+        lane.channel = None;
         let k = (AutoOwner::Track(5), "track.gain".to_string());
         let mut a = Automation::default();
         *a.edit(&k) = env(&[(0, 0.0), (960, -12.0)]);
@@ -864,9 +864,9 @@ mod tests {
         let mut a = Automation::default();
         *a.edit(&(AutoOwner::Track(3), "track.gain".into())) = env(&[(0, -6.0)]);
         *a.edit(&(AutoOwner::Track(3), "macro.gate".into())) = env(&[(0, 1.0)]);
-        lane.lock = None;
+        lane.channel = None;
         assert_eq!(a.engine_track(&lane).0.len(), 2, "studio: fader and gate");
-        lane.lock = Some(chip::driver::LANE_TRI);
+        lane.channel = Some(chip::driver::LANE_TRI);
         let (envs, _) = a.engine_track(&lane);
         assert_eq!(envs.len(), 1, "locked: the gate only");
         assert_eq!(envs[0].target, AutoTarget::MacroGate);

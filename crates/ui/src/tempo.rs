@@ -191,9 +191,10 @@ mod tests {
         assert_eq!(lanes(a), [(ID.to_string(), 73.0, 72.0), ("main.gain".to_string(), 146.0, 72.0)]);
         a.auto_lane_remove(MAIN, 1);
         assert_eq!(a.main_lane_count(), 1);
-        // Saved with the shown lanes, in a file that is still version 10.
+        // Saved with the shown lanes (no tempo envelope: version 10 before
+        // format 12, which every project saves as now).
         let text = crate::file::to_string(&p);
-        assert!(text.contains("\"version\": 10"));
+        assert!(text.contains(&format!("\"version\": {}", crate::file::VERSION)));
         let mut q = crate::file::from_str(&text).unwrap().arrangement;
         q.set_auto_mode(true);
         assert_eq!(lanes(&q), [(ID.to_string(), 73.0, 72.0)]);

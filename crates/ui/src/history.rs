@@ -23,14 +23,14 @@ use std::sync::Arc;
 use engine::Params;
 
 use crate::notes::Note;
-use crate::state::{Arrangement, Clip, Lane, SoundChip};
+use crate::state::{Arrangement, Clip, Lane, Target};
 
 /// Song settings that change what plays and exports, outside the clips:
 /// undoable since Batch 3 (F-33: the profile, the loop brace and the loop
 /// switch).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SongState {
-    pub chip: SoundChip,
+    pub chip: Target,
     pub loop_start: u32,
     pub loop_end: u32,
     pub loop_on: bool,
@@ -38,7 +38,7 @@ pub struct SongState {
 
 impl Default for SongState {
     fn default() -> Self {
-        Self { chip: SoundChip::WithVrc6, loop_start: 0, loop_end: 32 * crate::state::TICKS_PER_BAR, loop_on: true }
+        Self { chip: Target::FamicomVrc6, loop_start: 0, loop_end: 32 * crate::state::TICKS_PER_BAR, loop_on: true }
     }
 }
 

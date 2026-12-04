@@ -135,7 +135,7 @@ struct Knob {
 struct Dev {
     lane: usize,
     voice: VoiceKind,
-    lock: Option<usize>,
+    channel: Option<usize>,
     color: Rgba,
     chan: usize,
     params: crate::state::TrackParams,
@@ -168,12 +168,12 @@ impl Dev {
                     marks.push((Ctl::Uni(k), o));
                 }
             }
-            Some(Dev { lane, voice: l.voice, lock: l.lock, color: l.color, chan: l.channel().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks })
+            Some(Dev { lane, voice: l.voice, channel: l.channel, color: l.color, chan: l.layout_chan().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks })
         })
     }
 
     fn locked(&self) -> bool {
-        self.lock.is_some()
+        self.channel.is_some()
     }
 
     fn param(&self, id: ParamId) -> i32 {
@@ -588,7 +588,7 @@ impl DeviceView {
 }
 
 fn voice_text(d: &Dev) -> String {
-    match d.lock {
+    match d.channel {
         Some(c) => crate::tracks::channel_name(c).to_string(),
         None => crate::bank::voice_name(d.voice).to_string(),
     }
@@ -775,7 +775,7 @@ impl View for DeviceView {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (d.lane, d.voice as u8, d.lock, crate::state::rgb_hex(d.color), d.params, d.unison.voices, d.unison.detune, d.unison.drift).hash(&mut h);
+            (d.lane, d.voice as u8, d.channel, crate::state::rgb_hex(d.color), d.params, d.unison.voices, d.unison.detune, d.unison.drift).hash(&mut h);
             d.inst.hash(&mut h);
             format!("{:?}{:?}{tab}{preset:?}", d.states, self.hover).hash(&mut h);
             (b.w as i32, b.h as i32, (s * 100.0) as i32).hash(&mut h);
@@ -1342,7 +1342,7 @@ mod tests {
         Dev {
             lane: 0,
             voice,
-            lock,
+            channel: lock,
             color: Rgba::hex(0x4FB8C9),
             chan: lock.unwrap_or(voice.lane()),
             params: engine::Params::default().values[lock.unwrap_or(voice.lane())],

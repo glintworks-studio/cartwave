@@ -28,7 +28,7 @@ use chip::voice::VoiceKind;
 use serde::Deserialize;
 
 use crate::instruments::LaneInstrument;
-use crate::state::{SoundChip, Unison};
+use crate::state::{Target, Unison};
 
 /// The bank's text, built into the binary.
 const BANK_JSON: &str = include_str!("../../../presets/bank.json");
@@ -49,7 +49,7 @@ pub struct Preset {
     pub kinds: u8,
     /// An authentic preset's hardware profile (it locks the track): the NES
     /// (2A03) or Famicom + VRC6.
-    pub profile: Option<SoundChip>,
+    pub profile: Option<Target>,
     /// Search tags: role, chip / voice, character.
     pub tags: Vec<String>,
     pub blurb: String,
@@ -224,8 +224,8 @@ fn parse_entry(e: Entry) -> Result<Preset, String> {
     }
     let profile = match e.profile.as_deref() {
         None => None,
-        Some("2A03") => Some(SoundChip::Base2A03),
-        Some("VRC6") => Some(SoundChip::WithVrc6),
+        Some("2A03") => Some(Target::Nes2A03),
+        Some("VRC6") => Some(Target::FamicomVrc6),
         Some(p) => return Err(format!("{}: unknown profile \"{p}\"", e.name)),
     };
     let u = e.unison.unwrap_or([1, 0, 0]);
@@ -361,7 +361,7 @@ pub fn find(name: &str) -> Option<&'static Preset> {
 /// A locked track keeps its channel (the caller checks the preset fits).
 pub fn apply(a: &mut crate::state::Arrangement, lane: usize, p: &Preset) {
     let Some(t) = a.lanes.get(lane) else { return };
-    let studio = t.lock.is_none();
+    let studio = t.channel.is_none();
     if studio && !p.fits_voice(t.voice) {
         a.set_voice(lane, p.voice);
     }
@@ -369,7 +369,7 @@ pub fn apply(a: &mut crate::state::Arrangement, lane: usize, p: &Preset) {
     let clips = a.clips.clone();
     a.instruments.prune(&clips);
     if let Some(l) = a.lanes.get_mut(lane) {
-        let crate::ids::Chan(chan) = l.channel();
+        let crate::ids::Chan(chan) = l.layout_chan();
         let mut row = engine::Params::default();
         row.values[chan] = l.params;
         for &(id, v) in &p.params {
@@ -637,7 +637,7 @@ mod tests {
         assert!(count("Drums", "Hits") >= 1);
         let hw: Vec<&Preset> = all().iter().filter(|p| p.authentic()).collect();
         assert!(hw.len() >= 40, "{}", hw.len());
-        assert!(hw.iter().any(|p| p.profile == Some(SoundChip::Base2A03)) && hw.iter().any(|p| p.profile == Some(SoundChip::WithVrc6)));
+        assert!(hw.iter().any(|p| p.profile == Some(Target::Nes2A03)) && hw.iter().any(|p| p.profile == Some(Target::FamicomVrc6)));
         // The twelve game sounds.
         let g: Vec<String> = all().iter().filter(|p| !p.classic && p.path.get(1).is_some_and(|r| r == "Game Sounds")).flat_map(|p| p.tags.clone()).collect();
         for w in ["coin", "jump", "hit", "menu", "power-up", "1-up", "explosion", "laser", "select", "error", "door", "pickup"] {

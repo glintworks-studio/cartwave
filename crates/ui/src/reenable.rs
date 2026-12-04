@@ -83,7 +83,7 @@ mod tests {
     /// The demo song, with a studio track whose fader and pan are automated.
     fn song() -> (Arrangement, AutoOwner) {
         let mut a = mock::demo_arrangement();
-        a.lanes[0].lock = None;
+        a.lanes[0].channel = None;
         let owner = AutoOwner::Track(a.lanes[0].id);
         for (o, id, v) in [(owner, "track.gain", -6.0), (owner, "track.pan", 20.0), (AutoOwner::Main, "main.gain", -3.0)] {
             *a.automation.edit(&(o, id.to_string())) = Envelope::new(vec![Pt::new(0, v), Pt::new(960, v)]);
@@ -157,7 +157,7 @@ mod tests {
         let (mut a, owner) = song();
         assert!(a.automation.override_key(&key(owner, "track.gain")));
         assert_eq!(menu(&a, owner, "track.gain").len(), 1);
-        a.lanes[0].lock = Some(0);
+        a.lanes[0].channel = Some(0);
         assert!(menu(&a, owner, "track.gain").is_empty());
     }
 

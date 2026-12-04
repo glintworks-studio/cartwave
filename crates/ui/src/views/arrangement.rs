@@ -110,7 +110,7 @@ struct Drag {
 /// them all. The reference manual says only that a clip is dragged to another
 /// track (6.7); on a track that can't take the clip it is silent (unverified),
 /// so F-04 decides.
-fn drag_rows(a: &state::Arrangement, chip: state::SoundChip, origins: &[Origin], want: i64) -> i64 {
+fn drag_rows(a: &state::Arrangement, chip: state::Target, origins: &[Origin], want: i64) -> i64 {
     let n = a.lanes.len() as i64;
     let fits = |d: i64| {
         origins.iter().all(|o| {
@@ -2033,9 +2033,9 @@ mod carry_tests {
 #[cfg(test)]
 mod drag_tests {
     use super::{drag_rows, Origin};
-    use crate::state::{lane_off, Arrangement, SoundChip};
+    use crate::state::{lane_off, Arrangement, Target};
 
-    const CHIP: SoundChip = SoundChip::Base2A03;
+    const CHIP: Target = Target::Nes2A03;
 
     /// Eight studio tracks, the `off` ones locked to a VRC6 channel the 2A03
     /// profile doesn't have (dimmed, F-04).
@@ -2043,7 +2043,7 @@ mod drag_tests {
         let mut a = Arrangement::empty();
         assert_eq!(a.lanes.len(), 8);
         for (i, l) in a.lanes.iter_mut().enumerate() {
-            l.lock = off.contains(&i).then_some(chip::driver::LANE_V1);
+            l.channel = off.contains(&i).then_some(chip::driver::LANE_V1);
         }
         for i in 0..8 {
             assert_eq!(lane_off(CHIP, &a, i), off.contains(&i), "track {i}");
@@ -2138,7 +2138,7 @@ mod drag_tests {
                 let mut a = full.clone();
                 a.lanes.truncate(n);
                 for (l, &d) in a.lanes.iter_mut().zip(&dimmed) {
-                    l.lock = d.then_some(chip::driver::LANE_V1);
+                    l.channel = d.then_some(chip::driver::LANE_V1);
                 }
                 for set in 1..1u32 << n {
                     let from: Vec<usize> = (0..n).filter(|i| set >> i & 1 == 1).collect();
@@ -2176,7 +2176,7 @@ mod drag_tests {
     fn a_drag_over_64_tracks_is_fast() {
         let mut a = tracks(&[]);
         a.lanes = vec![a.lanes[0].clone(); 64];
-        a.lanes[63].lock = Some(chip::driver::LANE_V1);
+        a.lanes[63].channel = Some(chip::driver::LANE_V1);
         let one = |lane: usize| Origin { id: 1, lane, start: 0, len: 1, notes: Vec::new() };
         // All on the first track but the last clip, on the one above the
         // dimmed bottom track: it has nowhere to go down.

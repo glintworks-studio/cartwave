@@ -12,7 +12,7 @@
 //! duplicate / reorder, lock / unlock) and how tracks map onto the engine
 //! (the console's eight lanes, the studio rack).
 
-use crate::state::{db_to_gain, Arrangement, Clip, Lane, Profile, SoundChip};
+use crate::state::{db_to_gain, Arrangement, Clip, Lane, Target};
 use chip::voice::VoiceKind;
 use engine::{ClipInput, SongSnapshot, StudioLane};
 use std::sync::Arc;
@@ -56,7 +56,7 @@ pub fn kind_short(k: VoiceKind) -> &'static str {
 /// A track's short name (clip names): its channel's when locked ("P1"),
 /// its type's when not ("PUL").
 pub fn short_for(l: &Lane) -> &'static str {
-    match l.lock {
+    match l.channel {
         Some(c) => crate::state::CHANNEL_SHORT[c.min(7)],
         None => kind_short(l.voice),
     }
@@ -97,9 +97,9 @@ pub fn locked_help(c: usize) -> String {
 
 /// The output filter a profile starts with (UX.md §3): the console's own
 /// stage, or none for a studio-only project.
-pub fn default_filter(p: Profile) -> engine::FilterMode {
+pub fn default_filter(p: Target) -> engine::FilterMode {
     match p {
-        SoundChip::StudioOnly => engine::FilterMode::Off,
+        Target::None => engine::FilterMode::Off,
         p => engine::FilterMode::default_for(p.vrc6()),
     }
 }
@@ -161,21 +161,21 @@ impl Budget {
 }
 
 /// The project's channel budget under `p` (no rows for None: studio only).
-pub fn budget(a: &Arrangement, p: Profile) -> Budget {
+pub fn budget(a: &Arrangement, p: Target) -> Budget {
     let kinds: &[VoiceKind] = match p {
-        SoundChip::StudioOnly => &[],
-        SoundChip::Base2A03 => &VoiceKind::ALL[..4],
-        SoundChip::WithVrc6 => &VoiceKind::ALL,
+        Target::None => &[],
+        Target::Nes2A03 => &VoiceKind::ALL[..4],
+        Target::FamicomVrc6 => &VoiceKind::ALL,
     };
     let rows = kinds
         .iter()
         .map(|&kind| BudgetRow {
             kind,
-            used: a.lanes.iter().filter(|l| l.lock.is_some() && l.voice == kind).count(),
+            used: a.lanes.iter().filter(|l| l.channel.is_some() && l.voice == kind).count(),
             avail: channels_of(kind).iter().filter(|&&c| p.has_channel(c)).count(),
         })
         .collect();
-    let stray = a.lanes.iter().filter(|l| l.lock.is_some_and(|c| !p.has_channel(c))).count();
+    let stray = a.lanes.iter().filter(|l| l.channel.is_some_and(|c| !p.has_channel(c))).count();
     Budget { rows, stray }
 }
 
@@ -220,7 +220,7 @@ pub fn audible(a: &Arrangement, mute: &TrackSet, solo: &TrackSet) -> Vec<bool> {
 pub fn console_mute(a: &Arrangement, heard: &[bool]) -> u8 {
     let mut m = 0u8;
     for (l, &h) in a.lanes.iter().zip(heard) {
-        if let (Some(c), false) = (l.lock, h) {
+        if let (Some(c), false) = (l.channel, h) {
             m |= 1 << c;
         }
     }
@@ -263,7 +263,7 @@ impl Arrangement {
 
     /// The track locked to console channel `c`.
     pub fn channel_owner(&self, c: crate::ids::Chan) -> Option<crate::ids::TrackIx> {
-        self.lanes.iter().position(|l| l.lock == Some(c.0)).map(crate::ids::TrackIx)
+        self.lanes.iter().position(|l| l.channel == Some(c.0)).map(crate::ids::TrackIx)
     }
 
     /// The next free track id.
@@ -346,10 +346,7 @@ impl Arrangement {
         let mut t = src.clone();
         t.id = self.new_track_id();
         t.name = self.copy_name(&src.name);
-        if let Some((db, pan)) = t.before_lock.take() {
-            (t.vol_db, t.pan) = (db, pan);
-        }
-        t.lock = None;
+        t.channel = None;
         t.short = short_for(&t);
         let inst = self.instruments.lane(i).cloned().unwrap_or_else(crate::instruments::LaneInstrument::plain);
         self.shift_lanes(at, 1);
@@ -408,14 +405,12 @@ impl Arrangement {
     }
 
     /// Locks track `i` to console channel `c`: the fader goes to 0 dB and pan
-    /// to centre (remembered for unlocking). The caller has checked the
-    /// channel is free, of the track's type, and asked about the reset.
+    /// to centre (format 12 keeps no "before lock" values: spec §4). The
+    /// caller has checked the channel is free, of the track's type, and asked
+    /// about the reset.
     pub fn lock_track(&mut self, i: usize, c: usize) {
         let Some(t) = self.lanes.get_mut(i) else { return };
-        if t.lock.is_none() {
-            t.before_lock = Some((t.vol_db, t.pan));
-        }
-        t.lock = Some(c);
+        t.channel = Some(c);
         t.short = short_for(t);
         t.vol_db = 0.0;
         t.pan = 0;
@@ -432,7 +427,7 @@ impl Arrangement {
     /// channel's: `false`, nothing changes.
     pub fn set_voice(&mut self, i: usize, k: VoiceKind) -> bool {
         let Some(t) = self.lanes.get_mut(i) else { return false };
-        if t.lock.is_some() || t.voice == k {
+        if t.channel.is_some() || t.voice == k {
             return false;
         }
         t.voice = k;
@@ -441,15 +436,11 @@ impl Arrangement {
         true
     }
 
-    /// Unlocks track `i`: a studio track that sounds the same, with its
-    /// fader and pan back where they were before locking.
+    /// Unlocks track `i`: a studio track that sounds the same; its fader
+    /// and pan stay where they are (format 12 keeps no "before lock" values).
     pub fn unlock_track(&mut self, i: usize) {
         let Some(t) = self.lanes.get_mut(i) else { return };
-        if t.lock.take().is_some() {
-            if let Some((db, pan)) = t.before_lock.take() {
-                t.vol_db = db;
-                t.pan = pan;
-            }
+        if t.channel.take().is_some() {
             t.short = short_for(t);
         }
     }
@@ -458,11 +449,11 @@ impl Arrangement {
     /// to profile `p`: tracks locked to channels the profile lacks become
     /// studio tracks if they are empty, or always under None (studio only),
     /// so nothing is silenced by a profile the user didn't pick for it.
-    pub fn fit_to_profile(&mut self, p: Profile) {
+    pub fn fit_to_profile(&mut self, p: Target) {
         for i in 0..self.lanes.len() {
-            if let Some(c) = self.lanes[i].lock {
+            if let Some(c) = self.lanes[i].channel {
                 let empty = !self.clips.iter().any(|x| x.lane == i);
-                if !p.has_channel(c) && (empty || p == SoundChip::StudioOnly) {
+                if !p.has_channel(c) && (empty || p == Target::None) {
                     self.unlock_track(i);
                 }
             }
@@ -471,14 +462,14 @@ impl Arrangement {
 
     /// Whether a track's fader or pan would change on locking (§5.2 asks).
     pub fn lock_resets(&self, i: usize) -> bool {
-        self.lanes.get(i).is_some_and(|t| t.lock.is_none() && (t.vol_db != 0.0 || t.pan != 0))
+        self.lanes.get(i).is_some_and(|t| t.channel.is_none() && (t.vol_db != 0.0 || t.pan != 0))
     }
 
     /// The console's channel controls (each locked track's into its channel).
     pub fn console_params(&self) -> engine::Params {
         let mut p = engine::Params::default();
         for l in &self.lanes {
-            if let Some(c) = l.lock {
+            if let Some(c) = l.channel {
                 p.values[c] = l.params;
             }
         }
@@ -490,7 +481,7 @@ impl Arrangement {
     pub fn gains(&self) -> [f32; 8] {
         let mut g = [1.0; 8];
         for l in &self.lanes {
-            if let Some(c) = l.lock {
+            if let Some(c) = l.channel {
                 g[c] = db_to_gain(l.vol_db);
             }
         }
@@ -503,13 +494,13 @@ impl Arrangement {
     pub fn rack_shape(&self) -> Vec<RackSlot> {
         // Runs on every content change (each frame of a note drag): nothing
         // to resolve or build without studio tracks (B4A-D26).
-        if self.lanes.iter().all(|l| l.lock.is_some()) {
+        if self.lanes.iter().all(|l| l.channel.is_some()) {
             return Vec::new();
         }
         let snap = self.studio_lanes(&self.resolved_clips(), &crate::instruments::bank(&self.instruments, None));
         self.lanes
             .iter()
-            .filter(|l| l.lock.is_none())
+            .filter(|l| l.channel.is_none())
             .map(|l| {
                 // Unison voices come from the track's pool (and count against
                 // its Voices cap): each note needs `unison` of them.
@@ -526,7 +517,7 @@ impl Arrangement {
         self.lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.lock.is_none())
+            .filter(|(_, l)| l.channel.is_none())
             .map(|(i, l)| {
                 let notes: Vec<(u32, Vec<engine::NoteInput>)> = clips
                     .iter()
@@ -555,7 +546,7 @@ impl Arrangement {
             .map(|c| c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect())
             .collect();
         let console = clips.iter().zip(&notes).filter_map(|(c, n)| {
-            let chan = self.lanes.get(c.lane)?.lock?;
+            let chan = self.lanes.get(c.lane)?.channel?;
             Some(ClipInput {
                 lane: chan,
                 start: c.start_ticks,
@@ -567,7 +558,7 @@ impl Arrangement {
         });
         let mut lane_inst = [chip::instrument::NONE; engine::LANES];
         for (i, l) in self.lanes.iter().enumerate() {
-            if let Some(c) = l.lock {
+            if let Some(c) = l.channel {
                 lane_inst[c] = b.of(self.instruments.lane_id(i));
             }
         }
@@ -581,7 +572,7 @@ impl Arrangement {
             if envs.is_empty() {
                 continue;
             }
-            match l.lock {
+            match l.channel {
                 Some(c) => {
                     let base = auto_points.len() as u32;
                     auto[c] = envs.into_iter().map(|e| chip::auto::AutoEnv { start: e.start + base, ..e }).collect();
@@ -611,7 +602,7 @@ impl Arrangement {
 /// is mono. Exports follow it: a mono WAV (byte-identical to before) or a
 /// stereo one, the mix and every stem alike.
 pub fn channels(a: &Arrangement) -> u16 {
-    if a.lanes.iter().any(|l| l.lock.is_none() && l.pan != 0) || crate::export::pan_automated(a) {
+    if a.lanes.iter().any(|l| l.channel.is_none() && l.pan != 0) || crate::export::pan_automated(a) {
         2
     } else {
         1
@@ -740,7 +731,7 @@ mod tests {
         assert_eq!(a.next_track_name(VoiceKind::Pulse), "Pulse 3");
         assert_eq!(a.next_track_name(VoiceKind::Saw), "Saw 1");
         let i = a.insert_track(1, VoiceKind::Pulse, Rgba::hex(0x123456));
-        assert_eq!((i, a.lanes[1].name.as_str(), a.lanes[1].lock), (1, "Pulse 3", None));
+        assert_eq!((i, a.lanes[1].name.as_str(), a.lanes[1].channel), (1, "Pulse 3", None));
         assert_eq!(a.lanes.len(), 9);
         assert_eq!(a.instruments.lanes.len(), 9);
     }
@@ -771,13 +762,13 @@ mod tests {
         let i = a.duplicate_track(0).unwrap();
         assert_eq!(i, 1);
         assert_eq!(a.lanes[1].name, "Pulse 1 2");
-        assert_eq!(a.lanes[1].lock, None, "a copy of a locked track is a studio track");
+        assert_eq!(a.lanes[1].channel, None, "a copy of a locked track is a studio track");
         assert_eq!(a.clips.iter().filter(|c| c.lane == 1).count(), 1);
         assert_eq!(a.clips.iter().filter(|c| c.lane == 2).count(), 0, "Pulse 2's clips stayed");
     }
 
     #[test]
-    fn lock_resets_and_unlock_restores_the_mix() {
+    fn lock_resets_the_mix_and_unlock_keeps_it() {
         let mut a = studio_project();
         let i = 8;
         a.lanes[i].vol_db = -6.0;
@@ -786,27 +777,28 @@ mod tests {
         // Channel 0 is taken by the legacy Pulse 1: unlock it first.
         a.unlock_track(0);
         a.lock_track(i, 0);
-        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].lock), (0.0, 0, Some(0)));
+        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (0.0, 0, Some(0)));
+        // Format 12 keeps no "before lock" values (phase A spec §4).
         a.unlock_track(i);
-        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].lock), (-6.0, 20, None));
+        assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (0.0, 0, None));
     }
 
     #[test]
     fn the_budget_counts_locked_tracks_per_type() {
         let mut a = Arrangement::empty();
-        let b = budget(&a, SoundChip::WithVrc6);
+        let b = budget(&a, Target::FamicomVrc6);
         assert_eq!(b.text(false), "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1");
         assert_eq!(b.text(true), "P 2/2 · T 1/1 · N 1/1 · D 1/1 · V 2/2 · S 1/1");
         assert!(!b.over());
         // NES: the VRC6 tracks are strays (over).
-        let n = budget(&a, SoundChip::Base2A03);
+        let n = budget(&a, Target::Nes2A03);
         assert_eq!(n.rows.len(), 4);
         assert_eq!(n.stray, 3);
         assert!(n.over());
         // A third pulse track locked onto... nothing free: studio tracks don't count.
         a.insert_track(0, VoiceKind::Pulse, Rgba::hex(0x123456));
-        assert_eq!(budget(&a, SoundChip::WithVrc6).rows[0].used, 2);
-        assert!(budget(&a, SoundChip::StudioOnly).rows.is_empty());
+        assert_eq!(budget(&a, Target::FamicomVrc6).rows[0].used, 2);
+        assert!(budget(&a, Target::None).rows.is_empty());
     }
 
     #[test]
