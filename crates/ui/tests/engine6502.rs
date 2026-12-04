@@ -65,13 +65,13 @@ const VRC6_SONGS: [&str; 7] = [
 /// (song, average, peak)
 const VRC6_OVER: [(&str, u64, u32); 5] = [
     // Every channel at work in one frame.
-    ("docs/songs/v6/layout_3.chipdaw", 2000, 4973),
-    // Every channel sliding: a period from the 1/16-semitone table each frame.
-    ("docs/songs/v6/layout_4.chipdaw", 3065, 5979),
+    ("docs/songs/v6/layout_3.chipdaw", 2000, 4978),
+    // Every channel sliding (from envelopes since T59).
+    ("docs/songs/v6/layout_4.chipdaw", 2593, 5072),
     // All eight lanes start in frame 0.
-    ("docs/songs/v9/scale_test.chipdaw", 2000, 4580),
-    ("docs/songs/v9/v9_vrc6_presets.chipdaw", 2100, 4693),
-    ("docs/songs/v9/demo_band.chipdaw", 2024, 4637),
+    ("docs/songs/v9/scale_test.chipdaw", 2000, 4579),
+    ("docs/songs/v9/v9_vrc6_presets.chipdaw", 2112, 4711),
+    ("docs/songs/v9/demo_band.chipdaw", 2034, 4659),
 ];
 
 #[test]

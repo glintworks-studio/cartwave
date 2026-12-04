@@ -34,8 +34,12 @@
 //! floating point, and the sum of the presets' scoops never settles (their
 //! last step is added every frame), so no small table covers it: the
 //! compiler writes each note's period per frame from its note-on (its
-//! **envelope**, `I_ENV`, as long as the song plays that note), and the
-//! engine steps a pointer through it.
+//! **envelope**, `I_ENV`, as long as the song plays that note, or up to a
+//! loop marker once the macro state repeats), and the engine steps a
+//! pointer through it. A pitch macro without vibrato is played the same
+//! way (a slide on every channel costs about a sixth less, and the
+//! envelopes are smaller than the 1/16-semitone tables); the macro and the
+//! table remain for a pitch macro or arpeggio with a release point.
 //!
 //! **Cost.** The driver writes a register only when its value changes, and
 //! its values depend only on the macro positions (and the note, fixed from
@@ -253,6 +257,10 @@ pub const I_PTAB: u8 = 13;
 /// lowest note (note n's at it + 2n). An envelope is the note's period
 /// per frame from its note-on (low byte, high byte; none: $FF high).
 pub const I_ETAB: u8 = 15;
+/// An envelope entry's high byte, besides the period's bits and none
+/// ($FF): a loop marker ($FE; the entry's low byte and the next byte are
+/// the address to go on from).
+pub const E_LOOP: u8 = 0xFE;
 pub const I_HEADER: u8 = 17;
 /// `Seq::step` as two (stop, jump) pairs, held then released: a step at
 /// or past the stop goes to the jump, else one on. (Held: the release
@@ -284,7 +292,12 @@ pub struct Engine {
     pub vrc6: bool,
     /// The song header's layout for this build.
     pub head: Header,
+    /// The routines' names and addresses, in address order (a profile, the listing).
+    marks: [(&'static str, u16); MAX_MARKS],
+    n_marks: usize,
 }
+
+const MAX_MARKS: usize = 48;
 
 impl Engine {
     /// The machine code, loaded at [`ORG`].
@@ -295,6 +308,16 @@ impl Engine {
     /// RAM bytes outside the zero page.
     pub fn ram_bytes(&self) -> usize {
         ram_bytes(self.head.lanes)
+    }
+
+    /// The routines (and the volume table) by address: (name, address).
+    pub fn marks(&self) -> &[(&'static str, u16)] {
+        &self.marks[..self.n_marks]
+    }
+
+    /// The routine `addr` is in.
+    pub fn routine_at(&self, addr: u16) -> &'static str {
+        self.marks().iter().rev().find(|m| m.1 <= addr).map_or("?", |m| m.0)
     }
 }
 
@@ -342,6 +365,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     let vperiod = l(a);
     let pperiod = l(a);
     let speriod = l(a);
+    let ptail = l(a);
 
     // ---- INIT: the driver's power-up writes; lane state from the header.
     let init = a.here();
@@ -524,12 +548,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(LDA, Imm(1));
     a.i(STA, ly.x(F_ON));
     a.i(STA, ly.x(F_WANT));
-    a.i(LDA, Imm(0));
-    for fld in [F_REL, F_PV, F_PA, F_PD, F_PB, F_PP, F_HOLD, F_VALID, F_FRZ, F_ACL, F_ACH] {
-        a.i(STA, ly.x(fld));
-    }
-    a.i(LDA, Imm(0xFF));
-    a.i(STA, ly.x(F_PHI));
+    clear_lane(a, ly);
     load_ip(a, ly);
     // The pitch macro's first step is entered at the note-on.
     let (on_np, on_pos) = (l(a), l(a));
@@ -717,6 +736,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.bind(adv_end);
     a.i(RTS, Imp);
     // An envelope: the next frame's period.
+    // The next entry (a loop marker is followed where it is read).
     a.bind(adv_env);
     let env_c = l(a);
     a.i(LDA, ly.x(F_ACL));
@@ -1135,7 +1155,6 @@ pub fn build_for(vrc6: bool) -> Engine {
     // ---- The period under vibrato: the instrument's block, row = the
     // vibrato's phase, column = note + arpeggio. C set: none.
     a.bind(vperiod);
-    let vp_none = l(a);
     a.i(LDY, Imm(I_VIB_BLOCK));
     a.i(LDA, IzY(IP));
     a.i(STA, Zp(T0));
@@ -1156,23 +1175,11 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(SBC, IzY(IP));
     a.i(ASL, Imp);
     a.i(TAY, Imp);
-    a.i(LDA, IzY(PTR));
-    a.i(STA, ab(NLO));
-    a.i(INY, Imp);
-    a.i(LDA, IzY(PTR));
-    a.i(CMP, Imm(0xFF));
-    a.i(BEQ, Rel(vp_none));
-    a.i(STA, ab(NHI));
-    a.i(CLC, Imp);
-    a.i(RTS, Imp);
-    a.bind(vp_none);
-    a.i(SEC, Imp);
-    a.i(RTS, Imp);
+    a.i(JMP, Abs(ptail.into()));
 
     // ---- The period under the pitch macro: the instrument's table at
     // 32 × (note + arpeggio − first) + 2 × sum. C set: none.
     a.bind(pperiod);
-    let pp_none = l(a);
     a.i(LDY, Imm(I_PBASE));
     a.i(LDA, ly.x(F_PITCH));
     a.i(CLC, Imp);
@@ -1214,18 +1221,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(ADC, IzY(IP));
     a.i(STA, Zp(PTR + 1));
     a.i(LDY, Imm(0));
-    a.i(LDA, IzY(PTR));
-    a.i(STA, ab(NLO));
-    a.i(INY, Imp);
-    a.i(LDA, IzY(PTR));
-    a.i(CMP, Imm(0xFF));
-    a.i(BEQ, Rel(pp_none));
-    a.i(STA, ab(NHI));
-    a.i(CLC, Imp);
-    a.i(RTS, Imp);
-    a.bind(pp_none);
-    a.i(SEC, Imp);
-    a.i(RTS, Imp);
+    a.i(JMP, Abs(ptail.into()));
 
     // ---- The period from the instrument's own table (A = its flags for
     // vibrato, the pitch macro and the envelope). C set: none.
@@ -1240,12 +1236,19 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(JMP, Abs(vperiod.into()));
     // ---- The period from the note's envelope, at this frame. C set: none.
     a.bind(sp_env);
-    let ep_none = l(a);
+    let (ep_none, ep_rd, ep_lp) = (l(a), l(a), l(a));
     a.i(LDA, ly.x(F_ACL));
     a.i(STA, Zp(PTR));
     a.i(LDA, ly.x(F_ACH));
     a.i(STA, Zp(PTR + 1));
-    a.i(LDY, Imm(0));
+    a.bind(ep_rd);
+    a.i(LDY, Imm(1));
+    a.i(LDA, IzY(PTR));
+    a.i(CMP, Imm(E_LOOP));
+    a.i(BEQ, Rel(ep_lp));
+    a.i(DEY, Imp);
+    // The period at PTR + Y (all three tables): C set if none.
+    a.bind(ptail);
     a.i(LDA, IzY(PTR));
     a.i(STA, ab(NLO));
     a.i(INY, Imp);
@@ -1258,6 +1261,19 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.bind(ep_none);
     a.i(SEC, Imp);
     a.i(RTS, Imp);
+    // A loop marker: on from the entry it names (the lane's pointer too).
+    a.bind(ep_lp);
+    a.i(INY, Imp);
+    a.i(LDA, IzY(PTR)); // its high byte
+    a.i(PHA, Imp);
+    a.i(LDY, Imm(0));
+    a.i(LDA, IzY(PTR));
+    a.i(STA, Zp(PTR));
+    a.i(STA, ly.x(F_ACL));
+    a.i(PLA, Imp);
+    a.i(STA, Zp(PTR + 1));
+    a.i(STA, ly.x(F_ACH));
+    a.i(JMP, Abs(ep_rd.into()));
 
     // ---- Driver::write_period: Y = 4 × the channel. The low byte when it
     // changed; the high byte only when its bits changed (a click).
@@ -1351,11 +1367,10 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(STA, ab(0x4015));
     a.bind(no_clr);
     a.i(LDA, Imm(0));
-    for fld in [F_ON, F_WANT, F_REL, F_VALID, F_PV, F_PA, F_PD, F_PB, F_HOLD, F_FRZ] {
-        a.i(STA, ly.x(fld));
-    }
-    a.i(LDA, Imm(0xFF));
-    a.i(STA, ly.x(F_PHI));
+    a.i(STA, ly.x(F_ON));
+    a.i(STA, ly.x(F_WANT));
+    // The lane's macro state and shadows forgotten.
+    clear_lane(a, ly);
     a.i(RTS, Imp);
 
     // ---- scale_volume(a, b) at a × 16 + b.
@@ -1367,10 +1382,55 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.bind(song);
     let song_addr = a.addr_of(song);
     let play_addr = play;
+    // The routines by name, for a profile and the listing.
+    let mut marks = [("", 0u16); MAX_MARKS];
+    let mut n_marks = 0;
+    let named = [
+        ("lane: events", lane),
+        ("lane: read", read),
+        ("update", update),
+        ("note_on", note_on),
+        ("advance", advance),
+        ("advance: arpeggio", adv_arp),
+        ("advance: volume", adv_noarp),
+        ("advance: duty", adv_d),
+        ("advance: vibrato", adv_v),
+        ("advance: pitch", adv_p),
+        ("advance: envelope", adv_env),
+        ("release", release),
+        ("relpos", relpos),
+        ("done", done),
+        ("apply", apply),
+        ("apply: pulse", ap_pulse),
+        ("apply: triangle", ap_tri),
+        ("apply: noise", ap_noise),
+        ("apply: dmc", ap_dmc),
+        ("volbits", volbits),
+        ("vperiod", vperiod),
+        ("pperiod", pperiod),
+        ("speriod", speriod),
+        ("eperiod", sp_env),
+        ("wperiod", wperiod),
+        ("note_off", note_off),
+        ("scale table", stab),
+    ];
+    for (name, l) in named {
+        marks[n_marks] = (name, a.addr_of(l));
+        n_marks += 1;
+    }
+    for (name, at) in [("INIT", init), ("PLAY", play)] {
+        marks[n_marks] = (name, at);
+        n_marks += 1;
+    }
+    if vrc6 {
+        marks[n_marks] = ("apply: vrc6", a.addr_of(ap_v6));
+        n_marks += 1;
+    }
+    marks[..n_marks].sort_unstable_by_key(|m| m.1);
     let code = a.finish();
     let mut bytes = [0u8; super::asm::MAX_BYTES];
     bytes[..code.len()].copy_from_slice(code);
-    Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h }
+    Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h, marks, n_marks }
 }
 
 /// Stores A in the VRC6 register `off` of the lane's channel: $9000 + off
@@ -1398,6 +1458,16 @@ struct Tab {
     hi: u8,
     base: Am,
     copy: Option<[Am; 4]>,
+}
+
+/// The lane's macro state and shadows forgotten (a note-on, a note-off).
+fn clear_lane(a: &mut Asm, ly: Ly) {
+    a.i(LDA, Imm(0));
+    for fld in [F_REL, F_PV, F_PA, F_PD, F_PB, F_PP, F_HOLD, F_VALID, F_FRZ, F_ACL, F_ACH] {
+        a.i(STA, ly.x(fld));
+    }
+    a.i(LDA, Imm(0xFF));
+    a.i(STA, ly.x(F_PHI));
 }
 
 /// IP = the lane's instrument.

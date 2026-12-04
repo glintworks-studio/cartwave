@@ -103,7 +103,7 @@ impl Out<'_> {
 
 const MAX_INST: usize = 64;
 /// Instruments (per channel kind) played from envelopes.
-const MAX_ENV: usize = 16;
+const MAX_ENV: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -191,9 +191,49 @@ fn has_pitch(i: &Instrument, k: Kind) -> bool {
 /// floating point. With no release point on the pitch or arpeggio, the
 /// period depends only on the note and the frames since its note-on
 /// (`MacroState::advance` steps them alike held and released).
+///
+/// Also a pitch macro or vibrato alone, without such a release point:
+/// stepping a pointer costs the 6502 far less than the macro and the
+/// table (spec §6.3), and the envelope loops once its state repeats.
 fn env_mode(i: &Instrument, k: Kind) -> bool {
-    has_pitch(i, k) && has_vib(i)
+    has_pitch(i, k) && i.pitch.release_at == NONE && i.arp.release_at == NONE
 }
+
+/// Where an envelope can loop: (first frame, length), when the state that
+/// sets the period (arpeggio and pitch positions, the sum, the arpeggio's
+/// hold count, the vibrato's phase) repeats within 256 frames. Each frame's
+/// state follows from the one before, so the periods repeat from there.
+fn env_loop(i: &Instrument) -> Option<(usize, usize)> {
+    const N: usize = 256;
+    let mut keys = [(0u8, 0u8, 0i32, 0u8, 0usize); N];
+    let mut mac = MacroState::note_on(i);
+    for f in 0..N {
+        if f > 0 {
+            mac.advance(i);
+        }
+        let ph = if has_vib(i) { vib_phase(i, mac.frames) } else { 0 };
+        let key = (mac.pos[1], mac.pos[2], mac.pitch_acc, mac.arp_hold, ph);
+        if let Some(f0) = keys[..f].iter().position(|k| *k == key) {
+            return Some((f0, f - f0));
+        }
+        keys[f] = key;
+    }
+    None
+}
+
+/// The vibrato's phase after `frames` frames: `MacroState::frame`'s offset
+/// depends only on it (periodic once the fade is in).
+fn vib_phase(i: &Instrument, frames: u32) -> usize {
+    let (n, lp) = (vib_phases(i), 2 * i.vibrato.delay as usize);
+    let f = frames as usize;
+    if f < n {
+        f
+    } else {
+        lp + (f - lp) % (n - lp)
+    }
+}
+
+
 
 /// The vibrato moves the pitch (`MacroState::frame`).
 fn has_vib(i: &Instrument) -> bool {
@@ -555,7 +595,8 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
 
     // Envelopes: per note played, its period at each frame from the
     // note-on (`MacroState::frame` and `Driver::period`, exactly), as many
-    // frames as the engine plays it; and the table of their addresses.
+    // frames as the engine plays it, or up to a loop marker; and the table
+    // of their addresses.
     for k in 0..insts.n {
         if insts.slot[k] == NONE {
             continue;
@@ -571,14 +612,20 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             o.push(0)?;
             o.push(0)?;
         }
+        let lp = env_loop(&i);
         for note in r.lo..=r.hi {
-            let n = lens[note as usize];
+            let n = lens[note as usize] as usize;
             if n == 0 {
                 continue;
             }
-            o.set16(at + 2 * (note - r.lo) as usize, at_addr(base, o.len)?);
+            let entries = at_addr(base, o.len)?;
+            o.set16(at + 2 * (note - r.lo) as usize, entries);
+            let (count, back) = match lp {
+                Some((f0, len)) if n > f0 + len => (f0 + len, Some(f0)),
+                _ => (n, None),
+            };
             let mut mac = MacroState::note_on(&i);
-            for f in 0..n {
+            for f in 0..count {
                 if f > 0 {
                     mac.advance(&i);
                 }
@@ -586,6 +633,12 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                 let t = driver_period(osc, note as u8, fr.arp, fr.fine);
                 o.push(t.map_or(0, |t| t as u8))?;
                 o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+            }
+            if let Some(f0) = back {
+                let to = entries.checked_add(2 * f0 as u16).ok_or(CompileError::TooBig)?;
+                o.push(to as u8)?;
+                o.push(E_LOOP)?;
+                o.push((to >> 8) as u8)?;
             }
         }
         stats.table_bytes += o.len - at;
