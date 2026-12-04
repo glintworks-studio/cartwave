@@ -10,6 +10,79 @@
 
 use ui::{export, file, render};
 
+/// Each distinct song is rendered once (T38). Neighbouring versions' corpus
+/// files are mostly the same song, so most rows would render what an older row
+/// already rendered; what differs per version is the migration. A row skips its
+/// renders when an older version's row with the same pinned hashes and the same
+/// `kind` of renders loads to an equal project (load notes aside) that saves
+/// to exactly the same text: the two render identically, and the older row's
+/// own test renders it (or, by the same rule, the oldest such row's test). The
+/// comparison loads a few files and renders nothing, so each test still stands
+/// alone (as under `cargo nextest`, one process per test).
+/// A project without its load notes: two equal ones render identically. A
+/// round trip that reloads an equal project needs no second render.
+fn bare(p: &file::Project) -> file::Project {
+    file::Project { load_report: Vec::new(), ..p.clone() }
+}
+
+/// `rendered_before(ALL, ..)` looks at every table.
+const ALL: &str = "all";
+
+fn rendered_before(dir: &str, kind: &str, pinned: (u64, u64, u16), p: &file::Project) -> bool {
+    let q = bare(p);
+    let text = file::to_string(&q);
+    for (d, k, rows) in tables() {
+        if d == dir {
+            return false;
+        }
+        if k != kind {
+            continue;
+        }
+        for (name, r, e, ch) in rows {
+            if (r, e, ch) == pinned {
+                let o = bare(&load_row(d, name));
+                if o == q && file::to_string(&o) == text {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Every version table, oldest first: (folder, kind of renders, rows as (file,
+/// render hash, export hash, channels)). Versions 2–7 check `export::render`,
+/// versions 8–11 `render_channels`.
+fn tables() -> Vec<(&'static str, &'static str, Vec<Row>)> {
+    let mono = |t: &[(&'static str, u64, u64)]| t.iter().map(|&(n, r, e)| (n, r, e, 1)).collect::<Vec<Row>>();
+    vec![
+        ("v2", "export", mono(V2)),
+        ("v3", "export", mono(V3)),
+        ("v4", "export", mono(V4)),
+        ("v5", "export", mono(V5)),
+        ("v6", "export", mono(V6)),
+        ("v7", "export", mono(V7)),
+        ("v8", "channels", V8.to_vec()),
+        ("v9", "channels", V9.to_vec()),
+        ("v10", "channels", V10.to_vec()),
+        ("v11", "channels", V11.to_vec()),
+    ]
+}
+
+/// A table row: (file, render hash, export hash, channels).
+type Row = (&'static str, u64, u64, u16);
+
+/// A row's file, loaded as its version's test loads it.
+fn load_row(dir: &str, name: &str) -> file::Project {
+    match dir {
+        "v10" | "v11" => file::from_str(&text_of(dir, name)).unwrap(),
+        _ => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs").join(dir).join(format!("{name}.chipdaw"));
+            file::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        }
+    }
+}
+
 /// (file, render::render hash, export::render hash), from the old build.
 const V2: &[(&str, u64, u64)] = &[
     ("demo_band", 0x0c984c632801ef74, 0x5080530f47f64c64),
@@ -40,15 +113,19 @@ fn version_2_files_render_bit_identically_after_migration() {
     let mut bad = Vec::new();
     for &(name, want_r, want_e) in V2 {
         let p = file::load(&dir().join(format!("{name}.chipdaw"))).unwrap();
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let e = render::hash(&export::render(&p));
-        if (r, e) != (want_r, want_e) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
-        }
         // Saved again in the current version and reloaded: still the same sound.
         let again = file::from_str(&file::to_string(&p)).unwrap();
         assert!(file::to_string(&p).contains(&format!("\"version\": {}", file::VERSION)));
-        assert_eq!(render::hash(&export::render(&again)), e, "{name}: v3 round trip");
+        if !rendered_before("v2", "export", (want_r, want_e, 1), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let e = render::hash(&export::render(&p));
+            if (r, e) != (want_r, want_e) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render(&again)), e, "{name}: v3 round trip");
+            }
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -101,11 +178,6 @@ fn version_3_files_render_bit_identically_in_version_4() {
         let names = |l: &[ui::state::Lane]| l.iter().map(|x| (x.name.clone(), ui::state::rgb_hex(x.color))).collect::<Vec<_>>();
         assert_eq!(names(&p.arrangement.lanes), names(&ui::state::default_lanes()), "{name}: default names and colours");
         assert!(p.arrangement.clips.iter().all(|c| c.color.is_none()));
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let e = render::hash(&export::render(&p));
-        if (r, e) != (want_r, want_e) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
-        }
         // Saved as the current version and reloaded (format 7 writes every
         // track's colour; clips have none).
         let v4 = file::to_string(&p);
@@ -113,7 +185,16 @@ fn version_3_files_render_bit_identically_in_version_4() {
         assert!(!v4.contains("\"color\": null"), "{name}");
         let again = file::from_str(&v4).unwrap();
         assert_eq!(again.arrangement.lanes, p.arrangement.lanes);
-        assert_eq!(render::hash(&export::render(&again)), e, "{name}: v4 round trip");
+        if !rendered_before("v3", "export", (want_r, want_e, 1), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let e = render::hash(&export::render(&p));
+            if (r, e) != (want_r, want_e) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render(&again)), e, "{name}: v4 round trip");
+            }
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("
 "));
@@ -168,17 +249,21 @@ fn version_4_files_render_bit_identically_in_version_5() {
         let p = file::from_str(&text).unwrap();
         assert!(p.load_report.is_empty(), "{name}: v4 -> v5 changes nothing audible: {:?}", p.load_report);
         assert_eq!((p.rate, p.bits), (48_000, 16), "{name}: the export default it had");
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let e = render::hash(&export::render(&p));
-        if (r, e) != (want_r, want_e) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
-        }
         let v5 = file::to_string(&p);
         assert!(v5.contains(&format!("\"version\": {}", file::VERSION)) && v5.contains("\"rate\": 48000") && v5.contains("\"bits\": 16"), "{name}");
         let again = file::from_str(&v5).unwrap();
         assert_eq!((again.rate, again.bits), (48_000, 16));
         assert_eq!(again.arrangement.lanes, p.arrangement.lanes, "{name}: names and colours kept");
-        assert_eq!(render::hash(&export::render(&again)), e, "{name}: v5 round trip");
+        if !rendered_before("v4", "export", (want_r, want_e, 1), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let e = render::hash(&export::render(&p));
+            if (r, e) != (want_r, want_e) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render(&again)), e, "{name}: v5 round trip");
+            }
+        }
     }
     // The renamed, recoloured track of demo_band survives.
     let demo = file::from_str(&std::fs::read_to_string(dir.join("demo_band.chipdaw")).unwrap()).unwrap();
@@ -220,16 +305,20 @@ fn version_5_files_render_bit_identically_in_version_6() {
             assert_eq!((l.height, l.pan, l.vol_db), (72.0, 0, 0.0), "{name}");
         }
         assert_eq!(p.arrangement.gains(), [1.0; 8]);
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let e = render::hash(&export::render(&p));
-        if (r, e) != (want_r, want_e) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
-        }
         let v6 = file::to_string(&p);
         assert!(v6.contains(&format!("\"version\": {}", file::VERSION)) && !v6.contains("\"height\"") && !v6.contains("\"pan\"") && !v6.contains("\"volume_db\""), "{name}");
         let again = file::from_str(&v6).unwrap();
         assert_eq!(again.arrangement.lanes, p.arrangement.lanes);
-        assert_eq!(render::hash(&export::render(&again)), e, "{name}: v6 round trip");
+        if !rendered_before("v5", "export", (want_r, want_e, 1), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let e = render::hash(&export::render(&p));
+            if (r, e) != (want_r, want_e) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render(&again)), e, "{name}: v6 round trip");
+            }
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -311,11 +400,6 @@ fn version_6_files_render_bit_identically_in_version_7() {
         } else {
             assert_eq!(p.chip, SoundChip::Base2A03, "{name}");
         }
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let e = render::hash(&export::render(&p));
-        if (r, e) != (want_r, want_e) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
-        }
         // Saved as version 7 and reloaded: still the same sound and tracks.
         let v7 = file::to_string(&p);
         assert!(v7.contains(&format!("\"version\": {}", file::VERSION)) && v7.contains("\"tracks\""), "{name}");
@@ -323,7 +407,16 @@ fn version_6_files_render_bit_identically_in_version_7() {
         assert_eq!(again.arrangement.lanes, p.arrangement.lanes, "{name}");
         assert_eq!((again.chip, again.filter, again.filter_auto), (p.chip, p.filter, p.filter_auto), "{name}");
         assert_eq!((&again.mute, &again.solo), (&p.mute, &p.solo), "{name}");
-        assert_eq!(render::hash(&export::render(&again)), e, "{name}: v7 round trip");
+        if !rendered_before("v6", "export", (want_r, want_e, 1), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let e = render::hash(&export::render(&p));
+            if (r, e) != (want_r, want_e) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render(&again)), e, "{name}: v7 round trip");
+            }
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -391,19 +484,26 @@ fn version_7_files_render_bit_identically_in_version_8() {
         let p = file::from_str(&text).unwrap();
         assert!(p.arrangement.lanes.iter().all(|l| l.unison == ui::state::Unison::default()), "{name}");
         assert_eq!(ui::tracks::channels(&p.arrangement), 1, "{name}: mono");
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let e = render::hash(&export::render(&p));
-        if (r, e) != (want_r, want_e) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
-        }
-        // The two-channel render of a mono project is the mono render.
-        let (x, ch) = export::render_channels(&p);
-        assert_eq!((ch, render::hash(&x)), (1, e), "{name}: render_channels");
         let v8 = file::to_string(&p);
         assert!(v8.contains(&format!("\"version\": {}", file::VERSION)) && !v8.contains("\"unison\""), "{name}: defaults aren't written");
         let again = file::from_str(&v8).unwrap();
         assert_eq!(again.arrangement.lanes, p.arrangement.lanes, "{name}");
-        assert_eq!(render::hash(&export::render(&again)), e, "{name}: v8 round trip");
+        if !rendered_before("v7", "export", (want_r, want_e, 1), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let e = render::hash(&export::render(&p));
+            if (r, e) != (want_r, want_e) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x})"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render(&again)), e, "{name}: v8 round trip");
+            }
+        }
+        // The two-channel render of a mono project is the mono render: here
+        // unless a version 8-11 row pins this song's two-channel render.
+        if !rendered_before(ALL, "channels", (want_r, want_e, 1), &p) {
+            let (x, ch) = export::render_channels(&p);
+            assert_eq!((ch, render::hash(&x)), (1, want_e), "{name}: render_channels");
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -494,16 +594,20 @@ fn version_8_files_render_bit_identically_in_version_9() {
         assert!(text.contains("\"version\": 8"), "{name} is a version 8 file");
         let p = file::from_str(&text).unwrap();
         assert!(p.arrangement.instruments.entries.iter().all(|e| e.inst.inst.arp_speed == 1 && e.inst.kit.iter().all(|k| k.inst.arp_speed == 1)), "{name}");
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let (x, ch) = export::render_channels(&p);
-        let e = render::hash(&x);
-        if (r, e, ch) != (want_r, want_e, want_ch) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
-        }
         let v9 = file::to_string(&p);
         assert!(v9.contains(&format!("\"version\": {}", file::VERSION)) && !v9.contains("\"arp_speed\""), "{name}: the default isn't written");
         let again = file::from_str(&v9).unwrap();
-        assert_eq!(render::hash(&export::render_channels(&again).0), e, "{name}: v9 round trip");
+        if !rendered_before("v8", "channels", (want_r, want_e, want_ch), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let (x, ch) = export::render_channels(&p);
+            let e = render::hash(&x);
+            if (r, e, ch) != (want_r, want_e, want_ch) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render_channels(&again).0), e, "{name}: v9 round trip");
+            }
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -536,16 +640,20 @@ fn version_9_files_render_bit_identically_in_version_10() {
         assert!(text.contains("\"version\": 9"), "{name} is a version 9 file");
         let p = file::from_str(&text).unwrap();
         assert!(p.arrangement.automation.envs.is_empty(), "{name}");
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let (x, ch) = export::render_channels(&p);
-        let e = render::hash(&x);
-        if (r, e, ch) != (want_r, want_e, want_ch) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
-        }
         let v10 = file::to_string(&p);
         assert!(v10.contains("\"version\": 10") && !v10.contains("\"automation\"") && !v10.contains("\"auto_lanes\""), "{name}: nothing new written");
         let again = file::from_str(&v10).unwrap();
-        assert_eq!(render::hash(&export::render_channels(&again).0), e, "{name}: v10 round trip");
+        if !rendered_before("v9", "channels", (want_r, want_e, want_ch), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let (x, ch) = export::render_channels(&p);
+            let e = render::hash(&x);
+            if (r, e, ch) != (want_r, want_e, want_ch) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
+            }
+            if bare(&again) != bare(&p) {
+                assert_eq!(render::hash(&export::render_channels(&again).0), e, "{name}: v10 round trip");
+            }
+        }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
@@ -618,14 +726,16 @@ fn assert_pinned(dir: &str, list: &[(&str, u64, u64, u16)]) {
         let text = text_of(dir, name);
         assert!(text.contains(&format!("\"version\": {}", &dir[1..])), "{name} is a {dir} file");
         let p = file::from_str(&text).unwrap();
-        let r = render::hash(&render::render(&p, secs(&p)));
-        let (x, ch) = export::render_channels(&p);
-        let e = render::hash(&x);
-        if (r, e, ch) != (want_r, want_e, want_ch) {
-            bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
-        }
         if file::to_string(&p) != text {
             bad.push(format!("{name}: saved differently"));
+        }
+        if !rendered_before(dir, "channels", (want_r, want_e, want_ch), &p) {
+            let r = render::hash(&render::render(&p, secs(&p)));
+            let (x, ch) = export::render_channels(&p);
+            let e = render::hash(&x);
+            if (r, e, ch) != (want_r, want_e, want_ch) {
+                bad.push(format!("{name}: render {r:#018x} (want {want_r:#018x}), export {e:#018x} (want {want_e:#018x}), {ch} channels"));
+            }
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
