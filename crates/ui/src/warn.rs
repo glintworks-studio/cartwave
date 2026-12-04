@@ -1,6 +1,6 @@
 //! Profile warnings (BATCH4A_PROMPT.md §5.5; VISION.md principles 5 and 6,
 //! "Warn, don't surprise" and "Ask only when it matters"): a question with up
-//! to three answers (Unlock track · Fit to hardware · Cancel) and a "Don't
+//! to three answers (Make studio track · Fit to hardware · Cancel) and a "Don't
 //! ask again" box.
 //!
 //! The dialog style is the app's existing conflict dialog: the native message
@@ -13,7 +13,8 @@
 /// What a warning offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
-    Unlock,
+    /// The track becomes (or loads as) a studio track; its stored key stays "unlock".
+    Studio,
     Fit,
     /// MIDI import (Batch 4b §6): Fit to hardware with chords as fast
     /// arpeggios.
@@ -24,7 +25,7 @@ pub enum Choice {
 impl Choice {
     pub fn key(self) -> &'static str {
         match self {
-            Choice::Unlock => "unlock",
+            Choice::Studio => "unlock",
             Choice::Fit => "fit",
             Choice::FitArp => "fitarp",
             Choice::Cancel => "cancel",
@@ -36,7 +37,7 @@ impl Choice {
 /// Warnings lists and resets them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WarnKind {
-    /// A chord or overlapping notes on a locked track.
+    /// A chord or overlapping notes on a channel track.
     Chord,
     /// A note outside the channel's real range.
     Range,
@@ -44,13 +45,11 @@ pub enum WarnKind {
     Expansion,
     /// DPCM notes on rows with no sample (the hardware plays nothing).
     Dpcm,
-    /// A profile that lacks a channel in use.
-    Target,
     /// A dropped or imported MIDI file whose parts break the profile
-    /// (Batch 4b §6: the "Unlock" answer is "Import as studio tracks").
+    /// (Batch 4b §6: the second answer is "Import as studio tracks").
     MidiImport,
     /// A studio preset (another voice, or Unison / Detune / Drift) chosen
-    /// for a locked track (Presets + Browser §6.3: Unlock track · Cancel).
+    /// for a track on a channel (Presets + Browser §6.3: Make studio track · Cancel).
     StudioPreset,
     /// An authentic preset with no free channel of its type in the profile.
     Budget,
@@ -63,7 +62,6 @@ impl WarnKind {
             WarnKind::Range => "locked-range",
             WarnKind::Expansion => "expansion-chip",
             WarnKind::Dpcm => "dpcm-sample",
-            WarnKind::Target => "profile-channels",
             WarnKind::MidiImport => "midi-import",
             WarnKind::StudioPreset => "studio-preset",
             WarnKind::Budget => "no-free-channel",
@@ -73,18 +71,17 @@ impl WarnKind {
     /// The Settings > Warnings row.
     pub fn label(self) -> &'static str {
         match self {
-            WarnKind::Chord => "A chord or overlapping notes on a locked track",
-            WarnKind::Range => "A note outside a locked channel's range",
+            WarnKind::Chord => "A chord or overlapping notes on a channel track",
+            WarnKind::Range => "A note outside a channel's range",
             WarnKind::Expansion => "A layout for another expansion chip",
-            WarnKind::Dpcm => "DPCM notes with no sample on a locked track",
-            WarnKind::Target => "A hardware target without a channel in use",
+            WarnKind::Dpcm => "DPCM notes with no sample on a channel track",
             WarnKind::MidiImport => "MIDI parts that don't fit the hardware target",
-            WarnKind::StudioPreset => "A studio preset chosen for a locked track",
+            WarnKind::StudioPreset => "A studio preset chosen for a channel track",
             WarnKind::Budget => "An authentic preset with no free channel",
         }
     }
 
-    pub const ALL: [WarnKind; 8] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::Target, WarnKind::MidiImport, WarnKind::StudioPreset, WarnKind::Budget];
+    pub const ALL: [WarnKind; 7] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::MidiImport, WarnKind::StudioPreset, WarnKind::Budget];
 }
 
 /// A silenced warning's stored form: `"{id}={choice}"` (the answer to give
@@ -97,7 +94,7 @@ pub fn silenced_entry(kind: WarnKind, c: Choice) -> String {
 pub fn remembered(silenced: &[String], kind: WarnKind) -> Option<Choice> {
     let want = format!("{}=", kind.id());
     silenced.iter().find_map(|s| match s.strip_prefix(&want)? {
-        "unlock" => Some(Choice::Unlock),
+        "unlock" => Some(Choice::Studio),
         "fit" => Some(Choice::Fit),
         "fitarp" => Some(Choice::FitArp),
         _ => None,
@@ -110,8 +107,8 @@ pub fn describe(entry: &str) -> String {
     let label = WarnKind::ALL.iter().find(|k| k.id() == id).map_or(id, |k| k.label());
     match c {
         "unlock" if id == WarnKind::MidiImport.id() => format!("{label}: always Import as studio tracks"),
-        "unlock" if id == WarnKind::Budget.id() => format!("{label}: always Load unlocked"),
-        "unlock" => format!("{label}: always Unlock track"),
+        "unlock" if id == WarnKind::Budget.id() => format!("{label}: always Load as studio track"),
+        "unlock" => format!("{label}: always Make studio track"),
         "fit" => format!("{label}: always Fit to hardware"),
         "fitarp" => format!("{label}: always Fit to hardware, chords as arpeggios"),
         _ => label.to_string(),
@@ -143,7 +140,7 @@ pub fn show(q: &Ask, hwnd: Option<isize>) -> (Choice, bool) {
     // without a dialog (the harness still sees the dev line above).
     if let Some(a) = crate::dev::var("CARTWAVE_WARN_ANSWER") {
         let c = match a.split(',').next().unwrap_or("") {
-            "unlock" if q.unlock.is_some() => Choice::Unlock,
+            "unlock" if q.unlock.is_some() => Choice::Studio,
             "fit" if q.fit.is_some() => Choice::Fit,
             "fitarp" if q.fit_arp.is_some() => Choice::FitArp,
             _ => Choice::Cancel,
@@ -186,7 +183,7 @@ mod platform {
         // The default (Enter) is Fit when offered, else Cancel: never the
         // answer that changes the track's kind.
         cfg.nDefaultButton = match q.default {
-            Some(Choice::Unlock) => ID_UNLOCK,
+            Some(Choice::Studio) => ID_UNLOCK,
             Some(Choice::Fit) => ID_FIT,
             Some(Choice::FitArp) => ID_FIT_ARP,
             Some(Choice::Cancel) => ID_CANCEL,
@@ -202,7 +199,7 @@ mod platform {
             return (Choice::Cancel, false);
         }
         let c = match button {
-            ID_UNLOCK => Choice::Unlock,
+            ID_UNLOCK => Choice::Studio,
             ID_FIT => Choice::Fit,
             ID_FIT_ARP => Choice::FitArp,
             _ => Choice::Cancel,
@@ -226,7 +223,7 @@ mod platform {
         };
         let r = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("Cartwave").set_description(text).set_buttons(buttons).show();
         let c = match r {
-            R::Custom(c) if Some(c.as_str()) == q.unlock => Choice::Unlock,
+            R::Custom(c) if Some(c.as_str()) == q.unlock => Choice::Studio,
             R::Custom(c) if Some(c.as_str()) == q.fit => Choice::Fit,
             _ => Choice::Cancel,
         };

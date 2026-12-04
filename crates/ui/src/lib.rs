@@ -176,6 +176,8 @@ pub struct Signals {
     pub drag_preset: Signal<Option<PresetDrag>>,
     /// The export dialog, while it is open.
     pub export_dlg: Signal<Option<views::export_dialog::ExportDialog>>,
+    /// The checker's report panel is open (T58).
+    pub report_open: Signal<bool>,
     /// The user's saved presets (browser indices after the factory presets).
     pub user_presets: Signal<Vec<user_presets::UserPreset>>,
     /// The device's preset picker, open under its field (window logical x, y, width).
@@ -224,7 +226,7 @@ impl Signals {
     /// key (Return, Backspace, Delete…) reaches the song behind a dialog
     /// (MAC-CATCHUP.md §8, MC-D9).
     pub fn dialog_open(&self) -> bool {
-        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some())
+        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked()
     }
 }
 
@@ -531,6 +533,11 @@ pub enum AppEvent {
     ExportGo,
     ExportCancel,
     ExportClose,
+    /// The checker's report panel (T58): open, close, go to a finding's place, Fit one or all.
+    ReportOpen,
+    ReportClose,
+    ReportJump(usize),
+    ReportFit(Option<usize>),
     /// Native open dialog for a WAV file, converted into a DPCM sample.
     /// Arrangement (false) or Mixer (true), in place (Batch 4b §7).
     ShowMixer(bool),
@@ -1234,6 +1241,10 @@ impl Model for AppState {
                     self.s.export_dlg.set(None);
                 }
             }
+            AppEvent::ReportOpen => self.s.report_open.set(true),
+            AppEvent::ReportClose => self.s.report_open.set(false),
+            AppEvent::ReportJump(i) => self.report_jump(cx, *i),
+            AppEvent::ReportFit(i) => self.report_fit(*i),
             AppEvent::SaveProjectAs => {
                 self.save_project_as();
             }
@@ -1817,7 +1828,7 @@ impl AppState {
             let q = warn::Ask { title: "A layout for another chip setup", text: &text, unlock: Some("Load on studio tracks"), fit: Some(&fit), fit_arp: None, default: None };
             match self.warn(warn::WarnKind::Expansion, &q) {
                 warn::Choice::Fit => self.set_target(want),
-                warn::Choice::Unlock => studio = true,
+                warn::Choice::Studio => studio = true,
                 warn::Choice::FitArp | warn::Choice::Cancel => return,
             }
         }
@@ -1854,7 +1865,7 @@ impl AppState {
                     let mut at = 0;
                     self.s.arrangement.update(|a| {
                         at = a.insert_track(a.lanes.len(), chip::voice::VoiceKind::of_lane(chan), color);
-                        a.lock_track(at, chan);
+                        a.set_channel(at, chan);
                     });
                     TrackIx(at)
                 }
@@ -2611,6 +2622,7 @@ pub fn build_ui(cx: &mut Context) {
         browser_reveal: Signal::new(None),
         collections_rev: Signal::new(0),
         export_dlg: Signal::new(None),
+        report_open: Signal::new(false),
         dirty: Signal::new(false),
         modal: Signal::new(None),
         settings: Signal::new(settings.clone()),
@@ -2853,6 +2865,7 @@ pub fn build_ui(cx: &mut Context) {
         notice(cx, s);
         views::rename::build(cx, s);
         views::export_dialog::build(cx, s);
+        views::report::build(cx, s);
         views::modal::build(cx, s);
         // The device's preset picker (§6).
         views::picker::build(cx, s);
@@ -4215,6 +4228,15 @@ impl AppState {
             self.open_piano(id);
             eprintln!("dev: CARTWAVE_OPEN_CLIP {id} (piano roll open: {})", self.s.piano_open.get_untracked());
         }
+        // `CARTWAVE_SHOW=report|mixer|device`: starts with the checker's report
+        // panel open, on the mixer, or with the first clip selected (the screenshots of T58).
+        match crate::dev::var("CARTWAVE_SHOW").as_deref() {
+            Some("report") => self.s.report_open.set(true),
+            Some("mixer") => self.s.view_mixer.set(true),
+            // The first clip selected: the device panel (inspector) shows.
+            Some("device") => self.s.arrangement.update(|a| a.selection = a.clips.first().map(|c| vec![c.id]).unwrap_or_default()),
+            _ => {}
+        }
         // `CARTWAVE_PIANO_ZOOM=px per bar` (the piano-roll benchmark shows
         // all 2,000 notes at 32).
         if let Some(ppb) = crate::dev::var("CARTWAVE_PIANO_ZOOM").and_then(|v| v.parse::<f64>().ok()) {
@@ -4641,6 +4663,8 @@ impl AppState {
             Action::CloseDialog => {
                 if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
+                } else if self.s.report_open.get_untracked() {
+                    self.s.report_open.set(false);
                 } else if self.export_job.is_none() {
                     cx.emit(AppEvent::ExportClose);
                 }

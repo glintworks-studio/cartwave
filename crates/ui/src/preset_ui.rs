@@ -1,9 +1,9 @@
 //! Presets in the app (PRESETS_PROMPT.md §4–§6; VISION.md "Instruments",
-//! "Presets and the browser", "Hardware profiles and locked tracks"):
-//! loading a preset onto a track (a preset remembers its voice), the lock
-//! rules (a studio-only preset on a locked track asks Unlock · Cancel; an
-//! authentic preset locks the track and sets the profile, asking first
-//! where it would break the budget), ◀ ▶ stepping through a folder (one
+//! "Presets and the browser", "Hardware targets and channels"):
+//! loading a preset onto a track (a preset remembers its voice), the channel
+//! rules (a studio-only preset on a track on a channel asks Make studio ·
+//! Cancel; an authentic preset puts the track on its channel and sets the
+//! target, asking first where it would break the budget), ◀ ▶ stepping through a folder (one
 //! coalesced undo step), the Voice selector, and creating a track from a
 //! drop on empty space. Each command is one undo step.
 
@@ -64,7 +64,7 @@ impl AppState {
     }
 
     /// Whether a preset loads on track `lane` as it is: a studio track takes
-    /// anything (it switches voice); a locked track takes a preset of its
+    /// anything (it switches voice); a track on a channel takes a preset of its
     /// channel's type with no studio-only control.
     pub(crate) fn preset_fits(&self, p: &PresetView, lane: usize) -> bool {
         self.s.arrangement.with_untracked(|a| {
@@ -107,19 +107,19 @@ impl AppState {
         }
         let (name, lock) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.channel)).unwrap_or_default());
         self.set_status(match lock {
-            Some(c) if pr.profile.is_some() => format!("{} loaded on \"{name}\", locked to the {}", pr.name, tracks::channel_name(c)),
+            Some(c) if pr.profile.is_some() => format!("{} loaded on \"{name}\", on the {}", pr.name, tracks::channel_name(c)),
             _ => format!("{} loaded on \"{name}\"", pr.name),
         });
         if crate::dev::enabled() {
             let (voice, lock, inst) = self.s.arrangement.with_untracked(|a| (a.lanes[lane].voice, a.lanes[lane].channel, a.instruments.lane(lane).map(|i| i.name.clone())));
-            eprintln!("dev: preset {p} \"{}\" on track {lane}: voice {voice:?} lock {lock:?} instrument {inst:?} profile {:?}", pr.name, self.s.target.get_untracked());
+            eprintln!("dev: preset {p} \"{}\" on track {lane}: voice {voice:?} channel {lock:?} instrument {inst:?} profile {:?}", pr.name, self.s.target.get_untracked());
         }
         true
     }
 
-    /// A studio (non-authentic) preset. On a locked track that can't play it
-    /// (another voice, or Unison / Detune / Drift) it asks: Unlock track ·
-    /// Cancel (VISION.md principle 5).
+    /// A studio (non-authentic) preset. On a track on a channel that can't
+    /// play it (another voice, or Unison / Detune / Drift) it asks: Make it a
+    /// studio track · Cancel (VISION.md principle 5).
     fn load_studio(&mut self, lane: usize, pr: &PresetView) -> bool {
         let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.channel));
         if let Some(c) = lock {
@@ -131,13 +131,13 @@ impl AppState {
                     "uses Unison, Detune or Drift, studio-only controls".to_string()
                 };
                 let text = format!(
-                    "\"{}\" {why}: the {} can't play it as it is.\n\nUnlock \"{name}\" to load it: the track becomes a studio track (polyphony and every control). Or cancel and choose an authentic preset for this channel.",
+                    "\"{}\" {why}: the {} can't play it as it is.\n\nMake \"{name}\" a studio track to load it (polyphony and every control; the hardware export won't play it the same way). Or cancel and choose an authentic preset for this channel.",
                     pr.name,
                     tracks::channel_name(c)
                 );
-                let q = crate::warn::Ask { title: "A studio preset on a locked track", text: &text, unlock: Some("Unlock track"), fit: None, fit_arp: None, default: None };
+                let q = crate::warn::Ask { title: "A studio preset on a channel track", text: &text, unlock: Some("Make studio track"), fit: None, fit_arp: None, default: None };
                 match self.warn(WarnKind::StudioPreset, &q) {
-                    Choice::Unlock => self.s.arrangement.update(|a| a.unlock_track(lane)),
+                    Choice::Studio => self.s.arrangement.update(|a| a.make_studio(lane)),
                     _ => return false,
                 }
             }
@@ -147,7 +147,7 @@ impl AppState {
     }
 
     /// An authentic preset (Hardware): the project goes under its profile
-    /// and the track is locked to a free channel of its type (VISION.md).
+    /// and the track is put on a free channel of its type (VISION.md).
     /// Asks first if that would change the hardware (another expansion
     /// chip), if no channel of the type is free, or (4a's rules) if the
     /// track's fader or pan isn't neutral or it has chords.
@@ -156,10 +156,10 @@ impl AppState {
         let chans = tracks::channels_of(pr.voice);
         let cur = self.s.target.get_untracked();
         let (lock, voice, tname) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.channel, l.voice, l.name.clone()))).unwrap_or((None, pr.voice, String::new()));
-        // A track locked to another type of channel can't take it.
+        // A track on another type of channel can't take it.
         if let Some(c) = lock {
             if !chans.contains(&c) {
-                self.set_status(format!("{} is for the {} channel; \"{tname}\" is locked to the {}. Drop it on empty space for a new track, or on a {} track.", pr.name, bank::voice_name(pr.voice), tracks::channel_name(c), bank::voice_name(pr.voice)));
+                self.set_status(format!("{} is for the {} channel; \"{tname}\" plays on the {}. Drop it on empty space for a new track, or on a {} track.", pr.name, bank::voice_name(pr.voice), tracks::channel_name(c), bank::voice_name(pr.voice)));
                 return false;
             }
         }
@@ -167,7 +167,7 @@ impl AppState {
         // The profile.
         if !chans.iter().any(|&c| cur.has_channel(c)) {
             if cur != Target::None {
-                // Another chip setup (§5.5): switch, load unlocked, or cancel.
+                // Another chip setup (§5.5): switch, load as a studio track, or cancel.
                 let text = format!(
                     "\"{}\" is an authentic preset for {}. This project's hardware target is {}.\n\nSwitch the target to {} and put the track on its channel, or load the preset on the track as a studio track.",
                     pr.name,
@@ -176,10 +176,10 @@ impl AppState {
                     want.label()
                 );
                 let fit = format!("Switch to {}", want.label());
-                let q = crate::warn::Ask { title: "A preset for another chip setup", text: &text, unlock: Some("Load unlocked"), fit: Some(&fit), fit_arp: None, default: None };
+                let q = crate::warn::Ask { title: "A preset for another chip setup", text: &text, unlock: Some("Load as studio track"), fit: Some(&fit), fit_arp: None, default: None };
                 match self.warn(WarnKind::Expansion, &q) {
                     Choice::Fit => {}
-                    Choice::Unlock => return self.load_unlocked(lane, pr),
+                    Choice::Studio => return self.load_unlocked(lane, pr),
                     Choice::FitArp | Choice::Cancel => return false,
                 }
             }
@@ -188,8 +188,8 @@ impl AppState {
             self.set_target(want);
         }
         let chip = self.s.target.get_untracked();
-        // The channel: the track's own if it's already locked to one of the
-        // type, else a free one.
+        // The channel: the track's own if it's already on one of the type,
+        // else a free one.
         let chan = match lock {
             Some(c) => c,
             None => {
@@ -204,9 +204,9 @@ impl AppState {
                             bank::voice_name(pr.voice),
                             owners.join("\n")
                         );
-                        let q = crate::warn::Ask { title: "No free channel", text: &text, unlock: Some("Load unlocked"), fit: None, fit_arp: None, default: None };
+                        let q = crate::warn::Ask { title: "No free channel", text: &text, unlock: Some("Load as studio track"), fit: None, fit_arp: None, default: None };
                         return match self.warn(WarnKind::Budget, &q) {
-                            Choice::Unlock => self.load_unlocked(lane, pr),
+                            Choice::Studio => self.load_unlocked(lane, pr),
                             _ => false,
                         };
                     }
@@ -218,19 +218,19 @@ impl AppState {
             // fader, pan or chord the hardware won't play the same way.
             self.s.arrangement.update(|a| {
                 a.set_voice(lane, VoiceKind::of_lane(chan));
-                a.lock_track(lane, chan);
+                a.set_channel(lane, chan);
             });
         }
         self.s.arrangement.update(|a| apply_view(a, lane, pr));
         true
     }
 
-    /// An authentic preset loaded as a studio preset (no lock): on a locked
-    /// track of another channel the track unlocks first.
+    /// An authentic preset loaded as a studio preset (no channel): on a track
+    /// on another channel the track becomes a studio track first.
     fn load_unlocked(&mut self, lane: usize, pr: &PresetView) -> bool {
         self.s.arrangement.update(|a| {
             if a.lanes.get(lane).and_then(|l| l.channel).is_some_and(|c| !pr.fits(c)) {
-                a.unlock_track(lane);
+                a.make_studio(lane);
             }
             apply_view(a, lane, pr);
         });
@@ -239,7 +239,7 @@ impl AppState {
 
     /// ◀ ▶ (§6.2): the previous / next preset in the current one's folder,
     /// loaded at once, even while playing. A run of steps is one undo step.
-    /// On a locked track, presets it can't play as they are are skipped.
+    /// On a track on a channel, presets it can't play as they are are skipped.
     pub(crate) fn step_preset(&mut self, cx: &mut EventContext, dir: i32) {
         let lane = self.s.lane_sel.get_untracked();
         let Some(cur) = self.current_preset(lane) else {
@@ -252,12 +252,12 @@ impl AppState {
         };
         let n = list.len() as i32;
         let Some(pos) = list.iter().position(|&p| p == cur) else { return };
-        let locked = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.channel.is_some()));
+        let on_channel = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.channel.is_some()));
         let next = (1..n).map(|k| list[((pos as i32 + dir * k).rem_euclid(n)) as usize]).find(|&p| {
-            !locked || self.preset(p).is_some_and(|v| self.preset_fits(&v, lane))
+            !on_channel || self.preset(p).is_some_and(|v| self.preset_fits(&v, lane))
         });
         let Some(next) = next else {
-            return self.set_status("No other preset in this folder plays on this locked track.".into());
+            return self.set_status("No other preset in this folder plays on this channel track.".into());
         };
         // One undo step for a run of steps on the same track: the first
         // commits, the others fold into it while nothing else was committed.
@@ -288,7 +288,7 @@ impl AppState {
     }
 
     /// The Voice selector (§4.2): a studio track plays another voice; one
-    /// undo step. A locked track's voice is its channel's.
+    /// undo step. A track on a channel has its channel's voice.
     pub(crate) fn set_voice_cmd(&mut self, lane: usize, k: VoiceKind) {
         let mut changed = false;
         self.s.arrangement.update(|a| changed = a.set_voice(lane, k));

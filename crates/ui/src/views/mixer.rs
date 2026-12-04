@@ -228,11 +228,6 @@ fn recess(c: &vg::Canvas, r: vg::Rect, radius: f32, s: f32, fill: vg::Paint, sha
     gfx::inner_shadow(c, &rr, 0.0, s, shadow * s, Rgba::black(0.8));
 }
 
-fn draw_lock(c: &vg::Canvas, o: (f32, f32), s: f32, ink: Rgba) {
-    c.draw_path(&gfx::svg_path("M0.5 4H7.5V8.5H0.5Z", o, s), &gfx::fill(ink));
-    c.draw_path(&gfx::svg_path("M2 4V2.8a2 2 0 0 1 4 0V4", o, s), &gfx::stroke(ink, 1.2 * s));
-}
-
 /// What a strip's static image shows.
 #[derive(Clone, Debug, PartialEq)]
 struct StaticKey {
@@ -241,7 +236,6 @@ struct StaticKey {
     number: String,
     name: String,
     badge: String,
-    locked: bool,
     w: i32,
     h: i32,
     s: u32,
@@ -312,11 +306,7 @@ fn render_static(k: &StaticKey, s: f32) -> Option<vg::Image> {
     let tr = 0.06 * 9.0 * s;
     let (_, m9) = bf.metrics();
     let base2 = (line2 - m9.ascent).round();
-    let mut bx = (8.0 + 8.0) * s;
-    if k.locked {
-        draw_lock(c, (bx.round(), (base2 - 8.0 * s).round()), s, INK_MID);
-        bx += 11.0 * s;
-    }
+    let bx = (8.0 + 8.0) * s;
     c.save();
     c.clip_rect(vg::Rect::from_ltrb(plate.left, plate.top, plate.right - 8.0 * s, plate.bottom), None, None);
     gfx::draw_text_tracked(c, &k.badge, bx.round(), base2, &bf, tr, INK_LO);
@@ -326,13 +316,7 @@ fn render_static(k: &StaticKey, s: f32) -> Option<vg::Image> {
     if !k.main {
         // The knob's track ring (270°, the gap at the bottom) and its body
         // (the knurled skirt and the brushed cap): drawn by `draw_knob_body`.
-        draw_knob_body(c, at(KNOB_C.0, KNOB_C.1), s, k.locked);
-        if k.locked {
-            // Locked: the indicator is parked at centre under the veil.
-            let o = at(KNOB_C.0, KNOB_C.1);
-            draw_indicator(c, o, 0.0, s);
-            c.draw_oval(vg::Rect::from_xywh(o.0 - 14.0 * s, o.1 - 14.0 * s, 28.0 * s, 28.0 * s), &gfx::fill(rgba(0x0A0A0A).with_alpha(0.45)));
-        }
+        draw_knob_body(c, at(KNOB_C.0, KNOB_C.1), s);
         // M and S key bodies (the mixer key style).
         for kx in KEYS_X {
             draw_key_body(c, rect(kx, KEYS_Y, KEY, KEY), s);
@@ -375,19 +359,12 @@ fn render_static(k: &StaticKey, s: f32) -> Option<vg::Image> {
     // The fader slot cut into the panel.
     let sl = rect(slot_x, METER_TOP - 6.0, 6.0, METER_LEN + 12.0);
     let srr = gfx::rrect(sl, 3.0 * s);
-    // Locked: the whole fader (slot and cap) at 45 % (the board's `opacity: .45`).
-    if k.locked {
-        c.save_layer_alpha_f(sl.with_outset((4.0 * s, 4.0 * s)), 0.45);
-    }
     c.draw_rrect(srr, &gfx::shaded(gfx::linear((sl.left, sl.top), (sl.right, sl.top), &[rgba(0x000000), rgba(0x0B0B0B), rgba(0x000000)], Some(&[0.0, 0.5, 1.0]))));
     gfx::inner_shadow(c, &srr, 0.0, s, 2.0 * s, Rgba::black(0.9));
     // Its lips: a light one under it, a dark one over it (`0 1px 0` white .06,
     // `0 -1px 0` black .6).
     c.draw_rect(vg::Rect::from_xywh(sl.left + 2.0 * s, sl.bottom, sl.width() - 4.0 * s, gfx::hairline(s)), &gfx::fill(Rgba::white(0.06)));
     c.draw_rect(vg::Rect::from_xywh(sl.left + 2.0 * s, sl.top - gfx::hairline(s), sl.width() - 4.0 * s, gfx::hairline(s)), &gfx::fill(Rgba::black(0.6)));
-    if k.locked {
-        c.restore();
-    }
     if !k.main {
         // PEAK: the label and its recessed readout; the readout well at the bottom.
         let lf = gfx::font(Face::SemiBold, 10.0 * s);
@@ -446,7 +423,7 @@ fn render_lit_column(segw: f32, s: f32) -> Option<vg::Image> {
 
 /// The machined knob's body (option A): the 270° track ring, the knurled
 /// skirt (28 px), the brushed cap (20 px). Locked: darkened.
-fn draw_knob_body(c: &vg::Canvas, o: (f32, f32), s: f32, locked: bool) {
+fn draw_knob_body(c: &vg::Canvas, o: (f32, f32), s: f32) {
     let r = KNOB_R * s;
     // Track ring: from 225° (bottom left) clockwise 270°, 2 px.
     let ring = vg::Rect::from_xywh(o.0 - r + RING_W * 0.5 * s, o.1 - r + RING_W * 0.5 * s, 2.0 * r - RING_W * s, 2.0 * r - RING_W * s);
@@ -478,7 +455,6 @@ fn draw_knob_body(c: &vg::Canvas, o: (f32, f32), s: f32, locked: bool) {
     c.draw_oval(cap, &bp);
     c.draw_oval(cap, &gfx::shaded(gfx::radial((o.0, o.1 - 0.5 * cr), cr * 1.1, &[Rgba::white(0.35), Rgba::white(0.0)], Some(&[0.0, 0.55]))));
     c.draw_arc(cap.with_inset((0.5 * s, 0.5 * s)), 200.0, 140.0, false, &gfx::stroke(Rgba::white(0.6), s));
-    let _ = locked;
 }
 
 /// The knob's indicator at `ang` degrees from 12 o'clock.
@@ -599,19 +575,13 @@ fn draw_column(c: &vg::Canvas, img: &vg::Image, x: f32, top: f32, segw: f32, n: 
     }
 }
 
-fn readout_text(c: &vg::Canvas, text: &str, r: vg::Rect, px: f32, tracking: f32, s: f32, lock: bool) {
+fn readout_text(c: &vg::Canvas, text: &str, r: vg::Rect, px: f32, tracking: f32, s: f32) {
     let f = gfx::font(Face::SemiBold, px * s);
     let tr = tracking * px * s;
-    let mut w = gfx::tracked_width(text, &f, tr) - tr;
-    if lock {
-        w += 4.0 * s + 8.0 * s;
-    }
+    let w = gfx::tracked_width(text, &f, tr) - tr;
     let x = (r.center_x() - w * 0.5).round();
     let base = gfx::css_baseline(&f, r.top, r.height()).round();
-    let end = x + gfx::draw_text_tracked(c, text, x, base, &f, tr, INK_VAL);
-    if lock {
-        draw_lock(c, ((end + 4.0 * s - tr).round(), (base - 8.0 * s).round()), s, INK_MID);
-    }
+    gfx::draw_text_tracked(c, text, x, base, &f, tr, INK_VAL);
 }
 
 // ─────────────────────────────── a strip ───────────────────────────────
@@ -687,6 +657,7 @@ impl Strip {
                 }
             })
             .bind(s.target, |mut h| h.needs_redraw())
+            .bind(s.checked, |mut h| h.needs_redraw())
     }
 
     fn main(&self) -> bool {
@@ -768,12 +739,6 @@ impl Strip {
         self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0.0, |l| l.vol_db))
     }
 
-    /// Nothing is pinned (phase A spec §2): the fader and pan work on every
-    /// track; on a console track the checker marks them (K-08).
-    fn lock(&self) -> Option<usize> {
-        None
-    }
-
     /// The console channel this strip's track plays on (None: a studio track, or Main).
     fn channel(&self) -> Option<usize> {
         if self.main() {
@@ -788,24 +753,17 @@ impl Strip {
 
     fn help(&self, part: Part) -> String {
         use super::chrome::{PanSlider, VolumeFader};
-        let lock = self.lock();
         match part {
             Part::Plate if self.main() => "Main: everything you hear, after the master gain · the output device is in Settings > Audio".into(),
             Part::Plate => "Track: click to select · double-click the name to rename".into(),
-            Part::Knob | Part::PanValue => match lock {
-                Some(c) => format!("Pan: centred while locked to the {} (the console's output is mono)", crate::tracks::channel_name(c)),
-                None => PanSlider::HELP.into(),
-            },
+            Part::Knob | Part::PanValue => PanSlider::HELP.into(),
             Part::Mute => "Mute this track".into(),
             Part::Solo => if crate::shortcuts::MACOS { "Solo this track only · Cmd-click to solo several" } else { "Solo this track only · Ctrl-click to solo several" }.into(),
             Part::Clip => VolumeFader::CLIP_HELP.into(),
             Part::Peak if self.main() => "PEAK: the Main track's sample peak since the last reset (held) · click to reset".into(),
             Part::Peak => "PEAK: this track's peak since the last reset (held) · click to reset".into(),
             Part::Fader | Part::Readout if self.main() => VolumeFader::MAIN_HELP.into(),
-            Part::Fader | Part::Readout => match lock {
-                Some(c) => crate::tracks::locked_help(c),
-                None => VolumeFader::HELP.into(),
-            },
+            Part::Fader | Part::Readout => VolumeFader::HELP.into(),
             Part::Other => String::new(),
         }
     }
@@ -813,7 +771,7 @@ impl Strip {
     fn static_key(&self, w: f32, h: f32, s: f32) -> StaticKey {
         if self.main() {
             let device = self.s.out_device.get_untracked();
-            return StaticKey { main: true, colour: 0, number: String::new(), name: "Main".into(), badge: format!("OUT \u{B7} {}", device.to_uppercase()), locked: false, w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 };
+            return StaticKey { main: true, colour: 0, number: String::new(), name: "Main".into(), badge: format!("OUT \u{B7} {}", device.to_uppercase()), w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 };
         }
         self.s.arrangement.with_untracked(|a| {
             let l = &a.lanes[self.lane.min(a.lanes.len().saturating_sub(1))];
@@ -821,7 +779,7 @@ impl Strip {
                 Some(c) => crate::tracks::channel_badge(c).to_string(),
                 None => crate::tracks::kind_badge(l.voice).to_uppercase(),
             };
-            StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, locked: false, w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
+            StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
         })
     }
 }
@@ -832,7 +790,6 @@ impl View for Strip {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.lock();
         event.map(|we, meta| match we {
             WindowEvent::MouseMove(..) => {
                 let p = local(cx);
@@ -880,13 +837,13 @@ impl View for Strip {
                     cx.emit(AppEvent::SelectTrack(self.lane, false));
                 }
                 match self.part_at(p) {
-                    Part::Knob if lock.is_none() => {
+                    Part::Knob => {
                         let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan));
                         self.drag = Some(Drag::Pan(p.1, pan));
                         cx.emit(AppEvent::GestureBegin);
                         cx.capture();
                     }
-                    Part::Fader if lock.is_none() => {
+                    Part::Fader => {
                         let cy = cap_y(self.db());
                         // On the cap: grab it where it is; elsewhere it jumps.
                         let grab = if (p.1 - cy).abs() <= CAP_H * 0.5 { cy } else { p.1 };
@@ -903,8 +860,7 @@ impl View for Strip {
                     Part::Clip => cx.emit(AppEvent::ResetTrackPeak(self.lane)),
                     Part::Peak if self.main() => cx.emit(AppEvent::ResetPeak),
                     Part::Peak => cx.emit(AppEvent::ResetTrackPeak(self.lane)),
-                    Part::Knob | Part::Fader => cx.emit(AppEvent::HoverHelp(self.help(Part::Fader))),
-                    _ => {}
+                                        _ => {}
                 }
                 meta.consume();
             }
@@ -936,7 +892,7 @@ impl View for Strip {
                 let part = self.part_at((l.0 - INSET, l.1 - INSET));
                 if matches!(part, Part::Knob | Part::PanValue | Part::Fader | Part::Readout) {
                     let steps = self.wheel.steps(*y);
-                    if steps != 0 && lock.is_none() {
+                    if steps != 0 {
                         if matches!(part, Part::Knob | Part::PanValue) {
                             let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan)) as i32;
                             cx.emit(AppEvent::SetLanePan(self.lane, (pan + steps).clamp(-50, 50) as i8));
@@ -981,7 +937,6 @@ impl View for Strip {
             }
         }
         let at = |x: f32, y: f32| (r.left + (x + INSET) * s, r.top + (y + INSET) * s);
-        let lock = self.lock();
         let live = Self::live(&self.s, self.lane);
         let (cols, segw, glass, cap_x) = if main { (M_SEG_COLS, M_SEG_W, M_GLASS, M_CAP_X) } else { (SEG_COLS, SEG_W, GLASS, CAP_X) };
         with_shared(s, |sh| {
@@ -997,25 +952,20 @@ impl View for Strip {
                 let (gx, gy) = at(glass.0, 162.0);
                 canvas.draw_image(g, (gx.round(), gy.round()), None);
             }
-            // The cap (locked: dimmed and parked at 0 dB).
+            // The cap.
             if let Some(cap) = sh.cap.as_ref() {
-                let db = if lock.is_some() { 0.0 } else { self.db() };
-                let cy = cap_y(db);
+                let cy = cap_y(self.db());
                 let pad = (CAP_PAD * s).ceil();
                 let (x, y) = at(cap_x, cy - CAP_H * 0.5);
-                let mut p = vg::Paint::default();
-                if lock.is_some() {
-                    p.set_alpha_f(0.45);
-                }
-                canvas.draw_image(cap, ((x - pad).round(), (y - pad).round()), Some(&p));
+                canvas.draw_image(cap, ((x - pad).round(), (y - pad).round()), None);
             }
         });
         let f10 = gfx::font(Face::SemiBold, 10.0 * s);
         if main {
             let pr = vg::Rect::from_xywh(at((MAIN_W - 2.0 * INSET - 72.0) * 0.5, 80.0).0, at(0.0, 80.0).1, 72.0 * s, 26.0 * s);
-            readout_text(canvas, &super::main_track::peak_text(self.s.master_peak.get_untracked()), pr, 11.0, 0.0, s, false);
+            readout_text(canvas, &super::main_track::peak_text(self.s.master_peak.get_untracked()), pr, 11.0, 0.0, s);
             let ro = vg::Rect::from_xywh(at(12.0, 0.0).0, at(0.0, READOUT.0).1, (MAIN_W - 2.0 * INSET - 24.0) * s, READOUT.1 * s);
-            readout_text(canvas, &crate::state::format_db(self.db()), ro, 11.0, 0.02, s, false);
+            readout_text(canvas, &crate::state::format_db(self.db()), ro, 11.0, 0.02, s);
             // Batch 5: an automated Main gain: the dot beside the cap.
             if let Some(over) = self.s.arrangement.with_untracked(|a| crate::automation::mark(a, crate::automation::AutoOwner::Main, "main.gain")) {
                 let (x, y) = at(cap_x + CAP_W + 6.0, cap_y(self.db()));
@@ -1027,17 +977,15 @@ impl View for Strip {
         let Some((pan, id, cap, voice)) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map(|l| (l.pan, l.id, l.voices, l.voice))) else { return };
         // Knob: the indicator and the value ring (white, from centre).
         let o = at(KNOB_C.0, KNOB_C.1);
-        let ang = if lock.is_some() { 0.0 } else { pan as f32 / crate::state::PAN_MAX as f32 * KNOB_SWING };
-        if lock.is_none() && pan != 0 {
+        let ang = pan as f32 / crate::state::PAN_MAX as f32 * KNOB_SWING;
+        if pan != 0 {
             let rr = KNOB_R * s - RING_W * 0.5 * s;
             let oval = vg::Rect::from_xywh(o.0 - rr, o.1 - rr, 2.0 * rr, 2.0 * rr);
             let mut p = gfx::stroke(INK_HI, RING_W * s);
             p.set_stroke_cap(vg::PaintCap::Butt);
             canvas.draw_arc(oval, -90.0, ang, false, &p);
         }
-        if lock.is_none() {
-            draw_indicator(canvas, o, ang, s);
-        }
+        draw_indicator(canvas, o, ang, s);
         // Batch 5: automated pan / fader: the dot at the knob's top right and
         // beside the cap (grey while overridden).
         self.s.arrangement.with_untracked(|a| {
@@ -1050,18 +998,14 @@ impl View for Strip {
                 crate::automation::draw_mark(canvas, (x.round(), y.round()), s, over);
             }
         });
-        // The pan value under the knob ("C" and the lock glyph when locked).
+        // The pan value under the knob.
         let pt = vg::Rect::from_xywh(r.left, at(0.0, PAN_TEXT_Y).1, r.width(), 12.0 * s);
-        let pan_text = if lock.is_some() { "C".to_string() } else { crate::state::format_pan(pan) };
+        let pan_text = crate::state::format_pan(pan);
         {
-            let w = gfx::text_width(&f10, &pan_text) + if lock.is_some() { 12.0 * s } else { 0.0 };
+            let w = gfx::text_width(&f10, &pan_text);
             let x = (pt.center_x() - w * 0.5).round();
             let base = gfx::css_baseline(&f10, pt.top, pt.height()).round();
-            let end = x + gfx::text_width(&f10, &pan_text);
             gfx::draw_text(canvas, &pan_text, x, base, &f10, INK_MID);
-            if lock.is_some() {
-                draw_lock(canvas, ((end + 4.0 * s).round(), (base - 8.0 * s).round()), s, INK_MID);
-            }
         }
         // M / S glyphs: lime when on (a toggle on-state), else grey.
         let muted = self.s.mute.with_untracked(|m| m.contains(id));
@@ -1090,7 +1034,7 @@ impl View for Strip {
         // PEAK's readout, then the channel (a console track) or VOICES n / ∞ (a studio track; VISION "The mixer view").
         let held = self.s.meters.with_untracked(|m| m.held_of(id));
         let pr = vg::Rect::from_xywh(at(STRIP_W - 2.0 * INSET - 12.0 - 64.0, 0.0).0, at(0.0, PEAK_Y).1, 64.0 * s, 20.0 * s);
-        readout_text(canvas, &super::main_track::peak_text(held), pr, 10.0, 0.0, s, false);
+        readout_text(canvas, &super::main_track::peak_text(held), pr, 10.0, 0.0, s);
         let line = match self.channel() {
             Some(c) => crate::tracks::channel_name(c).to_uppercase().replacen(' ', " \u{B7} ", 1),
             None => {
@@ -1104,10 +1048,15 @@ impl View for Strip {
         let vtr = 0.08 * 10.0 * s;
         let vw = gfx::tracked_width(&line, &vf, vtr) - vtr;
         gfx::draw_text_tracked(canvas, &line, (r.center_x() - vw * 0.5).round(), gfx::css_baseline(&vf, at(0.0, VOICES_Y).1, 12.0 * s).round(), &vf, vtr, INK_LO);
-        // The dB readout (locked: 0.0 dB and the lock glyph).
+        // The dB readout.
         let ro = vg::Rect::from_xywh(at(12.0, 0.0).0, at(0.0, READOUT.0).1, (STRIP_W - 2.0 * INSET - 24.0) * s, READOUT.1 * s);
-        let db = if lock.is_some() { 0.0 } else { self.db() };
-        readout_text(canvas, &crate::state::format_db(db), ro, 11.0, 0.02, s, lock.is_some());
+        readout_text(canvas, &crate::state::format_db(self.db()), ro, 11.0, 0.02, s);
+        // T58: the checker's amber mark (K-08: fader or pan on a console
+        // track), at the readout's left; the strip is never dimmed.
+        if self.s.checked.with_untracked(|k| k.strip_marked(self.lane)) {
+            let o = (ro.left + 6.0 * s, (ro.center_y() - 4.0 * s).round());
+            super::chrome::draw_warn_mark(canvas, o, s);
+        }
     }
 }
 
@@ -1173,9 +1122,9 @@ impl View for BudgetBar {
         let status = if chip == crate::state::Target::None {
             "Studio tracks only: no channel budget".to_string()
         } else if over {
-            "Over budget: some locked tracks have no channel".to_string()
+            "Over budget: some tracks have no channel".to_string()
         } else {
-            "All locked tracks within budget".to_string()
+            "All tracks within budget".to_string()
         };
         let sf = gfx::font(Face::Medium, 11.0 * s);
         let sw = gfx::text_width(&sf, &status);

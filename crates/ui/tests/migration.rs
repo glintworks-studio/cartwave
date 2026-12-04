@@ -498,7 +498,7 @@ fn a_v6_fader_is_reported_and_dropped() {
     assert!(!text.contains("before_lock") && text.contains("\"channel\": \"2a03_p1\""));
     let mut q = file::from_str(&text).unwrap();
     assert!(q.load_report.is_empty(), "{:?}", q.load_report);
-    q.arrangement.unlock_track(0);
+    q.arrangement.make_studio(0);
     assert_eq!(q.arrangement.lanes[0].vol_db, 0.0);
 }
 

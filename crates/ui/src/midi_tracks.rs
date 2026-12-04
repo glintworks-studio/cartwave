@@ -355,7 +355,7 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Targe
             }
             match chan {
                 Some(c) if (!onto || a.lanes[lane].channel.is_none()) && a.lanes[lane].voice == VoiceKind::of_lane(c) && a.channel_owner(crate::ids::Chan(c)).is_none() => {
-                    a.lock_track(lane, c);
+                    a.set_channel(lane, c);
                     how.push_str(&format!("locked to {}", crate::tracks::channel_name(c)));
                 }
                 None => how.push_str("no free channel: a studio track"),

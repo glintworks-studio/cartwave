@@ -597,7 +597,7 @@ pub enum MenuAction {
     DuplicateTrack(usize),
     DeleteTrack(usize),
     /// The badge's lock menu: lock track to a channel, or `None`: studio.
-    LockTrack(usize, Option<usize>),
+    SetChannel(usize, Option<usize>),
     /// A studio track's Voices setting (0 = unlimited).
     SetVoices(usize, u16),
     /// A user preset in the browser (its browser index).
@@ -632,6 +632,8 @@ pub enum MenuAction {
     Separator,
     /// A line of information (the status bar's problem details).
     Info,
+    /// Opens the checker's report panel (T58).
+    CheckerReport,
 }
 
 /// The submenus.

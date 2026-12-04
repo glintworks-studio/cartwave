@@ -166,6 +166,7 @@ impl PianoRoll {
             .height(Stretch(1.0))
             .bind(s.arrangement, |mut h| h.needs_redraw())
             .bind(s.piano, |mut h| h.needs_redraw())
+            .bind(s.checked, |mut h| h.needs_redraw())
             .bind(s.transport, |mut h| h.needs_redraw())
     }
 
@@ -1048,6 +1049,7 @@ impl View for PianoRoll {
             let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0));
             let px = |v: f32| v * s;
 
+            let marked = self.s.checked.with_untracked(|k| k.marked_notes(cid));
             let dragged: &[u32] = a.editing_notes.as_ref().filter(|(id, _)| *id == c.id).map_or(&[], |(_, ids)| ids.as_slice());
             // Retained layer: everything but the playhead, hover, marquee and dragged notes.
             let key = {
@@ -1069,6 +1071,7 @@ impl View for PianoRoll {
                 }
                 // Sample names label the DPCM rows.
                 a.samples.hash(&mut h);
+                marked.hash(&mut h);
                 h.finish()
             };
             let mut layer = self.layer.borrow_mut();
@@ -1082,7 +1085,7 @@ impl View for PianoRoll {
                     let lc = surface.canvas();
                     lc.clear(vg::Color::TRANSPARENT);
                     let names = notes::dpcm_row_names(&a.samples);
-                    draw_static(lc, s, &m, c, color, &p, &names, dragged);
+                    draw_static(lc, s, &m, c, color, &p, &names, dragged, &marked);
                     layer.image = Some(surface.image_snapshot());
                     layer.key = key;
                 }
@@ -1094,7 +1097,7 @@ impl View for PianoRoll {
             if !dragged.is_empty() {
                 canvas.save();
                 canvas.translate((rect.left, rect.top));
-                draw_notes(canvas, s, &m, c, color, &p, &|id| dragged.contains(&id));
+                draw_notes(canvas, s, &m, c, color, &p, &marked, &|id| dragged.contains(&id));
                 canvas.restore();
             }
 
@@ -1149,7 +1152,7 @@ impl View for PianoRoll {
 /// `skip`: notes left out (being dragged: drawn live on top, so the layer
 /// isn't re-rendered for every pointer move).
 #[allow(clippy::too_many_arguments)]
-fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, dpcm_names: &[String], skip: &[u32]) {
+fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, dpcm_names: &[String], skip: &[u32], marked: &[u32]) {
     let g = m.geo;
     let px = |v: f32| v * s;
     let w = px(g.w);
@@ -1280,7 +1283,7 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         }
     }
 
-    draw_notes(canvas, s, m, c, color, p, &|id| !skip.contains(&id));
+    draw_notes(canvas, s, m, c, color, p, marked, &|id| !skip.contains(&id));
 
     // Keys column divider.
     canvas.draw_rect(vg::Rect::from_ltrb(gx0 - s, 0.0, gx0, px(g.h)), &gfx::fill(LINE));
@@ -1288,7 +1291,8 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
 
 /// The notes and their volume-lane bars, for the notes `keep` accepts
 /// (layer-local coordinates).
-fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, keep: &dyn Fn(u32) -> bool) {
+#[allow(clippy::too_many_arguments)]
+fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, marked: &[u32], keep: &dyn Fn(u32) -> bool) {
     let g = m.geo;
     let px = |v: f32| v * s;
     let w = px(g.w);
@@ -1328,6 +1332,12 @@ fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &P
         } else {
             gfx::ring_vgrad(canvas, &rr, hl, body.lighten(0.35), Rgba::black(0.45));
         }
+        // T58: a checker mark is an amber underline (never a dimming); the
+        // note keeps its colour and its selection.
+        if marked.binary_search(&n.id).is_ok() {
+            let h = (2.0 * s).min(r.height() * 0.4);
+            canvas.draw_rect(vg::Rect::from_ltrb(r.left + s, r.bottom - h, (r.right - s).max(r.left + 2.0 * s), r.bottom), &gfx::fill(super::chrome::WARN_INK));
+        }
     }
     canvas.restore();
 
@@ -1365,4 +1375,52 @@ fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &P
 
 fn is_black_key(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+    use crate::ids::Chan;
+
+    fn paint(marked: &[u32], sel: &[u32]) -> Vec<u8> {
+        let (w, h) = (640, 360);
+        let mut surface = vg::surfaces::raster_n32_premul((w, h)).unwrap();
+        let c = surface.canvas();
+        c.clear(vg::Color::from_rgb(14, 14, 14));
+        let mut a = crate::state::Arrangement::empty();
+        let id = a.add_clip(0, 0, 3840);
+        let clip = a.clip_mut(id).unwrap();
+        let note = |id, start, pitch| notes::Note { id, start, len: 480, pitch, volume: None, fx: Default::default() };
+        clip.notes = vec![note(1, 0, 60), note(2, 960, 64)];
+        clip.next_note_id = 3;
+        let clip = a.clip(id).unwrap();
+        let kind = RowKind::for_lane(0);
+        let p = PianoState { top: (kind.row_of(64) as f32 - 8.0).max(0.0), sel: sel.to_vec(), ..Default::default() };
+        let m = Map::new(&p, Geo::new(w as f32, h as f32, Chan(0)), kind);
+        draw_notes(c, 1.0, &m, clip, Rgba::hex(0x4FB8C9), &p, marked, &|_| true);
+        let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        assert!(c.read_pixels(&info, &mut px, (w * 4) as usize, (0, 0)));
+        px
+    }
+
+    fn amber(px: &[u8]) -> usize {
+        px.chunks(4).filter(|p| p[0] > 200 && (130..190).contains(&p[1]) && p[2] < 100).count()
+    }
+
+    /// T58: a marked note has the amber underline; the unmarked one next to
+    /// it, and the note's own body, are unchanged (never dimmed), and a
+    /// selected marked note keeps its selection outline.
+    #[test]
+    fn a_marked_note_has_an_amber_underline_and_keeps_its_colour() {
+        let plain = paint(&[], &[]);
+        let marked = paint(&[2], &[]);
+        assert_eq!(amber(&plain), 0);
+        assert!(amber(&marked) >= 10, "{}", amber(&marked));
+        let changed = plain.iter().zip(&marked).filter(|(a, b)| a != b).count() / 4;
+        assert!(changed <= amber(&marked) + 40, "only the underline's pixels change: {changed}");
+        // Selected: the outline is still drawn (a pixel differs from the unselected one).
+        assert_ne!(paint(&[2], &[2]), marked);
+        assert!(amber(&paint(&[2], &[2])) >= 10);
+    }
 }

@@ -78,7 +78,7 @@ impl AppState {
             a.selection.clear();
         });
         self.commit();
-        self.set_status(format!("Duplicated {} track(s); a copy of a locked track is a studio track.", targets.len()));
+        self.set_status(format!("Duplicated {} track(s); a copy of a track on a channel is a studio track.", targets.len()));
     }
 
     pub(crate) fn delete_tracks(&mut self, only: Option<usize>) {
@@ -124,7 +124,7 @@ impl AppState {
     /// The track header's channel menu (phase A spec §2): the target's
     /// channels of the track's type (P1, P2, …), then *Studio*. A channel
     /// another track has is disabled and names it.
-    pub(crate) fn lock_menu_items(&self, lane: usize) -> Vec<MenuItem> {
+    pub(crate) fn channel_menu_items(&self, lane: usize) -> Vec<MenuItem> {
         let target = self.s.target.get_untracked();
         self.s.arrangement.with_untracked(|a| {
             let Some(t) = a.lanes.get(lane) else { return Vec::new() };
@@ -144,14 +144,14 @@ impl AppState {
                     Some(o) => format!("{}  ({})", tracks::channel_name(c), a.lanes[o.0].name),
                     None => tracks::channel_name(c).to_string(),
                 };
-                let mut it = MenuItem::new(MenuAction::LockTrack(lane, Some(c)), label).checked(t.channel == Some(c));
+                let mut it = MenuItem::new(MenuAction::SetChannel(lane, Some(c)), label).checked(t.channel == Some(c));
                 if let Some(o) = owner {
                     it = it.off_if(true, &format!("\"{}\" plays on it: move that track to another channel first.", a.lanes[o.0].name));
                 }
                 v.push(it);
             }
             v.push(MenuItem::sep());
-            v.push(MenuItem::new(MenuAction::LockTrack(lane, None), "Studio").checked(t.channel.is_none()));
+            v.push(MenuItem::new(MenuAction::SetChannel(lane, None), "Studio").checked(t.channel.is_none()));
             v
         })
     }
@@ -159,14 +159,14 @@ impl AppState {
     /// Puts track `lane` on channel `chan` (`None`: *Studio*). No question
     /// first and nothing reset (spec §2): the fader, pan and notes stay, and
     /// the checker marks what the hardware won't play the same way.
-    pub(crate) fn lock_track_cmd(&mut self, _cx: &mut EventContext, lane: usize, chan: Option<usize>) {
+    pub(crate) fn set_channel_cmd(&mut self, _cx: &mut EventContext, lane: usize, chan: Option<usize>) {
         let Some((name, now, voice)) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.channel, l.voice))) else { return };
         match chan {
             None => {
                 if now.is_none() {
                     return;
                 }
-                self.s.arrangement.update(|a| a.unlock_track(lane));
+                self.s.arrangement.update(|a| a.make_studio(lane));
                 self.commit();
                 self.set_status(format!("\"{name}\" is a studio track now: heard in the editor, not in the hardware export."));
             }
@@ -177,7 +177,7 @@ impl AppState {
                 if self.s.arrangement.with_untracked(|a| a.channel_owner(Chan(c)).is_some_and(|o| o != TrackIx(lane))) {
                     return self.set_status(format!("{} is taken: move its track to another channel first.", tracks::channel_name(c)));
                 }
-                self.s.arrangement.update(|a| a.lock_track(lane, c));
+                self.s.arrangement.update(|a| a.set_channel(lane, c));
                 self.commit();
                 self.set_status(format!("\"{name}\" plays on the {}.", tracks::channel_name(c)));
             }
@@ -279,7 +279,7 @@ impl AppState {
     /// "Don't ask again" remembers this one.
     pub(crate) fn warn(&mut self, kind: WarnKind, q: &crate::warn::Ask) -> Choice {
         if let Some(c) = crate::warn::remembered(&self.settings.silenced, kind) {
-            if (c == Choice::Unlock && q.unlock.is_some()) || (c == Choice::Fit && q.fit.is_some()) || (c == Choice::FitArp && q.fit_arp.is_some()) {
+            if (c == Choice::Studio && q.unlock.is_some()) || (c == Choice::Fit && q.fit.is_some()) || (c == Choice::FitArp && q.fit_arp.is_some()) {
                 return c;
             }
         }
@@ -330,5 +330,50 @@ impl AppState {
                 c.next_note_id = next;
             }
         });
+    }
+
+    /// The report panel's Go to (T58): selects where finding `index` is. A
+    /// note opens its clip in the piano roll with the note selected and in
+    /// view; a device or studio control shows the track's device panel; a
+    /// strip shows the mixer; a track just selects it.
+    pub(crate) fn report_jump(&mut self, cx: &mut EventContext, index: usize) {
+        let Some(j) = self.s.checked.with_untracked(|c| crate::checker::panel::jump_of(c, index)) else { return };
+        self.s.report_open.set(false);
+        if j.lane >= self.s.arrangement.with_untracked(|a| a.lanes.len()) {
+            return;
+        }
+        self.select_track(j.lane, false);
+        if j.strip {
+            cx.emit(crate::AppEvent::ShowMixer(true));
+            return;
+        }
+        cx.emit(crate::AppEvent::ShowMixer(false));
+        if let Some((clip, note)) = j.note {
+            self.open_piano(clip);
+            let start = self.s.arrangement.with_untracked(|a| a.clip(clip).and_then(|c| c.notes.iter().find(|n| n.id == note).map(|n| n.start))).unwrap_or(0);
+            self.s.piano.update(|p| {
+                p.sel = vec![note];
+                p.scroll_ticks = (start as f64 - 120.0).max(0.0);
+            });
+        } else {
+            // The device panel shows for a selected clip of the track.
+            self.close_piano();
+            let first = self.s.arrangement.with_untracked(|a| a.clips.iter().filter(|c| c.lane == j.lane).min_by_key(|c| (c.start_ticks, c.id)).map(|c| c.id));
+            if let Some(id) = first {
+                self.s.arrangement.update(|a| a.selection = vec![id]);
+            }
+        }
+    }
+
+    /// The report panel's Fit (T58): one finding's, or every finding's that
+    /// has one (`None`), as one undo step.
+    pub(crate) fn report_fit(&mut self, index: Option<usize>) {
+        let plan = self.s.checked.with_untracked(|c| crate::checker::panel::fit_plan(c, index));
+        if plan.is_empty() {
+            return;
+        }
+        let mut done = 0;
+        self.s.arrangement.update(|a| done = crate::checker::panel::apply_fit(a, &plan));
+        self.set_status(format!("Fitted {done} note(s) to the hardware."));
     }
 }

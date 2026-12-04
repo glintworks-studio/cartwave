@@ -1620,11 +1620,11 @@ pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
 }
 
 /// The amber warning mark (the status bar's, polish 2 §6.4: not lime).
-const WARN_W: f32 = 9.0;
-const WARN_H: f32 = 8.0;
+pub(crate) const WARN_W: f32 = 9.0;
+pub(crate) const WARN_H: f32 = 8.0;
 pub(crate) const WARN_INK: Rgba = Rgba::hex(0xF0A23A);
 
-fn draw_warn_mark(canvas: &Canvas, o: (f32, f32), s: f32) {
+pub(crate) fn draw_warn_mark(canvas: &Canvas, o: (f32, f32), s: f32) {
     let p = gfx::svg_path("M4.5 0.5L8.5 7.5H0.5Z", o, s);
     canvas.draw_path(&p, &gfx::fill(WARN_INK));
     canvas.draw_rect(vg::Rect::from_xywh(o.0 + 4.0 * s, o.1 + 2.5 * s, s, 2.5 * s), &gfx::fill(Rgba::hex(0x0A0A0A)));
@@ -1671,7 +1671,7 @@ impl VolumeFader {
     pub const HELP: &'static str = "Volume: drag to change · double-click the value to type it in dB";
     pub const CLIP_HELP: &'static str = "Clip: lights white when the track goes over 0 dBFS and stays lit · click to reset";
     pub const MAIN_CLIP_HELP: &'static str = "Clip: lights white when the output goes over 0 dBFS and stays lit · click to reset (with PEAK)";
-    pub const MAIN_HELP: &'static str = "Main: the gain after the whole mix, −inf … +6 dB (drag or wheel); it works on locked tracks too";
+    pub const MAIN_HELP: &'static str = "Main: the gain after the whole mix, −inf … +6 dB (drag or wheel); it works on every track";
     /// dB per wheel notch.
     const WHEEL_DB: f32 = 1.0;
 
@@ -1787,7 +1787,7 @@ impl View for VolumeFader {
             }
             WindowEvent::MouseMove(..) if self.drag.is_none() && self.hover => {
                 let help = match lock {
-                    Some(c) => crate::tracks::locked_help(c),
+                    Some(c) => crate::tracks::channel_help(c),
                     None if self.lane == MAIN => Self::MAIN_HELP.into(),
                     None => Self::HELP.into(),
                 };

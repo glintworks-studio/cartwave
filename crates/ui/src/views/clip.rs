@@ -46,6 +46,8 @@ pub struct ClipPaint<'a> {
     /// Visible horizontal span (physical) used to cull note bars.
     pub visible: (f32, f32),
     pub scale: f32,
+    /// The checker marks one of its notes (T58): the amber mark in the header.
+    pub marked: bool,
 }
 
 /// Option D clips (VISUAL-SPEC.md §2.4): the shades come from
@@ -128,6 +130,12 @@ pub fn draw_clip_body(canvas: &Canvas, p: &ClipPaint) {
         };
         gfx::draw_text_clipped(canvas, &text, x, base_y, r.right - x - 4.0 * s, &f, k.ink);
     }
+    // T58: the checker's amber mark, at the header's right end (the badge's
+    // mark; the clip is never dimmed for it).
+    if p.marked && r.width() > 40.0 * s {
+        let o = (r.right - (super::chrome::WARN_W + 5.0) * s, inner.top + ((header_h - super::chrome::WARN_H * s) * 0.5).round());
+        super::chrome::draw_warn_mark(canvas, o, s);
+    }
     canvas.restore();
 
     // The 1 px border in the lane colour.
@@ -151,4 +159,56 @@ pub fn draw_ghost(canvas: &Canvas, rect: vg::Rect, color: Rgba, s: f32) {
     let mut p = gfx::stroke(color.lighten(0.3).with_alpha(0.55), s);
     p.set_path_effect(vg::PathEffect::dash(&[4.0 * s, 3.0 * s], 0.0));
     canvas.draw_rrect(rr, &p);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paint(marked: bool) -> Vec<u8> {
+        let (w, h) = (200, 60);
+        let mut surface = vg::surfaces::raster_n32_premul((w, h)).unwrap();
+        let c = surface.canvas();
+        c.clear(vg::Color::from_rgb(14, 14, 14));
+        let notes = [Note { id: 1, start: 0, len: 240, pitch: 60, volume: None, fx: Default::default() }];
+        let p = ClipPaint {
+            rect: vg::Rect::from_xywh(10.0, 10.0, 180.0, 40.0),
+            color: Rgba::hex(0x4FB8C9),
+            name: "Clip",
+            inst: None,
+            notes: &notes,
+            len_ticks: 960,
+            anim: ClipAnim::default(),
+            px_per_tick: 0.1,
+            visible: (0.0, 200.0),
+            scale: 1.0,
+            marked,
+        };
+        draw_clip_body(c, &p);
+        let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        assert!(c.read_pixels(&info, &mut px, (w * 4) as usize, (0, 0)));
+        px
+    }
+
+    fn amber(px: &[u8]) -> usize {
+        px.chunks(4).filter(|p| p[0] > 200 && (130..190).contains(&p[1]) && p[2] < 100).count()
+    }
+
+    /// T58: a clip with a marked note carries the amber mark in its header;
+    /// outside the mark's corner it is the same clip, pixel for pixel
+    /// (marked is never dimmed).
+    #[test]
+    fn a_marked_clip_gets_the_amber_mark_and_nothing_else_changes() {
+        let (plain, marked) = (paint(false), paint(true));
+        assert_eq!(amber(&plain), 0);
+        assert!(amber(&marked) >= 8, "the mark is drawn: {} amber pixels", amber(&marked));
+        let w = 200usize;
+        let outside_header_right = |i: usize| {
+            let (x, y) = ((i / 4) % w, (i / 4) / w);
+            !(x >= 160 && y < 30)
+        };
+        let same = (0..plain.len()).filter(|&i| outside_header_right(i)).all(|i| plain[i] == marked[i]);
+        assert!(same, "only the header's right end differs");
+    }
 }

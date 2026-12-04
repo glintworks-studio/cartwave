@@ -648,3 +648,49 @@ rename-box {
 .budget-over {
     color: #F07075;
 }
+
+/* ───────────── Checker report panel (T58) ───────────── */
+
+.report-dialog {
+    width: 820px;
+}
+
+.report-row {
+    height: auto;
+    gap: 10px;
+    alignment: left;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    child-top: 1s;
+    child-bottom: 1s;
+}
+
+.report-rule {
+    width: 44px;
+    font-size: 11;
+    font-weight: 600;
+    color: var(--text-lo);
+}
+
+.report-rule.report-mark {
+    color: #F0A23A;
+}
+
+.report-where {
+    font-size: 11;
+    font-weight: 600;
+    color: var(--text-hi);
+    height: auto;
+}
+
+.report-msg {
+    font-size: 11;
+    color: var(--text-mid);
+    text-wrap: true;
+    height: auto;
+    width: 1s;
+}
+
+.report-info .report-where {
+    color: var(--text-mid);
+}

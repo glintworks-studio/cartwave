@@ -1,0 +1,88 @@
+//! The checker's report panel (T58, phase A spec §3): every mark with its
+//! rule, where it is, a jump to it and, where the spec has one, Fit; the
+//! hardware facts (Info) below, plain. Nothing is dimmed; the amber is the
+//! badge's.
+
+use vizia::prelude::*;
+
+use crate::checker::panel::{rows, Row};
+use crate::{AppEvent, HelpExt, Signals};
+
+pub fn build(cx: &mut Context, s: Signals) {
+    Binding::new(cx, s.report_open, move |cx| {
+        if !s.report_open.get() {
+            return;
+        }
+        super::modal::Backdrop::new(cx, AppEvent::ReportClose)
+            .class("modal-backdrop")
+            .position_type(PositionType::Absolute)
+            .width(Stretch(1.0))
+            .height(Stretch(1.0));
+        Binding::new(cx, s.checked, move |cx| {
+            let list: Vec<Row> = s.arrangement.with_untracked(|a| s.checked.with_untracked(|c| rows(a, c)));
+            let marks = list.iter().filter(|r| r.mark).count();
+            let any_fit = list.iter().any(|r| r.fit.is_some());
+            VStack::new(cx, |cx| {
+                let head = if marks == 0 { "CHECKER · nothing to fix: the export plays what you hear".to_string() } else { format!("CHECKER · {marks} mark(s): the export won't play these as you hear them") };
+                Label::new(cx, head).class("section-title");
+                ScrollView::new(cx, |cx| {
+                    VStack::new(cx, |cx| {
+                        for r in list {
+                            row(cx, r);
+                        }
+                    })
+                    .height(Auto)
+                    .gap(Pixels(4.0));
+                })
+                .height(Pixels(360.0));
+                HStack::new(cx, |cx| {
+                    if any_fit {
+                        Button::new(cx, |cx| Label::new(cx, "Fit all to hardware"))
+                            .class("btn")
+                            .class("checked")
+                            .on_press(|cx| cx.emit(AppEvent::ReportFit(None)))
+                            .help("Fit every note that has a Fit: the last note wins (N-01), out-of-range notes move by octaves (N-02), notes with no sample go (N-08). One undo step.");
+                    }
+                    Button::new(cx, |cx| Label::new(cx, "Close")).class("btn").on_press(|cx| cx.emit(AppEvent::ReportClose)).help("Close (Esc).");
+                })
+                .gap(Pixels(8.0))
+                .height(Auto);
+            })
+            .class("export-dialog")
+            .class("report-dialog")
+            .position_type(PositionType::Absolute)
+            .left(Stretch(1.0))
+            .right(Stretch(1.0))
+            .top(Pixels(crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
+        });
+    });
+}
+
+fn row(cx: &mut Context, r: Row) {
+    let index = r.index;
+    HStack::new(cx, |cx| {
+        Label::new(cx, r.rule).class("report-rule").toggle_class("report-mark", r.mark);
+        VStack::new(cx, |cx| {
+            Label::new(cx, r.place.clone()).class("report-where");
+            Label::new(cx, r.message.clone()).class("report-msg");
+        })
+        .width(Stretch(1.0))
+        .height(Auto);
+        if r.can_jump {
+            Button::new(cx, |cx| Label::new(cx, "Go to"))
+                .class("btn")
+                .on_press(move |cx| cx.emit(AppEvent::ReportJump(index)))
+                .help("Select it: a note opens in the piano roll, a device or strip selects its track.");
+        }
+        if let Some(fit) = r.fit {
+            let (text, why) = match fit {
+                crate::checker::Fit::LastNoteWins => ("Fit", "The last note wins: the earlier one is cut where the next starts."),
+                crate::checker::Fit::FoldOctaves => ("Fit", "Move this note by octaves into the channel's range."),
+                crate::checker::Fit::RemoveNote => ("Fit", "Remove this note (it has no sample)."),
+            };
+            Button::new(cx, move |cx| Label::new(cx, text)).class("btn").on_press(move |cx| cx.emit(AppEvent::ReportFit(Some(index)))).help(why);
+        }
+    })
+    .class("report-row")
+    .toggle_class("report-info", !r.mark);
+}

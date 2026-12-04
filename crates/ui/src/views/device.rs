@@ -5,8 +5,9 @@
 //! **Chip Synth** (Pulse, Triangle, Noise, VRC6 Pulse, VRC6 Saw) and the
 //! **DPCM Sampler** (the DPCM voice). One custom-drawn view per device:
 //!
-//! - **Header** (40 px): the track-colour tab, the name, a STUDIO or LOCKED
-//!   badge, and centred the preset field between ◀ ▶ (◀ ▶ step through the
+//! - **Header** (40 px): the track-colour tab, the name, a STUDIO badge or
+//!   the track's channel ("2A03 P1"; the checker's amber mark after it when
+//!   the device or its studio controls are marked), and centred the preset field between ◀ ▶ (◀ ▶ step through the
 //!   preset's folder and load it at once; the field opens the picker).
 //! - **OSCILLATOR**: the Voice selector in its title row (the board), a
 //!   display of the voice's real waveform at its current duty / mode / rate
@@ -23,10 +24,10 @@
 //!
 //! Controls a voice doesn't have are **hidden**, not disabled (the
 //! parameter registry, `params.rs` / `ParamId::for_lane`, decides). On a
-//! locked track Unison, Detune and Drift are gone, the voice is the
-//! channel's (the lock glyph), the envelopes read "4-BIT · PER FRAME", and
-//! displays and knobs are drawn at 40 % with labels at full ink (≥ 4.5 : 1);
-//! the header stays at full brightness.
+//! track on a console channel the voice is the channel's and the envelopes
+//! read "4-BIT · PER FRAME"; Unison, Detune and Drift are there on every
+//! track (on a console track the checker marks them, K-06), and nothing is
+//! dimmed for not being hardware (VISION.md).
 //!
 //! **Performance.** Everything but the meter's lit segments is drawn into
 //! one cached image, rebuilt only when what it shows changes (an edit, a
@@ -146,6 +147,8 @@ struct Dev {
     /// Batch 5: automated controls (the white dot) and whether each is
     /// overridden (grey).
     marks: Vec<(Ctl, bool)>,
+    /// The checker marks this track's device or studio controls (T58).
+    marked: bool,
 }
 
 impl Dev {
@@ -168,11 +171,12 @@ impl Dev {
                     marks.push((Ctl::Uni(k), o));
                 }
             }
-            Some(Dev { lane, voice: l.voice, channel: l.channel, color: l.color, chan: l.layout_chan().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks })
+            Some(Dev { lane, voice: l.voice, channel: l.channel, color: l.color, chan: l.layout_chan().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks, marked: s.checked.with_untracked(|k| k.device_marked(lane)) })
         })
     }
 
-    fn locked(&self) -> bool {
+    /// The track plays on a console channel: its voice is the channel's.
+    fn on_channel(&self) -> bool {
         self.channel.is_some()
     }
 
@@ -193,7 +197,6 @@ impl Dev {
 /// The knobs for a track (positions included), in the board's places.
 fn knobs(d: &Dev) -> Vec<Knob> {
     let mut v = Vec::new();
-    let studio = !d.locked();
     let param = |id: ParamId, label: &'static str| -> Knob {
         let (lo, hi, def) = id.range(d.chan);
         Knob { ctl: Ctl::Param(id), label, c: (0.0, 0.0), d: KNOB_D, min: lo, max: hi, def, value: d.param(id), inert: d.inert(id) }
@@ -215,7 +218,7 @@ fn knobs(d: &Dev) -> Vec<Knob> {
         _ => {}
     }
     let u = d.unison;
-    if studio {
+    {
         row.push(Knob { ctl: Ctl::Uni(0), label: "UNISON", c: (0.0, 0.0), d: KNOB_D, min: 1, max: engine::studio::UNISON_MAX as i32, def: 1, value: u.voices as i32, inert: None });
         row.push(Knob { ctl: Ctl::Uni(1), label: "DETUNE", c: (0.0, 0.0), d: KNOB_D, min: 0, max: engine::studio::DETUNE_MAX as i32, def: 0, value: u.detune as i32, inert: None });
     }
@@ -224,7 +227,7 @@ fn knobs(d: &Dev) -> Vec<Knob> {
     // OSCILLATOR, second row (small): Drift (studio; the board leaves it
     // out, the prompt lists it), then the channel's other hardware controls.
     let mut row2 = Vec::new();
-    if studio {
+    {
         row2.push(Knob { ctl: Ctl::Uni(2), label: "DRIFT", c: (0.0, 0.0), d: SMALL_D, min: 0, max: engine::studio::DRIFT_MAX as i32, def: 0, value: u.drift as i32, inert: None });
     }
     if d.has(ParamId::Sweep) {
@@ -388,6 +391,7 @@ impl DeviceView {
             .width(Pixels(DEVICE_W))
             .height(Pixels(DEVICE_H))
             .bind(s.arrangement, |mut h| h.needs_redraw())
+            .bind(s.checked, |mut h| h.needs_redraw())
             .bind(s.lane_sel, |mut h| h.needs_redraw())
             .bind(s.dial_state, |mut h| h.needs_redraw())
             .bind(s.meters, |mut h| h.needs_redraw())
@@ -410,7 +414,7 @@ impl DeviceView {
     /// The Voice selector's rect in the OSCILLATOR title row (right-aligned).
     fn voice_rect(d: &Dev, s: f32) -> (f32, f32, f32, f32) {
         let f = gfx::font(Face::SemiBold, 11.0 * s);
-        let w = 8.0 + gfx::text_width(&f, &voice_text(d)) / s + 6.0 + 8.0 + 8.0 + if d.locked() { 12.0 } else { 0.0 };
+        let w = 8.0 + gfx::text_width(&f, &voice_text(d)) / s + 6.0 + 8.0 + 8.0 + if d.on_channel() { 12.0 } else { 0.0 };
         (OSC.0 + OSC.1 - PAD - w, SEC_Y + TITLE_Y + 1.0, w, 20.0)
     }
 
@@ -516,7 +520,7 @@ impl DeviceView {
             Part::Prev => "Previous preset in this folder: loads it now, even while playing (one undo step for a run of steps)".into(),
             Part::Next => "Next preset in this folder: loads it now, even while playing (one undo step for a run of steps)".into(),
             Part::Field => "Preset: click to choose (the browser's folders, Show in Browser, Save Preset As…)".into(),
-            Part::Voice if d.locked() => format!("Voice: fixed to the {}, this locked track's channel · unlock the track (its badge) to change it", crate::tracks::channel_name(d.chan)),
+            Part::Voice if d.on_channel() => format!("Voice: the {}'s, the channel this track plays on · to change it, pick another channel or Studio from the track's badge", crate::tracks::channel_name(d.chan)),
             Part::Voice => "Voice: the sound source (Pulse, Triangle, Noise, VRC6 Pulse, VRC6 Saw) · one undo step".into(),
             Part::Tab(m) => format!("{} envelope: one value per frame (60 Hz)", macro_label(d.voice, m).to_lowercase()),
             Part::Graph => "Drag to draw the envelope · Shift-click: loop point · Alt-click: release point · double-click a marker to remove it".into(),
@@ -665,7 +669,7 @@ impl View for DeviceView {
                         cx.emit(AppEvent::OpenPicker(b.x / s + fx, b.y / s + fy + fh + 4.0, fw));
                     }
                     Part::Voice => {
-                        if d.locked() {
+                        if d.on_channel() {
                             cx.emit(AppEvent::HoverHelp(self.help(&d, part)));
                         } else {
                             let b = cx.bounds();
@@ -775,7 +779,7 @@ impl View for DeviceView {
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (d.lane, d.voice as u8, d.channel, crate::state::rgb_hex(d.color), d.params, d.unison.voices, d.unison.detune, d.unison.drift).hash(&mut h);
+            (d.lane, d.voice as u8, d.channel, d.marked, crate::state::rgb_hex(d.color), d.params, d.unison.voices, d.unison.detune, d.unison.drift).hash(&mut h);
             d.inst.hash(&mut h);
             format!("{:?}{:?}{tab}{preset:?}", d.states, self.hover).hash(&mut h);
             (b.w as i32, b.h as i32, (s * 100.0) as i32).hash(&mut h);
@@ -787,7 +791,7 @@ impl View for DeviceView {
                 "dev: device {} {:?} {} preset {:?}: knobs {} · tabs {}",
                 if d.voice == VoiceKind::Dpcm { "DPCM Sampler" } else { "Chip Synth" },
                 d.voice,
-                if d.locked() { "locked" } else { "studio" },
+                if d.on_channel() { "channel" } else { "studio" },
                 preset.0,
                 knobs(&d).iter().map(|k| k.label).collect::<Vec<_>>().join("|"),
                 tabs.join("|")
@@ -811,14 +815,7 @@ impl View for DeviceView {
         let level = self.s.meters.with_untracked(|m| m.level_of(d.lane));
         let lit = ((super::mixer::lit_segments(level) as f32) * METER_SEGS as f32 / 65.0).round() as usize;
         let (mx, my) = meter_origin(&d);
-        // One save, one restore: a locked device's meter is a 40 % layer. (A save before the
-        // layer left one level open, and every view drawn after it was clipped into the
-        // meter: the window stopped showing updates; the regression gate found it.)
-        if d.locked() {
-            canvas.save_layer_alpha_f(vg::Rect::from_xywh(b.x + mx * s, b.y + my * s, METER_W * s, METER_H * s), 0.4);
-        } else {
-            canvas.save();
-        }
+        canvas.save();
         for k in 0..lit.min(METER_SEGS) {
             let r = vg::Rect::from_xywh(b.x + (mx + 2.0) * s, b.y + (my + METER_H - 2.0 - 3.0 - 4.0 * k as f32) * s, (METER_W - 4.0) * s, 3.0 * s);
             canvas.draw_rect(r, &gfx::fill(seg_colour(k)));
@@ -1075,9 +1072,9 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
     c.clear(vg::Color::TRANSPARENT);
     c.translate((pad, pad));
     let at = |x: f32, y: f32, w: f32, h: f32| vg::Rect::from_xywh(x * s, y * s, w * s, h * s);
-    let locked = d.locked();
+    let on_channel = d.on_channel();
     panel(c, at(0.0, 0.0, DEVICE_W, DEVICE_H), s);
-    // ── Header (full brightness on a locked track too).
+    // ── Header.
     c.draw_rect(at(0.0, HEADER_H - 1.0, DEVICE_W, 1.0), &gfx::fill(Rgba::hex(0x262626)));
     let tab_r = at(12.0, 10.0, 4.0, 20.0);
     c.draw_rrect(gfx::rrect(tab_r, 2.0 * s), &gfx::fill(d.color));
@@ -1088,11 +1085,15 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
     let fb = gfx::font(Face::SemiBold, 10.0 * s);
     let mut bx = 28.0 * s + gfx::text_width(&fname, name) + 12.0 * s;
     let bbase = gfx::baseline_for_center(&fb, HEADER_H * 0.5 * s);
-    if locked {
-        lock_glyph(c, (bx.round(), (bbase - 8.0 * s).round()), s, Rgba::hex(0x9A9A9A));
-        bx += 12.0 * s;
+    let badge = match d.channel {
+        Some(ch) => crate::tracks::channel_badge(ch).to_string(),
+        None => "STUDIO".to_string(),
+    };
+    bx += gfx::draw_text_tracked(c, &badge, bx.round(), bbase.round(), &fb, 0.6 * s, DEVICE_INK_LO) + 8.0 * s;
+    // T58: the checker's amber mark (an effect or studio control the hardware export won't play).
+    if d.marked {
+        super::chrome::draw_warn_mark(c, (bx.round(), (HEADER_H * 0.5 * s - 4.0 * s).round()), s);
     }
-    gfx::draw_text_tracked(c, if locked { "LOCKED" } else { "STUDIO" }, bx.round(), bbase.round(), &fb, 0.6 * s, DEVICE_INK_LO);
     // The preset group.
     let [pr, fl, nx] = DeviceView::preset_rects();
     key_body(c, at(pr.0, pr.1, pr.2, pr.3), s, hover == Part::Prev);
@@ -1112,13 +1113,7 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
     chevron(c, "M1 2L4 6L7 2", (fr.right - 18.0 * s, fr.top + 9.0 * s), s, Rgba::hex(0x9A9A9A));
     // ── Sections.
     let lbl = gfx::font(Face::SemiBold, 10.0 * s);
-    let dim = |c: &vg::Canvas, r: vg::Rect| {
-        if locked {
-            c.save_layer_alpha_f(r.with_outset((8.0 * s, 8.0 * s)), 0.4);
-        } else {
-            c.save();
-        }
-    };
+    let dim = |c: &vg::Canvas, _r: vg::Rect| c.save();
     if d.voice == VoiceKind::Dpcm {
         section(c, &at, OSC.0, OSC.1, "SAMPLE", s);
         section(c, &at, ENV.0, ENV.1, "PLAYBACK", s);
@@ -1161,20 +1156,16 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
         section(c, &at, OSC.0, OSC.1, "OSCILLATOR", s);
         section(c, &at, ENV.0, ENV.1, "ENVELOPES", s);
         section(c, &at, OUT.0, OUT.1, "OUTPUT", s);
-        // The Voice selector (the lock and the channel on a locked track).
+        // The Voice selector (fixed to the channel on a console track).
         let vr = DeviceView::voice_rect(d, s);
         let r = at(vr.0, vr.1, vr.2, vr.3);
-        field_body(c, r, s, hover == Part::Voice && !locked);
+        field_body(c, r, s, hover == Part::Voice && !on_channel);
         let fv = gfx::font(Face::SemiBold, 11.0 * s);
-        let mut vx = r.left + 8.0 * s;
+        let vx = r.left + 8.0 * s;
         let vbase = gfx::baseline_for_center(&fv, r.center_y());
-        if locked {
-            lock_glyph(c, (vx.round(), (vbase - 8.0 * s).round()), s, Rgba::hex(0x9A9A9A));
-            vx += 12.0 * s;
-        }
         let vt = voice_text(d);
         gfx::draw_text(c, &vt, vx.round(), vbase.round(), &fv, TEXT_HI);
-        if !locked {
+        if !on_channel {
             chevron(c, "M1 2L4 6L7 2", (vx + gfx::text_width(&fv, &vt) + 6.0 * s, r.top + 6.0 * s), s, Rgba::hex(0x9A9A9A));
         }
         // The waveform display.
@@ -1236,7 +1227,7 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
             display_well(c, gr, s);
             draw_graph(c, gr, DeviceView::seq_of(&d.inst.inst, tab), tab, s);
             c.restore();
-            if locked {
+            if on_channel {
                 let f = gfx::font(Face::SemiBold, 9.0 * s);
                 let t = "4-BIT · PER FRAME";
                 let tw = gfx::tracked_width(t, &f, 0.9 * s);
@@ -1244,13 +1235,13 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
             }
         }
     }
-    // ── Knobs (40 % on a locked track) and their labels (full ink).
+    // ── Knobs (an inert one at 40 %) and their labels.
     let ks = knobs(d);
     for k in &ks {
         let o = (k.c.0 * s, k.c.1 * s);
         let norm = if k.max > k.min { (k.value - k.min) as f32 / (k.max - k.min) as f32 } else { 0.0 };
         let r = vg::Rect::from_xywh(o.0 - k.d * 0.6 * s, o.1 - k.d * 0.6 * s, k.d * 1.2 * s, k.d * 1.2 * s);
-        if locked || k.inert.is_some() {
+        if k.inert.is_some() {
             c.save_layer_alpha_f(r, 0.4);
         } else {
             c.save();
@@ -1351,6 +1342,7 @@ mod tests {
             inst: LaneInstrument::plain(),
             states: Default::default(),
             marks: Vec::new(),
+            marked: false,
         }
     }
 
@@ -1395,11 +1387,37 @@ mod tests {
         assert!(n.contains(&"MODE") && n.contains(&"PERIOD") && !n.contains(&"DUTY"));
         let s = labels(&dev(VoiceKind::Saw, None));
         assert!(s.contains(&"RATE") && !s.contains(&"VOLUME"));
-        let locked = labels(&dev(VoiceKind::Pulse, Some(1)));
-        assert!(!locked.iter().any(|l| ["UNISON", "DETUNE", "DRIFT"].contains(l)));
-        assert!(locked.contains(&"DUTY"));
+        // Phase A (T58): a track on a channel has them too (the checker marks them, K-06).
+        let on_chan = labels(&dev(VoiceKind::Pulse, Some(1)));
+        assert!(["UNISON", "DETUNE", "DRIFT", "DUTY"].iter().all(|l| on_chan.contains(l)));
         assert!(!macro_used(VoiceKind::Triangle, 3) && macro_used(VoiceKind::Pulse, 3));
         assert!((0..4).all(|m| !macro_used(VoiceKind::Dpcm, m)));
+    }
+
+    fn header_amber(d: &Dev) -> Option<usize> {
+        let mut surface = vg::surfaces::raster_n32_premul((900, 300)).unwrap();
+        let img = render(surface.canvas(), d, 0, &("Preset".to_string(), false), Part::None, DEVICE_W, DEVICE_H, 1.0)?;
+        let (w, h) = (img.width(), img.height());
+        let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        if !img.read_pixels(&info, &mut px, (w * 4) as usize, (0, 0), vg::image::CachingHint::Allow) {
+            return None;
+        }
+        // The header band only (HEADER_H plus the image's 16 px of room).
+        let band = &px[..(w as usize * (16 + HEADER_H as usize)) * 4];
+        Some(band.chunks(4).filter(|p| p[0] > 200 && (130..190).contains(&p[1]) && p[2] < 100).count())
+    }
+
+    /// T58: a device with a checker mark has the amber mark in its header,
+    /// a channel track is not dimmed, and its badge is its channel.
+    #[test]
+    fn a_marked_device_has_the_amber_mark_in_its_header() {
+        let mut d = dev(VoiceKind::Pulse, Some(0));
+        let plain = header_amber(&d).expect("the header renders");
+        d.marked = true;
+        let marked = header_amber(&d).unwrap();
+        assert_eq!(plain, 0);
+        assert!(marked >= 8, "{marked}");
     }
 
     /// The board's places: the sections, the preset group centred, the
@@ -1412,8 +1430,8 @@ mod tests {
         let d = dev(VoiceKind::Pulse, Some(1));
         let k = knobs(&d);
         let duty = k.iter().find(|k| k.label == "DUTY").unwrap();
-        // Alone in the locked row: centred (the board's locked Duty at x 365).
-        assert_eq!(duty.c, (140.0, SEC_Y + KNOB_ROW_Y + 20.0));
+        // A channel track's first row is the studio row (T58): Duty in the first cell.
+        assert_eq!(duty.c.0, 24.0 + 32.0);
         let vol = k.iter().find(|k| k.label == "VOLUME").unwrap();
         assert_eq!(vol.d, BIG_D);
         // The studio row: the board's three 64 px cells, space-between (x 0, 84, 168).
