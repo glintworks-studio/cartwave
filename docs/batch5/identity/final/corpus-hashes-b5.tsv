@@ -1,5 +1,5 @@
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/audio/data_DEMO_256/recovery.chipdaw	0x0c984c632801ef74	0x5080530f47f64c64	1	0x5080530f47f64c64	0
-C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/audio/data_S64M_256/recovery.chipdaw	0xb1f4bc259b743384	0xcaf6ea30e0826495	1	0x371b7d19b1bd5325	64
+cartwave/docs/batch4a/audio/data_S64M_256/recovery.chipdaw	0x88a2ba49646ae381	0xca6b9c3b400bc722	1	0x371b7d19b1bd5325	64
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/audio/data_S64_256/recovery.chipdaw	0xdc48dcc97e3dde0f	0xf652cd675b8d58b0	1	0x371b7d19b1bd5325	64
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/perf/ab5/data-b4a-1/recovery.chipdaw	0x24c0396f37dbfc37	0x21ce2497cacae440	1	0x21ce2497cacae440	0
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/perf/ab5/data-b4a-2/recovery.chipdaw	0x00e4a9a7563aee2d	0xd8c6143df552634d	1	0xd8c6143df552634d	0
@@ -31,7 +31,7 @@ C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/perf/f
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/perf/final/piano_bench.chipdaw	0xb67e3c712d85f0d1	0xbdbca281998abb7e	1	0xbdbca281998abb7e	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/perf/piano_bench.chipdaw	0xb67e3c712d85f0d1	0xbdbca281998abb7e	1	0xbdbca281998abb7e	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/songs/stress64.chipdaw	0xdc48dcc97e3dde0f	0xf652cd675b8d58b0	1	0x371b7d19b1bd5325	64
-C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/songs/stress64_main-40.chipdaw	0xb1f4bc259b743384	0xcaf6ea30e0826495	1	0x371b7d19b1bd5325	64
+cartwave/docs/batch4a/songs/stress64_main-40.chipdaw	0x88a2ba49646ae381	0xca6b9c3b400bc722	1	0x371b7d19b1bd5325	64
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b401.chipdaw	0xc7e1c8c53aa730cd	0x8b326d2dab69ebe1	1	0x8b326d2dab69ebe1	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b401_after_export.chipdaw	0xc7e1c8c53aa730cd	0x8b326d2dab69ebe1	1	0x8b326d2dab69ebe1	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b401_after_modal.chipdaw	0xc7e1c8c53aa730cd	0x8b326d2dab69ebe1	1	0x8b326d2dab69ebe1	3
@@ -67,8 +67,8 @@ C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b407w_cancel.chipdaw	0x8e5601d7436526f2	0xe300cc033fc37ef2	1	0xe300cc033fc37ef2	1
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b407w_fit.chipdaw	0x9b97498bbde81a3e	0xb36903d95bfd523e	1	0xb36903d95bfd523e	1
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b407w_unlock.chipdaw	0x01d536e5aa1aa803	0x265e6c87f8f5b803	1	0x7640269da68f5325	2
-C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b408.chipdaw	0x123adb00d79d63c5	0x9f35b0cb913d10d8	1	0x9f35b0cb913d10d8	3
-C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b408_minus3.chipdaw	0x123adb00d79d63c5	0x9f35b0cb913d10d8	1	0x9f35b0cb913d10d8	3
+cartwave/docs/batch4a/suites/b4a/b408.chipdaw	0xa420deafa200218c	0xd23480babbba1900	1	0xd23480babbba1900	3
+cartwave/docs/batch4a/suites/b4a/b408_minus3.chipdaw	0xa420deafa200218c	0xd23480babbba1900	1	0xd23480babbba1900	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b409.chipdaw	0x993ab1173f7892ef	0x29abf40b4d836a5c	2	0x8018b8578c07f055	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b409_dup.chipdaw	0x993ab1173f7892ef	0x29abf40b4d836a5c	2	0x8018b8578c07f055	3
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/batch4a/suites/b4a/b409_noise.chipdaw	0x2fd52060d3c8196c	0xba06d23721d1957b	2	0x8018b8578c07f055	2
@@ -287,13 +287,13 @@ C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v7/v6_vr
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v7/v7_studio_demo.chipdaw	0x22285f6d9072481c	0x8a6792789e9b2cbe	1	0x655057edc8195325	8
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v7/v7_studio_fader_voices.chipdaw	0x72d142f12825b6c2	0x1e081445b8abe424	1	0x655057edc8195325	8
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v7/v7_studio_panned.chipdaw	0xbc1ad2dc50da1197	0x5b86991a13718b1f	2	0xaa748d83a80343d1	1
-C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v7/v7_studio_showcase.chipdaw	0xfab8c43558778610	0x9fb5eecddcf833f6	1	0xa275c5543b3cad45	8
+cartwave/docs/songs/v7/v7_studio_showcase.chipdaw	0x50e2b5b2e0462ac9	0x74b6da871ee4f25f	1	0xa275c5543b3cad45	8
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/demo_band.chipdaw	0x0c984c632801ef74	0x5080530f47f64c64	1	0x5080530f47f64c64	0
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/layout_2.chipdaw	0x88f50e7e43f9f59e	0x74293fd8cb504efd	1	0x74293fd8cb504efd	0
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/scale_test.chipdaw	0x24a6182d8624e32d	0x6fbb168621f8eeb7	1	0x6fbb168621f8eeb7	0
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/showcase.chipdaw	0x7ec54ac5dd1d130d	0x075f22c0555c07c8	1	0x075f22c0555c07c8	0
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/v7_studio_demo.chipdaw	0x22285f6d9072481c	0x8a6792789e9b2cbe	1	0x655057edc8195325	8
-C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/v7_studio_showcase.chipdaw	0xfab8c43558778610	0x9fb5eecddcf833f6	1	0xa275c5543b3cad45	8
+cartwave/docs/songs/v8/v7_studio_showcase.chipdaw	0x50e2b5b2e0462ac9	0x74b6da871ee4f25f	1	0xa275c5543b3cad45	8
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/v8_arps.chipdaw	0xded480c12067065a	0x29648228a85c2936	1	0x29648228a85c2936	0
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/v8_studio_unison.chipdaw	0x5885739af003e8d1	0x3c8c18c309b815ab	1	0x655057edc8195325	8
 C:/Users/jeffrey/Development/glintworks_studio/rust/cartwave/docs/songs/v8/v8_studio_unison_panned.chipdaw	0x4b5e115b1b2cc7be	0x96af9360943984cb	2	0x7de04e3241108325	8
