@@ -284,9 +284,11 @@ a trivial player. It would match trivially, but costs far more ROM per minute of
 homebrew developers nothing they can reuse, and isn't what NESdev compares engines on.
 
 **How it is written:** 6502 assembly in the repository (`crates/chip/engine6502/`), assembled
-with **ca65** (cc65, zlib licence) as a developer tool; the assembled binary and its listing are
-committed, so a normal build needs no assembler, and a check reassembles it and compares
-bytes where ca65 is installed. Written from the NESdev APU documentation and Cartwave's own
+with **our own small assembler** (Rust, in the repository; the CEO's decision of 2026-12-04, in place
+of ca65); the assembled binary and its listing are committed, so a normal build needs no assembler,
+and a check reassembles it and compares bytes. **The source stays in ca65-compatible syntax**, so
+the engine can ship as source for homebrew developers (engine-data export, phase B) and anyone
+with ca65 can assemble it. Written from the NESdev APU documentation and Cartwave's own
 driver, never from another engine's source (VISION.md: "Editor = export").
 
 ### 6.2 Our 6502 core
@@ -319,14 +321,19 @@ drivers at "the 1000-2000 cycle range" (same thread). FamiStudio makes every cos
 switchable ([README](https://raw.githubusercontent.com/BleuBleu/FamiStudio/master/README.md));
 so do we: the compiler leaves out any engine feature the song doesn't use.
 
-**Our budget (to sign off; measured per song and shown in the report):**
+**Our budget (measured per song and shown in the report; the VRC6 CPU and 2A03 code limits as set
+by the CEO on 2026-12-04, after the engine measured 2,583 average and 4,992 peak on the VRC6 corpus
+and 2,499 bytes for the 2A03 build):**
 
 | | 2A03 song | + VRC6 |
 |---|---|---|
-| Engine code with every feature | ≤ 2,500 bytes | ≤ 3,200 bytes |
+| Engine code with every feature | ≤ 3,000 bytes | ≤ 3,200 bytes |
 | RAM | ≤ 16 zero page, ≤ 160 other | ≤ 16, ≤ 200 |
-| CPU per frame, average | ≤ 1,500 cycles | ≤ 2,000 |
-| CPU per frame, peak | ≤ 3,000 cycles | ≤ 4,000 |
+| CPU per frame, average | ≤ 1,500 cycles | ≤ 3,000 |
+| CPU per frame, peak | ≤ 3,000 cycles | ≤ 6,000 |
+
+Optimising toward the earlier targets (VRC6 average ≤ 2,000, peak ≤ 4,000) is listed for the
+final QA sweep, not a gate.
 
 That is in the range of the engines above with every feature on, and inside "the 1000-2000
 cycle range" on average. The hard limit (S-03) is the frame; the budget is a target the engine
