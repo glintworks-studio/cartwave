@@ -8,9 +8,11 @@
 //! - [`Machine`]: runs the engine on our 6502 core ([`crate::cpu6502`])
 //!   with a bus that logs every write to the APU and the VRC6 with its
 //!   cycle, as an NSF player would call it (INIT once, PLAY once per frame,
-//!   each at its frame's cycle: [`frame_cycle`]). The bus's DMC reader
-//!   fetches a sample byte whenever its buffer empties, and the core halts
-//!   for it (DMC DMA, spec D-05): PLAY's cycles include those stalls.
+//!   each at its frame's cycle: [`frame_cycle`]; the engine makes a
+//!   frame's writes in one burst at the start of its PLAY: [`engine`], "the
+//!   flush"). The bus's DMC reader fetches a sample byte whenever its
+//!   buffer empties, and the core halts for it (DMC DMA, spec D-05): PLAY's
+//!   cycles include those stalls.
 //!
 //! The proof (tests here and `crates/ui/tests/engine6502.rs`): per frame,
 //! the engine's APU and VRC6 writes (register, value, order) equal the Rust

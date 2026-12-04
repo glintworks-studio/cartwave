@@ -59,19 +59,20 @@ const VRC6_SONGS: [&str; 7] = [
     "docs/songs/v9/demo_band.chipdaw",
 ];
 
-/// Phase A spec §6.3, a VRC6 song: ≤ 2,000 cycles a frame on average and
-/// ≤ 4,000 at the peak (the DMC's DMA stalls included, spec S-03). Not met
-/// yet (T59): held at what was measured, so they can't get worse unseen,
-/// all inside the frame's hard limit (S-03). (song, average, peak)
+/// Phase A spec §6.3, a VRC6 song: ≤ 3,000 cycles a frame on average and
+/// ≤ 6,000 at the peak (the DMC's DMA stalls included, spec S-03), as set by
+/// the CEO on 2026-12-04. The earlier targets (≤ 2,000, ≤ 4,000) are for the
+/// final QA sweep; the songs over them are held at what was measured (T49's
+/// flush included), so they can't get worse unseen. (song, average, peak)
 const VRC6_OVER: [(&str, u64, u32); 5] = [
     // Every channel at work in one frame.
-    ("docs/songs/v6/layout_3.chipdaw", 2000, 4818),
+    ("docs/songs/v6/layout_3.chipdaw", 2266, 5552),
     // Every channel sliding (from envelopes since T59).
-    ("docs/songs/v6/layout_4.chipdaw", 2583, 4952),
+    ("docs/songs/v6/layout_4.chipdaw", 2980, 5661),
     // All eight lanes start in frame 0.
-    ("docs/songs/v9/scale_test.chipdaw", 2000, 4628),
-    ("docs/songs/v9/v9_vrc6_presets.chipdaw", 2099, 4566),
-    ("docs/songs/v9/demo_band.chipdaw", 2022, 4515),
+    ("docs/songs/v9/scale_test.chipdaw", 2000, 4222),
+    ("docs/songs/v9/v9_vrc6_presets.chipdaw", 2409, 5253),
+    ("docs/songs/v9/demo_band.chipdaw", 2318, 5201),
 ];
 
 #[test]
@@ -88,6 +89,7 @@ fn vrc6_corpus_songs_write_the_same_registers_every_frame() {
         assert!(r.first_bad.is_none(), "{rel}: first differing frame {:x?}", r.first_bad);
         assert_eq!(r.matched, r.frames);
         assert!(r.note_ons > 0 && r.writes > 0, "{rel} plays notes");
+        assert!(r.average() <= 3000 && r.peak <= 6000, "{rel}: average {} peak {}", r.average(), r.peak);
         let (avg, peak) = VRC6_OVER.iter().find(|o| o.0 == rel).map_or((2000, 4000), |o| (o.1, o.2));
         assert!(r.average() <= avg && r.peak <= peak, "{rel}: average {} peak {}", r.average(), r.peak);
         total = (total.0 + r.frames, total.1 + r.writes, total.2 + r.note_ons);
@@ -98,8 +100,9 @@ fn vrc6_corpus_songs_write_the_same_registers_every_frame() {
 #[test]
 fn the_engine_fits_the_size_and_ram_budget() {
     use chip::engine6502::engine;
-    // §6.3, a 2A03 song: engine ≤ 2,500 bytes, ≤ 16 bytes of zero page, ≤ 160 of RAM.
-    assert!(engine::build().code().len() <= 2500);
+    // §6.3, a 2A03 song: engine ≤ 3,000 bytes (as amended on 2026-12-04), ≤ 16
+    // bytes of zero page, ≤ 160 of RAM.
+    assert!(engine::build().code().len() <= 3000);
     const { assert!(engine::ZP_BYTES <= 16) };
     const { assert!(engine::RAM_BYTES <= 160) };
     // + VRC6: ≤ 3,200 bytes, ≤ 16 zero page, ≤ 200 RAM.

@@ -14,6 +14,20 @@
 //! in phase A: one song, NTSC) and **PLAY**, once per frame. The song data
 //! (`super::compile`) follows the code; its header is at [`Engine::song`].
 //!
+//! **The flush** (T49; the owner's decision of 2026-12-04): the lanes write
+//! no register while they work. A register write updates the lane's shadow
+//! (`F_CTL`, `F_PLO`, `F_PHI`, as before) and marks it (`W_*`, in `F_VALID`);
+//! PLAY starts by writing every marked register in one burst, in the
+//! driver's order (lane by lane; per lane the control byte, sweep, period
+//! low, high; the DMC's note-on as its six writes), and only then works out
+//! the next frame. INIT's power-up writes are made at once; INIT then works
+//! out frame 0, which the first PLAY writes. So frame k's writes come from
+//! PLAY k, at its start, whatever the frame costs: a few dozen to a few
+//! hundred cycles after the frame tick, not wherever the lane's work ends.
+//! A frame writes each register at most once (twice for the DMC's $4015),
+//! as the driver does, so marks and shadows hold the same writes as a log
+//! would, with one byte of RAM (`wrote`: none marked, the flush is skipped).
+//!
 //! What the 6502 does each frame, per lane (Pulse 1, Pulse 2, Triangle,
 //! Noise, DMC; then VRC6 Pulse 1, Pulse 2, Saw): read the lane's events (note-on, release, hold, instrument,
 //! volume, wait); step the volume, arpeggio and duty macros (loop, release
@@ -89,6 +103,16 @@ const V_CTL: u8 = 1;
 const V_SWP: u8 = 2;
 const V_NONE: u8 = 4;
 const V_STALE: u8 = 8;
+// F_VALID's high bits: the registers this frame wrote, for the next PLAY's
+// flush (the shadows hold their values). In the driver's order: the control
+// byte (a note-off's too), the sweep (DMC: a looping sample stopped; saw:
+// the note-off's $B002 = 0), the period's low byte, its high byte. The DMC's
+// note-on (six writes) is its "control byte".
+const W_CTL: u8 = 0x80;
+const W_SWP: u8 = 0x40;
+const W_LO: u8 = 0x20;
+const W_HI: u8 = 0x10;
+const W_ALL: u8 = W_CTL | W_SWP | W_LO | W_HI;
 
 /// The engine's RAM: the globals, then the lane fields (one byte per lane
 /// each, indexed by X).
@@ -115,7 +139,7 @@ const F_PA: u16 = 11;
 const F_PD: u16 = 12;
 const F_HOLD: u16 = 13;
 const F_CTL: u16 = 14;
-const F_SWP: u16 = 15;
+// 15: free (the noise's $400E shadow is F_PLO since the flush, T49).
 const F_PLO: u16 = 16;
 const F_PHI: u16 = 17;
 const F_VALID: u16 = 18;
@@ -137,9 +161,10 @@ const Z_PPOS: u8 = 64; // its step can't move
 pub const LANES_2A03: u16 = 5;
 pub const LANES_VRC6: u16 = 8;
 
-/// RAM bytes outside the zero page for `lanes` lanes.
+/// RAM bytes outside the zero page for `lanes` lanes: the globals, the lane
+/// fields, and `wrote` (non-zero: this frame wrote a register).
 pub const fn ram_bytes(lanes: u16) -> usize {
-    5 + (lanes * NFIELDS) as usize
+    5 + (lanes * NFIELDS) as usize + 1
 }
 /// RAM bytes outside the zero page, a 2A03 song's engine.
 pub const RAM_BYTES: usize = ram_bytes(LANES_2A03);
@@ -392,7 +417,6 @@ pub fn build_for(vrc6: bool) -> Engine {
     let song = a.label();
     let stab = a.label();
     let sx = |off: u16| AbsX(Addr::L(song, off));
-    let sy = |off: u16| AbsY(Addr::L(song, off));
     let sa = |off: u16| Abs(Addr::L(song, off));
     let l = |a: &mut Asm| a.label();
 
@@ -413,6 +437,11 @@ pub fn build_for(vrc6: bool) -> Engine {
     let speriod = l(a);
     let fvol = l(a);
     let ptail = l(a);
+    let compute = l(a);
+    let wmark = l(a);
+    let v6hi = l(a);
+    let times4 = l(a);
+    let wrote = FIELDS + h.lanes * NFIELDS;
 
     // ---- INIT: the driver's power-up writes; lane state from the header.
     let init = a.here();
@@ -433,7 +462,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     let clr = a.here_label();
     a.i(STA, abx(FIELDS));
     a.i(INX, Imp);
-    a.i(CPX, Imm(lanes * NFIELDS as u8));
+    a.i(CPX, Imm(lanes * NFIELDS as u8 + 1)); // and `wrote`
     a.i(BNE, Rel(clr));
     a.i(LDX, Imm(lanes - 1));
     let il = a.here_label();
@@ -453,10 +482,17 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(STA, ZpX(PTL));
     a.i(DEX, Imp);
     a.i(BPL, Rel(pt));
-    a.i(RTS, Imp);
+    // Frame 0 into the shadows: the first PLAY writes it.
+    a.i(JMP, Abs(compute.into()));
 
-    // ---- PLAY: every lane, in the driver's order.
+    // ---- PLAY: the flush (the owner's decision of 2026-12-04): last
+    // frame's register writes, all in one burst before anything else, in
+    // the driver's order (lane by lane; per lane its control byte, sweep,
+    // period low, high: `W_*`), each value from the lane's shadows. Then
+    // this frame into the shadows, every lane in the driver's order.
     let play = a.here();
+    flush(a, ly, &h, vrc6, wrote, [song, times4, v6hi, compute]);
+    a.bind(compute);
     for x in 0..lanes - 1 {
         a.i(LDX, Imm(x));
         a.i(JSR, Abs(lane.into()));
@@ -904,10 +940,6 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(JSR, Abs(volbits.into()));
     a.i(ORA, ab(FDUTY));
     a.i(STA, Zp(T0));
-    a.i(TXA, Imp);
-    a.i(ASL, Imp);
-    a.i(ASL, Imp);
-    a.i(TAY, Imp);
     let pp_w = l(a);
     a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_CTL));
@@ -917,21 +949,16 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(BEQ, Rel(pp_sw));
     a.bind(pp_w);
     a.i(LDA, Zp(T0));
-    a.i(STA, aby(0x4000));
     a.i(STA, ly.x(F_CTL));
-    a.i(LDA, ly.x(F_VALID));
-    a.i(ORA, Imm(V_CTL));
-    a.i(STA, ly.x(F_VALID));
+    a.i(LDA, Imm(V_CTL | W_CTL));
+    a.i(JSR, Abs(wmark.into()));
     // The sweep is the lane's constant: written once after the note-on.
     a.bind(pp_sw);
     a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_SWP));
     a.i(BNE, Rel(pp_end));
-    a.i(LDA, sx(h.sweep));
-    a.i(STA, aby(0x4001));
-    a.i(LDA, ly.x(F_VALID));
-    a.i(ORA, Imm(V_SWP));
-    a.i(STA, ly.x(F_VALID));
+    a.i(LDA, Imm(V_SWP | W_SWP));
+    a.i(JSR, Abs(wmark.into()));
     a.bind(pp_end);
     a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(!V_STALE));
@@ -942,10 +969,6 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(BPL, Rel(pp_w2));
     a.i(RTS, Imp); // the period written already
     a.bind(pp_w2);
-    a.i(TXA, Imp);
-    a.i(ASL, Imp);
-    a.i(ASL, Imp);
-    a.i(TAY, Imp);
     a.i(JMP, Abs(wperiod.into()));
 
     // Triangle.
@@ -977,18 +1000,15 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(STA, Zp(DIRTY));
     a.bind(t_w);
     a.i(LDA, Zp(T0));
-    a.i(STA, ab(0x4008));
     a.i(STA, ly.x(F_CTL));
-    a.i(LDA, ly.x(F_VALID));
-    a.i(ORA, Imm(V_CTL));
-    a.i(STA, ly.x(F_VALID));
+    a.i(LDA, Imm(V_CTL | W_CTL));
+    a.i(JSR, Abs(wmark.into()));
     a.bind(t_per);
     a.i(BIT, Zp(DIRTY));
     let t_w2 = l(a);
     a.i(BPL, Rel(t_w2));
     a.i(RTS, Imp);
     a.bind(t_w2);
-    a.i(LDY, Imm(8));
     a.i(JMP, Abs(wperiod.into()));
 
     // Noise.
@@ -1012,11 +1032,9 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(BEQ, Rel(n_per));
     a.bind(n_wc);
     a.i(LDA, Zp(T0));
-    a.i(STA, ab(0x400C));
     a.i(STA, ly.x(F_CTL));
-    a.i(LDA, ly.x(F_VALID));
-    a.i(ORA, Imm(1));
-    a.i(STA, ly.x(F_VALID));
+    a.i(LDA, Imm(V_CTL | W_CTL));
+    a.i(JSR, Abs(wmark.into()));
     a.bind(n_per);
     // Period index: the note's minus the arpeggio, clamped to 0..=15.
     a.i(LDA, ly.x(F_PITCH));
@@ -1034,21 +1052,21 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(2));
     a.i(BEQ, Rel(n_ws));
-    a.i(LDA, ly.x(F_SWP));
+    a.i(LDA, ly.x(F_PLO)); // $400E's shadow (the flush's period-low slot)
     a.i(CMP, Zp(T0));
     a.i(BEQ, Rel(n_len));
     a.bind(n_ws);
     a.i(LDA, Zp(T0));
-    a.i(STA, ab(0x400E));
-    a.i(STA, ly.x(F_SWP));
-    a.i(LDA, ly.x(F_VALID));
-    a.i(ORA, Imm(2));
-    a.i(STA, ly.x(F_VALID));
+    a.i(STA, ly.x(F_PLO));
+    a.i(LDA, Imm(V_SWP | W_LO));
+    a.i(JSR, Abs(wmark.into()));
     a.bind(n_len);
     a.i(LDA, Zp(T2));
     a.i(BEQ, Rel(n_end));
-    a.i(LDA, Imm(0x08));
-    a.i(STA, ab(0x400F));
+    a.i(LDA, Imm(0)); // $400F = $08: the high slot's F_PHI | 8
+    a.i(STA, ly.x(F_PHI));
+    a.i(LDA, Imm(W_HI));
+    a.i(JSR, Abs(wmark.into()));
     a.bind(n_end);
     a.i(RTS, Imp);
 
@@ -1057,33 +1075,15 @@ pub fn build_for(vrc6: bool) -> Engine {
     let d_end = l(a);
     a.i(LDA, ly.x(F_VALID)); // set at the note-on's frame
     a.i(BNE, Rel(d_end));
-    a.i(LDA, Imm(V_CTL));
-    a.i(STA, ly.x(F_VALID));
-    a.i(LDA, ly.x(F_PITCH)); // the sample's index
-    a.i(STA, Zp(T0));
-    a.i(ASL, Imp);
-    a.i(ADC, Zp(T0));
-    a.i(TAY, Imp);
-    a.i(LDA, sy(h.samp));
-    a.i(STA, ab(0x4010));
-    a.i(STA, ly.x(F_CTL));
-    a.i(LDA, Imm(crate::samples::START_LEVEL));
-    a.i(STA, ab(0x4011));
-    a.i(LDA, sy(h.samp + 1));
-    a.i(STA, ab(0x4012));
-    a.i(LDA, sy(h.samp + 2));
-    a.i(STA, ab(0x4013));
-    // Clear D first so setting it restarts even mid-sample.
-    a.i(LDA, Imm(0x0F));
-    a.i(STA, ab(0x4015));
-    a.i(LDA, Imm(0x1F));
-    a.i(STA, ab(0x4015));
+    // $4010-$4013 and $4015 twice, at the flush (from the sample's index).
+    a.i(LDA, Imm(V_CTL | W_CTL)); // (F_VALID is 0 here)
+    a.i(JSR, Abs(wmark.into()));
     a.bind(d_end);
     a.i(RTS, Imp);
 
     // ---- VRC6 (Driver::apply's VRC6 arms): Pulse 1 and 2 (X = 5, 6) and
     // the saw (X = 7). Like the 2A03 pulse without a sweep; the registers
-    // with `wr6`, the period's high byte with the enable bit.
+    // at the flush, the period's high byte with the enable bit.
     if vrc6 {
         a.bind(ap_v6);
         let (v_have, v_wc, v_saw, v_cmp, v_w, v_end, v_per) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
@@ -1138,10 +1138,8 @@ pub fn build_for(vrc6: bool) -> Engine {
         a.bind(v_w);
         a.i(LDA, Zp(T0));
         a.i(STA, ly.x(F_CTL));
-        wr6(a, 0);
-        a.i(LDA, ly.x(F_VALID));
-        a.i(ORA, Imm(V_CTL));
-        a.i(STA, ly.x(F_VALID));
+        a.i(LDA, Imm(V_CTL | W_CTL));
+        a.i(JSR, Abs(wmark.into()));
         a.bind(v_end);
         a.i(LDA, ly.x(F_VALID));
         a.i(AND, Imm(!V_STALE));
@@ -1162,8 +1160,7 @@ pub fn build_for(vrc6: bool) -> Engine {
         a.i(CMP, ab(NLO));
         a.i(BEQ, Rel(wp_hi));
         a.bind(wp_lo);
-        a.i(LDA, ab(NLO));
-        wr6(a, 1);
+        mark(a, ly, W_LO, wrote); // (wmark's, inline: every slide's frame)
         a.bind(wp_hi);
         a.i(LDA, ly.x(F_PHI));
         a.i(CMP, Imm(0xFF));
@@ -1171,9 +1168,7 @@ pub fn build_for(vrc6: bool) -> Engine {
         a.i(CMP, ab(NHI));
         a.i(BEQ, Rel(wp_end));
         a.bind(wp_whi);
-        a.i(LDA, ab(NHI));
-        a.i(ORA, Imm(0x80));
-        wr6(a, 2);
+        mark(a, ly, W_HI, wrote); // (the flush adds the enable bit)
         a.bind(wp_end);
         a.i(LDA, ab(NLO));
         a.i(STA, ly.x(F_PLO));
@@ -1357,8 +1352,8 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(CMP, ab(NLO));
     a.i(BEQ, Rel(wp_hi));
     a.bind(wp_lo);
-    a.i(LDA, ab(NLO));
-    a.i(STA, aby(0x4002));
+    a.i(LDA, Imm(W_LO));
+    a.i(JSR, Abs(wmark.into()));
     a.bind(wp_hi);
     a.i(LDA, ly.x(F_PHI));
     a.i(CMP, Imm(0xFF));
@@ -1366,9 +1361,8 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(CMP, ab(NHI));
     a.i(BEQ, Rel(wp_end));
     a.bind(wp_whi);
-    a.i(LDA, ab(NHI));
-    a.i(ORA, Imm(0x08)); // length index 1
-    a.i(STA, aby(0x4003));
+    a.i(LDA, Imm(W_HI)); // (the flush adds length index 1)
+    a.i(JSR, Abs(wmark.into()));
     a.bind(wp_end);
     a.i(LDA, ab(NLO));
     a.i(STA, ly.x(F_PLO));
@@ -1378,7 +1372,10 @@ pub fn build_for(vrc6: bool) -> Engine {
 
     // ---- Note-off (Driver::note_off).
     a.bind(note_off);
-    let (no_p0, no1, no2, no3, no_clr) = (l(a), l(a), l(a), l(a), l(a));
+    // The value goes to the control byte's shadow (no longer valid after the
+    // note-off: the next note-on writes it again) and the flush writes it;
+    // the DMC's ($4015 = $0F) and the saw's ($B002 = 0) are constants.
+    let (no_p0, no1, no2, no3, no_ctl, no_mark) = (l(a), l(a), l(a), l(a), l(a), l(a));
     a.i(CPX, Imm(2));
     a.i(BCS, Rel(no1));
     a.i(LDA, ly.x(F_VALID));
@@ -1388,25 +1385,16 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(AND, Imm(0xC0)); // keep the duty
     a.bind(no_p0);
     a.i(ORA, Imm(0x30));
-    a.i(STA, Zp(T0));
-    a.i(TXA, Imp);
-    a.i(ASL, Imp);
-    a.i(ASL, Imp);
-    a.i(TAY, Imp);
-    a.i(LDA, Zp(T0));
-    a.i(STA, aby(0x4000));
-    a.i(JMP, Abs(no_clr.into()));
+    a.i(BNE, Rel(no_ctl)); // (non-zero)
     a.bind(no1);
     a.i(BNE, Rel(no2));
     a.i(LDA, Imm(0x80));
-    a.i(STA, ab(0x4008));
-    a.i(JMP, Abs(no_clr.into()));
+    a.i(BNE, Rel(no_ctl)); // (non-zero)
     a.bind(no2);
     a.i(CPX, Imm(3));
     a.i(BNE, Rel(no3));
     a.i(LDA, Imm(0x30));
-    a.i(STA, ab(0x400C));
-    a.i(JMP, Abs(no_clr.into()));
+    a.i(BNE, Rel(no_ctl)); // (non-zero)
     a.bind(no3);
     if vrc6 {
         let (no_dmc, no_saw) = (l(a), l(a));
@@ -1422,32 +1410,53 @@ pub fn build_for(vrc6: bool) -> Engine {
         a.i(LDA, ly.x(F_CTL));
         a.i(AND, Imm(0xF0));
         a.bind(no_v0);
-        wr6(a, 0);
-        a.i(JMP, Abs(no_clr.into()));
-        // Saw: E cleared, the accumulator held at 0.
+        a.i(JMP, Abs(no_ctl.into()));
+        // Saw: E cleared, the accumulator held at 0 ($B002 = 0).
         a.bind(no_saw);
-        a.i(LDA, Imm(0));
-        a.i(STA, ab(0xB002));
-        a.i(JMP, Abs(no_clr.into()));
+        a.i(LDA, Imm(W_SWP));
+        a.i(BNE, Rel(no_mark));
         a.bind(no_dmc);
     }
-    // DMC: a one-shot sample finishes on its own; a looping one is stopped.
+    // DMC: a one-shot sample finishes on its own; a looping one is stopped
+    // ($4015 = $0F).
     a.i(LDA, sx(h.duty));
-    a.i(BEQ, Rel(no_clr));
-    a.i(LDA, Imm(0x0F));
-    a.i(STA, ab(0x4015));
-    a.bind(no_clr);
+    a.i(BEQ, Rel(no_mark));
+    a.i(LDA, Imm(W_SWP));
+    a.i(BNE, Rel(no_mark));
+    a.bind(no_ctl);
+    a.i(STA, ly.x(F_CTL));
+    a.i(LDA, Imm(W_CTL));
+    a.bind(no_mark);
+    a.i(PHA, Imp);
     a.i(LDA, Imm(0));
     a.i(STA, ly.x(F_ON));
     a.i(STA, ly.x(F_WANT));
     // The lane's macro state and shadows forgotten.
     clear_lane(a, ly);
+    a.i(PLA, Imp); // what to write (clear_lane left F_VALID 0)
+    a.i(BNE, Rel(wmark));
+    a.i(RTS, Imp);
+
+    // ---- A register written (A: its `W_*` bit, with any `V_*`): the lane's
+    // mark, for the flush.
+    a.bind(wmark);
+    a.i(ORA, ly.x(F_VALID));
+    a.i(STA, ly.x(F_VALID));
+    a.i(STA, ab(wrote)); // non-zero
     a.i(RTS, Imp);
 
     // ---- scale_volume(a, b) at a × 16 + b.
     a.bind(stab);
     for x in 0..=255u8 {
         a.byte(crate::instrument::scale_volume(x >> 4, x & 15));
+    }
+    // The 2A03 channels' first registers ($4000 + this), and the VRC6
+    // channels' register pages (the flush).
+    a.bind(times4);
+    a.bytes(&[0, 4, 8, 12]);
+    a.bind(v6hi);
+    if vrc6 {
+        a.bytes(&[0x90, 0xA0, 0xB0]);
     }
 
     a.bind(song);
@@ -1483,13 +1492,14 @@ pub fn build_for(vrc6: bool) -> Engine {
         ("eperiod", sp_env),
         ("wperiod", wperiod),
         ("note_off", note_off),
+        ("wmark", wmark),
         ("scale table", stab),
     ];
     for (name, l) in named {
         marks[n_marks] = (name, a.addr_of(l));
         n_marks += 1;
     }
-    for (name, at) in [("INIT", init), ("PLAY", play)] {
+    for (name, at) in [("INIT", init), ("PLAY: flush", play), ("PLAY: compute", a.addr_of(compute))] {
         marks[n_marks] = (name, at);
         n_marks += 1;
     }
@@ -1530,21 +1540,139 @@ impl core::fmt::Write for Text {
     }
 }
 
-/// Stores A in the VRC6 register `off` of the lane's channel: $9000 + off
-/// (X = 5), $A000 + off (X = 6), $B000 + off (X = 7). Keeps A.
-fn wr6(a: &mut Asm, off: u16) {
-    let (a6, a7, end) = (a.label(), a.label(), a.label());
-    a.i(CPX, Imm(6));
-    a.i(BEQ, Rel(a6));
-    a.i(BCS, Rel(a7));
-    a.i(STA, ab(0x9000 + off));
-    a.i(JMP, Abs(end.into()));
-    a.bind(a6);
-    a.i(STA, ab(0xA000 + off));
-    a.i(JMP, Abs(end.into()));
-    a.bind(a7);
-    a.i(STA, ab(0xB000 + off));
-    a.bind(end);
+/// `wmark`, inline: the lane's mark `w`.
+fn mark(a: &mut Asm, ly: Ly, w: u8, wrote: u16) {
+    a.i(LDA, Imm(w));
+    a.i(ORA, ly.x(F_VALID));
+    a.i(STA, ly.x(F_VALID));
+    a.i(STA, ab(wrote));
+}
+
+/// PLAY's flush: the registers the last frame marked (`W_*` in
+/// `F_VALID`), each lane in order, its marks cleared; nothing if none
+/// (`wrote`). Then on to `compute`. `at`: the song, the flush's two tables
+/// (`times4`, `v6hi`) and `compute`.
+fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 4]) {
+    let [song, times4, v6hi, compute] = at;
+    let sx = |off: u16| AbsX(Addr::L(song, off));
+    let sy = |off: u16| AbsY(Addr::L(song, off));
+    a.i(LDA, ab(wrote));
+    a.far(BEQ, compute);
+    a.i(LDX, Imm(0));
+    a.i(STX, ab(wrote));
+    // A lane's marks into T0's high bits (shifted out from the control
+    // byte's), cleared.
+    let take = |a: &mut Asm, next: Label| {
+        a.i(LDA, ly.x(F_VALID));
+        a.i(CMP, Imm(W_HI)); // the lowest mark
+        a.i(BCC, Rel(next));
+        a.i(STA, Zp(T0));
+        a.i(AND, Imm(!W_ALL));
+        a.i(STA, ly.x(F_VALID));
+    };
+    // The 2A03's pulses, triangle and noise (X = 0-3): $4000 + 4X on.
+    let (apu, apu_n, a1, a2, a3) = (a.label(), a.label(), a.label(), a.label(), a.label());
+    a.bind(apu);
+    take(a, apu_n);
+    a.i(LDY, AbsX(Addr::L(times4, 0)));
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(a1));
+    a.i(LDA, ly.x(F_CTL));
+    a.i(STA, aby(0x4000));
+    a.bind(a1);
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(a2));
+    a.i(LDA, sx(h.sweep));
+    a.i(STA, aby(0x4001));
+    a.bind(a2);
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(a3));
+    a.i(LDA, ly.x(F_PLO));
+    a.i(STA, aby(0x4002));
+    a.bind(a3);
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(apu_n));
+    a.i(LDA, ly.x(F_PHI));
+    a.i(ORA, Imm(0x08)); // length index 1 (noise: $400F = $08)
+    a.i(STA, aby(0x4003));
+    a.bind(apu_n);
+    a.i(INX, Imp);
+    a.i(CPX, Imm(4));
+    a.i(BNE, Rel(apu));
+    // The DMC (X = 4): a note-on's six writes, or a looping sample stopped.
+    let (dmc_n, d_all, d_4015) = (a.label(), a.label(), a.label());
+    take(a, dmc_n);
+    a.i(ASL, Zp(T0));
+    a.i(BCS, Rel(d_all));
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(dmc_n));
+    a.i(BCS, Rel(d_4015)); // the stop alone (C set)
+    a.bind(d_all);
+    a.i(LDA, ly.x(F_PITCH)); // the sample's index
+    a.i(STA, Zp(T1));
+    a.i(ASL, Imp);
+    a.i(ADC, Zp(T1));
+    a.i(TAY, Imp);
+    a.i(LDA, sy(h.samp));
+    a.i(STA, ab(0x4010));
+    a.i(LDA, Imm(crate::samples::START_LEVEL));
+    a.i(STA, ab(0x4011));
+    a.i(LDA, sy(h.samp + 1));
+    a.i(STA, ab(0x4012));
+    a.i(LDA, sy(h.samp + 2));
+    a.i(STA, ab(0x4013));
+    // Clear D first so setting it restarts even mid-sample (C clear here:
+    // the ADC above).
+    a.bind(d_4015);
+    a.i(LDA, Imm(0x0F));
+    a.i(STA, ab(0x4015));
+    a.i(BCS, Rel(dmc_n));
+    a.i(LDA, Imm(0x1F));
+    a.i(STA, ab(0x4015));
+    a.bind(dmc_n);
+    if !vrc6 {
+        return;
+    }
+    // The VRC6's (X = 5-7): $9000, $A000, $B000 (T1, T2: the address; its
+    // high byte from `v6hi`).
+    let (v6, v6_n, b1, b2, b3) = (a.label(), a.label(), a.label(), a.label(), a.label());
+    a.i(LDA, Imm(0));
+    a.i(STA, Zp(T1));
+    a.i(INX, Imp);
+    a.bind(v6);
+    take(a, v6_n);
+    a.i(LDA, AbsX(Addr::L(v6hi, 0u16.wrapping_sub(5))));
+    a.i(STA, Zp(T2));
+    a.i(LDY, Imm(0));
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(b1));
+    a.i(LDA, ly.x(F_CTL));
+    a.i(STA, IzY(T1));
+    a.bind(b1);
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(b2));
+    // The saw's note-off: $B002 = 0.
+    a.i(LDY, Imm(2));
+    a.i(LDA, Imm(0));
+    a.i(STA, IzY(T1));
+    a.i(BEQ, Rel(v6_n));
+    a.bind(b2);
+    a.i(INY, Imp);
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(b3));
+    a.i(LDA, ly.x(F_PLO));
+    a.i(STA, IzY(T1));
+    a.bind(b3);
+    a.i(INY, Imp);
+    a.i(ASL, Zp(T0));
+    a.i(BCC, Rel(v6_n));
+    a.i(LDA, ly.x(F_PHI));
+    a.i(ORA, Imm(0x80)); // the enable bit
+    a.i(STA, IzY(T1));
+    a.bind(v6_n);
+    a.i(INX, Imp);
+    a.i(CPX, Imm(8));
+    a.i(BNE, Rel(v6));
 }
 
 /// A period table: its low and high bytes' addresses in the zero page at
