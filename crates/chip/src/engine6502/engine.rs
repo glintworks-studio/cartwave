@@ -439,6 +439,8 @@ pub fn build_for(vrc6: bool) -> Engine {
     let (ev_note, ev_rel, ev_inst, ev_vol, ev_wait, ev_hold, save) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
     a.i(LDA, IzY(PTR));
     a.i(INY, Imp);
+    a.i(CMP, Imm(EV_WAIT)); // the most frequent first
+    a.i(BEQ, Rel(ev_wait));
     a.i(CMP, Imm(EV_REL));
     a.i(BCC, Rel(ev_note));
     a.i(BEQ, Rel(ev_rel));
@@ -446,8 +448,6 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(BEQ, Rel(ev_inst));
     a.i(CMP, Imm(EV_VOL));
     a.i(BEQ, Rel(ev_vol));
-    a.i(CMP, Imm(EV_WAIT));
-    a.i(BEQ, Rel(ev_wait));
     a.i(CMP, Imm(EV_HOLD));
     a.i(BEQ, Rel(ev_hold));
     // EV_END: stay on it, every frame.
@@ -482,14 +482,16 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(STA, ly.x(F_WANT));
     a.i(JMP, Abs(save.into()));
     // The stream pointer moves on by Y; then the note-on, or the update.
+    // (F_SPH is PTR's high byte already: only a carry moves it.)
     let save_ptr = |a: &mut Asm| {
+        let same = a.label();
         a.i(TYA, Imp);
         a.i(CLC, Imp);
         a.i(ADC, Zp(PTR));
         a.i(STA, ly.x(F_SPL));
-        a.i(LDA, Zp(PTR + 1));
-        a.i(ADC, Imm(0));
-        a.i(STA, ly.x(F_SPH));
+        a.i(BCC, Rel(same));
+        a.i(INC, ly.x(F_SPH));
+        a.bind(same);
     };
     a.bind(ev_note);
     a.i(STA, ly.x(F_PITCH));
