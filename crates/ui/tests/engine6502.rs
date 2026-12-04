@@ -33,7 +33,7 @@ fn corpus_songs_write_the_same_registers_every_frame() {
     for rel in SONGS {
         let p = ui::file::load(&root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
         let r = check::check(&p, check::frames_of(&p, usize::MAX)).unwrap_or_else(|e| panic!("{rel}: {e:?}"));
-        println!("{rel}: {} frames, {} identical, {} writes, {} notes; PLAY avg {} peak {} cycles; INIT {}; song {} bytes", r.frames, r.matched, r.writes, r.note_ons, r.average(), r.peak, r.init, r.song_bytes);
+        println!("{rel}: {} frames, {} identical, {} writes, {} notes; PLAY avg {} peak {} cycles ({} of DMC stalls); INIT {}; song {} bytes", r.frames, r.matched, r.writes, r.note_ons, r.average(), r.peak, r.stall, r.init, r.song_bytes);
         assert!(r.first_bad.is_none(), "{rel}: first differing frame {:x?}", r.first_bad);
         assert_eq!(r.matched, r.frames);
         assert!(r.note_ons > 0 && r.writes > 0, "{rel} plays notes");
@@ -60,18 +60,18 @@ const VRC6_SONGS: [&str; 7] = [
 ];
 
 /// Phase A spec §6.3, a VRC6 song: ≤ 2,000 cycles a frame on average and
-/// ≤ 4,000 at the peak. Not met yet (T59): held at what was measured, so
-/// they can't get worse unseen, all inside the frame's hard limit (S-03).
-/// (song, average, peak)
+/// ≤ 4,000 at the peak (the DMC's DMA stalls included, spec S-03). Not met
+/// yet (T59): held at what was measured, so they can't get worse unseen,
+/// all inside the frame's hard limit (S-03). (song, average, peak)
 const VRC6_OVER: [(&str, u64, u32); 5] = [
     // Every channel at work in one frame.
     ("docs/songs/v6/layout_3.chipdaw", 2000, 4818),
     // Every channel sliding (from envelopes since T59).
-    ("docs/songs/v6/layout_4.chipdaw", 2573, 4942),
+    ("docs/songs/v6/layout_4.chipdaw", 2574, 4942),
     // All eight lanes start in frame 0.
-    ("docs/songs/v9/scale_test.chipdaw", 2000, 4612),
-    ("docs/songs/v9/v9_vrc6_presets.chipdaw", 2093, 4555),
-    ("docs/songs/v9/demo_band.chipdaw", 2017, 4502),
+    ("docs/songs/v9/scale_test.chipdaw", 2000, 4627),
+    ("docs/songs/v9/v9_vrc6_presets.chipdaw", 2094, 4555),
+    ("docs/songs/v9/demo_band.chipdaw", 2018, 4502),
 ];
 
 #[test]
@@ -81,7 +81,7 @@ fn vrc6_corpus_songs_write_the_same_registers_every_frame() {
     for rel in VRC6_SONGS {
         let p = ui::file::load(&root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
         let r = check::check(&p, check::frames_of(&p, usize::MAX)).unwrap_or_else(|e| panic!("{rel}: {e:?}"));
-        println!("{rel}: {} frames, {} identical, {} writes, {} notes; PLAY avg {} peak {} cycles; INIT {}; song {} bytes", r.frames, r.matched, r.writes, r.note_ons, r.average(), r.peak, r.init, r.song_bytes);
+        println!("{rel}: {} frames, {} identical, {} writes, {} notes; PLAY avg {} peak {} cycles ({} of DMC stalls); INIT {}; song {} bytes", r.frames, r.matched, r.writes, r.note_ons, r.average(), r.peak, r.stall, r.init, r.song_bytes);
         assert!(r.vrc6, "{rel} is compiled for the VRC6 build");
         // §6.3, + VRC6: engine ≤ 3,200 bytes, ≤ 200 bytes of RAM.
         assert!(r.code_bytes <= 3200 && r.ram_bytes <= 200, "{rel}: engine {} bytes, RAM {}", r.code_bytes, r.ram_bytes);

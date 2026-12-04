@@ -24,6 +24,8 @@ struct Outcome {
     peak: u32,
     total: u64,
     writes: usize,
+    /// DMC DMA stall cycles inside PLAY (counted in `peak` and `total`).
+    stall: u64,
     /// Compiled for the VRC6 build.
     vrc6: bool,
 }
@@ -50,15 +52,18 @@ fn compare(p: &mut Player, song: &Song, frames: usize) -> Result<Outcome, Compil
     let mut data = std::vec![0u8; 0x8000 - (eng.song - 0x8000) as usize];
     let stats = compile(&inp, &ticks, eng.song, &mut data)?;
     let mut m = Box::new(Machine::new(&eng, &data[..stats.bytes]));
-    let mut out = Outcome { frames, matched: 0, first_bad: None, peak: 0, total: 0, writes: 0, vrc6 };
+    let mut out = Outcome { frames, matched: 0, first_bad: None, peak: 0, total: 0, writes: 0, stall: 0, vrc6 };
     for (k, w) in want.iter().enumerate() {
         let mut got = Vec::new();
         if k == 0 {
             m.call(eng.init, 0, 0).expect("INIT runs");
             got.extend(m.writes().iter().map(|x| (x.0, x.1)));
         }
+        // Each PLAY at its frame's cycle (the DMC's reader runs in between).
+        m.wait_until(frame_cycle(k));
         let c = m.call(eng.play, 0, 0).expect("PLAY runs");
         got.extend(m.writes().iter().map(|x| (x.0, x.1)));
+        out.stall += c.stall as u64;
         out.peak = out.peak.max(c.cycles);
         out.total += c.cycles as u64;
         out.writes += w.len();
@@ -254,6 +259,35 @@ fn dpcm_notes_samples_and_loop() {
         p.play();
         assert_same(&compare(&mut p, &song, 50).unwrap());
     }
+}
+
+/// Spec D-05 and S-03: a playing DMC sample halts the CPU 3 or 4 cycles
+/// per byte its reader fetches, and PLAY's cycles count them.
+#[test]
+fn dmc_dma_stalls_are_counted_in_play() {
+    let bank = bank();
+    let p1 = [Note { inst: 0, ..Note::new(0, 4000, 64) }];
+    let dmc = [Note::new(0, 4000, 36)];
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    lanes[LANE_DMC] = &dmc;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    // A looping sample at the fastest rate (a byte every 8 × 54 cycles).
+    let mut p = player(150.0);
+    p.driver.params.set(LANE_DMC, ParamId::Loop, 1);
+    p.driver.params.set(LANE_DMC, ParamId::Rate, 15);
+    p.play();
+    let o = compare(&mut p, &song, 200).unwrap();
+    assert_same(&o);
+    let fetches = o.total / 432 + o.frames as u64;
+    assert!(o.stall > 0 && o.stall >= 3 * (o.total / 432).saturating_sub(o.frames as u64) && o.stall <= 4 * fetches, "{} stall cycles in {} cycles", o.stall, o.total);
+    // Without the DMC: none.
+    lanes[LANE_DMC] = &[];
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    let mut p = player(150.0);
+    p.play();
+    let o = compare(&mut p, &song, 200).unwrap();
+    assert_eq!(o.stall, 0);
 }
 
 #[test]
@@ -627,4 +661,39 @@ fn song_data_past_the_address_space_is_refused() {
     for base in [fit + 1, fit + 37, 0xFFF0, 0xFFFF] {
         assert_eq!(compile(&inp, &ticks, base, &mut out).unwrap_err(), CompileError::TooBig, "at ${base:04X}");
     }
+}
+
+/// The machine's DMC reader: a byte every 8 output clocks once playing,
+/// none left pending after idle time, none once stopped.
+#[test]
+fn the_dmc_reader_fetches_a_byte_every_eight_clocks() {
+    let mut d = DmcReader { bits: 8, ..DmcReader::default() };
+    d.write(0x4010, 0x4F, 0); // loop, rate 15: 54 cycles a clock
+    d.write(0x4013, 1, 0); // 17 bytes
+    d.write(0x4015, 0x1F, 0);
+    let mut fetches = 0;
+    let mut c = 0;
+    for to in [1_000u64, 5_000, 29_780, 59_561, 100_000] {
+        while c < to {
+            if d.wants(c).is_some() {
+                d.fetched();
+                fetches += 1;
+            }
+            c += 1;
+        }
+        assert!(d.wants(to).is_none() || d.next - 54 == to, "a byte pending at {to}");
+    }
+    // The first at the enable; then one at the end of each output byte:
+    // the 8th clock (the first period still the power-up rate's, 428
+    // cycles: 428 + 7 × 54 − 54 = 752), then every 8 × 54 cycles.
+    assert_eq!(fetches, 1 + 1 + (100_000 - 1 - 752) / 432);
+    let mut e = DmcReader { bits: 8, ..DmcReader::default() };
+    e.write(0x4010, 0x4F, 0);
+    e.write(0x4013, 1, 0);
+    e.write(0x4015, 0x1F, 0);
+    e.idle(0, 100_000);
+    assert!(e.wants(100_000).is_none() || e.next - 54 == 100_000, "idle leaves nothing pending");
+    e.write(0x4015, 0x0F, 100_000);
+    e.idle(100_000, 200_000);
+    assert!(e.wants(200_000).is_none(), "stopped");
 }

@@ -7,7 +7,10 @@
 //! - [`compile`]: the song compiler (driver song + frame ticks -> data).
 //! - [`Machine`]: runs the engine on our 6502 core ([`crate::cpu6502`])
 //!   with a bus that logs every write to the APU and the VRC6 with its
-//!   cycle, as an NSF player would call it (INIT once, PLAY once per frame).
+//!   cycle, as an NSF player would call it (INIT once, PLAY once per frame,
+//!   each at its frame's cycle: [`frame_cycle`]). The bus's DMC reader
+//!   fetches a sample byte whenever its buffer empties, and the core halts
+//!   for it (DMC DMA, spec D-05): PLAY's cycles include those stalls.
 //!
 //! The proof (tests here and `crates/ui/tests/engine6502.rs`): per frame,
 //! the engine's APU and VRC6 writes (register, value, order) equal the Rust
@@ -35,6 +38,85 @@ pub const MAX_WRITES: usize = 128;
 /// A call that runs longer than this has gone wrong.
 const MAX_CALL_CYCLES: u64 = 200_000;
 
+/// The DMC's memory reader, for the DMA it asks of the CPU (NESdev "APU
+/// DMC"): its output unit takes a byte from the buffer every 8 timer
+/// clocks, and an empty buffer with bytes left is a fetch. Only the timing
+/// is modelled (the sample's bits don't matter to the CPU).
+#[derive(Clone, Copy, Default)]
+struct DmcReader {
+    rate: u8,
+    looping: bool,
+    start: u16,
+    len: u16,
+    addr: u16,
+    left: u16,
+    full: bool,
+    bits: u8,
+    /// The cycle of the output unit's next clock.
+    next: u64,
+}
+
+impl DmcReader {
+    /// The output unit up to `cycle`.
+    fn run_to(&mut self, cycle: u64) {
+        while self.next <= cycle {
+            self.bits = if self.bits <= 1 { 8 } else { self.bits - 1 };
+            if self.bits == 8 {
+                self.full = false;
+            }
+            self.next += crate::tables::DMC_RATE_NTSC[self.rate as usize] as u64;
+        }
+    }
+
+    fn write(&mut self, addr: u16, v: u8, cycle: u64) {
+        self.run_to(cycle);
+        match addr {
+            0x4010 => {
+                self.rate = v & 0x0F;
+                self.looping = v & 0x40 != 0;
+            }
+            0x4012 => self.start = 0xC000 | ((v as u16) << 6),
+            0x4013 => self.len = ((v as u16) << 4) + 1,
+            0x4015 if v & 0x10 == 0 => self.left = 0,
+            0x4015 if self.left == 0 => {
+                self.addr = self.start;
+                self.left = self.len;
+            }
+            _ => {}
+        }
+    }
+
+    /// The address to fetch at `cycle`, if the reader wants a byte.
+    fn wants(&mut self, cycle: u64) -> Option<u16> {
+        self.run_to(cycle);
+        (!self.full && self.left > 0).then_some(self.addr)
+    }
+
+    /// From `from` to `to` with nobody to halt: each byte fetched when wanted.
+    fn idle(&mut self, from: u64, to: u64) {
+        let mut c = from;
+        loop {
+            if self.wants(c).is_some() {
+                self.fetched();
+            }
+            if self.next > to {
+                break;
+            }
+            c = self.next;
+        }
+    }
+
+    fn fetched(&mut self) {
+        self.full = true;
+        self.addr = if self.addr == 0xFFFF { 0x8000 } else { self.addr + 1 };
+        self.left -= 1;
+        if self.left == 0 && self.looping {
+            self.addr = self.start;
+            self.left = self.len;
+        }
+    }
+}
+
 /// 2 KiB of RAM, 32 KiB of ROM at $8000, and the caller stub.
 struct Mem {
     ram: [u8; 0x800],
@@ -45,6 +127,7 @@ struct Mem {
     start: u64,
     /// A write the engine must never make (ROM, or past the log).
     stray: Option<(u16, u8)>,
+    dmc: DmcReader,
 }
 
 impl Bus for Mem {
@@ -62,6 +145,9 @@ impl Bus for Mem {
             self.ram[addr as usize & 0x7FF] = v;
             return;
         }
+        if matches!(addr, 0x4010..=0x4013 | 0x4015) {
+            self.dmc.write(addr, v, cycle);
+        }
         if self.n < MAX_WRITES && is_sound_reg(addr) {
             self.log[self.n] = (addr, v, (cycle - self.start) as u32);
             self.n += 1;
@@ -69,6 +155,22 @@ impl Bus for Mem {
             self.stray = Some((addr, v));
         }
     }
+
+    fn dmc_dma(&mut self, cycle: u64) -> Option<u16> {
+        self.dmc.wants(cycle)
+    }
+
+    fn dmc_dma_fill(&mut self, _v: u8, _cycle: u64) {
+        self.dmc.fetched();
+    }
+}
+
+/// CPU cycles per NTSC frame, × 2 (29,780.5).
+const FRAME_CYCLES_X2: u64 = 59_561;
+
+/// The cycle frame `k`'s PLAY starts at (frame 0's: right after INIT).
+pub fn frame_cycle(k: usize) -> u64 {
+    k as u64 * FRAME_CYCLES_X2 / 2
 }
 
 /// The APU's registers ($4000-$4017) and the VRC6's ($9000-$9003,
@@ -80,8 +182,11 @@ pub fn is_sound_reg(addr: u16) -> bool {
 /// One call's result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Call {
-    /// CPU cycles from the caller's JSR to the routine's RTS, both included.
+    /// CPU cycles from the caller's JSR to the routine's RTS, both included
+    /// (DMC DMA stalls too).
     pub cycles: u32,
+    /// Of those, the CPU halted for the DMC's sample fetches.
+    pub stall: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +216,7 @@ impl Machine {
         cpu.s = 0xFD;
         Self {
             cpu,
-            mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None },
+            mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None, dmc: DmcReader { bits: 8, ..DmcReader::default() } },
         }
     }
 
@@ -132,6 +237,7 @@ impl Machine {
         self.cpu.a = a;
         self.cpu.x = x;
         let start = self.cpu.cycle;
+        let dma = self.cpu.dma_cycles;
         loop {
             let pc = self.cpu.pc;
             let c = self.cpu.step(&mut self.mem).map_err(RunError::Cpu)?;
@@ -140,11 +246,21 @@ impl Machine {
                 return Err(RunError::Stray(a, v));
             }
             if self.cpu.pc == SHELL + 3 {
-                return Ok(Call { cycles: (self.cpu.cycle - start) as u32 });
+                return Ok(Call { cycles: (self.cpu.cycle - start) as u32, stall: (self.cpu.dma_cycles - dma) as u32 });
             }
             if self.cpu.cycle - start > MAX_CALL_CYCLES {
                 return Err(RunError::NoReturn);
             }
+        }
+    }
+
+    /// The CPU idles (outside the engine) until `cycle`, if it is later: the
+    /// DMC's reader fetches what it needs meanwhile (those halts aren't the
+    /// engine's).
+    pub fn wait_until(&mut self, cycle: u64) {
+        if cycle > self.cpu.cycle {
+            self.mem.dmc.idle(self.cpu.cycle, cycle);
+            self.cpu.cycle = cycle;
         }
     }
 

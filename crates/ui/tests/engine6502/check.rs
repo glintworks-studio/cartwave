@@ -10,7 +10,7 @@
 //! (a corpus runner kept outside this repository).
 
 use chip::engine6502::compile::{compile, uses_vrc6, CompileError, FrameTick, Input};
-use chip::engine6502::{engine as e6502, is_sound_reg, trace_player, Machine};
+use chip::engine6502::{engine as e6502, frame_cycle, is_sound_reg, trace_player, Machine};
 use ui::file::Project;
 use ui::offline::{self, Start};
 use ui::tracks;
@@ -25,8 +25,11 @@ pub struct Report {
     pub matched: usize,
     /// The first frame that differs.
     pub first_bad: Option<Diff>,
-    /// PLAY's cycles per frame, the caller's JSR and the RTS included.
+    /// PLAY's cycles per frame, the caller's JSR and the RTS included, and
+    /// the DMC's DMA stalls (each PLAY at its frame's cycle).
     pub peak: u32,
+    /// Of `total`, the DMC's DMA stalls.
+    pub stall: u64,
     /// INIT's cycles (once, before the first PLAY).
     pub init: u32,
     pub total: u64,
@@ -89,8 +92,10 @@ pub fn check(p: &Project, frames: usize) -> Result<Report, CompileError> {
             r.init = cpu.call(eng.init, 0, 0).expect("INIT runs").cycles;
             got.extend(cpu.writes().iter().map(|x| (x.0, x.1)));
         }
+        cpu.wait_until(frame_cycle(k));
         let c = cpu.call(eng.play, 0, 0).expect("PLAY runs");
         cycles += c.cycles;
+        r.stall += c.stall as u64;
         got.extend(cpu.writes().iter().map(|x| (x.0, x.1)));
         if let Some(last) = cpu.writes().last() {
             r.max_write_cycle = r.max_write_cycle.max(last.2);
