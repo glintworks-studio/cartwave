@@ -301,6 +301,10 @@ fn dmc_sample(inp: &Input, pitch: u8) -> usize {
     }
 }
 
+/// A lane as the compiler tracks it (the driver's): the note sounding,
+/// whether it's wanted, its macros, its instrument.
+type LaneState = (Option<(u32, u8)>, bool, MacroState, Instrument);
+
 /// The note `lane` should play at this tick, resolved: (note, instrument,
 /// pitch played), as `Driver::tick_from` and `tick_lane` decide it.
 fn want(inp: &Input, lane: usize, t: &FrameTick) -> Option<(Note, u8, u8)> {
@@ -328,6 +332,23 @@ struct Range {
 /// (`Engine::song`), over `ticks` (one per frame, from the first).
 /// Returns the bytes written to `out`.
 pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> Result<Stats, CompileError> {
+    compile_loop(inp, ticks, None, base, out)
+}
+
+/// [`compile`], and after the last tick the song goes on as from frame
+/// `loop_from` (the caller's claim: the driver plays on from there as it
+/// did from `loop_from`): each lane's stream ends in a loop event to its
+/// events at that frame. Refused if a lane's state after the last tick
+/// differs from its state before `loop_from` (unless that frame starts a
+/// note), since the engine would then not play the same.
+///
+/// The driver's loop is rarely a whole number of frames (its tempo against
+/// NTSC's 60.0988 Hz), so its later passes fall on frames differently; a
+/// loop is exact only where the caller's claim holds.
+pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, out: &mut [u8]) -> Result<Stats, CompileError> {
+    if loop_from.is_some_and(|f| f >= ticks.len()) {
+        return Err(CompileError::Unsupported("a loop to a frame past the end"));
+    }
     for lane in 0..LANES {
         if !inp.song.auto[lane].is_empty() && audible(inp, lane) && !inp.song.lanes[lane].is_empty() {
             return Err(CompileError::Unsupported("automation (T47b)"));
@@ -413,8 +434,18 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             }
             Ok(())
         };
-        for t in ticks {
+        // At the loop's frame: where its events start, the lane's state
+        // before it, and whether it starts a note there.
+        let mut mark: Option<(usize, LaneState, bool)> = None;
+        for (k, t) in ticks.iter().enumerate() {
             let w = want(inp, lane, t);
+            if loop_from == Some(k) {
+                flush(&mut o, &mut wait)?;
+                let starts = matches!(w, Some((n, _, _)) if cur != Some((n.start, n.pitch)));
+                mark = Some((o.len, (cur, wanting, mac, instr), starts));
+                // Sent again after the loop's frame (the end may differ).
+                (sent_inst, sent_vol) = (None, None);
+            }
             match w {
                 Some((n, inst, pitch)) if cur != Some((n.start, n.pitch)) => {
                     let i = song_inst(inp.song, inst);
@@ -536,7 +567,19 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             }
         }
         if any {
-            o.push(EV_END)?;
+            match mark {
+                Some((at, before, starts)) => {
+                    if !starts && before != (cur, wanting, mac, instr) {
+                        return Err(CompileError::Unsupported("a loop where a lane's state differs from the loop's start"));
+                    }
+                    flush(&mut o, &mut wait)?;
+                    let to = at_addr(base, at)?;
+                    o.push(EV_LOOP)?;
+                    o.push(to as u8)?;
+                    o.push((to >> 8) as u8)?;
+                }
+                None => o.push(EV_END)?,
+            }
             let addr = at_addr(base, start)?;
             o.set(h.spl as usize + lane, addr as u8);
             o.set(h.sph as usize + lane, (addr >> 8) as u8);
@@ -699,7 +742,7 @@ fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
         let mut at = (u16::from_le_bytes([o.buf[h.spl as usize + lane], hi]) - base) as usize;
         loop {
             match o.buf[at] {
-                EV_END => break,
+                EV_END | EV_LOOP => break,
                 EV_INST => {
                     o.set16(at + 1, addrs[o.buf[at + 1] as usize]);
                     at += 3;

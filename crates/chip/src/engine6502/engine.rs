@@ -220,6 +220,9 @@ pub const EV_VOL: u8 = 0x82;
 pub const EV_WAIT: u8 = 0x83;
 pub const EV_END: u8 = 0x84;
 pub const EV_HOLD: u8 = 0x85;
+/// The stream goes on at the address that follows (low, high), in the
+/// same frame: the song's loop (`compile::compile_loop`).
+pub const EV_LOOP: u8 = 0x86;
 
 // Instrument layout: flags, arpeggio speed, then the offsets (from the
 // instrument's start; 0 = none) of the volume, arpeggio and duty sequences,
@@ -365,6 +368,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     let vperiod = l(a);
     let pperiod = l(a);
     let speriod = l(a);
+    let fvol = l(a);
     let ptail = l(a);
 
     // ---- INIT: the driver's power-up writes; lane state from the header.
@@ -450,6 +454,9 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(BEQ, Rel(ev_vol));
     a.i(CMP, Imm(EV_HOLD));
     a.i(BEQ, Rel(ev_hold));
+    let ev_loop = l(a);
+    a.i(CMP, Imm(EV_LOOP));
+    a.i(BEQ, Rel(ev_loop));
     // EV_END: stay on it, every frame.
     a.i(DEY, Imp);
     a.i(JMP, Abs(save.into()));
@@ -460,6 +467,17 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(LDA, IzY(PTR));
     a.i(STA, ly.x(F_IPH));
     a.i(INY, Imp);
+    a.i(JMP, Abs(rloop.into()));
+    a.bind(ev_loop);
+    a.i(LDA, IzY(PTR));
+    a.i(PHA, Imp);
+    a.i(INY, Imp);
+    a.i(LDA, IzY(PTR));
+    a.i(STA, Zp(PTR + 1));
+    a.i(STA, ly.x(F_SPH)); // (save_ptr keeps it)
+    a.i(PLA, Imp);
+    a.i(STA, Zp(PTR));
+    a.i(LDY, Imm(0));
     a.i(JMP, Abs(rloop.into()));
     a.bind(ev_vol);
     a.i(LDA, IzY(PTR));
@@ -892,7 +910,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     let (t1, t_mute, t_c, t_w, t_per) = (l(a), l(a), l(a), l(a), l(a));
     lookup(a, ly, Tab { lo: PTL, hi: PTH, base: sa(h.pt_tri + 4), copy: None }, speriod, t1);
     a.bind(t1);
-    frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
+    vol_value(a, ly, vrc6, fvol);
     a.i(LDA, ab(FVOL));
     a.i(BEQ, Rel(t_mute));
     a.i(LDA, Imm(0xFF));
@@ -937,7 +955,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(EOR, Imm(V_CTL));
     a.i(AND, Imm(V_CTL));
     a.i(STA, Zp(T2));
-    frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
+    vol_value(a, ly, vrc6, fvol);
     frame_value(a, ly, 3, F_PA, FARP, Imm(0));
     frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
     let (n_wc, n_per, n_p1, n_p2, n_ws, n_len, n_end) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
@@ -1118,6 +1136,14 @@ pub fn build_for(vrc6: bool) -> Engine {
         a.i(STA, ly.x(F_PLO));
         a.i(LDA, ab(NHI));
         a.i(STA, ly.x(F_PHI));
+        a.i(RTS, Imp);
+    }
+
+    // ---- FVOL = the volume macro's value (15 without one): shared in the
+    // 2A03 build (its code budget), inline in the VRC6 build (its cycles).
+    if !vrc6 {
+        a.bind(fvol);
+        frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
         a.i(RTS, Imp);
     }
 
@@ -1601,6 +1627,15 @@ fn seq_call(a: &mut Asm, ly: Ly, slot: u8, pos: u16, routine: Label, skip: Label
     a.i(LDA, Imm(bit));
     a.i(ORA, Zp(DIRTY));
     a.i(STA, Zp(DIRTY));
+}
+
+/// FVOL = the volume macro's value: inline (`inline`), or the shared copy.
+fn vol_value(a: &mut Asm, ly: Ly, inline: bool, fvol: Label) {
+    if inline {
+        frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
+    } else {
+        a.i(JSR, Abs(fvol.into()));
+    }
 }
 
 /// `dst` = the sequence's value at the lane's `pos`, or `default` if the
