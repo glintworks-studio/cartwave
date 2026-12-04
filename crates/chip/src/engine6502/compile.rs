@@ -63,7 +63,8 @@ pub enum CompileError {
     /// The song uses something the engine doesn't do yet (T47b), or
     /// can't hold in its tables.
     Unsupported(&'static str),
-    /// The output buffer is too small.
+    /// The output buffer is too small, or the song data would pass $FFFF
+    /// (the end of the 6502's address space) from its load address.
     TooBig,
 }
 
@@ -298,7 +299,9 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
     if ticks.iter().any(|t| !t.playing) {
         return Err(CompileError::Unsupported("stopping (T47b)"));
     }
-    let mut o = Out { buf: out, len: 0 };
+    // Nothing past $FFFF: the data must fit the address space from `base`.
+    let room = (0x10000 - base as usize).min(out.len());
+    let mut o = Out { buf: &mut out[..room], len: 0 };
     for _ in 0..h.len {
         o.push(0)?;
     }
@@ -494,7 +497,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         }
         if any {
             o.push(EV_END)?;
-            let addr = base + start as u16;
+            let addr = at_addr(base, start)?;
             o.set(h.spl as usize + lane, addr as u8);
             o.set(h.sph as usize + lane, (addr >> 8) as u8);
         } else {
@@ -509,7 +512,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
     for k in 0..insts.n {
         let (inst, kd) = insts.keys[k];
         let at = o.len;
-        addrs[k] = base + at as u16;
+        addrs[k] = at_addr(base, at)?;
         blocks[k] = at + I_VIB_BLOCK as usize;
         write_inst(&mut o, &song_inst(inp.song, inst), kd, insts.range[k])?;
     }
@@ -522,7 +525,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         let Some(osc) = kind_osc(kd) else { continue };
         let Some(r) = insts.range[k].filter(|_| has_vib(&i) && !env_mode(&i, kd)) else { continue };
         let at = o.len;
-        o.set16(blocks[k], base + at as u16);
+        o.set16(blocks[k], at_addr(base, at)?);
         let head = blocks[k] - I_VIB_BLOCK as usize;
         o.set(head + I_VIB_BASE as usize, r.lo as u8);
         write_vib_block(&mut o, &i, osc, r, base)?;
@@ -573,7 +576,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             if n == 0 {
                 continue;
             }
-            o.set16(at + 2 * (note - r.lo) as usize, base + o.len as u16);
+            o.set16(at + 2 * (note - r.lo) as usize, at_addr(base, o.len)?);
             let mut mac = MacroState::note_on(&i);
             for f in 0..n {
                 if f > 0 {
@@ -606,14 +609,14 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         for v in r.lo..=r.hi {
             o.push(pitch::period_for_f(osc, v as f64).map_or(0xFF, |t| (t >> 8) as u8))?;
         }
-        o.set16(h as usize, base + lo_at as u16);
-        o.set16(h as usize + 2, base + hi_at as u16);
+        o.set16(h as usize, at_addr(base, lo_at)?);
+        o.set16(h as usize + 2, at_addr(base, hi_at)?);
         o.set(h as usize + 4, r.lo as u8);
     }
     // The saw's rate rows: per base rate b, the rate at each volume macro
     // value v (`Driver::apply`: (b × v + 7) / 15; at 15, b itself).
     if n_rows > 0 {
-        o.set16(h.sawt as usize, base + o.len as u16);
+        o.set16(h.sawt as usize, at_addr(base, o.len)?);
         for &b in &saw_rows[..n_rows] {
             for v in 0..16u32 {
                 o.push(((b as u32 * v + 7) / 15) as u8)?;
@@ -624,6 +627,12 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
     stats.bytes = o.len;
     stats.vrc6 = vrc6;
     Ok(stats)
+}
+
+/// The address of the song data's byte `at` loaded at `base`; past $FFFF,
+/// `TooBig`.
+fn at_addr(base: u16, at: usize) -> Result<u16, CompileError> {
+    u16::try_from(at).ok().and_then(|a| base.checked_add(a)).ok_or(CompileError::TooBig)
 }
 
 /// Replaces each `EV_INST`'s index with the instrument's address, walking
@@ -752,23 +761,26 @@ fn write_vib_block(o: &mut Out, i: &Instrument, osc: Osc, r: Range, base: u16) -
     let mut rows = [0usize; 128];
     for ph in 0..phases {
         let fine = vib_fine(i, ph);
-        let at = o.len;
-        for v in r.lo..=r.hi {
+        let mut new = [0u8; 256];
+        for (k, v) in (r.lo..=r.hi).enumerate() {
             let t = vib_period(osc, v, fine);
-            o.push(t.map_or(0, |t| t as u8))?;
-            o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+            new[2 * k] = t.map_or(0, |t| t as u8);
+            new[2 * k + 1] = t.map_or(0xFF, |t| (t >> 8) as u8);
         }
+        let new = &new[..2 * notes];
         // The same row as an earlier phase (no vibrato yet, or a repeat): share it.
-        let row = rows[..ph].iter().copied().find(|&p| o.buf[p..p + 2 * notes] == o.buf[at..at + 2 * notes]);
-        let row = match row {
-            Some(p) => {
-                o.len = at;
-                p
+        let row = match rows[..ph].iter().copied().find(|&p| &o.buf[p..p + 2 * notes] == new) {
+            Some(p) => p,
+            None => {
+                let at = o.len;
+                for &b in new {
+                    o.push(b)?;
+                }
+                at
             }
-            None => at,
         };
         rows[ph] = row;
-        o.set16(ptrs + 2 * ph, base + row as u16);
+        o.set16(ptrs + 2 * ph, at_addr(base, row)?);
     }
     Ok(())
 }
