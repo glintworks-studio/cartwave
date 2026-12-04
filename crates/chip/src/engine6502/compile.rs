@@ -41,6 +41,9 @@ pub struct FrameTick {
     /// A note is still running if it ends after this (the loop start on
     /// the first tick after a wrap, else `pos`).
     pub from: f64,
+    /// `false`: stopped; every lane releases (its tail plays out), as the
+    /// driver does with no note auditioned (`Driver::preview`, which only
+    /// the editor has).
     pub playing: bool,
 }
 
@@ -357,9 +360,6 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
     let vrc6 = uses_vrc6(inp);
     let h = Header::new(vrc6);
     let lanes = h.lanes as usize;
-    if ticks.iter().any(|t| !t.playing) {
-        return Err(CompileError::Unsupported("stopping (T47b)"));
-    }
     // Nothing past $FFFF: the data must fit the address space from `base`.
     let room = (0x10000 - base as usize).min(out.len());
     let mut o = Out { buf: &mut out[..room], len: 0 };
