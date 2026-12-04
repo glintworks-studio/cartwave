@@ -383,7 +383,7 @@ impl Automation {
     }
 
     /// The registry parameter for an owner's lane (`None`: the owner has no
-    /// such parameter now, e.g. a locked track's fader).
+    /// such parameter now, e.g. a channel track's fader).
     pub fn param_of(lanes: &[Lane], owner: AutoOwner, id: &str) -> Option<Param> {
         registry_for(lanes, owner)?.into_iter().find(|p| p.id == id)
     }
@@ -392,7 +392,10 @@ impl Automation {
     /// parameters the track has now, never an overridden one.
     pub fn engine_track(&self, lane: &Lane, t: crate::state::Target) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
         let owner = AutoOwner::Track(lane.id);
-        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.console(t).is_some() });
+        // The lanes the track shows; on the console its studio features
+        // aren't heard (they would have moved it off the console: `console`).
+        let reg = params::registry(Owner::Track { kind: lane.voice, channel: lane.channel.is_some() });
+        let on_console = self.console(lane, t).is_some();
         let mut envs = Vec::new();
         let mut pts = Vec::new();
         for ((o, id), e) in &self.envs {
@@ -400,11 +403,50 @@ impl Automation {
                 continue;
             }
             let Some(p) = reg.iter().find(|p| p.id == id) else { continue };
+            if on_console && studio_only(p.id) {
+                continue;
+            }
             let Some(target) = target_of(p.id, lane.voice) else { continue };
             envs.push(AutoEnv { target, start: pts.len() as u32, len: e.points.len() as u32 });
             pts.extend(to_auto(&e.points));
         }
         (envs, pts)
+    }
+
+    /// Where track `lane` plays under target `t`: its console channel, unless
+    /// its own fields or its automation make it a studio track. Phase A spec
+    /// K-08 and K-06: a pan envelope that leaves the centre, or Unison above
+    /// 1 or Drift above 0, is a studio feature, as the same pan knob or dial
+    /// is (`Lane::console_by_fields`); the track plays as a studio track,
+    /// where the envelope is heard, and the checker marks it.
+    pub fn console(&self, lane: &Lane, t: crate::state::Target) -> Option<usize> {
+        lane.console_by_fields(t).filter(|_| self.studio_feature(lane.id).is_none())
+    }
+
+    /// The studio feature track `id`'s automation plays, if any (the engine's
+    /// own envelopes: not an overridden one). Between two points an envelope
+    /// never leaves their values, so the points are enough. No allocation.
+    #[cold]
+    #[inline(never)]
+    pub fn studio_feature(&self, id: u32) -> Option<&'static str> {
+        use engine::studio::{DRIFT_MAX, PAN_MAX, UNISON_MAX};
+        let owner = AutoOwner::Track(id);
+        for ((o, pid), e) in self.envs.range((owner, String::new())..) {
+            if *o != owner {
+                break;
+            }
+            let any = |f: &dyn Fn(f32) -> bool| e.points.iter().any(|p| f(p.v));
+            let what = match pid.as_str() {
+                "track.pan" if any(&|v| chip::auto::quantise(v, -(PAN_MAX as i32), PAN_MAX as i32) != 0) => "pan automation",
+                "voice.unison" if any(&|v| chip::auto::quantise(v, 1, UNISON_MAX as i32) > 1) => "Unison automation",
+                "voice.drift" if any(&|v| chip::auto::quantise(v, 0, DRIFT_MAX as i32) > 0) => "Drift automation",
+                _ => continue,
+            };
+            if !self.overridden.iter().any(|(oo, i)| *oo == owner && i == pid) {
+                return Some(what);
+            }
+        }
+        None
     }
 
     /// The Main gain's envelope for the engine (dB), unless overridden.
@@ -433,8 +475,8 @@ impl Automation {
     /// The lanes track `l` shows in Automation Mode, in order: the project's,
     /// or else its default lane; only parameters it has now. No allocation.
     pub fn lanes_of<'a>(&'a self, l: &Lane) -> impl Iterator<Item = &'a String> + use<'a> {
-        let (owner, kind, locked) = (AutoOwner::Track(l.id), l.voice, l.channel.is_some());
-        let valid = move |id: &&String| valid_for(id, kind, locked);
+        let (owner, kind, channel) = (AutoOwner::Track(l.id), l.voice, l.channel.is_some());
+        let valid = move |id: &&String| valid_for(id, kind, channel);
         let shown = self.shown.get(&owner).map_or(&[][..], Vec::as_slice);
         let list = if shown.iter().any(|id| valid(&id)) { shown } else { self.by_default.get(&owner).map_or(&[][..], std::slice::from_ref) };
         list.iter().filter(valid)
@@ -450,7 +492,7 @@ impl Automation {
 
     /// Automation Mode's first look: a track showing no lane gets one, its
     /// first automated parameter, else its first parameter (the fader on a
-    /// studio track, a channel control on a locked one). Main too (the
+    /// studio track, a channel control on a channel track). Main too (the
     /// reference: every track, Main's among them, has its main lane; manual
     /// 26.5.2). View state: the saved lanes (`shown`) stay as they are.
     pub fn default_lanes(&mut self, lanes: &[Lane]) {
@@ -588,14 +630,15 @@ pub fn draw_mark(canvas: &vizia::vg::Canvas, c: (f32, f32), s: f32, overridden: 
     canvas.draw_circle(c, crate::theme::tokens::AUTO_MARK_D * 0.5 * s, &crate::views::gfx::fill(col));
 }
 
-/// Whether a track of `kind` (locked or not) has parameter `id`: the
+/// Whether a track of `kind` (on a channel or not) has parameter `id`: the
 /// registry's rule without building it (no allocation: the arrangement asks
 /// for every row on every frame in Automation Mode). Kept equal to
 /// `params::registry` by `valid_for_matches_the_registry`.
-pub fn valid_for(id: &str, kind: chip::voice::VoiceKind, locked: bool) -> bool {
+pub fn valid_for(id: &str, kind: chip::voice::VoiceKind, channel: bool) -> bool {
     use chip::voice::VoiceKind as K;
     match id {
-        "track.gain" | "track.pan" | "track.active" | "voice.unison" | "voice.detune" | "voice.drift" => !locked,
+        "track.gain" | "track.active" => !channel,
+        "track.pan" | "voice.unison" | "voice.detune" | "voice.drift" => true,
         "macro.arpeggio" | "macro.pitch" | "macro.vibrato" => true,
         "macro.volume" => kind != K::Triangle,
         "macro.gate" => kind == K::Triangle,
@@ -605,13 +648,20 @@ pub fn valid_for(id: &str, kind: chip::voice::VoiceKind, locked: bool) -> bool {
     }
 }
 
+/// The parameters a track on the console never hears: its studio features
+/// (K-08, K-06). An envelope of one that leaves its neutral value moves the
+/// track off the console (`Automation::console`).
+pub fn studio_only(id: &str) -> bool {
+    matches!(id, "track.pan" | "voice.unison" | "voice.detune" | "voice.drift")
+}
+
 /// An owner's registry (`None`: a track that doesn't exist).
 pub fn registry_for(lanes: &[Lane], owner: AutoOwner) -> Option<Vec<Param>> {
     match owner {
         AutoOwner::Main => Some(params::registry(Owner::Main)),
         AutoOwner::Track(id) => {
             let l = lanes.iter().find(|l| l.id == id)?;
-            Some(params::registry(Owner::Track { kind: l.voice, locked: l.channel.is_some() }))
+            Some(params::registry(Owner::Track { kind: l.voice, channel: l.channel.is_some() }))
         }
     }
 }
@@ -855,27 +905,67 @@ mod tests {
         assert!(!a.override_key(&(AutoOwner::Track(5), "track.pan".into())), "nothing to override without an envelope");
     }
 
-    /// AU-08: a locked track has no fader or pan lane (the envelope is kept,
-    /// unheard), and no lane for a parameter its channel lacks.
+    /// AU-08 (T58b, phase A spec K-08): a channel track has no fader or
+    /// track-switch lane (the envelope is kept, unheard), nor a lane for a
+    /// parameter its channel lacks; it has a pan lane, unheard on the console.
     #[test]
-    fn au08_locked_tracks_have_no_fader_or_pan_lanes() {
+    fn au08_channel_tracks_have_no_fader_lane() {
         use chip::voice::VoiceKind;
         let mut lane = crate::state::Lane::studio(3, VoiceKind::Triangle, "T".into(), crate::theme::tokens::Rgba::hex(0x4FA8E0));
         let mut a = Automation::default();
         *a.edit(&(AutoOwner::Track(3), "track.gain".into())) = env(&[(0, -6.0)]);
         *a.edit(&(AutoOwner::Track(3), "macro.gate".into())) = env(&[(0, 1.0)]);
+        *a.edit(&(AutoOwner::Track(3), "track.pan".into())) = env(&[(0, 0.0)]);
         lane.channel = None;
-        assert_eq!(a.engine_track(&lane, crate::state::Target::FamicomVrc6).0.len(), 2, "studio: fader and gate");
+        assert_eq!(a.engine_track(&lane, crate::state::Target::FamicomVrc6).0.len(), 3, "studio: fader, pan and gate");
         lane.channel = Some(chip::driver::LANE_TRI);
+        assert_eq!(a.console(&lane, crate::state::Target::FamicomVrc6), Some(chip::driver::LANE_TRI), "a centred pan envelope keeps it on the console");
         let (envs, _) = a.engine_track(&lane, crate::state::Target::FamicomVrc6);
-        assert_eq!(envs.len(), 1, "locked: the gate only");
+        assert_eq!(envs.len(), 1, "on the console: the gate only");
         assert_eq!(envs[0].target, AutoTarget::MacroGate);
         let lanes = vec![lane];
         assert!(Automation::param_of(&lanes, AutoOwner::Track(3), "track.gain").is_none());
-        assert!(Automation::param_of(&lanes, AutoOwner::Track(3), "track.pan").is_none());
+        assert!(Automation::param_of(&lanes, AutoOwner::Track(3), "track.active").is_none());
+        assert!(Automation::param_of(&lanes, AutoOwner::Track(3), "track.pan").is_some(), "pan: a lane (K-08)");
         assert!(Automation::param_of(&lanes, AutoOwner::Track(3), "chip.duty").is_none(), "the triangle has no duty");
         assert!(Automation::param_of(&lanes, AutoOwner::Track(3), "macro.volume").is_none(), "nor a volume");
-        assert!(a.has(AutoOwner::Track(3), "track.gain"), "kept for an unlock");
+        assert!(a.has(AutoOwner::Track(3), "track.gain"), "kept");
+    }
+
+    /// T58b (phase A spec K-08, K-06): an envelope that takes a channel
+    /// track's pan off centre, or its Unison above 1, or its Drift above 0,
+    /// plays it as a studio track, where the envelope is heard; overridden,
+    /// the track's own value decides again. A studio feature of the track's
+    /// own (static pan) still counts with no automation.
+    #[test]
+    fn studio_automation_moves_a_channel_track_off_the_console() {
+        use crate::state::Target;
+        use chip::voice::VoiceKind;
+        let t = Target::FamicomVrc6;
+        let mut lane = crate::state::Lane::studio(4, VoiceKind::Pulse, "P".into(), crate::theme::tokens::Rgba::hex(0x4FA8E0));
+        lane.channel = Some(chip::driver::LANE_P1);
+        for (id, pts) in [("track.pan", [(0, 0.0), (960, 30.0)]), ("voice.unison", [(0, 1.0), (960, 2.0)]), ("voice.drift", [(0, 0.0), (960, 3.0)])] {
+            let mut a = Automation::default();
+            let k = (AutoOwner::Track(4), id.to_string());
+            *a.edit(&k) = env(&[pts[0]]);
+            assert_eq!(a.console(&lane, t), Some(chip::driver::LANE_P1), "{id} at its neutral value: on the console");
+            assert!(a.engine_track(&lane, t).0.is_empty(), "{id}: not heard on the console");
+            *a.edit(&k) = env(&pts);
+            assert!(a.studio_feature(4).is_some(), "{id}");
+            assert_eq!(a.console(&lane, t), None, "{id}: a studio track");
+            assert_eq!(a.engine_track(&lane, t).0.len(), 1, "{id}: heard as a studio track");
+            assert!(a.override_key(&k));
+            assert_eq!(a.console(&lane, t), Some(chip::driver::LANE_P1), "{id} overridden: the track's own value decides");
+        }
+        // Detune alone is no studio feature (as the dial: `Lane::studio_feature`).
+        let mut a = Automation::default();
+        *a.edit(&(AutoOwner::Track(4), "voice.detune".into())) = env(&[(0, 20.0)]);
+        assert_eq!(a.console(&lane, t), Some(chip::driver::LANE_P1));
+        // Another track's envelope changes nothing.
+        *a.edit(&(AutoOwner::Track(5), "track.pan".into())) = env(&[(0, 50.0)]);
+        assert_eq!(a.console(&lane, t), Some(chip::driver::LANE_P1));
+        lane.pan = 10;
+        assert_eq!(a.console(&lane, t), None, "the pan knob alone, as before");
     }
 
     #[test]
@@ -885,10 +975,10 @@ mod tests {
             "macro.volume", "macro.arpeggio", "macro.pitch", "macro.vibrato", "macro.duty", "macro.gate", "voice.unison", "voice.detune", "voice.drift", "main.gain",
         ];
         for kind in chip::voice::VoiceKind::ALL {
-            for locked in [false, true] {
-                let reg = params::registry(Owner::Track { kind, locked });
+            for channel in [false, true] {
+                let reg = params::registry(Owner::Track { kind, channel });
                 for id in ids {
-                    assert_eq!(valid_for(id, kind, locked), reg.iter().any(|p| p.id == id), "{kind:?} locked {locked} {id}");
+                    assert_eq!(valid_for(id, kind, channel), reg.iter().any(|p| p.id == id), "{kind:?} channel {channel} {id}");
                 }
             }
         }
@@ -896,7 +986,7 @@ mod tests {
 
     #[test]
     fn norm_and_denorm_round_trip_and_snap() {
-        let reg = params::registry(Owner::Track { kind: chip::voice::VoiceKind::Pulse, locked: true });
+        let reg = params::registry(Owner::Track { kind: chip::voice::VoiceKind::Pulse, channel: true });
         let duty = reg.iter().find(|p| p.id == "chip.duty").unwrap();
         assert_eq!(denorm(duty, norm(duty, 2.0)), 2.0);
         assert_eq!(denorm(duty, 0.4), 1.0, "snaps to a step");

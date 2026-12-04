@@ -378,17 +378,18 @@ fn files(cx: &mut Context, st: &Settings) {
 }
 
 fn warnings(cx: &mut Context, st: &Settings) {
-    if st.silenced.is_empty() {
+    let any = crate::warn::rows(&st.silenced).next().is_some();
+    if !any {
         note(cx, "Every warning is on: nothing was turned off with \"Don't ask again\".");
     }
-    for id in &st.silenced {
+    for id in crate::warn::rows(&st.silenced) {
         let id = id.clone();
         row(cx, &crate::warn::describe(&id), |cx| {
             choice(cx, "Reset", false, true, set(Set::Unsilence(id)));
         });
     }
     row(cx, "", |cx| {
-        choice(cx, "Reset all warnings", false, !st.silenced.is_empty(), set(Set::UnsilenceAll));
+        choice(cx, "Reset all warnings", false, any, set(Set::UnsilenceAll));
     });
 }
 
@@ -422,7 +423,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
         } else if b.over() {
             note(cx, "Over budget: more tracks than real channels of a type.");
         } else if !b.rows.is_empty() {
-            note(cx, "All tracks locked and within budget: the song plays on the real hardware.");
+            note(cx, "Every track on a channel and within budget: the song plays on the real hardware.");
         }
     });
     Binding::new(cx, s.filter_state, move |cx| {

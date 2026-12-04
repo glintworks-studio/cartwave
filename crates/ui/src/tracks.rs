@@ -67,7 +67,7 @@ pub fn channel_badge(c: usize) -> &'static str {
     ["2A03 P1", "2A03 P2", "2A03 TRI", "2A03 NOI", "2A03 DPCM", "VRC6 P1", "VRC6 P2", "VRC6 SAW"][c.min(7)]
 }
 
-/// A channel's full name ("2A03 Pulse 1"): the lock menu and hover help.
+/// A channel's full name ("2A03 Pulse 1"): the channel menu and hover help.
 pub fn channel_name(c: usize) -> &'static str {
     ["2A03 Pulse 1", "2A03 Pulse 2", "2A03 Triangle", "2A03 Noise", "2A03 DPCM", "VRC6 Pulse 1", "VRC6 Pulse 2", "VRC6 Saw"][c.min(7)]
 }
@@ -216,7 +216,7 @@ pub fn audible(a: &Arrangement, mute: &TrackSet, solo: &TrackSet) -> Vec<bool> {
 pub fn console_mute(a: &Arrangement, t: Target, heard: &[bool]) -> u8 {
     let mut m = 0u8;
     for (l, &h) in a.lanes.iter().zip(heard) {
-        if let (Some(c), false) = (l.console(t), h) {
+        if let (Some(c), false) = (a.console(l, t), h) {
             m |= 1 << c;
         }
     }
@@ -472,7 +472,7 @@ impl Arrangement {
     pub fn console_params(&self, t: Target) -> engine::Params {
         let mut p = engine::Params::default();
         for l in &self.lanes {
-            if let Some(c) = l.console(t) {
+            if let Some(c) = self.console(l, t) {
                 p.values[c] = l.params;
             }
         }
@@ -484,7 +484,7 @@ impl Arrangement {
     pub fn gains(&self, t: Target) -> [f32; 8] {
         let mut g = [1.0; 8];
         for l in &self.lanes {
-            if let Some(c) = l.console(t) {
+            if let Some(c) = self.console(l, t) {
                 g[c] = db_to_gain(l.vol_db);
             }
         }
@@ -497,13 +497,13 @@ impl Arrangement {
     pub fn rack_shape(&self, t: Target) -> Vec<RackSlot> {
         // Runs on every content change (each frame of a note drag): nothing
         // to resolve or build without studio tracks (B4A-D26).
-        if self.lanes.iter().all(|l| l.console(t).is_some()) {
+        if self.lanes.iter().all(|l| self.console(l, t).is_some()) {
             return Vec::new();
         }
         let snap = self.studio_lanes(t, &self.resolved_clips(), &crate::instruments::bank(&self.instruments, None));
         self.lanes
             .iter()
-            .filter(|l| l.console(t).is_none())
+            .filter(|l| self.console(l, t).is_none())
             .map(|l| {
                 // Unison voices come from the track's pool (and count against
                 // its Voices cap): each note needs `unison` of them.
@@ -520,7 +520,7 @@ impl Arrangement {
         self.lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.console(t).is_none())
+            .filter(|(_, l)| self.console(l, t).is_none())
             .map(|(i, l)| {
                 let notes: Vec<(u32, Vec<engine::NoteInput>)> = clips
                     .iter()
@@ -549,7 +549,7 @@ impl Arrangement {
             .map(|c| c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect())
             .collect();
         let console = clips.iter().zip(&notes).filter_map(|(c, n)| {
-            let chan = self.lanes.get(c.lane)?.console(t)?;
+            let chan = self.lanes.get(c.lane).and_then(|l| self.console(l, t))?;
             Some(ClipInput {
                 lane: chan,
                 start: c.start_ticks,
@@ -561,7 +561,7 @@ impl Arrangement {
         });
         let mut lane_inst = [chip::instrument::NONE; engine::LANES];
         for (i, l) in self.lanes.iter().enumerate() {
-            if let Some(c) = l.console(t) {
+            if let Some(c) = self.console(l, t) {
                 lane_inst[c] = b.of(self.instruments.lane_id(i));
             }
         }
@@ -575,7 +575,7 @@ impl Arrangement {
             if envs.is_empty() {
                 continue;
             }
-            match l.console(t) {
+            match self.console(l, t) {
                 Some(c) => {
                     let base = auto_points.len() as u32;
                     auto[c] = envs.into_iter().map(|e| chip::auto::AutoEnv { start: e.start + base, ..e }).collect();
@@ -605,7 +605,7 @@ impl Arrangement {
 /// is mono. Exports follow it: a mono WAV (byte-identical to before) or a
 /// stereo one, the mix and every stem alike.
 pub fn channels(a: &Arrangement, t: Target) -> u16 {
-    if a.lanes.iter().any(|l| l.console(t).is_none() && l.pan != 0) || crate::export::pan_automated(a, t) {
+    if a.lanes.iter().any(|l| a.console(l, t).is_none() && l.pan != 0) || crate::export::pan_automated(a, t) {
         2
     } else {
         1
@@ -794,13 +794,13 @@ mod tests {
     fn a_studio_feature_plays_a_channel_track_as_a_studio_track() {
         let mut a = Arrangement::empty();
         a.add_clip(0, 0, 960);
-        assert_eq!(a.lanes[0].console(Target::FamicomVrc6), Some(0));
+        assert_eq!(a.console(&a.lanes[0], Target::FamicomVrc6), Some(0));
         assert!(a.rack_shape(Target::FamicomVrc6).is_empty(), "every track on the console");
         for f in [|l: &mut Lane| l.unison.voices = 2, |l: &mut Lane| l.unison.drift = 3, |l: &mut Lane| l.pan = 10] {
             let mut b = a.clone();
             f(&mut b.lanes[0]);
             assert_eq!(b.lanes[0].channel, Some(0), "it keeps its channel");
-            assert_eq!(b.lanes[0].console(Target::FamicomVrc6), None);
+            assert_eq!(b.console(&b.lanes[0], Target::FamicomVrc6), None);
             assert!(b.lanes[0].studio_feature().is_some());
             assert_eq!(b.rack_shape(Target::FamicomVrc6).iter().map(|r| r.id).collect::<Vec<_>>(), vec![b.lanes[0].id], "a studio track");
             assert_eq!(b.console_params(Target::FamicomVrc6).values[0], engine::Params::default().values[0], "not on the console");
@@ -810,7 +810,7 @@ mod tests {
         // Detune alone (one voice) is never heard: not a studio feature.
         let mut b = a.clone();
         b.lanes[0].unison.detune = 20;
-        assert_eq!(b.lanes[0].console(Target::FamicomVrc6), Some(0));
+        assert_eq!(b.console(&b.lanes[0], Target::FamicomVrc6), Some(0));
         // A muted studio-routed channel track isn't in the console mute mask.
         b.lanes[0].pan = -5;
         let heard: Vec<bool> = (0..b.lanes.len()).map(|i| i != 0).collect();

@@ -242,8 +242,9 @@ impl Lane {
     /// and unison), exactly as the same track with no channel. It keeps its
     /// channel either way, and is never silenced or dimmed for it (the owner's
     /// decision of 2026-12-04; VISION.md: nothing is dimmed for being "not
-    /// hardware").
-    pub fn console(&self, t: Target) -> Option<usize> {
+    /// hardware"). By the track's own fields only: its automation can make it
+    /// a studio track too, so where it plays is [`Arrangement::console`].
+    pub fn console_by_fields(&self, t: Target) -> Option<usize> {
         self.channel.filter(|&c| t.has_channel(c) && self.studio_feature().is_none())
     }
 
@@ -644,8 +645,8 @@ pub enum SubMenu {
     Grid,
     /// Insert Track ▸ (the voice types).
     InsertTrack,
-    /// Lock ▸ (the badge's menu) for a track.
-    Lock(usize),
+    /// Channel ▸ (the badge's menu) for a track.
+    Channel(usize),
     /// Voices ▸ (a studio track's polyphony cap).
     Voices(usize),
     /// Insert Shape ▸ (an automation lane).
@@ -759,6 +760,13 @@ pub struct Arrangement {
 }
 
 impl Arrangement {
+    /// Where track `l` plays under target `t` (phase A spec §2): its
+    /// console channel, unless its fields or its automation make it a studio
+    /// track (`Automation::console`, K-08, K-06).
+    pub fn console(&self, l: &Lane, t: Target) -> Option<usize> {
+        self.automation.console(l, t)
+    }
+
     /// An empty legacy project: the 8 lanes (each locked to its channel, on
     /// the default band's channel controls) and no clips.
     pub fn empty() -> Self {
@@ -1037,7 +1045,7 @@ impl Arrangement {
         // The track layout decides where every clip plays (console channel or
         // studio voices).
         for l in &self.lanes {
-            (l.id, l.channel, l.console(t), l.voice, l.voices, l.unison.voices, l.unison.drift, l.pan == 0).hash(&mut h);
+            (l.id, l.channel, self.console(l, t), l.voice, l.voices, l.unison.voices, l.unison.drift, l.pan == 0).hash(&mut h);
         }
         self.editing.hash(&mut h);
         self.editing_notes.hash(&mut h);

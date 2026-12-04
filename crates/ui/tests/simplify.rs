@@ -7,7 +7,7 @@ use ui::params::{registry, Owner, Param};
 use ui::simplify::{apply, simplify, LaneTime, TOLERANCE};
 
 fn param(id: &str) -> Param {
-    let t = Owner::Track { kind: chip::voice::VoiceKind::Pulse, locked: false };
+    let t = Owner::Track { kind: chip::voice::VoiceKind::Pulse, channel: false };
     registry(t).into_iter().chain(registry(Owner::Main)).find(|p| p.id == id).unwrap()
 }
 

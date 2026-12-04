@@ -830,7 +830,7 @@ impl AppState {
                     MenuItem::new(MenuAction::DuplicateTrack(lane), "Duplicate Track"),
                     MenuItem::new(MenuAction::DeleteTrack(lane), "Delete Track").off_if(n <= 1, "A project keeps at least one track."),
                     MenuItem::sep(),
-                    MenuItem::new(MenuAction::Sub(SubMenu::Lock(lane)), "Lock"),
+                    MenuItem::new(MenuAction::Sub(SubMenu::Channel(lane)), "Channel"),
                 ];
                 // A studio track's polyphony cap (a locked track is monophonic: no row).
                 if !locked {
@@ -967,7 +967,7 @@ impl AppState {
             }
             SubMenu::InsertTrack => chip::voice::VoiceKind::ALL.iter().map(|&k| MenuItem::new(MenuAction::InsertTrack(k), crate::tracks::kind_name(k))).collect(),
             SubMenu::Shapes(at) => self.s.arrangement.with_untracked(|a| crate::lane_shapes::menu(a, at)),
-            SubMenu::Lock(lane) => self.channel_menu_items(lane),
+            SubMenu::Channel(lane) => self.channel_menu_items(lane),
             SubMenu::Voices(lane) => {
                 let cur = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(0, |l| l.voices));
                 [0u16, 1, 2, 3, 4, 6, 8, 12, 16]

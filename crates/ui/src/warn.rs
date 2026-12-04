@@ -81,6 +81,14 @@ impl WarnKind {
         }
     }
 
+    /// Whether this warning still asks. Phase A (T45) retired the questions
+    /// about a chord, a range and a DPCM row on a channel track: the checker
+    /// marks them instead (UX.md M7). Their stored answers stay in the
+    /// settings file, unused.
+    pub fn asks(self) -> bool {
+        !matches!(self, WarnKind::Chord | WarnKind::Range | WarnKind::Dpcm)
+    }
+
     pub const ALL: [WarnKind; 7] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::MidiImport, WarnKind::StudioPreset, WarnKind::Budget];
 }
 
@@ -98,6 +106,16 @@ pub fn remembered(silenced: &[String], kind: WarnKind) -> Option<Choice> {
         "fit" => Some(Choice::Fit),
         "fitarp" => Some(Choice::FitArp),
         _ => None,
+    })
+}
+
+/// Settings > Warnings: the stored entries that still mean something, a row
+/// each (T58b: an answer to a question that no longer asks, or to an unknown
+/// one, has nothing to reset; it stays in the file).
+pub fn rows(silenced: &[String]) -> impl Iterator<Item = &String> {
+    silenced.iter().filter(|e| {
+        let id = e.split_once('=').map_or(e.as_str(), |(id, _)| id);
+        WarnKind::ALL.iter().any(|k| k.id() == id && k.asks())
     })
 }
 
@@ -242,5 +260,25 @@ mod tests {
         assert_eq!(remembered(&s, WarnKind::Range), None);
         assert!(describe(&s[0]).contains("always Fit to hardware"));
         assert_eq!(describe("old-id"), "old-id");
+    }
+
+    /// T58b: Settings > Warnings lists only questions that still ask; the
+    /// retired ones (checker marks since T45) and unknown ids have no row.
+    #[test]
+    fn settings_rows_are_questions_that_still_ask() {
+        let s = vec![
+            silenced_entry(WarnKind::Chord, Choice::Fit),
+            silenced_entry(WarnKind::Range, Choice::Fit),
+            silenced_entry(WarnKind::Dpcm, Choice::Fit),
+            silenced_entry(WarnKind::StudioPreset, Choice::Studio),
+            silenced_entry(WarnKind::Budget, Choice::Studio),
+            "old-id".to_string(),
+        ];
+        let rows: Vec<String> = rows(&s).map(|e| describe(e)).collect();
+        assert_eq!(rows, vec!["A studio preset chosen for a channel track: always Make studio track", "An authentic preset with no free channel: always Load as studio track"]);
+        assert!(s[3].ends_with("=unlock"), "the stored key stays \"unlock\" (settings files)");
+        for k in WarnKind::ALL {
+            assert!(!k.label().to_lowercase().contains("lock"), "{k:?}");
+        }
     }
 }

@@ -140,6 +140,27 @@ B4A-D1): the Main row follows the prompt's text on the E1 grid (B4A-D15).
 | **Main header** | No number, no M/S. "Main" in the name's place (Inter 600 14 `#E6E6E6`); an `OUT` badge in the badge's place and the output device after it (Inter 500 12 `#808080`, ellipsis); PEAK in column A: label Inter 600 10 tracked .1em `#808080` at y 16, value Inter 600 12 `#E6E6E6` at y 32 (dBFS, one decimal, `−inf`); the master fader in column B (the tracks' meter-fader) with its dB value. It follows the header layouts (side, strip order, width) |
 | **Main lane** | `#0D0D0D`, bar lines `#262626`, beat lines `#1D1D1D` (from 48 px per bar), the playhead 1 px `#E6E6E6` at 85%; nothing else (Batch 5: master automation) |
 
+## 4c. The checker's marks and report panel (phase A: T58, T58b)
+
+Replaces the locked states of §4b (the badge's lock glyph and the locked header are gone, T45/T58).
+Code: `views/piano_roll.rs`, `views/chrome.rs` (`WARN_INK`, `draw_warn_mark`), `views/report.rs`,
+`theme/style.css` ("Checker report panel").
+
+| Element | Spec |
+|---|---|
+| **Amber** | `#F0A23A` (`WARN_INK`, the status bar's): the only colour of a mark. Nothing is dimmed |
+| **Marked note** | A 2 px underline (at most 40% of the note's height) in amber, inset 1 px at each end, at the note's bottom edge; the note keeps its colour and selection ring |
+| **Badge, device header, strip** | The 9 × 8 amber warning triangle (`draw_warn_mark`) and, on the badge, an amber 1 px ring |
+| **Report panel** | A modal over the window, 820 px wide (`.report-dialog`), 24 px under the top bar, centred; title `CHECKER · n mark(s): …` (section title); a list 360 px high; buttons in a row under it (Fit all to hardware, highlighted, when any row has a Fit; Close) |
+| **Report row** | Padding 4 px top and bottom, gap 10 px, centred vertically: the rule (44 px wide, Inter 600 11; amber for a Mark, `--text-lo` `#808080` for Info), where (Inter 600 11, `--text-hi`; `--text-mid` on Info) over the message (Inter 11, `--text-mid` `#9A9A9A`, wraps), then Go to and Fit (`.btn`) at the right |
+| **Authentic presets** | No glyph before the name (browser rows, preset picker, device preset field, the Hardware folder): the name starts where every other preset's does (T58b) |
+
+**Open for Design (T58b, measured):** the amber underline on a lime note is about **1.0:1** in
+luminance contrast (WCAG ratio, amber `#F0A23A` against the legacy Pulse lime `#C9D24A` darkened 12%
+at the note's bottom: 1.00; against the body 1.29; the toggle lime `#C7D74E`: 1.03; a note at
+volume 0: 2.4; Sky `#4FA8E0`: 1.58). It is seen by hue only. Whether it needs a dark keyline or
+another treatment is Sam's call.
+
 ## 5. Lanes and clips
 
 Rows alternate `#171717` / `#141414` over their `#1A1A1A` hairline, each as tall as its track

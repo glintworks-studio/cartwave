@@ -356,11 +356,11 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Targe
             match chan {
                 Some(c) if (!onto || a.lanes[lane].channel.is_none()) && a.lanes[lane].voice == VoiceKind::of_lane(c) && a.channel_owner(crate::ids::Chan(c)).is_none() => {
                     a.set_channel(lane, c);
-                    how.push_str(&format!("locked to {}", crate::tracks::channel_name(c)));
+                    how.push_str(&format!("on {}", crate::tracks::channel_name(c)));
                 }
                 None => how.push_str("no free channel: a studio track"),
                 // The part's own track (dropped onto) can't take the channel.
-                Some(_) => how.push_str("its track can't lock there: a studio track"),
+                Some(_) => how.push_str("its track can't take that channel: a studio track"),
             }
         }
         let first = part.first;
@@ -500,6 +500,6 @@ mod tests {
         let locks: Vec<Option<usize>> = lanes.iter().map(|&l| a.lanes[l].channel).collect();
         assert_eq!(locks, vec![Some(0), Some(1), Some(5), Some(6), Some(7)], "{rep}");
         assert_eq!(a.lanes[lanes[4]].voice, VoiceKind::Saw);
-        assert!(rep.contains("locked to"), "{rep}");
+        assert!(rep.contains("on 2A03 Pulse 1"), "{rep}");
     }
 }
