@@ -650,6 +650,12 @@ impl PianoRoll {
     fn double_click(&mut self, cx: &mut EventContext, cid: u32, lane: usize, m: &Map) {
         let (x, y) = Self::local(cx);
         let hit = self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| Self::hit_note(c, m, x, y)));
+        // Dev: what a double-click in the grid found (T41: which view got it,
+        // where, and the note it hit, if any).
+        if crate::dev::enabled() {
+            let notes = self.s.arrangement.with_untracked(|a| a.clip(cid).map(|c| c.notes.len()).unwrap_or(0));
+            eprintln!("dev: piano double-click {:?} at {x:.1} {y:.1} row {:?} tick {:.0}: hit {hit:?} of {notes} notes", cx.current(), m.row_at(y), m.tick_at(x));
+        }
         if let Some((id, _)) = hit {
             self.edit(cid, |c| notes::delete(&mut c.notes, &[id]));
             self.s.piano.update(|p| p.sel.retain(|s| *s != id));

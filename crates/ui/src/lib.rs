@@ -7,6 +7,7 @@ mod autosave;
 pub mod bank;
 pub mod collections;
 pub mod dev;
+pub mod hover;
 pub mod preset_ui;
 pub mod draw_hold;
 pub mod edit;
@@ -2504,6 +2505,8 @@ pub fn build_ui(cx: &mut Context) {
     register_fonts(cx);
     add_styles(cx);
     cx.emit(EnvironmentEvent::SetTooltipDelay(TOOLTIP_DELAY));
+    dev::log_mouse(cx);
+    hover::find_view_on_return(cx);
 
     // The default chip; the default output filter follows it.
     let chip = SoundChip::WithVrc6;
