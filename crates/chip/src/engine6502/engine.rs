@@ -50,9 +50,13 @@
 //! marks the control byte stale, so the next one computes it. Each shortcut
 //! gives exactly the writes the full computation would.
 //!
-//! Not yet (ticket T47b): frame-tick automation,
-//! the song's loop, the 4-bar seek snapshots, and leaving out the code of
-//! features a song doesn't use (beyond the VRC6's, which only its build has).
+//! The song's loop is a stream event (`EV_LOOP`, `compile::compile_loop`);
+//! seek snapshots are the machine's (`super::Machine::snapshot`); the
+//! listing is [`Engine::listing`]. Not yet (T59 leaves them): frame-tick
+//! automation, and leaving out the code of features a song doesn't use
+//! (beyond the VRC6's, which only its build has). The 2A03 build is at
+//! its 2,500-byte budget with every feature, so automation first needs
+//! room.
 
 use super::asm::{Addr, Am, Am::*, Asm, Label, Op::*};
 
