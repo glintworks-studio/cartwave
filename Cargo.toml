@@ -28,3 +28,13 @@ vizia_storage = { git = "https://github.com/jeffreyfrederick/vizia", rev = "0459
 vizia_input = { git = "https://github.com/jeffreyfrederick/vizia", rev = "045969684bd7de15d1aa76192d61d9a9ed6861df" }
 vizia_window = { git = "https://github.com/jeffreyfrederick/vizia", rev = "045969684bd7de15d1aa76192d61d9a9ed6861df" }
 vizia_id = { git = "https://github.com/jeffreyfrederick/vizia", rev = "045969684bd7de15d1aa76192d61d9a9ed6861df" }
+
+# Debug and test builds: the audio crates optimised, so the debug test run isn't spent in unoptimised rendering (T37).
+# Debug assertions and overflow checks stay on. Release, the build that ships, is unchanged. `[profile.test.package.*]`
+# alone isn't enough: it reaches only the crates' own unit-test binaries, while the integration tests link the dev-profile
+# libraries.
+[profile.dev.package.chip]
+opt-level = 3
+
+[profile.dev.package.engine]
+opt-level = 3
