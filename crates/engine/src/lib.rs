@@ -9,6 +9,7 @@
 
 pub mod alloc_check;
 pub mod command;
+pub mod console;
 pub mod env;
 pub mod core;
 pub mod cpu;

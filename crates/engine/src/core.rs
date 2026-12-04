@@ -814,4 +814,47 @@ mod tests {
         assert!(shared.xrun_late.load(Ordering::Relaxed) >= 1);
         assert!(shared.xrun_overrun.load(Ordering::Relaxed) >= 1);
     }
+
+    /// T49: the console played by our 6502 engine inside `process` (under the
+    /// allocation checker, like everything here): every frame tick the
+    /// engine's, 2A03 and VRC6 lanes busy. Prints the cost per callback.
+    #[test]
+    fn the_6502_engine_plays_in_the_callback_without_allocating() {
+        let run = |engine: bool| {
+            let (mut c, mut tx, _grx, shared) = core();
+            let notes: Vec<(u32, u32, u8, Option<u8>)> = (0..64).map(|i| (i * 240, 200, 48 + (i % 24) as u8, None)).collect();
+            let clips: Vec<ClipInput> = [0, 1, 2, 3, 5, 6, 7].iter().map(|&lane| ClipInput { lane, start: 0, len: 64 * 240, inst: chip::instrument::NONE, notes: &notes }).collect();
+            tx.push(Command::Vrc6(true)).ok().unwrap();
+            tx.push(Command::Song(Box::new(SongSnapshot::build(clips, 1)))).ok().unwrap();
+            tx.push(Command::Play).ok().unwrap();
+            c.drain_commands();
+            if engine {
+                let con = crate::console::build(&c.mix.player, &c.song.view(), 400, None).expect("compiles");
+                c.mix.player.console = Some(con);
+            }
+            let mut out = vec![0f32; 512 * 2];
+            let t = Instant::now();
+            for _ in 0..600 {
+                c.process(&mut out, 2, 30_000_000);
+            }
+            let ns = t.elapsed().as_nanos() as f64 / 600.0;
+            assert!(shared.note_ons[5].load(Ordering::Relaxed) > 0, "the VRC6 plays");
+            (ns, c.mix.player.console.as_ref().map(|c| c.stats))
+        };
+        let (with, stats) = run(true);
+        let (without, _) = run(false);
+        let s = stats.unwrap();
+        // 600 callbacks of 512 frames: 6.4 s, 384 frame ticks (400 compiled).
+        assert_eq!(s.driver_frames, 0, "{s:?}");
+        assert!(s.engine_frames >= 380, "{s:?}");
+        println!(
+            "engine: {:.1} us per callback (512 frames), driver: {:.1} us; 6502: {} cycles over {} ticks, peak {} a tick, latest write {} cycles after its tick",
+            with / 1e3,
+            without / 1e3,
+            s.cycles,
+            s.engine_frames,
+            s.peak,
+            s.max_offset
+        );
+    }
 }
