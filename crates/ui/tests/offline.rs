@@ -75,6 +75,8 @@ fn old_render(p: &Project, secs: f64) -> Vec<f32> {
     m.player.set_loop_end(p.loop_end_ticks as f64);
     m.player.play();
     let mut out = vec![0f32; (secs * 48_000.0) as usize];
+    // T49: a console project plays through our 6502 engine.
+    ui::offline::console_engine(p, &mut m, &snap, out.len(), None);
     for chunk in out.chunks_mut(512) {
         m.render(&snap, chunk);
     }
@@ -89,6 +91,7 @@ fn old_export(p: &Project, max_seconds: f64) -> Vec<f32> {
     let mut out = vec![0f32; frames];
     m.player.play();
     let song_frames = (seconds * 48_000.0) as usize;
+    ui::offline::console_engine(p, &mut m, &snap, frames, Some(song_frames.div_ceil(4096) * 4096));
     let mut done = 0;
     while done < frames {
         let n = 4096.min(frames - done);
@@ -113,6 +116,7 @@ fn old_export_channels(p: &Project) -> (Vec<f32>, u16) {
     let mut out = Vec::new();
     let (mut l, mut r) = (vec![0f32; 4096], vec![0f32; 4096]);
     m.player.play();
+    ui::offline::console_engine(p, &mut m, &snap, frames, Some(song_frames.div_ceil(4096) * 4096));
     let mut done = 0;
     while done < frames {
         let n = 4096.min(frames - done);

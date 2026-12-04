@@ -37,6 +37,9 @@ fn song(p: &Project, channels: u16, max_seconds: f64) -> Vec<f32> {
     let stop = Stop::BlockFrom((seconds * SAMPLE_RATE as f64) as usize);
     // Render past the end without wrapping.
     Start { loop_end: Some(crate::NO_LOOP_TICKS), ..Default::default() }.play(&mut m.player);
+    // Where `Stop::BlockFrom` stops it: the first block at or after the end.
+    let stop_at = (seconds * SAMPLE_RATE as f64) as usize;
+    offline::console_engine(p, &mut m, &snap, frames, Some(stop_at.div_ceil(BLOCK) * BLOCK));
     offline::render(&mut Mix(&mut m, &snap), Span { frames, block: BLOCK, channels, stop })
 }
 

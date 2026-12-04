@@ -6,7 +6,8 @@
 //! song (`cargo run --release -p ui --example make_songs`) if needed, listen
 //! to it, and update `EXPECTED` with the hash this test prints.
 
-const EXPECTED: u64 = 0xaaac_a2df_8157_ca6a;
+/// T49 re-based it (the console through our 6502 engine; was 0xaaac_a2df_8157_ca6a).
+const EXPECTED: u64 = 0xc438_975b_8be7_d80a;
 
 #[test]
 fn scale_test_renders_to_the_golden_hash() {
