@@ -16,6 +16,7 @@ extern crate std;
 
 pub mod auto;
 pub mod blep;
+pub mod cpu6502;
 pub mod dmc;
 pub mod driver;
 pub mod filter;
