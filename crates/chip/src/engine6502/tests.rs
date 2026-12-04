@@ -318,19 +318,58 @@ fn vibrato_with_delay_fade_arpeggio_and_tails() {
 
 #[test]
 fn what_the_engine_does_not_do_yet_is_refused() {
-    let pitchm = [Instrument { pitch: seq(&[-16], 0, NONE), ..Instrument::PLAIN }];
+    // A pitch macro with vibrato (T48b).
+    let both = [Instrument { pitch: seq(&[-16], 0, NONE), vibrato: Vibrato { depth: 30, period: 6, delay: 0 }, ..Instrument::PLAIN }];
     let n = [Note { inst: 0, ..Note::new(0, 960, 60) }];
+    for lane in [LANE_P1, LANE_V1] {
+        let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+        lanes[lane] = &n;
+        let mut p = player(150.0);
+        p.play();
+        let song = Song { instruments: &both, ..Song::plain(lanes) };
+        assert_eq!(compare(&mut p, &song, 4).unwrap_err(), CompileError::Unsupported("a pitch macro with vibrato"));
+    }
+}
+
+#[test]
+fn pitch_macros_slide_clamp_and_release_on_both_chips() {
+    let bank = [
+        // A slide down held at its last step: -1 semitone a frame, to the clamp (-96).
+        Instrument { pitch: seq(&[-16], NONE, NONE), ..Instrument::PLAIN },
+        // A blip that returns, with an arpeggio and a volume tail.
+        Instrument { pitch: seq(&[24, -12, -12, 0], NONE, NONE), arp: seq(&[0, 7], 0, NONE), volume: seq(&[15, 12, 9, 6, 3, 0], NONE, 2), ..Instrument::PLAIN },
+        // A rise that loops until the release, then falls (release point, fine steps).
+        Instrument { pitch: seq(&[3, 1, -2, -5, -7], 0, 2), volume: seq(&[15, 15, 10, 5, 0], 1, 1), ..Instrument::PLAIN },
+        // Up 1/16 a frame, held: a long slow rise to the clamp (+96).
+        Instrument { pitch: seq(&[0, 0, 16], 2, NONE), duty: seq(&[2, 6], 0, NONE), ..Instrument::PLAIN },
+    ];
+    let p1 = [Note { inst: 0, ..Note::new(0, 5000, 100) }, Note { inst: 2, ..Note::new(5100, 5600, 60) }];
+    let p2 = [Note { inst: 1, ..Note::new(0, 400, 64) }, Note { inst: 1, volume: Some(6), ..Note::new(480, 800, 52) }, Note { inst: 3, ..Note::new(900, 4000, 40) }];
+    let tri = [Note { inst: 2, ..Note::new(0, 900, 45) }, Note { inst: 1, ..Note::new(1000, 1400, 50) }];
+    let noise = [Note { inst: 0, ..Note::new(0, 500, 60) }];
+    let v1 = [Note { inst: 3, ..Note::new(0, 4000, 30) }];
+    let v2 = [Note { inst: 2, ..Note::new(0, 600, 70) }, Note { inst: 0, ..Note::new(700, 3500, 90) }];
+    let saw = [Note { inst: 1, ..Note::new(0, 700, 48) }, Note { inst: 2, volume: Some(9), ..Note::new(800, 2000, 40) }];
     let mut lanes: [&[Note]; LANES] = [&[]; LANES];
-    lanes[LANE_P1] = &n;
-    let song = Song { instruments: &pitchm, ..Song::plain(lanes) };
-    let mut p = player(150.0);
+    lanes[LANE_P1] = &p1;
+    lanes[LANE_P2] = &p2;
+    lanes[LANE_TRI] = &tri;
+    lanes[LANE_NOISE] = &noise;
+    let song_2a03 = Song { instruments: &bank, ..Song::plain(lanes) };
+    let mut p = player(120.0);
     p.play();
-    assert_eq!(compare(&mut p, &song, 4).unwrap_err(), CompileError::Unsupported("pitch macro (T47b)"));
-    let mut vrc = lanes;
-    vrc[LANE_V1] = &n;
-    let mut p = player(150.0);
+    let o = compare(&mut p, &song_2a03, 380).unwrap();
+    assert!(!o.vrc6);
+    assert_same(&o);
+    lanes[LANE_V1] = &v1;
+    lanes[LANE_V2] = &v2;
+    lanes[LANE_SAW] = &saw;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    let mut p = player(120.0);
     p.play();
-    assert_eq!(compare(&mut p, &Song { instruments: &pitchm, ..Song::plain(vrc) }, 4).unwrap_err(), CompileError::Unsupported("pitch macro (T47b)"));
+    let o = compare(&mut p, &song, 380).unwrap();
+    assert!(o.vrc6);
+    assert_same(&o);
 }
 
 #[test]

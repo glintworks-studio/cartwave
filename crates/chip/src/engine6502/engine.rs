@@ -25,7 +25,12 @@
 //!
 //! Vibrato is the driver's float pitch arithmetic, so the compiler
 //! tabulates it per instrument (one row per vibrato phase, one column per
-//! note) and the engine steps the phase like a looping macro.
+//! note) and the engine steps the phase like a looping macro. The pitch
+//! macro sums 1/16 semitones (`MacroState::enter_pitch`, clamped to ±96
+//! semitones) in 16 bits; its periods come from a per-instrument table, one
+//! entry per 1/16 semitone from the lowest note and sum to the highest
+//! (every value there is a sum of dyadic numbers, so exactly the driver's).
+//! An instrument with both a pitch macro and vibrato isn't played yet (T48b).
 //!
 //! **Cost.** The driver writes a register only when its value changes, and
 //! its values depend only on the macro positions (and the note, fixed from
@@ -36,7 +41,7 @@
 //! marks the control byte stale, so the next one computes it. Each shortcut
 //! gives exactly the writes the full computation would.
 //!
-//! Not yet (ticket T47b): pitch macros, frame-tick automation,
+//! Not yet (ticket T47b): frame-tick automation,
 //! the song's loop, the 4-bar seek snapshots, and leaving out the code of
 //! features a song doesn't use (beyond the VRC6's, which only its build has).
 
@@ -101,9 +106,9 @@ const F_SWP: u16 = 15;
 const F_PLO: u16 = 16;
 const F_PHI: u16 = 17;
 const F_VALID: u16 = 18;
-const F_NIL: u16 = 19;
-const F_NIH: u16 = 20;
-const F_NV: u16 = 21;
+const F_PP: u16 = 19; // pitch macro position
+const F_ACL: u16 = 20; // the pitch macro's sum (1/16 semitones, signed 16 bits)
+const F_ACH: u16 = 21;
 const F_PB: u16 = 22; // vibrato phase
 const F_FRZ: u16 = 23; // sequences that can't move until a release or note-on (`Z_*`)
 const NFIELDS: u16 = 24;
@@ -111,6 +116,8 @@ const NFIELDS: u16 = 24;
 const Z_VOL: u8 = 1;
 const Z_ARP: u8 = 2;
 const Z_DUTY: u8 = 4;
+const Z_PITCH: u8 = 32; // the pitch macro: its step can't move and its value is 0
+const Z_PPOS: u8 = 64; // its step can't move
 
 /// The lanes: the 2A03's five (Pulse 1, Pulse 2, Triangle, Noise, DMC),
 /// then the VRC6's three (Pulse 1, Pulse 2, Saw) in a VRC6 build.
@@ -215,6 +222,7 @@ pub const I_ARP: u8 = 2;
 pub const I_DUTY: u8 = 4;
 pub const I_RELEASE: u8 = 8;
 pub const I_VIB: u8 = 16;
+pub const I_PITCH: u8 = 32;
 /// Instrument header, the vibrato: where its phase loops back to (× 2), the
 /// first note of its period block, the block's address (per phase, its
 /// row's address; a row is per note, the period's low and high byte), the
@@ -226,7 +234,14 @@ pub const I_VIB_BASE: u8 = 6;
 pub const I_VIB_SAME: u8 = 7;
 pub const I_VIB_BLOCK: u8 = 8;
 pub const I_VIB_PHASES: u8 = 10;
-pub const I_HEADER: u8 = 11;
+/// The pitch macro: its sequence's offset; the first note of its period
+/// table; the table's address less 2 × the lowest sum (so the period of
+/// note n with sum s is at it + 32 × (n − first) + 2 × s: low byte, high
+/// byte, none: $FF high). An instrument has a pitch macro or vibrato.
+pub const I_PSEQ: u8 = 11;
+pub const I_PBASE: u8 = 12;
+pub const I_PTAB: u8 = 13;
+pub const I_HEADER: u8 = 15;
 /// `Seq::step` as two (stop, jump) pairs, held then released: a step at
 /// or past the stop goes to the jump, else one on. (Held: the release
 /// point, else the last step; released: the last step.) The released pair
@@ -295,7 +310,6 @@ pub fn build_for(vrc6: bool) -> Engine {
     let a = &mut a;
     let song = a.label();
     let stab = a.label();
-    let stab16 = a.label();
     let sx = |off: u16| AbsX(Addr::L(song, off));
     let sy = |off: u16| AbsY(Addr::L(song, off));
     let sa = |off: u16| Abs(Addr::L(song, off));
@@ -314,6 +328,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     let volbits = l(a);
     let wperiod = l(a);
     let vperiod = l(a);
+    let pperiod = l(a);
 
     // ---- INIT: the driver's power-up writes; lane state from the header.
     let init = a.here();
@@ -403,16 +418,16 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(JMP, Abs(save.into()));
     a.bind(ev_inst);
     a.i(LDA, IzY(PTR));
-    a.i(STA, ly.x(F_NIL));
+    a.i(STA, ly.x(F_IPL)); // a note follows in this read
     a.i(INY, Imp);
     a.i(LDA, IzY(PTR));
-    a.i(STA, ly.x(F_NIH));
+    a.i(STA, ly.x(F_IPH));
     a.i(INY, Imp);
     a.i(JMP, Abs(rloop.into()));
     a.bind(ev_vol);
     a.i(LDA, IzY(PTR));
     a.i(INY, Imp);
-    a.i(STA, ly.x(F_NV));
+    a.i(STA, ly.x(F_VOL));
     a.i(JMP, Abs(rloop.into()));
     a.bind(ev_wait);
     a.i(LDA, IzY(PTR));
@@ -497,18 +512,30 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(STA, ly.x(F_ON));
     a.i(STA, ly.x(F_WANT));
     a.i(LDA, Imm(0));
-    for fld in [F_REL, F_PV, F_PA, F_PD, F_PB, F_HOLD, F_VALID, F_FRZ] {
+    for fld in [F_REL, F_PV, F_PA, F_PD, F_PB, F_PP, F_HOLD, F_VALID, F_FRZ, F_ACL, F_ACH] {
         a.i(STA, ly.x(fld));
     }
     a.i(LDA, Imm(0xFF));
     a.i(STA, ly.x(F_PHI));
-    a.i(LDA, ly.x(F_NIL));
-    a.i(STA, ly.x(F_IPL));
-    a.i(LDA, ly.x(F_NIH));
-    a.i(STA, ly.x(F_IPH));
-    a.i(LDA, ly.x(F_NV));
-    a.i(STA, ly.x(F_VOL));
     load_ip(a, ly);
+    // The pitch macro's first step is entered at the note-on.
+    let (on_np, on_pos) = (l(a), l(a));
+    a.i(LDY, Imm(0));
+    a.i(LDA, IzY(IP));
+    a.i(AND, Imm(I_PITCH));
+    a.i(BEQ, Rel(on_np));
+    a.i(LDY, Imm(I_PSEQ));
+    a.i(LDA, IzY(IP));
+    a.i(CLC, Imp);
+    a.i(ADC, Imm(S_DATA));
+    a.i(TAY, Imp);
+    a.i(LDA, IzY(IP));
+    a.i(STA, ly.x(F_ACL));
+    a.i(BPL, Rel(on_pos));
+    a.i(LDA, Imm(0xFF));
+    a.i(STA, ly.x(F_ACH));
+    a.bind(on_pos);
+    a.bind(on_np);
     a.i(LDA, Imm(D_CTL | D_PER));
     a.i(STA, Zp(DIRTY));
     a.i(JMP, Abs(apply.into()));
@@ -519,7 +546,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     let adv_hold = l(a);
     a.i(LDY, Imm(0));
     a.i(LDA, IzY(IP));
-    a.i(AND, Imm(I_VOL | I_ARP | I_DUTY | I_VIB));
+    a.i(AND, Imm(I_VOL | I_ARP | I_DUTY | I_VIB | I_PITCH));
     a.far(BEQ, adv_end);
     a.i(STA, Zp(T1));
     a.i(LDY, Imm(1));
@@ -529,8 +556,9 @@ pub fn build_for(vrc6: bool) -> Engine {
     // Every sequence frozen and no vibrato: nothing can move (the
     // arpeggio's hold count matters only with an arpeggio, whose speed
     // is then the instrument's; else the compiler writes 1).
-    a.i(LDA, Zp(T1));
-    a.i(CMP, ly.x(F_FRZ));
+    a.i(LDA, ly.x(F_FRZ));
+    a.i(AND, Imm(I_VOL | I_ARP | I_DUTY | I_VIB | I_PITCH));
+    a.i(CMP, Zp(T1));
     a.far(BEQ, adv_end);
     a.i(JMP, Abs(adv_arp.into()));
     a.bind(adv_hold);
@@ -550,11 +578,13 @@ pub fn build_for(vrc6: bool) -> Engine {
     step_inline(a, ly, 4, F_PD, D_CTL, Z_DUTY, adv_v);
     a.bind(adv_v);
     // The vibrato's phase (× 2): MacroState::frames, looped once the fade is in.
-    let vb_st = l(a);
+    let (vb_st, adv_p) = (l(a), l(a));
     a.i(LDY, Imm(0));
     a.i(LDA, IzY(IP));
+    a.i(AND, Imm(I_VIB | I_PITCH));
+    a.far(BEQ, adv_end);
     a.i(AND, Imm(I_VIB));
-    a.i(BEQ, Rel(adv_end));
+    a.i(BEQ, Rel(adv_p));
     a.i(LDA, ly.x(F_PB));
     a.i(CLC, Imp);
     a.i(ADC, Imm(2));
@@ -572,16 +602,89 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(ADC, IzY(IP));
     a.i(TAY, Imp);
     a.i(LDA, IzY(IP));
-    a.i(BNE, Rel(adv_end));
+    a.far(BNE, adv_end); // an instrument with vibrato has no pitch macro
     a.i(LDA, Imm(D_PER));
     a.i(ORA, Zp(DIRTY));
     a.i(STA, Zp(DIRTY));
+    a.far(BNE, adv_end);
+    // The pitch macro (MacroState::enter_pitch): its step, then its value
+    // added to the sum, clamped to ±1,536 (±96 semitones). A step that
+    // can't move with a value of 0 freezes it whole.
+    a.bind(adv_p);
+    let (p_go, p_val, p_neg, p_sum, p_lo, p_hi, p_set, p_zero) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a), l(a));
+    a.i(LDA, ly.x(F_FRZ));
+    a.i(AND, Imm(Z_PITCH));
+    a.i(BEQ, Rel(p_go));
+    a.i(JMP, Abs(adv_end.into()));
+    a.bind(p_go);
+    step_inline(a, ly, I_PSEQ, F_PP, 0, Z_PPOS, p_val);
+    a.bind(p_val);
+    a.i(LDY, Imm(I_PSEQ));
+    a.i(LDA, IzY(IP));
+    a.i(CLC, Imp);
+    a.i(ADC, Imm(S_DATA));
+    a.i(ADC, ly.x(F_PP));
+    a.i(TAY, Imp);
+    a.i(LDA, IzY(IP));
+    a.i(BEQ, Rel(p_zero));
+    // T0/T1 = the sum + the value (sign-extended).
+    a.i(LDY, Imm(0));
+    a.i(CMP, Imm(0x80));
+    a.i(BCC, Rel(p_neg));
+    a.i(DEY, Imp);
+    a.bind(p_neg);
+    a.i(CLC, Imp);
+    a.i(ADC, ly.x(F_ACL));
+    a.i(STA, Zp(T0));
+    a.i(TYA, Imp);
+    a.i(ADC, ly.x(F_ACH));
+    a.i(STA, Zp(T1));
+    // Above 1,536 ($0601..$0680): 1,536. Below -1,536 ($F980..$F9FF): -1,536.
+    a.i(CMP, Imm(0x06));
+    a.i(BNE, Rel(p_lo));
+    a.i(LDA, Zp(T0));
+    a.i(BEQ, Rel(p_sum));
+    a.i(LDA, Imm(0));
+    a.i(STA, Zp(T0));
+    a.i(BEQ, Rel(p_sum));
+    a.bind(p_lo);
+    a.i(CMP, Imm(0xF9));
+    a.i(BNE, Rel(p_sum));
+    a.i(LDA, Imm(0xFA));
+    a.i(STA, Zp(T1));
+    a.i(LDA, Imm(0));
+    a.i(STA, Zp(T0));
+    a.bind(p_sum);
+    // Moved: the period may change.
+    a.i(LDA, Zp(T0));
+    a.i(CMP, ly.x(F_ACL));
+    a.i(BNE, Rel(p_set));
+    a.i(LDA, Zp(T1));
+    a.i(CMP, ly.x(F_ACH));
+    a.i(BEQ, Rel(adv_end));
+    a.bind(p_set);
+    a.i(LDA, Zp(T0));
+    a.i(STA, ly.x(F_ACL));
+    a.i(LDA, Zp(T1));
+    a.i(STA, ly.x(F_ACH));
+    a.i(LDA, Imm(D_PER));
+    a.i(ORA, Zp(DIRTY));
+    a.i(STA, Zp(DIRTY));
+    a.i(BNE, Rel(adv_end));
+    a.bind(p_zero);
+    a.i(LDA, ly.x(F_FRZ));
+    a.i(AND, Imm(Z_PPOS));
+    a.i(BEQ, Rel(p_hi));
+    a.i(ORA, Imm(Z_PITCH));
+    a.i(ORA, ly.x(F_FRZ));
+    a.i(STA, ly.x(F_FRZ));
+    a.bind(p_hi);
     a.bind(adv_end);
     a.i(RTS, Imp);
 
     // ---- MacroState::release.
     a.bind(release);
-    let (rl_a, rl_d, rl_end) = (l(a), l(a), l(a));
+    let (rl_a, rl_d, rl_p, rl_end) = (l(a), l(a), l(a), l(a));
     a.i(LDA, Imm(2));
     a.i(STA, ly.x(F_REL));
     a.i(LDA, Imm(0)); // released: every sequence may move again
@@ -590,7 +693,9 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.bind(rl_a);
     seq_call(a, ly, 3, F_PA, relpos, rl_d, D_PER);
     a.bind(rl_d);
-    seq_call(a, ly, 4, F_PD, relpos, rl_end, D_CTL);
+    seq_call(a, ly, 4, F_PD, relpos, rl_p, D_CTL);
+    a.bind(rl_p);
+    seq_call(a, ly, I_PSEQ, F_PP, relpos, rl_end, D_PER);
     a.bind(rl_end);
     a.i(RTS, Imp);
     // Seq::release_pos: Y = offset, T1 = pos; returns A.
@@ -651,7 +756,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     // Pulse 1 and 2.
     a.bind(ap_pulse);
     let (pp_have, pp_wc, pp_sw, pp_per, pp_end) = (l(a), l(a), l(a), l(a), l(a));
-    lookup(a, ly, Tab { lo: PPL, hi: PPH, base: sa(h.pt_pulse + 4), copy: None }, vperiod, pp_have);
+    lookup(a, ly, Tab { lo: PPL, hi: PPH, base: sa(h.pt_pulse + 4), copy: None }, (vperiod, pperiod), pp_have);
     a.bind(pp_have);
     // The control byte and sweep, unless nothing they depend on moved.
     a.i(LDA, ly.x(F_VALID));
@@ -714,7 +819,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     // Triangle.
     a.bind(ap_tri);
     let (t1, t_mute, t_c, t_w, t_per) = (l(a), l(a), l(a), l(a), l(a));
-    lookup(a, ly, Tab { lo: PTL, hi: PTH, base: sa(h.pt_tri + 4), copy: None }, vperiod, t1);
+    lookup(a, ly, Tab { lo: PTL, hi: PTH, base: sa(h.pt_tri + 4), copy: None }, (vperiod, pperiod), t1);
     a.bind(t1);
     frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
     a.i(LDA, ab(FVOL));
@@ -854,10 +959,10 @@ pub fn build_for(vrc6: bool) -> Engine {
         a.i(CPX, Imm(7));
         a.far(BNE, pv_tab);
         let t = h.pt_saw;
-        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, vperiod, v_have);
+        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, (vperiod, pperiod), v_have);
         a.bind(pv_tab);
         let t = h.pt_v6;
-        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, vperiod, v_have);
+        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, (vperiod, pperiod), v_have);
         a.bind(v_have);
         // The control byte, unless nothing it depends on moved.
         a.i(LDA, ly.x(F_VALID));
@@ -954,12 +1059,14 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(LDA, IzY(IP));
     a.i(AND, Imm(I_VOL));
     a.i(BEQ, Rel(vb_nm));
-    // A volume macro: note × macro (× 16 from the second table), then
-    // always × channel.
+    // A volume macro: note × macro, then always × channel.
     a.i(LDA, ly.x(F_VOL));
     a.i(ORA, ab(FVOL));
     a.i(TAY, Imp);
-    a.i(LDA, AbsY(stab16.into()));
+    a.i(LDA, AbsY(stab.into()));
+    for _ in 0..4 {
+        a.i(ASL, Imp);
+    }
     a.i(JMP, Abs(vb_lvl.into()));
     a.bind(vb_nm);
     a.i(LDA, sx(h.mode));
@@ -1010,6 +1117,64 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(CLC, Imp);
     a.i(RTS, Imp);
     a.bind(vp_none);
+    a.i(SEC, Imp);
+    a.i(RTS, Imp);
+
+    // ---- The period under the pitch macro: the instrument's table at
+    // 32 × (note + arpeggio − first) + 2 × sum. C set: none.
+    a.bind(pperiod);
+    let pp_none = l(a);
+    a.i(LDY, Imm(I_PBASE));
+    a.i(LDA, ly.x(F_PITCH));
+    a.i(CLC, Imp);
+    a.i(ADC, ab(FARP));
+    a.i(SEC, Imp);
+    a.i(SBC, IzY(IP));
+    a.i(STA, Zp(T0)); // the column
+    a.i(LSR, Imp);
+    a.i(LSR, Imp);
+    a.i(LSR, Imp);
+    a.i(STA, Zp(T1)); // column × 32, high byte
+    a.i(LDA, Zp(T0));
+    for _ in 0..5 {
+        a.i(ASL, Imp);
+    }
+    a.i(STA, Zp(T0));
+    // + 2 × sum.
+    a.i(LDA, ly.x(F_ACL));
+    a.i(ASL, Imp);
+    a.i(STA, Zp(PTR));
+    a.i(LDA, ly.x(F_ACH));
+    a.i(ROL, Imp);
+    a.i(STA, Zp(PTR + 1));
+    a.i(LDA, Zp(T0));
+    a.i(CLC, Imp);
+    a.i(ADC, Zp(PTR));
+    a.i(STA, Zp(PTR));
+    a.i(LDA, Zp(T1));
+    a.i(ADC, Zp(PTR + 1));
+    a.i(STA, Zp(PTR + 1));
+    // + the table's address (less 2 × the lowest sum).
+    a.i(LDY, Imm(I_PTAB));
+    a.i(LDA, Zp(PTR));
+    a.i(CLC, Imp);
+    a.i(ADC, IzY(IP));
+    a.i(STA, Zp(PTR));
+    a.i(INY, Imp);
+    a.i(LDA, Zp(PTR + 1));
+    a.i(ADC, IzY(IP));
+    a.i(STA, Zp(PTR + 1));
+    a.i(LDY, Imm(0));
+    a.i(LDA, IzY(PTR));
+    a.i(STA, ab(NLO));
+    a.i(INY, Imp);
+    a.i(LDA, IzY(PTR));
+    a.i(CMP, Imm(0xFF));
+    a.i(BEQ, Rel(pp_none));
+    a.i(STA, ab(NHI));
+    a.i(CLC, Imp);
+    a.i(RTS, Imp);
+    a.bind(pp_none);
     a.i(SEC, Imp);
     a.i(RTS, Imp);
 
@@ -1112,14 +1277,10 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(STA, ly.x(F_PHI));
     a.i(RTS, Imp);
 
-    // ---- scale_volume(a, b) at a × 16 + b; then the same × 16.
+    // ---- scale_volume(a, b) at a × 16 + b.
     a.bind(stab);
     for x in 0..=255u8 {
         a.byte(crate::instrument::scale_volume(x >> 4, x & 15));
-    }
-    a.bind(stab16);
-    for x in 0..=255u8 {
-        a.byte(crate::instrument::scale_volume(x >> 4, x & 15) << 4);
     }
 
     a.bind(song);
@@ -1171,7 +1332,7 @@ fn load_ip(a: &mut Asm, ly: Ly) {
 /// the arpeggio and vibrato didn't move, the period is the one last found
 /// (D_SHADOW: already written). Else from the instrument's vibrato block
 /// (`vperiod`) or the table at `lo`/`hi` (zero page) starting at `base`.
-fn lookup(a: &mut Asm, ly: Ly, tab: Tab, vperiod: Label, found: Label) {
+fn lookup(a: &mut Asm, ly: Ly, tab: Tab, (vperiod, pperiod): (Label, Label), found: Label) {
     let Tab { lo, hi, base, copy } = tab;
     let (look, none, plain, got) = (a.label(), a.label(), a.label(), a.label());
     a.i(LDA, Zp(DIRTY));
@@ -1192,13 +1353,11 @@ fn lookup(a: &mut Asm, ly: Ly, tab: Tab, vperiod: Label, found: Label) {
     a.i(JMP, Abs(found.into()));
     a.bind(look);
     frame_value(a, ly, 3, F_PA, FARP, Imm(0));
+    let (special, vib, res) = (a.label(), a.label(), a.label());
     a.i(LDY, Imm(0));
     a.i(LDA, IzY(IP));
-    a.i(AND, Imm(I_VIB));
-    a.i(BEQ, Rel(plain));
-    a.i(JSR, Abs(vperiod.into()));
-    a.i(BCS, Rel(none));
-    a.i(BCC, Rel(got));
+    a.i(AND, Imm(I_VIB | I_PITCH));
+    a.i(BNE, Rel(special));
     a.bind(plain);
     if let Some(src) = copy {
         // The table's addresses from the header into `lo` and `hi`.
@@ -1229,6 +1388,17 @@ fn lookup(a: &mut Asm, ly: Ly, tab: Tab, vperiod: Label, found: Label) {
     a.i(ORA, Imm(V_NONE | V_STALE));
     a.i(STA, ly.x(F_VALID));
     a.i(RTS, Imp);
+    // Vibrato or a pitch macro: the instrument's own table.
+    a.bind(special);
+    a.i(AND, Imm(I_VIB));
+    a.i(BNE, Rel(vib));
+    a.i(JSR, Abs(pperiod.into()));
+    a.i(JMP, Abs(res.into()));
+    a.bind(vib);
+    a.i(JSR, Abs(vperiod.into()));
+    a.bind(res);
+    a.i(BCS, Rel(none));
+    a.i(BCC, Rel(got));
 }
 
 /// One step of the sequence whose offset is at IP + `slot` (`Seq::step`),
