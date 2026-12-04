@@ -153,6 +153,11 @@ const fn z(top: u8, preset: &'static str, pitch: u8) -> Zone {
     Zone { top, preset, pitch }
 }
 
+// The pitch macro accumulates (1/16 semitone per frame) and a macro with no
+// loop holds its last step, adding it again every frame. So a relative pitch
+// macro must end on a looped zero step: the loop then holds pitch. Portamento
+// Lead, Cello, Flute, Brass and Trumpet each sum to zero over their steps and
+// now end on a looped 0 (they used to drift to the +-96 semitone clamp).
 pub static PRESETS: &[Preset] = &[
     // ── Leads
     p("Square Lead", Category::Lead, K_VOICED, "50% square, gentle decay to sustain, delayed vibrato",
@@ -166,7 +171,7 @@ pub static PRESETS: &[Preset] = &[
     p("Echo Lead", Category::Lead, K_SQUARE, "Lead with a fake echo tail (driver-style)",
         inst(s(&[14, 12, 11, 11, 10, 0, 0, 0, 0, 7, 6, 0, 0, 0, 0, 4, 3, 0, 0, 0, 0, 2, 1, 0], N, 4), E, E, s(&[8], N, N), vib(14, 6, 24))),
     p("Portamento Lead", Category::Lead, K_VOICED | K_TRI, "Scoops up into every note",
-        inst(s(&[13, 14, 15, 13, 12, 9, 6, 3, 0], N, 4), E, s(&[-48, 8, 8, 8, 8, 8, 8], N, N), s(&[4, 8], N, N), vib(16, 6, 20))),
+        inst(s(&[13, 14, 15, 13, 12, 9, 6, 3, 0], N, 4), E, s(&[-48, 8, 8, 8, 8, 8, 8, 0], 7, N), s(&[4, 8], N, N), vib(16, 6, 20))),
     p("Hero Lead", Category::Lead, K_SQUARE, "Duty sweeps from thin to full: an adventure theme",
         inst(s(&[15, 14, 13, 12, 9, 6, 3, 0], N, 3), E, E, s(&[2, 2, 4, 4, 8], N, N), vib(22, 6, 14))),
 
@@ -184,7 +189,7 @@ pub static PRESETS: &[Preset] = &[
 
     // ── Strings
     p("Cello", Category::Strings, K_VOICED, "Slow bowed attack, rich 25% tone, warm vibrato, soft release",
-        inst(s(&[4, 6, 8, 9, 10, 11, 12, 12, 11, 9, 7, 5, 3, 2, 1, 0], N, 7), E, s(&[-6, 2, 2, 2], N, N), s(&[4, 4, 5, 5], 2, N), vib(22, 6, 10))),
+        inst(s(&[4, 6, 8, 9, 10, 11, 12, 12, 11, 9, 7, 5, 3, 2, 1, 0], N, 7), E, s(&[-6, 2, 2, 2, 0], 4, N), s(&[4, 4, 5, 5], 2, N), vib(22, 6, 10))),
     p("Violin", Category::Strings, K_SQUARE | K_SAW, "Thin bowed tone with expressive vibrato",
         inst(s(&[5, 8, 10, 11, 12, 12, 9, 6, 3, 1, 0], N, 5), E, E, s(&[2, 3, 2, 3], 0, N), vib(28, 5, 8))),
     // Batch 5 A2: level raised (Volume 15; the macro ×15/14, was 14 10 7 5 4 3 2 1 1 0).
@@ -195,7 +200,7 @@ pub static PRESETS: &[Preset] = &[
 
     // ── Winds
     p("Flute", Category::Winds, K_VOICED | K_TRI, "Breathy soft attack, slow vibrato; triangle sounds most like a flute",
-        inst(s(&[5, 8, 10, 11, 12, 12, 10, 7, 4, 1, 0], N, 5), E, s(&[-4, 1, 1, 1, 1], N, N), s(&[8], N, N), vib(14, 7, 18))),
+        inst(s(&[5, 8, 10, 11, 12, 12, 10, 7, 4, 1, 0], N, 5), E, s(&[-4, 1, 1, 1, 1, 0], 5, N), s(&[8], N, N), vib(14, 7, 18))),
     p("Clarinet", Category::Winds, K_SQUARE, "Hollow 50% square: odd harmonics, like a clarinet",
         inst(s(&[8, 11, 12, 12, 11, 8, 4, 0], N, 4), E, E, s(&[8], N, N), vib(10, 7, 24))),
     p("Oboe", Category::Winds, K_SQUARE, "Reedy 12.5% pulse with a quick vibrato",
@@ -207,9 +212,9 @@ pub static PRESETS: &[Preset] = &[
 
     // ── Brass
     p("Brass", Category::Brass, K_VOICED, "Scoop from below with a brightening attack",
-        inst(s(&[9, 12, 14, 15, 14, 13, 13, 10, 6, 2, 0], N, 6), E, s(&[-24, 6, 6, 6, 6], N, N), s(&[2, 4, 4, 8], N, N), vib(14, 6, 24))),
+        inst(s(&[9, 12, 14, 15, 14, 13, 13, 10, 6, 2, 0], N, 6), E, s(&[-24, 6, 6, 6, 6, 0], 5, N), s(&[2, 4, 4, 8], N, N), vib(14, 6, 24))),
     p("Trumpet", Category::Brass, K_SQUARE | K_SAW, "Punchy and bright",
-        inst(s(&[12, 15, 14, 13, 12, 12, 8, 4, 0], N, 5), E, s(&[-12, 4, 4, 4], N, N), s(&[4], N, N), vib(16, 6, 18))),
+        inst(s(&[12, 15, 14, 13, 12, 12, 8, 4, 0], N, 5), E, s(&[-12, 4, 4, 4, 0], 4, N), s(&[4], N, N), vib(16, 6, 18))),
     p("Horn Section", Category::Brass, K_SAW | K_VPULSE, "Soft swell, mellow",
         inst(s(&[4, 7, 9, 11, 12, 12, 9, 5, 2, 0], N, 5), E, E, s(&[6, 7, 8], N, N), vib(10, 7, 24))),
 
@@ -360,6 +365,18 @@ mod tests {
                 let p = find(n).unwrap_or_else(|| panic!("{}: missing {n}", l.name));
                 assert!(p.fits(lane), "{}: {n} doesn't fit lane {lane}", l.name);
             }
+        }
+    }
+
+    /// The five relative pitch macros (R7, T64) must not keep adding up at
+    /// their loop: a looped part sums to zero.
+    #[test]
+    fn pitch_macros_that_loop_hold_pitch() {
+        for n in ["Portamento Lead", "Cello", "Flute", "Brass", "Trumpet"] {
+            let q = find(n).unwrap().inst.pitch;
+            assert_ne!(q.loop_at, NONE, "{n}: its pitch macro must loop");
+            let looped: i32 = q.values()[q.loop_at as usize..].iter().map(|&v| v as i32).sum();
+            assert_eq!(looped, 0, "{n}: the loop adds {looped}");
         }
     }
 
