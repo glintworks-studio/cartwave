@@ -38,12 +38,22 @@ fn regs(w: &[(u16, u8)], vrc6: bool) -> Vec<(u16, u8)> {
 
 /// Runs the driver and the engine over `frames` frames and compares them.
 fn compare(p: &mut Player, song: &Song, frames: usize) -> Result<Outcome, CompileError> {
+    compare_with(p, song, &[frames], |_, _| {})
+}
+
+/// [`compare`] over spans of frames, `between(p, k)` after the `k`th span
+/// (a stop, a play).
+fn compare_with(p: &mut Player, song: &Song, spans: &[usize], mut between: impl FnMut(&mut Player, usize)) -> Result<Outcome, CompileError> {
     let mut ticks: Vec<FrameTick> = Vec::new();
     let mut traced: Vec<Vec<(u16, u8)>> = Vec::new();
-    trace_player(p, song, frames, |t, w| {
-        ticks.push(*t);
-        traced.push(w.to_vec());
-    });
+    for (k, &n) in spans.iter().enumerate() {
+        trace_player(p, song, n, |t, w| {
+            ticks.push(*t);
+            traced.push(w.to_vec());
+        });
+        between(p, k);
+    }
+    let frames = ticks.len();
     let d = &p.driver;
     let inp = Input { song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
     let vrc6 = uses_vrc6(&inp);
@@ -288,6 +298,33 @@ fn dmc_dma_stalls_are_counted_in_play() {
     p.play();
     let o = compare(&mut p, &song, 200).unwrap();
     assert_eq!(o.stall, 0);
+}
+
+/// Stopping releases every lane at the next frame (tails ring out), as the
+/// driver does with no note auditioned (an export has none); playing again
+/// starts the notes running at that point, as after a seek.
+#[test]
+fn stop_and_play_again() {
+    let bank = bank();
+    let p1 = [Note { inst: 4, ..Note::new(0, 2000, 60) }, Note { inst: 0, ..Note::new(2000, 4000, 64) }];
+    let tri = [Note::new(0, 4000, 45)];
+    let v1 = [Note { inst: 1, ..Note::new(0, 4000, 62) }];
+    let saw = [Note::new(0, 4000, 40)];
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    lanes[LANE_TRI] = &tri;
+    for vrc6 in [false, true] {
+        if vrc6 {
+            lanes[LANE_V1] = &v1;
+            lanes[LANE_SAW] = &saw;
+        }
+        let song = Song { instruments: &bank, ..Song::plain(lanes) };
+        let mut p = player(130.0);
+        p.play();
+        let o = compare_with(&mut p, &song, &[30, 50, 60, 5, 20], |p, k| if k % 2 == 0 { p.stop() } else { p.play() }).unwrap();
+        assert_eq!(o.vrc6, vrc6);
+        assert_same(&o);
+    }
 }
 
 #[test]
