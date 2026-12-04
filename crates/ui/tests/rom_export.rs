@@ -121,7 +121,7 @@ fn the_roms_samples_are_the_editors_at_the_editors_addresses() {
 /// A project far over 32 KB: a long run of short notes on a console track.
 fn huge() -> Project {
     let mut p = load("docs/songs/v6/layout_0.chipdaw");
-    let lane = p.arrangement.lanes.iter().position(|l| matches!(l.lock, Some(0..=2))).expect("a pulse or triangle console track");
+    let lane = p.arrangement.lanes.iter().position(|l| matches!(l.channel, Some(0..=2))).expect("a pulse or triangle console track");
     let n: u32 = 3000;
     let len = PPQ / 4;
     let start = p.loop_end_ticks;
