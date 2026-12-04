@@ -38,7 +38,7 @@ struct Pending {
 }
 
 /// What the engine did, for the report and the tests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConsoleStats {
     /// Frame ticks whose writes the engine made.
     pub engine_frames: u64,
@@ -48,10 +48,30 @@ pub struct ConsoleStats {
     pub differed: u32,
     /// Emulated 6502 cycles run (INIT and PLAY, DMC stalls included).
     pub cycles: u64,
-    /// The most cycles one frame tick ran.
+    /// The most cycles one PLAY ran.
     pub peak: u32,
+    /// INIT's cycles (the last start's).
+    pub init: u32,
     /// The latest write, in cycles after its frame tick.
     pub max_offset: u32,
+    /// Writes the engine played, and their cycles after the tick summed.
+    pub writes: u64,
+    pub offset_sum: u64,
+    /// Writes by cycles after the tick, in steps of [`HIST_STEP`] (≈ 18 µs;
+    /// the last step holds everything later).
+    pub hist: [u32; HIST_STEPS],
+    /// The most writes one frame tick played.
+    pub peak_writes: u32,
+}
+
+/// The write-time histogram's step, in CPU cycles, and its steps.
+pub const HIST_STEP: u32 = 32;
+pub const HIST_STEPS: usize = 256;
+
+impl Default for ConsoleStats {
+    fn default() -> Self {
+        Self { engine_frames: 0, driver_frames: 0, differed: 0, cycles: 0, peak: 0, init: 0, max_offset: 0, writes: 0, offset_sum: 0, hist: [0; HIST_STEPS], peak_writes: 0 }
+    }
 }
 
 /// Our engine with a compiled song, playing on the console's clock.
@@ -131,8 +151,13 @@ impl Console {
         }
         self.next = self.next.map(|k| k + 1);
         self.stats.engine_frames += 1;
+        self.stats.peak_writes = self.stats.peak_writes.max(self.n as u32);
         for &(off, a, v) in &self.frame[..self.n] {
-            self.stats.max_offset = self.stats.max_offset.max(off);
+            let st = &mut self.stats;
+            st.max_offset = st.max_offset.max(off);
+            st.writes += 1;
+            st.offset_sum += off as u64;
+            st.hist[((off / HIST_STEP) as usize).min(HIST_STEPS - 1)] += 1;
             let p = &mut self.pending;
             // Cannot overflow: a frame's writes are played before the next
             // tick (they all land within a frame, `play_until`).
@@ -149,8 +174,13 @@ impl Console {
         self.n = 0;
         let at = frame_cycle(k);
         let mut cycles = 0;
-        if k == 0 && !self.call(self.init, at, &mut cycles) {
-            return false;
+        if k == 0 {
+            if !self.call(self.init, at, &mut cycles) {
+                return false;
+            }
+            self.stats.init = cycles;
+            self.stats.cycles += cycles as u64;
+            cycles = 0;
         }
         self.machine.wait_until(at);
         let ok = self.call(self.play, at, &mut cycles);
