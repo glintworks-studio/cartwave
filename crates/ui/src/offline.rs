@@ -32,18 +32,18 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
     m.player.set_vrc6(profile.vrc6());
     m.set_filter(filter);
     // The track volumes (polish 2 §3): a post-chip gain per locked track.
-    m.player.synth.set_gains(a.gains());
-    m.player.driver.params = a.console_params();
-    m.player.driver.mute = console_mute(a, heard);
+    m.player.synth.set_gains(a.gains(profile));
+    m.player.driver.params = a.console_params(profile);
+    m.player.driver.mute = console_mute(a, profile, heard);
     m.player.driver.solo = 0;
-    let snap = a.song_snapshot(0);
+    let snap = a.song_snapshot(profile, 0);
     // Imported samples into the ROM, as the engine does (the golden render
     // never loaded them: `samples: false` keeps its hashes).
     if samples {
         m.player.synth.rom[chip::samples::USER_BASE..].copy_from_slice(&snap.dpcm.data);
         m.set_user_samples(snap.dpcm.refs);
     }
-    let shape = a.rack_shape();
+    let shape = a.rack_shape(profile);
     if !shape.is_empty() {
         let mut ctls = Vec::new();
         let rack = build_rack(&shape, &mut ctls, a, heard);

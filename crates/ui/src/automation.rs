@@ -390,9 +390,9 @@ impl Automation {
 
     /// The engine's envelopes for one track (by id), and their points: only
     /// parameters the track has now, never an overridden one.
-    pub fn engine_track(&self, lane: &Lane) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
+    pub fn engine_track(&self, lane: &Lane, t: crate::state::Target) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
         let owner = AutoOwner::Track(lane.id);
-        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.console().is_some() });
+        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.console(t).is_some() });
         let mut envs = Vec::new();
         let mut pts = Vec::new();
         for ((o, id), e) in &self.envs {
@@ -846,12 +846,12 @@ mod tests {
         let k = (AutoOwner::Track(5), "track.gain".to_string());
         let mut a = Automation::default();
         *a.edit(&k) = env(&[(0, 0.0), (960, -12.0)]);
-        assert_eq!(a.engine_track(&lane).0.len(), 1);
+        assert_eq!(a.engine_track(&lane, crate::state::Target::FamicomVrc6).0.len(), 1);
         assert!(a.override_key(&k));
-        assert_eq!(a.engine_track(&lane).0.len(), 0, "overridden: the manual value plays");
+        assert_eq!(a.engine_track(&lane, crate::state::Target::FamicomVrc6).0.len(), 0, "overridden: the manual value plays");
         assert!(a.get(&k).is_some(), "the envelope is kept");
         assert!(a.re_enable());
-        assert_eq!(a.engine_track(&lane).0.len(), 1);
+        assert_eq!(a.engine_track(&lane, crate::state::Target::FamicomVrc6).0.len(), 1);
         assert!(!a.override_key(&(AutoOwner::Track(5), "track.pan".into())), "nothing to override without an envelope");
     }
 
@@ -865,9 +865,9 @@ mod tests {
         *a.edit(&(AutoOwner::Track(3), "track.gain".into())) = env(&[(0, -6.0)]);
         *a.edit(&(AutoOwner::Track(3), "macro.gate".into())) = env(&[(0, 1.0)]);
         lane.channel = None;
-        assert_eq!(a.engine_track(&lane).0.len(), 2, "studio: fader and gate");
+        assert_eq!(a.engine_track(&lane, crate::state::Target::FamicomVrc6).0.len(), 2, "studio: fader and gate");
         lane.channel = Some(chip::driver::LANE_TRI);
-        let (envs, _) = a.engine_track(&lane);
+        let (envs, _) = a.engine_track(&lane, crate::state::Target::FamicomVrc6);
         assert_eq!(envs.len(), 1, "locked: the gate only");
         assert_eq!(envs[0].target, AutoTarget::MacroGate);
         let lanes = vec![lane];

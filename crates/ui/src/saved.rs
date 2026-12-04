@@ -69,7 +69,7 @@ mod tests {
 
     fn doc(p: &Project) -> Doc {
         let song = SongState { target: p.target, loop_start: p.loop_start_ticks, loop_end: p.loop_end_ticks, loop_on: p.loop_on };
-        Doc::of(&p.arrangement, p.bpm, p.arrangement.console_params()).with_song(song)
+        Doc::of(&p.arrangement, p.bpm, p.arrangement.console_params(p.target)).with_song(song)
     }
 
     /// A project on disk with one lane shown under its first track.

@@ -318,15 +318,15 @@ impl Arrangement {
     /// envelope stays at its song position while the clips move.
     #[cold]
     #[inline(never)]
-    pub fn time_edit(&mut self, e: TimeEdit, locked: bool, open: &dyn Fn(usize) -> bool) {
+    pub fn time_edit(&mut self, e: TimeEdit, locked: bool) {
         let held = if locked { Some(self.automation.envs.clone()) } else { None };
         match e {
             TimeEdit::Insert { at, len } => self.insert_time(at, len),
             TimeEdit::Delete { start, end } => self.delete_time(start, end),
-            TimeEdit::Paste { cb, at, lane } => self.paste_time(cb, at, lane, open),
+            TimeEdit::Paste { cb, at, lane } => self.paste_time(cb, at, lane),
             TimeEdit::Duplicate { start, end } => {
                 let cb = self.copy_range(start, end, 0..=self.lanes.len().saturating_sub(1), true);
-                self.paste_time(&cb, end, 0, open);
+                self.paste_time(&cb, end, 0);
             }
         }
         if let Some(envs) = held {
@@ -344,10 +344,6 @@ mod tests {
 
     const B: u32 = TICKS_PER_BAR;
     const VOL: &str = "chip.volume";
-
-    fn all(_: usize) -> bool {
-        true
-    }
 
     fn key(a: &Arrangement, lane: usize) -> AutoKey {
         (AutoOwner::Track(a.lanes[lane].id), VOL.into())
@@ -391,17 +387,17 @@ mod tests {
 
     fn cut_paste(a: &mut Arrangement, locked: bool) {
         let cb = a.copy_range(2 * B, 4 * B, 0..=7, true);
-        a.time_edit(TimeEdit::Delete { start: 2 * B, end: 4 * B }, locked, &all);
-        a.time_edit(TimeEdit::Paste { cb: &cb, at: 5 * B, lane: 0 }, locked, &all);
+        a.time_edit(TimeEdit::Delete { start: 2 * B, end: 4 * B }, locked);
+        a.time_edit(TimeEdit::Paste { cb: &cb, at: 5 * B, lane: 0 }, locked);
     }
 
     /// Every command: its name, the edit, and track 1's values after it.
     fn commands() -> Vec<(&'static str, Edit, [i32; 12])> {
         vec![
-            ("Insert Silence, 2 bars at 3", |a, _| a.time_edit(TimeEdit::Insert { at: 3 * B, len: 2 * B }, false, &all), [0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9]),
-            ("Delete Time, 2 to 4", |a, _| a.time_edit(TimeEdit::Delete { start: 2 * B, end: 4 * B }, false, &all), [0, 1, 4, 5, 6, 7, 8, 9, 9, 9, 9, 9]),
+            ("Insert Silence, 2 bars at 3", |a, _| a.time_edit(TimeEdit::Insert { at: 3 * B, len: 2 * B }, false), [0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9]),
+            ("Delete Time, 2 to 4", |a, _| a.time_edit(TimeEdit::Delete { start: 2 * B, end: 4 * B }, false), [0, 1, 4, 5, 6, 7, 8, 9, 9, 9, 9, 9]),
             ("Cut Time 2 to 4, Paste Time at 5", |a, _| cut_paste(a, false), [0, 1, 4, 5, 6, 2, 3, 7, 8, 9, 9, 9]),
-            ("Duplicate Time, 2 to 4", |a, _| a.time_edit(TimeEdit::Duplicate { start: 2 * B, end: 4 * B }, false, &all), [0, 1, 2, 3, 2, 3, 4, 5, 6, 7, 8, 9]),
+            ("Duplicate Time, 2 to 4", |a, _| a.time_edit(TimeEdit::Duplicate { start: 2 * B, end: 4 * B }, false), [0, 1, 2, 3, 2, 3, 4, 5, 6, 7, 8, 9]),
             (
                 "Nudge the clips of 4 and 5, one bar on",
                 |a, ids| {
@@ -454,10 +450,10 @@ mod tests {
     #[test]
     fn b4_lock_envelopes_keeps_envelopes_through_the_time_commands() {
         let edits: [(&str, Edit); 4] = [
-            ("Insert", |a, _| a.time_edit(TimeEdit::Insert { at: 3 * B, len: 2 * B }, true, &all)),
-            ("Delete", |a, _| a.time_edit(TimeEdit::Delete { start: 2 * B, end: 4 * B }, true, &all)),
+            ("Insert", |a, _| a.time_edit(TimeEdit::Insert { at: 3 * B, len: 2 * B }, true)),
+            ("Delete", |a, _| a.time_edit(TimeEdit::Delete { start: 2 * B, end: 4 * B }, true)),
             ("Cut and Paste", |a, _| cut_paste(a, true)),
-            ("Duplicate", |a, _| a.time_edit(TimeEdit::Duplicate { start: 2 * B, end: 4 * B }, true, &all)),
+            ("Duplicate", |a, _| a.time_edit(TimeEdit::Duplicate { start: 2 * B, end: 4 * B }, true)),
         ];
         let mut wrong = Vec::new();
         for (name, edit) in edits {
@@ -648,23 +644,23 @@ mod tests {
                     assert!(close(got, want), "case {case} {what} {start}+{len}: tick {t}: {got}, not {want}\n{old:?}\n{:?}", a.automation.get(&k));
                 }
             };
-            a.time_edit(TimeEdit::Insert { at: start, len }, false, &all);
-            a.time_edit(TimeEdit::Delete { start, end: start + len }, false, &all);
+            a.time_edit(TimeEdit::Insert { at: start, len }, false);
+            a.time_edit(TimeEdit::Delete { start, end: start + len }, false);
             same("insert, delete", &a);
             let mut a = base.clone();
             let cb = a.copy_range(start, start + len, 0..=7, true);
-            a.time_edit(TimeEdit::Delete { start, end: start + len }, false, &all);
+            a.time_edit(TimeEdit::Delete { start, end: start + len }, false);
             if a.automation.get(&k).is_some() {
-                a.time_edit(TimeEdit::Paste { cb: &cb, at: start, lane: 0 }, false, &all);
+                a.time_edit(TimeEdit::Paste { cb: &cb, at: start, lane: 0 }, false);
                 same("cut, paste", &a);
             }
             let mut a = base.clone();
-            a.time_edit(TimeEdit::Duplicate { start, end: start + len }, false, &all);
+            a.time_edit(TimeEdit::Duplicate { start, end: start + len }, false);
             for t in (0..len).step_by(10) {
                 let (x, y) = (at(&a, &k, start + t), at(&a, &k, start + len + t));
                 assert!(close(x, y), "case {case} duplicate {start}+{len}: tick {t}: {x} and {y}\n{old:?}");
             }
-            a.time_edit(TimeEdit::Delete { start: start + len, end: start + 2 * len }, false, &all);
+            a.time_edit(TimeEdit::Delete { start: start + len, end: start + 2 * len }, false);
             same("duplicate, delete the copy", &a);
         }
     }
@@ -683,7 +679,7 @@ mod tests {
             let start = if r.n(8) == 0 { 0 } else { r.n(40) * 100 + 50 * r.n(2) };
             let len = 100 + r.n(12) * 100;
             let hold = if start == 0 { old.value_at(0.0) } else { old.value_at(start as f64 - 1e-3) }.unwrap();
-            a.time_edit(TimeEdit::Insert { at: start, len }, false, &all);
+            a.time_edit(TimeEdit::Insert { at: start, len }, false);
             for t in (start..start + len).step_by(10) {
                 let got = at(&a, &k, t);
                 assert!(close(got, hold), "case {case}: {start}+{len}, tick {t}: {got}, not {hold}\n{old:?}");
@@ -708,9 +704,9 @@ mod tests {
             let (start, len) = (r.n(40) * 100, 100 + r.n(30) * 100);
             let pick = r.n(5);
             let (before, after) = undone(a, &|a| match pick {
-                0 => a.time_edit(TimeEdit::Insert { at: start, len }, false, &all),
-                1 => a.time_edit(TimeEdit::Delete { start, end: start + len }, false, &all),
-                2 => a.time_edit(TimeEdit::Duplicate { start, end: start + len }, false, &all),
+                0 => a.time_edit(TimeEdit::Insert { at: start, len }, false),
+                1 => a.time_edit(TimeEdit::Delete { start, end: start + len }, false),
+                2 => a.time_edit(TimeEdit::Duplicate { start, end: start + len }, false),
                 3 => {
                     a.selection = ids.clone();
                     a.nudge_selected(PPQ as i64);
@@ -727,7 +723,7 @@ mod tests {
         let mut a = Arrangement::empty();
         let k = key(&a, 0);
         *a.automation.edit(&k) = Envelope::new(vec![Pt::new(0, 0.0), Pt::new(MAX_SONG_TICKS - 10, 5.0)]);
-        a.time_edit(TimeEdit::Insert { at: B, len: 2 * B }, false, &all);
+        a.time_edit(TimeEdit::Insert { at: B, len: 2 * B }, false);
         assert!(a.automation.get(&k).unwrap().points.iter().all(|p| p.t <= MAX_SONG_TICKS));
     }
 }

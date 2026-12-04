@@ -236,11 +236,15 @@ impl Lane {
         }
     }
 
-    /// Where the track plays (spec §2): the console channel it has, unless
-    /// it has a studio feature; `None`: it plays as a studio track (its own
-    /// voices, fader, pan and unison).
-    pub fn console(&self) -> Option<usize> {
-        self.channel.filter(|_| self.studio_feature().is_none())
+    /// Where the track plays under target `t` (spec §2): the console channel
+    /// it has, unless `t` lacks that channel (C-01) or the track has a studio
+    /// feature; `None`: it plays as a studio track (its own voices, fader, pan
+    /// and unison), exactly as the same track with no channel. It keeps its
+    /// channel either way, and is never silenced or dimmed for it (the owner's
+    /// decision of 2026-12-04; VISION.md: nothing is dimmed for being "not
+    /// hardware").
+    pub fn console(&self, t: Target) -> Option<usize> {
+        self.channel.filter(|&c| t.has_channel(c) && self.studio_feature().is_none())
     }
 
     /// The row's pitch: its height plus the hairline under it.
@@ -1023,7 +1027,7 @@ impl Arrangement {
 
     /// Changes whenever anything audible changes (not selection or view):
     /// every clip edit stamps a new `Rev`.
-    pub fn content_key(&self) -> u64 {
+    pub fn content_key(&self, t: Target) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for c in &self.clips {
             (c.id, c.rev.0).hash(&mut h);
@@ -1031,7 +1035,7 @@ impl Arrangement {
         // The track layout decides where every clip plays (console channel or
         // studio voices).
         for l in &self.lanes {
-            (l.id, l.channel, l.console(), l.voice, l.voices, l.unison.voices, l.unison.drift, l.pan == 0).hash(&mut h);
+            (l.id, l.channel, l.console(t), l.voice, l.voices, l.unison.voices, l.unison.drift, l.pan == 0).hash(&mut h);
         }
         self.editing.hash(&mut h);
         self.editing_notes.hash(&mut h);
@@ -1221,17 +1225,17 @@ impl Arrangement {
 
     /// Paste Time / Duplicate Time (R46): `cb`'s length of time inserted at
     /// `at` on every track, with its clips and automation in it.
-    pub fn paste_time(&mut self, cb: &ClipBoard, at: u32, lane: usize, open: &dyn Fn(usize) -> bool) {
+    pub fn paste_time(&mut self, cb: &ClipBoard, at: u32, lane: usize) {
         use crate::automation::AutoOwner;
         self.insert_time(at, cb.len);
-        self.paste(cb, at, lane, open);
+        self.paste(cb, at, lane);
         if at.saturating_add(cb.len) > MAX_SONG_TICKS {
             return;
         }
         for (l, id, span) in &cb.auto {
             let owner = match *l {
                 None => AutoOwner::Main,
-                Some(l) if l < self.lanes.len() && open(l) => AutoOwner::Track(self.lanes[l].id),
+                Some(l) if l < self.lanes.len() => AutoOwner::Track(self.lanes[l].id),
                 Some(_) => continue,
             };
             self.automation.put_span(&(owner, id.clone()), at, cb.len, span);
@@ -1240,15 +1244,15 @@ impl Arrangement {
 
     /// Pastes `cb` at tick `at`, its top track on `lane` (a Copy Time pastes
     /// from the first track). The pasted clips are new clips that win
-    /// overlaps; they become the selection. Tracks past the last, or that
-    /// `open` refuses (dimmed VRC6 lanes, F-04), are skipped.
-    pub fn paste(&mut self, cb: &ClipBoard, at: u32, lane: usize, open: &dyn Fn(usize) -> bool) -> Vec<u32> {
+    /// overlaps; they become the selection. Tracks past the last are
+    /// skipped.
+    pub fn paste(&mut self, cb: &ClipBoard, at: u32, lane: usize) -> Vec<u32> {
         let top = if cb.all_lanes { 0 } else { lane };
         let mut ids = Vec::new();
         for cc in &cb.clips {
             let l = top + cc.lane_off;
             let start = at as u64 + cc.start as u64;
-            if l >= self.lanes.len() || !open(l) || start + cc.clip.len_ticks as u64 > MAX_SONG_TICKS as u64 {
+            if l >= self.lanes.len() || start + cc.clip.len_ticks as u64 > MAX_SONG_TICKS as u64 {
                 continue;
             }
             let mut c = cc.clip.clone();
@@ -1502,7 +1506,7 @@ mod edit_tests {
     fn copy_paste_clips_at_the_insert_marker() {
         let mut a = arr(vec![clip(1, 0, 0, B), clip(2, 1, B, B)]);
         let cb = a.copy_clips(&[1, 2]).unwrap();
-        let new = a.paste(&cb, 8 * B, 0, &|_| true);
+        let new = a.paste(&cb, 8 * B, 0);
         assert_eq!(new.len(), 2);
         assert_eq!(a.clips.len(), 4);
         let c1 = a.clip(new[0]).unwrap();
@@ -1511,8 +1515,9 @@ mod edit_tests {
         let c2 = a.clip(new[1]).unwrap();
         assert_eq!((c2.lane, c2.start_ticks), (1, 9 * B));
         assert_eq!(a.selection, new);
-        // A refused track is skipped.
-        let more = a.paste(&cb, 12 * B, 0, &|l| l == 0);
+        // A track past the last is skipped.
+        let last = a.lanes.len() - 1;
+        let more = a.paste(&cb, 12 * B, last);
         assert_eq!(more.len(), 1);
     }
 
@@ -1528,7 +1533,7 @@ mod edit_tests {
         // Copy Time + Paste Time = Duplicate Time.
         let cb = a.copy_range(0, B, 0..=7, true);
         a.insert_time(B, cb.len);
-        a.paste(&cb, B, 5, &|_| true);
+        a.paste(&cb, B, 5);
         assert_eq!(spans(&a, 0), [(0, B), (B, 2 * B), (2 * B, 5 * B)]);
     }
 
@@ -1731,13 +1736,13 @@ mod auto_move_tests {
         a.delete_time(3 * B, 6 * B);
         assert!(curve(&a, &k0).iter().all(|v| *v == 15.0), "cut");
         let mut plain = a.clone();
-        plain.paste(&cb, 3 * B, 0, &|_| true);
+        plain.paste(&cb, 3 * B, 0);
         assert_eq!(plain.automation, a.automation, "a plain Paste brings no automation");
-        a.paste_time(&cb, 3 * B, 0, &|_| true);
+        a.paste_time(&cb, 3 * B, 0);
         assert_eq!((curve(&a, &k0), curve(&a, &m)), (want0, want_m), "pasted back");
         // Duplicate Time.
         let cb = a.copy_range(4 * B, 5 * B, 0..=7, true);
-        a.paste_time(&cb, 5 * B, 0, &|_| true);
+        a.paste_time(&cb, 5 * B, 0);
         for k in [&k0, &m] {
             assert_eq!((at(&a, k, 4 * B + B / 2), at(&a, k, 5 * B + B / 2)), (3.0, 3.0), "{k:?}: both dips");
         }
@@ -2178,16 +2183,6 @@ pub struct AudioStats {
 /// `crate::target`.
 pub use crate::target::Target;
 
-/// F-04 / Batch 4a: a track locked to a channel the profile doesn't have is
-/// silent, so it is drawn dimmed and can't be edited ("nothing pretends to
-/// work"); the status bar lists it as a problem. Studio tracks are never off.
-pub fn lane_off(chip: Target, a: &Arrangement, lane: usize) -> bool {
-    a.lanes.get(lane).and_then(|l| l.channel).is_some_and(|c| !chip.has_channel(c))
-}
-
-/// What a dimmed track says on hover.
-pub const VRC6_OFF_HINT: &str = "This track is on a channel the project's hardware target doesn't have. Change the target in File > Project Settings…, or pick Studio in the track's channel menu (its badge).";
-
 /// Debug overlay stats (F3).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct FrameStats {
@@ -2437,7 +2432,7 @@ mod tests {
         let mut a = arr(vec![clip(1, 0, 0, 8 * q), clip(2, 0, 4 * q, 8 * q)]);
         // Mid-drag: clip 2 overlaps clip 1, the model isn't trimmed yet...
         a.editing = vec![2];
-        let snap = a.song_snapshot(1);
+        let snap = a.song_snapshot(crate::state::Target::FamicomVrc6, 1);
         assert_eq!(a.clips.len(), 2);
         assert_eq!(a.clip(1).unwrap().len_ticks, 8 * q);
         // ...but the engine hears clip 2 winning.
@@ -2451,12 +2446,12 @@ mod tests {
     #[test]
     fn content_key_ignores_selection_and_view() {
         let mut a = arr(vec![clip(1, 0, 0, 8 * PPQ)]);
-        let k = a.content_key();
+        let k = a.content_key(crate::state::Target::FamicomVrc6);
         a.selection = vec![1];
         a.view.scroll_ticks = 100.0;
-        assert_eq!(a.content_key(), k);
+        assert_eq!(a.content_key(crate::state::Target::FamicomVrc6), k);
         a.clip_mut(1).unwrap().start_ticks += 240;
-        assert_ne!(a.content_key(), k);
+        assert_ne!(a.content_key(crate::state::Target::FamicomVrc6), k);
     }
 }
 

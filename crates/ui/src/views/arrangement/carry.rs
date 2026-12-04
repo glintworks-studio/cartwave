@@ -107,7 +107,7 @@ mod tests {
     }
 
     fn insert(a: &mut Arrangement, bar: u32, bars: u32) {
-        a.time_edit(TimeEdit::Insert { at: bar * BAR, len: bars * BAR }, false, &|_| true);
+        a.time_edit(TimeEdit::Insert { at: bar * BAR, len: bars * BAR }, false);
     }
 
     /// Two clips dragged together two bars on, then Insert Silence before
@@ -131,7 +131,7 @@ mod tests {
         assert!(a.nudge_selected(BAR as i64));
         level(&a, 9, -1.0, "nudge");
         level(&a, 10, -2.0, "nudge");
-        a.time_edit(TimeEdit::Delete { start: 3 * BAR, end: 5 * BAR }, false, &|_| true);
+        a.time_edit(TimeEdit::Delete { start: 3 * BAR, end: 5 * BAR }, false);
         level(&a, 7, -1.0, "delete");
         level(&a, 8, -2.0, "delete");
         assert_eq!(a.clip(ids[1]).unwrap().start_ticks, 8 * BAR);

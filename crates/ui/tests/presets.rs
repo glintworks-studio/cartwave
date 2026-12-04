@@ -81,15 +81,15 @@ fn pb_b2_voice_switch_is_one_undo_step() {
     p.arrangement.instruments.lanes.clear();
     let lane = p.arrangement.insert_track(0, VoiceKind::Pulse, Rgba::hex(0x4FA8E0));
     let a = &mut p.arrangement;
-    let mut h = History::new(Doc::of(a, 150.0, a.console_params()));
+    let mut h = History::new(Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6)));
     let before = a.lanes[lane].clone();
     assert!(a.set_voice(lane, VoiceKind::Saw));
     assert_eq!(a.lanes[lane].voice, VoiceKind::Saw);
     assert_eq!(a.lanes[lane].params, engine::Params::default().values[VoiceKind::Saw.lane()], "the saw's own controls");
     assert_eq!((a.lanes[lane].id, &a.lanes[lane].name), (before.id, &before.name), "the same track");
-    assert!(h.commit(Doc::of(a, 150.0, a.console_params())));
+    assert!(h.commit(Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6))));
     assert_eq!(h.steps(), (1, 0));
-    let back = h.undo(Doc::of(a, 150.0, a.console_params())).unwrap();
+    let back = h.undo(Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6))).unwrap();
     back.apply_to(a);
     assert_eq!(a.lanes[lane].voice, VoiceKind::Pulse);
     assert_eq!(a.lanes[lane].params, before.params);
@@ -149,12 +149,12 @@ fn pb_b4_stepping_coalesces_into_one_undo_step() {
     let start = bank::index_of("Bright Square Lead").unwrap();
     ui::preset_ui::apply_view(&mut p.arrangement, 0, &view(start, &[]).unwrap());
     let a = &mut p.arrangement;
-    let mut h = History::new(Doc::of(a, 150.0, a.console_params()));
+    let mut h = History::new(Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6)));
     let mut cur = start;
     for k in 0..5 {
         cur = bank::step(cur, 1).unwrap();
         ui::preset_ui::apply_view(a, 0, &view(cur, &[]).unwrap());
-        let d = Doc::of(a, 150.0, a.console_params());
+        let d = Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6));
         if k == 0 {
             h.commit(d);
         } else {
@@ -163,7 +163,7 @@ fn pb_b4_stepping_coalesces_into_one_undo_step() {
     }
     assert_eq!(h.steps(), (1, 0), "five steps, one undo step");
     assert_ne!(cur, start);
-    let back = h.undo(Doc::of(a, 150.0, a.console_params())).unwrap();
+    let back = h.undo(Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6))).unwrap();
     back.apply_to(a);
     assert_eq!(a.instruments.lane(0).unwrap().name, "Bright Square Lead");
     // Stepping stays in the folder (it wraps).

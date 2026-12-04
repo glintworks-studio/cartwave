@@ -37,7 +37,7 @@ fn au07_locked_lanes_play_the_quantised_envelope_frame_by_frame() {
     let duty = Envelope::new(vec![Pt::new(0, 0.0), Pt { t: 7680, v: 3.0, c: 0.5 }]);
     *p.arrangement.automation.edit(&(AutoOwner::Track(id), "chip.volume".into())) = vol.clone();
     *p.arrangement.automation.edit(&(AutoOwner::Track(id), "chip.duty".into())) = duty.clone();
-    let snap = p.arrangement.song_snapshot(1);
+    let snap = p.arrangement.song_snapshot(p.target, 1);
     assert_eq!(snap.auto[0].len(), 2, "both envelopes on channel 0");
     let song = snap.view();
     let mut d = chip::driver::Driver::new(chip::samples::build(&mut [0u8; chip::dmc::ROM_SIZE]));
@@ -168,7 +168,6 @@ fn bar_levels(p: &file::Project) -> Vec<Option<f64>> {
 fn b4_the_rendered_levels_follow_the_commands() {
     use ui::automation::TimeEdit;
     use ui::state::TICKS_PER_BAR as B;
-    let open = |_: usize| true;
     let heard = |p: &file::Project, zero: f64| -> Vec<Option<f64>> { bar_levels(p).into_iter().map(|v| v.map(|v| v - zero)).collect() };
     let (p, _) = levels_project();
     let zero = bar_levels(&p)[0].expect("the first bar sounds");
@@ -186,25 +185,25 @@ fn b4_the_rendered_levels_follow_the_commands() {
     check("before", heard(&p, zero), &want);
     // Insert Silence: two bars at 1, the rest moves; the inserted bars are silent.
     let (mut q, _) = levels_project();
-    q.arrangement.time_edit(TimeEdit::Insert { at: B, len: 2 * B }, false, &open);
+    q.arrangement.time_edit(TimeEdit::Insert { at: B, len: 2 * B }, false);
     check("Insert Silence, 2 bars at 1", heard(&q, zero), &[Some(0.0), None, None, Some(-12.0), Some(-6.0), Some(-18.0), None, None]);
     // Delete Time: bar 1 goes.
     let (mut q, _) = levels_project();
-    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, false, &open);
+    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, false);
     check("Delete Time, bar 1", heard(&q, zero), &[Some(0.0), Some(-6.0), Some(-18.0), None, None, None, None, None]);
     // Lock Envelopes: the clips move, the levels stay where they were.
     let (mut q, _) = levels_project();
-    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, true, &open);
+    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, true);
     check("Delete Time, bar 1, Lock Envelopes on", heard(&q, zero), &[Some(0.0), Some(-12.0), Some(-6.0), None, None, None, None, None]);
     // Duplicate Time: bars 0 and 1 again.
     let (mut q, _) = levels_project();
-    q.arrangement.time_edit(TimeEdit::Duplicate { start: 0, end: 2 * B }, false, &open);
+    q.arrangement.time_edit(TimeEdit::Duplicate { start: 0, end: 2 * B }, false);
     check("Duplicate Time, bars 0 to 2", heard(&q, zero), &[Some(0.0), Some(-12.0), Some(0.0), Some(-12.0), Some(-6.0), Some(-18.0), None, None]);
     // Cut Time, Paste Time in another place.
     let (mut q, _) = levels_project();
     let cb = q.arrangement.copy_range(B, 2 * B, 0..=q.arrangement.lanes.len() - 1, true);
-    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, false, &open);
-    q.arrangement.time_edit(TimeEdit::Paste { cb: &cb, at: 2 * B, lane: 0 }, false, &open);
+    q.arrangement.time_edit(TimeEdit::Delete { start: B, end: 2 * B }, false);
+    q.arrangement.time_edit(TimeEdit::Paste { cb: &cb, at: 2 * B, lane: 0 }, false);
     check("Cut Time bar 1, Paste Time at 2", heard(&q, zero), &[Some(0.0), Some(-6.0), Some(-12.0), Some(-18.0), None, None, None, None]);
     // The arrow keys: every clip a bar on.
     let (mut q, _) = levels_project();

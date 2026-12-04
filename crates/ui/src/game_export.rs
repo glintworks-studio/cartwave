@@ -153,7 +153,7 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
     let (mut m, snap) = offline::mixdown(p, rate, heard, true);
     // Stereo once a studio track is panned (the mix and every stem alike, so
     // stems still line up with the mix); mono otherwise, exactly as before.
-    let channels = crate::tracks::channels(&p.arrangement);
+    let channels = crate::tracks::channels(&p.arrangement, p.target);
     // Progress within this track's share of the whole export.
     let report = |done: usize, total: usize| -> Result<(), String> {
         if let Some((c, from, span)) = ctl {
@@ -402,7 +402,7 @@ pub struct Report {
 pub fn studio_automation_note(p: &Project) -> Option<String> {
     let a = &p.arrangement;
     let mut parts = Vec::new();
-    for l in a.lanes.iter().filter(|l| l.console().is_none()) {
+    for l in a.lanes.iter().filter(|l| l.console(p.target).is_none()) {
         let owner = crate::automation::AutoOwner::Track(l.id);
         let names: Vec<String> = a
             .automation

@@ -433,7 +433,7 @@ mod tests {
             24 => {
                 let start = r.range(0, 16) * TICKS_PER_BAR;
                 let cb = a.copy_range(start, start + 2 * TICKS_PER_BAR, 0..=7, r.f32() < 0.5);
-                a.paste(&cb, r.range(0, 32) * TICKS_PER_BAR, r.range(0, 8) as usize, &|_| true);
+                a.paste(&cb, r.range(0, 32) * TICKS_PER_BAR, r.range(0, 8) as usize);
             }
             25 => {
                 let lane = r.range(0, 8) as usize;

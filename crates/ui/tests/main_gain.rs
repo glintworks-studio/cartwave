@@ -22,7 +22,7 @@ fn stereo_song(master_db: f32) -> file::Project {
     p.arrangement.lanes[t].pan = -25;
     let n = Note::new(9_001, 0, TICKS_PER_BAR, 69);
     p.arrangement.clips.push(std::sync::Arc::new(ui::state::Clip::new(9_001, t, 0, TICKS_PER_BAR, "s".into(), vec![n])));
-    assert_eq!(tracks::channels(&p.arrangement), 2);
+    assert_eq!(tracks::channels(&p.arrangement, p.target), 2);
     p
 }
 
