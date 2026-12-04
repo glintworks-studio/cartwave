@@ -30,6 +30,7 @@ pub mod lane_heads;
 pub mod lane_shapes;
 pub mod mock;
 pub mod notes;
+pub mod nsf;
 pub mod offline;
 pub mod params;
 pub mod perf;
