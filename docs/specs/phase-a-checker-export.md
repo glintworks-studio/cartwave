@@ -1,7 +1,7 @@
 # Phase A: the checker, hardware export and "editor = export"
 
-*Spec draft for the CEO's sign-off · 2026-12-03 · Product (Marcus), with Research (Hannah) ·
-branch `factory/vision-checker` · Nothing here is built yet, and nothing merges before sign-off.*
+*Spec, signed off by the CEO on 2026-12-03 (answers in §9) · Product (Marcus), with Research
+(Hannah).*
 
 VISION.md ("The hardware target and the checker", "Editor = export", "Build roadmap") says
 *what* and *why*. This page says exactly *how*, so each ticket can be built and checked on its
@@ -374,8 +374,8 @@ otherwise. These numbers are a proposal (open question 1 covers the CEO's view o
 
 ## 8. Tickets (phase A, in the factory's Inbox)
 
-Filed in the internal tracker (the internal factory process), **Inbox, not Ready**: they wait
-for the CEO's sign-off of VISION.md and this spec on this branch. The order is the build order;
+Filed in the internal tracker (the internal factory process); Ready since the CEO's sign-off
+of VISION.md and this spec (2026-12-03). The order is the build order;
 T44, T46 and T52 can run alongside the others.
 
 | Ticket | What | Door | Spec |
@@ -394,21 +394,15 @@ T44, T46 and T52 can run alongside the others.
 
 ---
 
-## 9. Open questions for the CEO
+## 9. The CEO's answers (decided 2026-12-03)
 
-1. **"Sounds exactly the same" after the engine switch.** The migration is bit-identical
-   (§4). When console playback moves to the 6502 engine, the register writes are identical per
-   frame but land at the cycle the 6502 makes them, as on hardware: samples move by up to
-   ≈ 0.5 ms. Accept that (with Mika's A/B listening and the measured report), and re-base the
-   corpus hashes once? *Recommendation: yes; the alternative is giving up "editor = export".*
-2. **Fader on a console track.** Proposed: the fader works and is heard in the editor; the
-   checker marks it (K-08) because the console has no fader; the export plays at 0 dB. Pan
-   makes the track a studio track (mono console). *Recommendation: yes.*
-3. **PAL.** Phase A is NTSC only (the emulator is NTSC). PAL (and Dendy) as a target option
-   in a later phase, with no rule tying the VRC6 to NTSC? *Recommendation: yes, phase C.*
-4. **Size and songs.** Phase A: one song per file, not bankswitched (32 KB with samples),
-   NROM for 2A03 ROMs. Bankswitched NSFs, multi-song NSFs/ROMs and a larger ROM mapper
-   (MMC3, as FamiStudio) later? *Recommendation: yes, after phase A, if songs hit the limit.*
-5. **Engine data for homebrew games** (the research's proposal 2: the engine and the song as
-   ca65/NESASM/ASM6 source for a game). The engine will be open source and documented, so it is
-   cheap to add after phase A; it is not in the CEO's phase list. Add it to phase B?
+The spec is signed off with these answers.
+
+1. **"Sounds exactly the same" after the engine switch:** accepted. The ≈ 0.5 ms write-time
+   shift is accepted, and the corpus hashes are re-based **once**, on the switch commit, with
+   the measured report and Mika's A/B.
+2. **Fader on a console track:** the fader works and is heard in the editor, the checker marks
+   it (K-08), and the export plays at 0 dB.
+3. **PAL:** phase A is NTSC only. PAL and Dendy come in phase C.
+4. **Size and songs:** one song, 32 KB, NROM for now; bigger later if songs hit the limit.
+5. **Engine data for homebrew games:** moves to phase B, filed as a ticket (Inbox, phase B).
