@@ -919,14 +919,12 @@ const NUMBER_TRACKING: f32 = -0.02;
 /// Name: Inter 600 14, its line box (normal line height) from y 14.5.
 const NAME_PX: f32 = 14.0;
 const NAME_TOP: f32 = 14.5;
-/// The profile badge: 16 px inside a 1 px border (18 px), radius 4, a lock
-/// and the chip name (Inter 600 11, #A8A8A8) with 4 px padding and gap.
+/// The channel badge: 16 px inside a 1 px border (18 px), radius 4, the
+/// channel or voice type, after the checker's mark when it has one (Inter 600 11, #A8A8A8) with 4 px padding and gap.
 const BADGE_Y: f32 = 40.0;
 const BADGE_H: f32 = 18.0;
 const BADGE_PAD: f32 = 4.0;
 const BADGE_PX: f32 = 11.0;
-const LOCK_W: f32 = 9.0;
-const LOCK_H: f32 = 11.0;
 /// Badge text and preset name share this baseline.
 const BADGE_BASELINE: f32 = 53.0;
 /// The preset name: Inter 500 12, #808080, 8 px after the badge.
@@ -1091,11 +1089,6 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
         draw_warn_mark(canvas, (tx.round(), (badge.top + (BADGE_H - WARN_H) * 0.5 * s).round()), s);
         tx += (WARN_W + BADGE_PAD) * s;
     }
-    if k.badge.1 {
-        let lock_o = (tx, (badge.top + (BADGE_H - LOCK_H) * 0.5 * s).round());
-        draw_lock(canvas, lock_o, s, BADGE_INK);
-        tx += (LOCK_W + BADGE_PAD) * s;
-    }
     gfx::draw_text(canvas, k.badge.0, tx.round(), bb, &bf, BADGE_INK);
     if let Some(text) = &k.inst {
         let fi = gfx::font(Face::Medium, PRESET_PX * s);
@@ -1113,14 +1106,7 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
         gfx::draw_text_tracked(canvas, text, (x - w * 0.5).round(), base, &vf, vtr, VALUE_INK);
     };
     value(&k.pan, pan_value_rect(l));
-    if k.badge.1 {
-        // Locked (§5.3): a small lock glyph instead of the dB value.
-        let rect = db_value_rect(l, row_h);
-        let (x, y) = at(rect.0 + (rect.2 - LOCK_W) * 0.5, rect.1 + (row::VALUE_LINE - LOCK_H) * 0.5);
-        draw_lock(canvas, (x.round(), y.round()), s, VALUE_INK);
-    } else {
-        value(&k.db, db_value_rect(l, row_h));
-    }
+    value(&k.db, db_value_rect(l, row_h));
 
     // dB scale marks beside a tall fader (≥ 96 px rows): ticks end 2 px
     // left of the thumb, labels 2 px left of the ticks. Nothing under the thumb.
@@ -1193,7 +1179,8 @@ impl TrackRow {
             .bind(s.header, |mut h| h.needs_redraw())
             .bind(s.drag_preset, |mut h| h.needs_redraw())
             .bind(s.track_drag, |mut h| h.needs_redraw())
-            .bind(s.chip, |mut h| h.needs_redraw())
+            .bind(s.target, |mut h| h.needs_redraw())
+            .bind(s.checked, |mut h| h.needs_redraw())
             .bind(s.arrangement, move |mut h| {
                 let now = s.arrangement.with_untracked(|a| {
                     let Some(l) = a.lanes.get(lane) else { return (false, String::new()) };
@@ -1261,7 +1248,7 @@ impl View for TrackRow {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let off = self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, self.lane));
+        let off = self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, self.lane));
         event.map(|we, meta| {
             match we {
                 WindowEvent::MouseEnter => {
@@ -1523,15 +1510,7 @@ impl View for TrackRow {
         }
         // The pan slider, where its (hit-only) view sits: drawn here so a
         // row repaint is one view, not two.
-        if badge.1 {
-            // Locked (§5.3): centred and disabled (a cached image at the
-            // disabled opacity, not a layer every frame: B4A-D23).
-            let pad = (8.0 * s).ceil();
-            let size = (((COL_A_W + 16.0) * s).ceil() as i32 + 2, (20.0 * s).ceil() as i32 + 2);
-            draw_disabled(canvas, DisabledPart::Pan, s, size, ((r.left + lay.col_a() * s).round() - pad, (r.top + row::PAN_WELL_Y * s).round() - pad), |c| {
-                draw_pan(c, pad, pad, 0, s);
-            });
-        } else {
+        {
             draw_pan(canvas, (r.left + lay.col_a() * s).round(), (r.top + row::PAN_WELL_Y * s).round(), pan, s);
             // Batch 5: automated pan: the dot at the well's right end.
             if let Some(over) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| crate::automation::mark(a, crate::automation::AutoOwner::Track(l.id), "track.pan"))) {
@@ -1551,10 +1530,10 @@ impl View for TrackRow {
 
         // F-04: a VRC6 lane under the 2A03 profile: dimmed, and it says why.
         let bb = (r.top + BADGE_BASELINE * s).round();
-        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, self.lane)) {
+        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, self.lane)) {
             canvas.draw_rect(body, &gfx::fill(Rgba::black(super::arrangement::OFF_DIM)));
             let fh = gfx::font(Face::Medium, PRESET_PX * s);
-            let text = if self.hover { "Off: turn on VRC6 in File > Project Settings…" } else { "Off in the 2A03 profile" };
+            let text = if self.hover { "Off: turn on VRC6 in File > Project Settings…" } else { "Off in the 2A03 target" };
             let hx = (r.left + lay.name_x() * s).round();
             let max_w = (lay.name_w() + hl_::CTRL_W) * s;
             // An opaque band under the text so the badge below it doesn't show through.
@@ -1608,14 +1587,6 @@ pub fn render_lit_strip(color: Rgba, w: f32, h: f32, s: f32) -> Option<vg::Image
     Some(surface.image_snapshot())
 }
 
-/// The badge's lock (the mockup's 9 × 11 icon).
-fn draw_lock(canvas: &Canvas, o: (f32, f32), s: f32, ink: Rgba) {
-    let body = vg::Rect::from_xywh(o.0 + 0.5 * s, o.1 + 4.5 * s, 8.0 * s, 6.0 * s);
-    canvas.draw_rrect(gfx::rrect(body, 1.2 * s), &gfx::fill(ink));
-    let shackle = gfx::svg_path("M2.3 4.5V3a2.2 2.2 0 0 1 4.4 0v1.5", o, s);
-    canvas.draw_path(&shackle, &gfx::stroke(ink, 1.2 * s));
-}
-
 /// How far a header press moves before it is a drag (logical px).
 const TRACK_DRAG_START: f32 = 6.0;
 
@@ -1641,24 +1612,23 @@ fn badge_rect(l: &HeaderLayout, b: &(&'static str, bool, bool), s: f32) -> vg::R
         }
     });
     let mut w = text_w + (2.0 + 2.0 * BADGE_PAD) * s;
-    if b.1 {
-        w += (LOCK_W + BADGE_PAD) * s;
-    }
     if b.2 {
         w += (WARN_W + BADGE_PAD) * s;
     }
     vg::Rect::from_xywh((l.name_x() * s).round(), (BADGE_Y * s).round(), w.round(), BADGE_H * s)
 }
 
-/// What a track's badge shows (§5.3): locked: the lock and the channel;
-/// studio: the voice type; with a warning mark when the track breaks the
-/// profile (locked to a channel the profile lacks).
+/// What a track's badge shows (phase A spec §2): its channel ("2A03 P1")
+/// or, as a studio track, its voice type ("PULSE"); never a lock. The
+/// warning mark when the checker marks the track (its header, notes,
+/// devices or strip) or its channel is one the target lacks.
 pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
-    let chip = s.chip.get_untracked();
+    let target = s.target.get_untracked();
+    let marked = s.checked.with_untracked(|c| c.track_marks(lane).next().is_some());
     s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
         Some(l) => match l.channel {
-            Some(c) => (crate::tracks::channel_badge(c), true, !chip.has_channel(c)),
-            None => (crate::tracks::kind_badge(l.voice), false, false),
+            Some(c) => (crate::tracks::channel_badge(c), false, marked || !target.has_channel(c)),
+            None => (crate::tracks::kind_badge(l.voice), false, marked),
         },
         None => ("", false, false),
     })
@@ -1676,43 +1646,6 @@ fn draw_warn_mark(canvas: &Canvas, o: (f32, f32), s: f32) {
     canvas.draw_rect(vg::Rect::from_xywh(o.0 + 4.0 * s, o.1 + 5.8 * s, s, s), &gfx::fill(Rgba::hex(0x0A0A0A)));
 }
 
-/// A locked track's controls are drawn at this opacity (VISUAL-SPEC.md
-/// §4b: the disabled style of drawn controls).
-pub(crate) const DISABLED_ALPHA: f32 = 0.4;
-
-/// The disabled controls a locked row shows: always the same picture (the
-/// pan centred, the thumb at 0 dB), so each is drawn once per scale.
-#[derive(Clone, Copy, PartialEq)]
-enum DisabledPart {
-    Pan,
-    Thumb,
-}
-
-/// Draws a locked control from a cached image at `DISABLED_ALPHA`, its
-/// top-left at `at` (whole pixels). `draw` paints it into the image at full
-/// opacity. Replaces an offscreen layer per locked row per frame.
-fn draw_disabled(canvas: &Canvas, part: DisabledPart, s: f32, size: (i32, i32), at: (f32, f32), draw: impl FnOnce(&Canvas)) {
-    thread_local! {
-        static CACHE: std::cell::RefCell<Vec<(DisabledPart, u32, vg::Image)>> = const { std::cell::RefCell::new(Vec::new()) };
-    }
-    let img = CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some((_, _, img)) = c.iter().find(|(p, k, _)| *p == part && *k == s.to_bits()) {
-            return Some(img.clone());
-        }
-        let mut surface = vg::surfaces::raster_n32_premul(size)?;
-        surface.canvas().clear(vg::Color::TRANSPARENT);
-        draw(surface.canvas());
-        let img = surface.image_snapshot();
-        c.push((part, s.to_bits(), img.clone()));
-        Some(img)
-    });
-    if let Some(img) = img {
-        let mut p = vg::Paint::default();
-        p.set_alpha_f(DISABLED_ALPHA);
-        canvas.draw_image(&img, at, Some(&p));
-    }
-}
 
 /// The slider well: `#050505` with `inset 0 1px 0 #000` and `0 1px 0 #262626` below.
 fn slider_track(canvas: &Canvas, t: vg::Rect, s: f32) {
@@ -1856,12 +1789,8 @@ impl View for VolumeFader {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel));
+        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.console()));
         event.map(|we, meta| match we {
-            // Locked (§5.3): pinned at 0 dB, disabled; the help says why.
-            WindowEvent::MouseEnter if lock.is_some() => {
-                cx.emit(AppEvent::HoverHelp(crate::tracks::locked_help(lock.unwrap_or(0))));
-            }
             // The clip mark (G8): a press on it resets the held peak (locked
             // tracks too: it is a display, not a control).
             WindowEvent::MouseDown(MouseButton::Left) if local_mouse(cx).1 < CLIP_HIT_H => {
@@ -1881,7 +1810,6 @@ impl View for VolumeFader {
             }
             // Its parameter's own menu, while overridden (manual 26.4).
             WindowEvent::MouseDown(MouseButton::Right) if crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), crate::reenable::volume_id(self.lane)) => meta.consume(),
-            WindowEvent::MouseDown(_) | WindowEvent::MouseScroll(..) | WindowEvent::MouseDoubleClick(_) if lock.is_some() => meta.consume(),
             WindowEvent::MouseDown(MouseButton::Left) => {
                 self.drag = Some((local_mouse(cx).1, self.db()));
                 cx.emit(AppEvent::GestureBegin);
@@ -1952,17 +1880,8 @@ impl View for VolumeFader {
             row::VTHUMB_H * s,
         );
         let lift = if self.hover || self.drag.is_some() { 0.08 } else { 0.0 };
-        if self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).is_some_and(|l| l.locked())) {
-            // Locked (§5.3): the thumb at 0 dB, disabled.
-            let pad = (2.0 * s).ceil();
-            let size = ((th.width() + 2.0 * pad).ceil() as i32 + 1, (th.height() + 2.0 * pad).ceil() as i32 + 1);
-            let (w, h) = (th.width(), th.height());
-            draw_disabled(canvas, DisabledPart::Thumb, s, size, (th.left - pad, th.top - pad), |c| {
-                slider_thumb(c, vg::Rect::from_xywh(pad, pad, w, h), s, 0.0);
-            });
-        } else {
-            slider_thumb(canvas, th, s, lift);
-        }
+        // Every track's fader works (phase A spec §2; K-08 marks it on a console track).
+        slider_thumb(canvas, th, s, lift);
         // Batch 5: automated fader: the dot beside the clip mark.
         if let Some(over) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| crate::automation::mark(a, crate::automation::AutoOwner::Track(l.id), "track.gain"))) {
             crate::automation::draw_mark(canvas, ((well.right + 5.0 * s).round(), (r.top + (CLIP_Y + CLIP_H * 0.5) * s).round()), s, over);
@@ -2008,14 +1927,9 @@ impl View for PanSlider {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel));
         event.map(|we, meta| match we {
-            WindowEvent::MouseEnter if lock.is_some() => {
-                cx.emit(AppEvent::HoverHelp(format!("Pan: centred while locked to the {} (the console's output is mono)", crate::tracks::channel_name(lock.unwrap_or(0)))));
-            }
             // Its parameter's own menu, while overridden (manual 26.4).
             WindowEvent::MouseDown(MouseButton::Right) if crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), "track.pan") => meta.consume(),
-            WindowEvent::MouseDown(_) | WindowEvent::MouseScroll(..) if lock.is_some() => meta.consume(),
             WindowEvent::MouseDown(MouseButton::Left) => {
                 self.drag = true;
                 cx.emit(AppEvent::GestureBegin);

@@ -1,71 +1,78 @@
-//! The project-to-checker adapter (spec §3; tickets T45, T62): builds the
-//! checker's [`Song`] from a [`Project`], so the checker stays a pure
-//! function of its own types.
+//! The adapter from the project model to the checker's [`Song`] (T45): what
+//! the app checks after every edit, and where each finding's note lives.
 //!
-//! What it reads: the target, each track (voice, channel, name, the notes
-//! that sound, fader, pan, unison, the channel controls the hardware rules
-//! look at, and which of its parameters are automated), the DPCM samples
-//! the editor plays (the built-ins and the imported ones, at the editor's
-//! addresses), Main's gain and the output filter. Not here, because the
-//! model has none yet: MIDI and audio effects (the device chain). The
-//! exporters add the size and the CPU measure (`nsf::export`, `rom::export`).
+//! Every track goes in, in order, with the channel it has (`Lane::channel`):
+//! the checker decides what plays on the console. Notes are each clip's
+//! audible notes in arrangement ticks; [`Checked::notes`] maps a finding's
+//! `Place::Note` back to its clip and note ids. Per-instrument facts the
+//! model doesn't hold yet (the instrument macros' reach, N-04) are left at
+//! "not in use": they only ever give Info lines.
 
-use chip::driver::{ParamId, LANE_DMC};
-use chip::samples::{sample_for_pitch, BUILTIN_COUNT, SAMPLE_COUNT};
+use super::{check, Automated, Main, Note, Place, Report, Song, Track};
+use crate::automation::AutoOwner;
+use crate::state::{Arrangement, Target};
+use chip::driver::ParamId;
 use chip::voice::VoiceKind;
 
-use super::{Automated, Main, Note, Sample, Song, Target, Track};
-use crate::automation::AutoOwner;
-use crate::file::Project;
+/// A checked project: the song the checker saw, its report, and each
+/// track's notes as (clip id, note id), indexed like [`Track::notes`].
+#[derive(Clone, Debug, Default)]
+pub struct Checked {
+    pub report: Report,
+    pub notes: Vec<Vec<(u32, u32)>>,
+}
 
-/// The checker's target for the model's (the same three values).
-pub fn target_of(t: crate::target::Target) -> Target {
-    match t {
-        crate::target::Target::None => Target::None,
-        crate::target::Target::Nes2A03 => Target::Nes2A03,
-        crate::target::Target::FamicomVrc6 => Target::FamicomVrc6,
+impl Checked {
+    /// The marks (not Info) on track `i`'s header: the track itself, its
+    /// notes, devices and strip.
+    pub fn track_marks(&self, i: usize) -> impl Iterator<Item = &super::Finding> {
+        self.report.marks().filter(move |f| track_of(f.place) == Some(i))
+    }
+
+    /// Whether note `note` of clip `clip` carries a mark.
+    pub fn note_marked(&self, clip: u32, note: u32) -> bool {
+        self.report.marks().any(|f| match f.place {
+            Place::Note { track, note: n } => self.notes.get(track).and_then(|v| v.get(n)) == Some(&(clip, note)),
+            _ => false,
+        })
     }
 }
 
-/// The checker's view of `p`.
-pub fn song_of(p: &Project) -> Song {
-    let a = &p.arrangement;
-    let mut song = Song::new(target_of(p.chip));
-    // Where each sample is: the built-ins (always there) and the imported ones.
-    let mut rom = Box::new([0u8; chip::dmc::ROM_SIZE]);
-    let mut refs = chip::samples::build(&mut rom);
-    let user = crate::dpcm::bank(&a.samples);
-    refs[BUILTIN_COUNT..].copy_from_slice(&user.refs);
-    for (i, r) in refs.iter().enumerate().filter(|(_, r)| r.present) {
-        song.samples.push(Sample { name: chip::samples::NAMES[i].into(), address: super::DPCM_BASE + r.addr_reg as u32 * 64, length: r.len_reg as u32 * 16 + 1 });
+/// The track a place belongs to, if any.
+pub fn track_of(p: Place) -> Option<usize> {
+    match p {
+        Place::Track(i) | Place::Strip(i) | Place::Note { track: i, .. } | Place::Device { track: i, .. } => Some(i),
+        _ => None,
     }
-    let clips = a.resolved_clips();
-    for (ix, l) in a.lanes.iter().enumerate() {
+}
+
+/// The checker's song for `a` under `target` (`main_db`: the Main gain;
+/// `filter`: the output filter is on).
+pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (Song, Vec<Vec<(u32, u32)>>) {
+    let mut song = Song::new(target);
+    let mut refs = Vec::with_capacity(a.lanes.len());
+    for (i, l) in a.lanes.iter().enumerate() {
         let mut t = Track::new(&l.name, l.voice, l.channel);
-        let fixed = l.params[ParamId::Sample as usize];
-        for c in clips.iter().filter(|c| c.lane == ix) {
+        let mut ids = Vec::new();
+        let mut clips: Vec<_> = a.clips.iter().filter(|c| c.lane == i).collect();
+        clips.sort_by_key(|c| (c.start_ticks, c.id));
+        for c in clips {
             for n in c.audible_notes() {
                 let len = n.len.min(c.len_ticks - n.start);
-                let mut note = Note::new((c.start_ticks + n.start) as u64, len as u64, n.pitch);
+                let mut note = Note::new(c.start_ticks as u64 + n.start as u64, len as u64, n.pitch);
                 note.volume = n.volume;
-                if l.voice == VoiceKind::Dpcm || l.channel == Some(LANE_DMC) {
-                    let s = if fixed >= 0 { fixed as usize } else { sample_for_pitch(n.pitch) };
-                    note.sample = (s < SAMPLE_COUNT && refs[s].present).then_some(s);
+                if l.voice == VoiceKind::Dpcm {
+                    note.sample = sample_of(a, l, n.pitch);
                 }
                 t.notes.push(note);
+                ids.push((c.id, n.id));
             }
         }
-        t.notes.sort_by_key(|n| (n.start, n.pitch));
         t.fader_db = l.vol_db;
         t.pan = l.pan;
         t.unison = l.unison.voices;
         t.detune = l.unison.detune;
         t.drift = l.unison.drift;
-        t.hw_envelope = matches!(l.voice, VoiceKind::Pulse | VoiceKind::Noise) && l.params[ParamId::Envelope as usize] != 0;
-        t.sweep = l.voice == VoiceKind::Pulse && l.params[ParamId::Sweep as usize] != 0;
-        if l.voice == VoiceKind::Saw {
-            t.saw_rate = l.params[ParamId::Rate as usize].max(0) as u8;
-        }
         for id in a.automation.automated(AutoOwner::Track(l.id)) {
             let what = match id.as_str() {
                 "track.gain" => Automated::Fader,
@@ -76,60 +83,92 @@ pub fn song_of(p: &Project) -> Song {
                 t.automation.push(what);
             }
         }
+        let param = |p: ParamId| l.params[p as usize];
+        match l.voice {
+            VoiceKind::Saw => t.saw_rate = param(ParamId::Rate).clamp(0, 63) as u8,
+            VoiceKind::Pulse => {
+                t.hw_envelope = param(ParamId::Envelope) != 0;
+                t.sweep = param(ParamId::Sweep) != 0;
+            }
+            VoiceKind::Noise => t.hw_envelope = param(ParamId::Envelope) != 0,
+            _ => {}
+        }
         song.tracks.push(t);
+        refs.push(ids);
     }
-    song.main = Main { gain_db: p.master_db, devices: 0, output_filter: p.filter != chip::filter::FilterMode::Off };
-    song
+    song.main = Main { gain_db: main_db, devices: 0, output_filter: filter };
+    (song, refs)
+}
+
+/// The sample a DPCM note plays (the track's fixed sample, else the row's),
+/// `None` when that slot is empty (N-08).
+fn sample_of(a: &Arrangement, l: &crate::state::Lane, pitch: u8) -> Option<usize> {
+    let fixed = l.params[ParamId::Sample as usize];
+    let slot = if fixed >= 0 { fixed as usize } else { chip::samples::sample_for_pitch(pitch) };
+    let present = slot < chip::samples::BUILTIN_COUNT || a.samples.get(slot - chip::samples::BUILTIN_COUNT).is_some_and(|s| s.is_some());
+    present.then_some(slot)
+}
+
+/// Checks `a` under `target`: the report and the note map.
+pub fn check_project(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> Checked {
+    let (song, notes) = song_of(a, target, main_db, filter);
+    Checked { report: check(&song), notes }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checker::{check, Rule};
+    use crate::checker::Rule;
 
-    fn load(rel: &str) -> Project {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        crate::file::load(&root.join(rel)).unwrap()
+    /// The legacy eight tracks with a chord on Pulse 1: N-01 on both notes'
+    /// later one, mapped back to its clip and note ids.
+    #[test]
+    fn a_chord_on_a_channel_marks_its_note() {
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 0, 960);
+        let c = a.clip_mut(id).unwrap();
+        let note = |id, pitch| crate::notes::Note { id, start: 0, len: 240, pitch, volume: None, fx: Default::default() };
+        c.notes = vec![note(1, 60), note(2, 64)];
+        c.next_note_id = 3;
+        let (n1, n2) = (1, 2);
+        let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
+        let marked: Vec<bool> = [n1, n2].iter().map(|&n| k.note_marked(id, n)).collect();
+        assert_eq!(marked.iter().filter(|m| **m).count(), 1, "{:?}", k.report);
+        assert!(k.track_marks(0).any(|f| f.rule == Rule::N01));
+        assert!(k.track_marks(1).next().is_none(), "Pulse 2 is clean");
     }
 
+    /// Spec §2 / C-01, C-03: under NES the VRC6 tracks have no channel; a
+    /// studio track is marked; no target: nothing to say.
     #[test]
-    fn a_corpus_project_maps_track_for_track_and_note_for_note() {
-        let p = load("docs/songs/v6/layout_0.chipdaw");
-        let s = song_of(&p);
-        assert_eq!(s.target, target_of(p.chip));
-        assert_eq!(s.tracks.len(), p.arrangement.lanes.len());
-        for (ix, (t, l)) in s.tracks.iter().zip(&p.arrangement.lanes).enumerate() {
-            assert_eq!((t.voice, t.channel, t.name.as_str()), (l.voice, l.channel, l.name.as_str()));
-            let want: usize = p.arrangement.clips.iter().filter(|c| c.lane == ix).map(|c| c.audible_notes().count()).sum();
-            assert_eq!(t.notes.len(), want, "{}", l.name);
+    fn the_target_and_channels_reach_the_checker() {
+        let mut a = Arrangement::empty();
+        let k = check_project(&a, Target::Nes2A03, 0.0, false);
+        for i in 5..8 {
+            assert!(k.track_marks(i).any(|f| f.rule == Rule::C01), "track {i}");
         }
-        assert!(s.samples.len() >= BUILTIN_COUNT, "the built-in kit");
-        assert!(s.samples.iter().all(|x| x.address >= 0xC000 && x.address % 64 == 0));
+        a.unlock_track(2);
+        let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
+        assert!(k.track_marks(2).any(|f| f.rule == Rule::C03));
+        assert!(check_project(&a, Target::None, 0.0, false).report.findings.is_empty());
+        // The report lines: a summary, the marks, then the Info lines.
+        let lines = crate::checker_lines(&k.report);
+        assert!(lines[0].starts_with("The checker: 1 mark(s)"), "{lines:?}");
+        assert!(lines[1].starts_with("C-03 · "));
+        assert!(lines[2..].iter().all(|l| l.contains(" · Info · ")));
+        assert!(crate::checker_lines(&check_project(&Arrangement::empty(), Target::FamicomVrc6, 0.0, false).report).is_empty(), "no mark: no problem line");
     }
 
+    /// K-06 and K-08 from the model's fields.
     #[test]
-    fn a_studio_track_and_a_fader_are_marked_through_the_adapter() {
-        let mut p = load("docs/songs/v6/layout_0.chipdaw");
-        let clean = check(&song_of(&p));
-        assert!(clean.of(Rule::C03).next().is_none() && clean.of(Rule::K08).next().is_none(), "{clean:?}");
-        let i = p.arrangement.lanes.iter().position(|l| l.channel.is_some()).unwrap();
-        p.arrangement.lanes[i].vol_db = -6.0;
-        assert!(check(&song_of(&p)).of(Rule::K08).next().is_some(), "a fader below 0 dB on a console track");
-        p.arrangement.lanes[i].vol_db = 0.0;
-        p.arrangement.lanes[i].channel = None;
-        assert!(check(&song_of(&p)).of(Rule::C03).next().is_some(), "a studio track under a target");
-    }
-
-    #[test]
-    fn a_dpcm_note_on_an_empty_slot_has_no_sample() {
-        let mut p = load("docs/songs/v6/layout_0.chipdaw");
-        p.arrangement.samples.clear();
-        let i = p.arrangement.lanes.iter().position(|l| l.voice == VoiceKind::Dpcm).expect("a DPCM track");
-        p.arrangement.lanes[i].params[ParamId::Sample as usize] = -1;
-        let id = p.arrangement.next_id;
-        p.arrangement.push_clip(crate::state::Clip::new(id, i, 0, 480, "x".into(), vec![crate::notes::Note::new(1, 0, 120, 36 + BUILTIN_COUNT as u8)]));
-        let s = song_of(&p);
-        assert!(s.tracks[i].notes.iter().any(|n| n.sample.is_none()));
-        assert!(check(&s).of(Rule::N08).next().is_some());
+    fn unison_fader_and_pan_reach_the_checker() {
+        let mut a = Arrangement::empty();
+        a.lanes[0].unison.voices = 3;
+        a.lanes[1].vol_db = -3.0;
+        a.lanes[3].pan = 7;
+        let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
+        assert!(k.track_marks(0).any(|f| f.rule == Rule::K06 && f.studio));
+        assert!(k.track_marks(1).any(|f| f.rule == Rule::K08 && !f.studio), "the fader: a Mark");
+        assert!(k.track_marks(3).any(|f| f.rule == Rule::K08 && f.studio), "pan: a studio feature");
     }
 }

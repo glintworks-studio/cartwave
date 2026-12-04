@@ -216,6 +216,33 @@ impl Lane {
         self.channel.is_some()
     }
 
+    /// The studio feature the track has, if any (phase A spec §2, the rules
+    /// marked S that the model holds): Unison above one voice or Drift
+    /// (K-06), pan off centre (K-08). A track with a channel and a studio
+    /// feature plays as a studio track until the feature is gone.
+    ///
+    /// Overlapping notes (N-01) are marked but don't move the track: a
+    /// locked track always played them by the last-note rule, and moving
+    /// it would change how old projects sound (spec §4; R6-DD).
+    pub fn studio_feature(&self) -> Option<&'static str> {
+        if self.unison.voices > 1 {
+            Some("Unison")
+        } else if self.unison.drift > 0 {
+            Some("Drift")
+        } else if self.pan != 0 {
+            Some("pan off centre")
+        } else {
+            None
+        }
+    }
+
+    /// Where the track plays (spec §2): the console channel it has, unless
+    /// it has a studio feature; `None`: it plays as a studio track (its own
+    /// voices, fader, pan and unison).
+    pub fn console(&self) -> Option<usize> {
+        self.channel.filter(|_| self.studio_feature().is_none())
+    }
+
     /// The row's pitch: its height plus the hairline under it.
     pub fn pitch(&self) -> f32 {
         self.height + ROW_HAIRLINE
@@ -1004,7 +1031,7 @@ impl Arrangement {
         // The track layout decides where every clip plays (console channel or
         // studio voices).
         for l in &self.lanes {
-            (l.id, l.channel, l.voice, l.voices, l.unison.voices).hash(&mut h);
+            (l.id, l.channel, l.console(), l.voice, l.voices, l.unison.voices, l.unison.drift, l.pan == 0).hash(&mut h);
         }
         self.editing.hash(&mut h);
         self.editing_notes.hash(&mut h);
@@ -2159,7 +2186,7 @@ pub fn lane_off(chip: Target, a: &Arrangement, lane: usize) -> bool {
 }
 
 /// What a dimmed track says on hover.
-pub const VRC6_OFF_HINT: &str = "This track is locked to a channel the project's hardware profile doesn't have. Change the profile in File > Project Settings…, or unlock the track (its badge).";
+pub const VRC6_OFF_HINT: &str = "This track is on a channel the project's hardware target doesn't have. Change the target in File > Project Settings…, or pick Studio in the track's channel menu (its badge).";
 
 /// Debug overlay stats (F3).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

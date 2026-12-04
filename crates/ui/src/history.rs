@@ -30,7 +30,7 @@ use crate::state::{Arrangement, Clip, Lane, Target};
 /// switch).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SongState {
-    pub chip: Target,
+    pub target: Target,
     pub loop_start: u32,
     pub loop_end: u32,
     pub loop_on: bool,
@@ -38,7 +38,7 @@ pub struct SongState {
 
 impl Default for SongState {
     fn default() -> Self {
-        Self { chip: Target::FamicomVrc6, loop_start: 0, loop_end: 32 * crate::state::TICKS_PER_BAR, loop_on: true }
+        Self { target: Target::FamicomVrc6, loop_start: 0, loop_end: 32 * crate::state::TICKS_PER_BAR, loop_on: true }
     }
 }
 

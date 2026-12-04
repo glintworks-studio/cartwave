@@ -45,7 +45,7 @@ pub enum WarnKind {
     /// DPCM notes on rows with no sample (the hardware plays nothing).
     Dpcm,
     /// A profile that lacks a channel in use.
-    Profile,
+    Target,
     /// A dropped or imported MIDI file whose parts break the profile
     /// (Batch 4b §6: the "Unlock" answer is "Import as studio tracks").
     MidiImport,
@@ -63,7 +63,7 @@ impl WarnKind {
             WarnKind::Range => "locked-range",
             WarnKind::Expansion => "expansion-chip",
             WarnKind::Dpcm => "dpcm-sample",
-            WarnKind::Profile => "profile-channels",
+            WarnKind::Target => "profile-channels",
             WarnKind::MidiImport => "midi-import",
             WarnKind::StudioPreset => "studio-preset",
             WarnKind::Budget => "no-free-channel",
@@ -77,14 +77,14 @@ impl WarnKind {
             WarnKind::Range => "A note outside a locked channel's range",
             WarnKind::Expansion => "A layout for another expansion chip",
             WarnKind::Dpcm => "DPCM notes with no sample on a locked track",
-            WarnKind::Profile => "A hardware profile without a channel in use",
-            WarnKind::MidiImport => "MIDI parts that don't fit the hardware profile",
+            WarnKind::Target => "A hardware target without a channel in use",
+            WarnKind::MidiImport => "MIDI parts that don't fit the hardware target",
             WarnKind::StudioPreset => "A studio preset chosen for a locked track",
             WarnKind::Budget => "An authentic preset with no free channel",
         }
     }
 
-    pub const ALL: [WarnKind; 8] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::Profile, WarnKind::MidiImport, WarnKind::StudioPreset, WarnKind::Budget];
+    pub const ALL: [WarnKind; 8] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::Target, WarnKind::MidiImport, WarnKind::StudioPreset, WarnKind::Budget];
 }
 
 /// A silenced warning's stored form: `"{id}={choice}"` (the answer to give

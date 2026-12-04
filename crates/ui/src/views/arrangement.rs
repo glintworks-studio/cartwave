@@ -282,7 +282,7 @@ impl Arrangement {
         .bind(s.time_sel, |mut h| h.needs_redraw())
         .bind(s.drag_preset, |mut h| h.needs_redraw())
         .bind(s.midi_drag, |mut h| h.needs_redraw())
-        .bind(s.chip, |mut h| h.needs_redraw())
+        .bind(s.target, |mut h| h.needs_redraw())
         .bind(s.guide, |mut h| h.needs_redraw())
         // Per-frame redraws only while easing is in flight.
         .bind(s.frame, move |mut h| {
@@ -388,7 +388,7 @@ impl Arrangement {
 
         // F-04: a dimmed VRC6 lane takes no edits (its hover says why).
         let lane = arr.with_untracked(|a| a.lane_at_clamped(my));
-        if arr.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, lane)) {
+        if arr.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, lane)) {
             if !mods.shift() {
                 arr.update(|a| a.selection.clear());
             }
@@ -595,7 +595,7 @@ impl Arrangement {
             let Some(anchor) = drag.origins.iter().find(|o| o.id == drag.anchor) else {
                 return;
             };
-            let chip = self.s.chip.get_untracked();
+            let chip = self.s.target.get_untracked();
 
             match drag.mode {
                 DragMode::Move => {
@@ -697,7 +697,7 @@ impl Arrangement {
         let (mx, my) = self.local_mouse(cx);
         let lane = self.s.arrangement.with_untracked(|a| a.lane_at(my));
         if lane != self.hover_lane {
-            let off = |l: Option<usize>| l.is_some_and(|l| self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, l)));
+            let off = |l: Option<usize>| l.is_some_and(|l| self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, l)));
             if off(lane) || off(self.hover_lane) {
                 cx.needs_redraw();
             }
@@ -720,7 +720,7 @@ impl Arrangement {
     /// selection is made where you clicked).
     fn on_context_menu(&mut self, cx: &mut EventContext) {
         let (mx, my) = self.local_mouse(cx);
-        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, a.lane_at_clamped(my))) {
+        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, a.lane_at_clamped(my))) {
             return;
         }
         let time = self.s.time_sel.get_untracked();
@@ -971,7 +971,7 @@ impl View for Arrangement {
                 // new 1-bar clip at the snapped position (it wins overlaps).
                 let (mx, my) = self.local_mouse(cx);
                 let hit = self.s.arrangement.with_untracked(|a| Self::hit_test(a, mx, my));
-                let off = self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, a.lane_at_clamped(my)));
+                let off = self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, a.lane_at_clamped(my)));
                 match hit {
                     _ if off => {}
                     Some((id, _)) => cx.emit(crate::AppEvent::OpenPiano(id)),
@@ -1146,7 +1146,7 @@ impl View for Arrangement {
                         }
                     }
                     Some(Action::SelectAll) => {
-                        let chip = self.s.chip.get_untracked();
+                        let chip = self.s.target.get_untracked();
                         self.s.arrangement.update(|a| {
                             a.selection = a.clips.iter().filter(|c| !crate::state::lane_off(chip, a, c.lane)).map(|c| c.id).collect()
                         });
@@ -1510,7 +1510,7 @@ impl View for Arrangement {
 
         // F-04: the VRC6 lanes under the 2A03 profile are dimmed; the lane
         // under the mouse says why.
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         let offs: Vec<bool> = self.s.arrangement.with_untracked(|a| (0..a.lanes.len()).map(|l| crate::state::lane_off(chip, a, l)).collect());
         if offs.iter().any(|&o| o) {
             let lanes_top = (rect.top - self.s.lane_scroll.get_untracked() * s).round();
@@ -1574,7 +1574,7 @@ fn draw_midi_ghosts(canvas: &Canvas, a: &crate::state::Arrangement, d: &crate::m
         gfx::draw_text_clipped(canvas, &label, tx, base, r.width() - 16.0 * s, &f, GHOST_INK);
         if !g.warn.is_empty() {
             // The amber warning (the status bar's, not lime): while dragging.
-            let wtext = format!("Doesn't fit the profile: {}", g.warn);
+            let wtext = format!("Doesn't fit the target: {}", g.warn);
             let wb = (base + 16.0 * s).round();
             gfx::draw_text_clipped(canvas, &wtext, tx, wb, r.width() - 16.0 * s, &f, super::chrome::WARN_INK);
         }
@@ -1683,7 +1683,7 @@ impl View for TracksCell {
         gfx::draw_text_tracked(canvas, "TRACKS", (r.left + (CELL_LABEL_X - off) * s).round(), base, &f, 0.08 * 11.0 * s, TEXT_LO);
         // The channel budget, compact (Batch 4a §5.4), right-aligned 16 px in
         // like "24 BARS"; a type over budget in the record red (not lime).
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         let b = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
         let parts = b.parts(true);
         if !parts.is_empty() {
@@ -1708,10 +1708,10 @@ impl View for TracksCell {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, _| {
             if let WindowEvent::MouseMove(..) = we {
-                let chip = self.s.chip.get_untracked();
+                let chip = self.s.target.get_untracked();
                 let b = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
                 let help = if b.rows.is_empty() {
-                    "Tracks · no hardware profile: every track is a studio track (File > Project Settings…)".to_string()
+                    "Tracks · no hardware target: every track is a studio track (File > Project Settings…)".to_string()
                 } else {
                     format!("Channel budget ({}): {}{}", chip.label(), b.text(false), if b.over() { " · over budget" } else { "" })
                 };
@@ -1844,7 +1844,7 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
             }
             // The channel budget's compact form (Batch 4a §5.4): redraw when it changes.
             let budget = Memo::new(move |_| {
-                let chip = s.chip.get();
+                let chip = s.target.get();
                 s.arrangement.with(|a| crate::tracks::budget(a, chip))
             });
             TracksCell { s }

@@ -85,7 +85,7 @@ pub fn is_project_extension(ext: &str) -> bool {
 pub struct Project {
     pub arrangement: Arrangement,
     pub bpm: f32,
-    pub chip: Target,
+    pub target: Target,
     pub filter: FilterMode,
     /// The filter follows the chip (the user hasn't picked one).
     pub filter_auto: bool,
@@ -111,7 +111,7 @@ impl Project {
     /// locked lanes on the default band, 2A03 + VRC6, the Famicom filter.
     /// Tests, demo songs and tools that build a song lane by lane start here.
     pub fn new_legacy() -> Self {
-        Self { arrangement: Arrangement::empty(), chip: Target::FamicomVrc6, filter: FilterMode::default_for(true), ..Self::new_empty() }
+        Self { arrangement: Arrangement::empty(), target: Target::FamicomVrc6, filter: FilterMode::default_for(true), ..Self::new_empty() }
     }
 
     /// File > New (Batch 4a): studio tracks, no hardware profile (VISION.md
@@ -120,7 +120,7 @@ impl Project {
         Self {
             arrangement: Arrangement::new_project(),
             bpm: 150.0,
-            chip: Target::None,
+            target: Target::None,
             filter: crate::tracks::default_filter(Target::None),
             filter_auto: true,
             loop_end_ticks: 32 * crate::state::TICKS_PER_BAR,
@@ -634,7 +634,7 @@ pub fn to_string(p: &Project) -> String {
         version: VERSION,
         bpm: p.bpm,
         profile: None,
-        target: Some(p.chip.key().into()),
+        target: Some(p.target.key().into()),
         filter: if p.filter_auto { "auto".into() } else { filter_key(p.filter).into() },
         loop_end: p.loop_end_ticks,
         instruments,
@@ -808,7 +808,7 @@ pub fn from_str(text: &str) -> Result<Project, String> {
     let mut p = Project {
         arrangement,
         bpm: f.bpm.clamp(crate::state::Transport::MIN_BPM, crate::state::Transport::MAX_BPM),
-        chip,
+        target: chip,
         filter,
         filter_auto,
         loop_end_ticks,
@@ -852,8 +852,8 @@ pub fn from_str(text: &str) -> Result<Project, String> {
 fn legacy_tracks(p: &mut Project, params: &Params, mute: u8, solo: u8) {
     let a = &mut p.arrangement;
     let vrc6_clips = a.clips.iter().any(|c| c.lane >= chip::driver::LANE_V1);
-    if p.chip == Target::FamicomVrc6 && !vrc6_clips {
-        p.chip = Target::Nes2A03;
+    if p.target == Target::FamicomVrc6 && !vrc6_clips {
+        p.target = Target::Nes2A03;
         if p.filter_auto {
             p.filter_auto = false;
             p.filter = FilterMode::default_for(true);
@@ -867,7 +867,7 @@ fn legacy_tracks(p: &mut Project, params: &Params, mute: u8, solo: u8) {
         if solo & (1 << i) != 0 {
             p.solo.set(l.id, true);
         }
-        let in_profile = p.chip.has_channel(i);
+        let in_profile = p.target.has_channel(i);
         let empty = !a.clips.iter().any(|c| c.lane == i);
         if !in_profile && empty {
             l.channel = None;
@@ -985,7 +985,7 @@ fn from_v7(text: &str) -> Result<Project, String> {
     let v12 = f.version >= VERSION_TARGET;
     let damaged = |what: &str| format!("The project file is damaged: {what}");
     let chip = match (v12, &f.profile, &f.target) {
-        (false, Some(k), None) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware profile \"{k}\"."))?,
+        (false, Some(k), None) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
         (true, None, Some(k)) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
         (false, _, _) => return Err(damaged("a version 7–11 file has one `profile` and no `target`.")),
         (true, _, _) => return Err(damaged("a version 12 file has one `target` and no `profile`.")),
@@ -1107,7 +1107,7 @@ fn from_v7(text: &str) -> Result<Project, String> {
     Ok(Project {
         arrangement,
         bpm: f.bpm.clamp(crate::state::Transport::MIN_BPM, crate::state::Transport::MAX_BPM),
-        chip,
+        target: chip,
         filter,
         filter_auto,
         loop_end_ticks,
@@ -1680,7 +1680,7 @@ mod tests {
         Project {
             arrangement: a,
             bpm: 133.5,
-            chip: Target::Nes2A03,
+            target: Target::Nes2A03,
             filter: FilterMode::NesWith440,
             filter_auto: false,
             loop_end_ticks: 16 * crate::state::TICKS_PER_BAR,
@@ -1703,7 +1703,7 @@ mod tests {
             p.arrangement.clips.clone(),
             p.arrangement.next_id,
             p.bpm,
-            p.chip,
+            p.target,
             p.filter,
             p.filter_auto,
             (p.loop_end_ticks, p.loop_start_ticks, p.loop_on),
@@ -1804,7 +1804,7 @@ mod tests {
         // A locked track (the legacy layout's Pulse 1): monophonic.
         let mut legacy = Project::new_empty();
         legacy.arrangement = Arrangement::empty();
-        legacy.chip = Target::FamicomVrc6;
+        legacy.target = Target::FamicomVrc6;
         let mut text = to_string(&legacy);
         text = text.replacen(
             "\"clips\": []",

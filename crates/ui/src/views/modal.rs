@@ -393,9 +393,9 @@ fn warnings(cx: &mut Context, st: &Settings) {
 }
 
 fn project_settings(cx: &mut Context, s: Signals) {
-    Binding::new(cx, s.chip, move |cx| {
-        let chip = s.chip.get();
-        row(cx, "Hardware profile", |cx| {
+    Binding::new(cx, s.target, move |cx| {
+        let chip = s.target.get();
+        row(cx, "Hardware target", |cx| {
             for p in Target::ALL {
                 choice(cx, p.label(), chip == p, true, move || AppEvent::SetProfile(p));
             }
@@ -404,7 +404,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
     });
     // The channel budget (§5.4), VISION.md's form; a type over budget in red.
     let budget = Memo::new(move |_| {
-        let chip = s.chip.get();
+        let chip = s.target.get();
         s.arrangement.with(|a| crate::tracks::budget(a, chip))
     });
     Binding::new(cx, budget, move |cx| {
@@ -418,7 +418,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
             }
         });
         if b.stray > 0 {
-            note(cx, format!("{} track(s) are locked to channels this profile doesn't have: they are silent. Unlock them from their badges, or pick another profile.", b.stray));
+            note(cx, format!("{} track(s) are on channels this target doesn't have: they are silent. Pick another channel or Studio from their badges, or pick another target.", b.stray));
         } else if b.over() {
             note(cx, "Over budget: more locked tracks than real channels.");
         } else if !b.rows.is_empty() {
@@ -428,7 +428,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
     Binding::new(cx, s.filter_state, move |cx| {
         let (mode, auto) = s.filter_state.get();
         row(cx, "Output filter", |cx| {
-            let follows = format!("Follow the profile ({})", filter_name(crate::tracks::default_filter(s.chip.get_untracked())));
+            let follows = format!("Follow the target ({})", filter_name(crate::tracks::default_filter(s.target.get_untracked())));
             choice(cx, follows, auto, true, || AppEvent::SetFilter(FilterPick(None)));
             for m in FilterMode::ALL {
                 choice(cx, filter_name(m), !auto && m == mode, true, move || AppEvent::SetFilter(FilterPick(Some(m))));

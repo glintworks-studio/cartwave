@@ -734,7 +734,7 @@ impl View for LibraryView {
                             Some(Row::Item { item, .. }) => item_help(&self.s, item),
                             Some(Row::Folder { path, .. }) => format!("{}: click to open or close", path.last().cloned().unwrap_or_default()),
                             None => match hs.map(|i| self.side[i].clone()) {
-                                Some(Side::Entry(Section::Hardware)) => "Hardware: authentic presets by profile and channel; loading one locks the track".into(),
+                                Some(Side::Entry(Section::Hardware)) => "Hardware: authentic presets by target and channel; loading one puts the track on its channel".into(),
                                 Some(Side::Entry(Section::Collection(_))) => "A collection: right-click any item to add it".into(),
                                 Some(Side::Entry(sec)) => sec.label().to_string(),
                                 _ => String::new(),

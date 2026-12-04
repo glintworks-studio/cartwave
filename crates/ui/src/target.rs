@@ -60,6 +60,11 @@ impl Target {
         }
     }
 
+    /// The target's channels of voice type `v`, in order (C-01).
+    pub fn channels_of(self, v: chip::voice::VoiceKind) -> impl Iterator<Item = usize> {
+        (0..CHANNELS).filter(move |&c| self.has_channel(c) && chip::voice::VoiceKind::of_lane(c) == v)
+    }
+
     /// The console's VRC6 is plugged in.
     pub fn vrc6(self) -> bool {
         self == Target::FamicomVrc6

@@ -86,7 +86,7 @@ impl AppState {
     /// AssignPreset: loads preset `p` on a track (`None`: the selected one).
     pub(crate) fn assign_preset(&mut self, cx: &mut EventContext, lane: Option<usize>, p: usize) {
         let Some(lane) = self.preset_target(lane) else { return };
-        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.chip.get_untracked(), a, lane)) {
+        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, lane)) {
             return self.set_status(crate::state::VRC6_OFF_HINT.into());
         }
         self.preset_step = None;
@@ -115,7 +115,7 @@ impl AppState {
         });
         if crate::dev::enabled() {
             let (voice, lock, inst) = self.s.arrangement.with_untracked(|a| (a.lanes[lane].voice, a.lanes[lane].channel, a.instruments.lane(lane).map(|i| i.name.clone())));
-            eprintln!("dev: preset {p} \"{}\" on track {lane}: voice {voice:?} lock {lock:?} instrument {inst:?} profile {:?}", pr.name, self.s.chip.get_untracked());
+            eprintln!("dev: preset {p} \"{}\" on track {lane}: voice {voice:?} lock {lock:?} instrument {inst:?} profile {:?}", pr.name, self.s.target.get_untracked());
         }
         true
     }
@@ -154,10 +154,10 @@ impl AppState {
     /// Asks first if that would change the hardware (another expansion
     /// chip), if no channel of the type is free, or (4a's rules) if the
     /// track's fader or pan isn't neutral or it has chords.
-    fn load_authentic(&mut self, cx: &mut EventContext, lane: usize, pr: &PresetView) -> bool {
+    fn load_authentic(&mut self, _cx: &mut EventContext, lane: usize, pr: &PresetView) -> bool {
         let want = pr.profile.unwrap_or(Target::Nes2A03);
         let chans = tracks::channels_of(pr.voice);
-        let cur = self.s.chip.get_untracked();
+        let cur = self.s.target.get_untracked();
         let (lock, voice, tname) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.channel, l.voice, l.name.clone()))).unwrap_or((None, pr.voice, String::new()));
         // A track locked to another type of channel can't take it.
         if let Some(c) = lock {
@@ -172,7 +172,7 @@ impl AppState {
             if cur != Target::None {
                 // Another chip setup (§5.5): switch, load unlocked, or cancel.
                 let text = format!(
-                    "\"{}\" is an authentic preset for {}. This project's hardware profile is {}.\n\nSwitch the profile to {} and lock the track to its channel, or load the preset on the track without a lock.",
+                    "\"{}\" is an authentic preset for {}. This project's hardware target is {}.\n\nSwitch the target to {} and put the track on its channel, or load the preset on the track as a studio track.",
                     pr.name,
                     want.label(),
                     cur.label(),
@@ -181,20 +181,16 @@ impl AppState {
                 let fit = format!("Switch to {}", want.label());
                 let q = crate::warn::Ask { title: "A preset for another chip setup", text: &text, unlock: Some("Load unlocked"), fit: Some(&fit), fit_arp: None, default: None };
                 match self.warn(WarnKind::Expansion, &q) {
-                    Choice::Fit => {
-                        if !self.profile_switch_ok(want) {
-                            return false;
-                        }
-                    }
+                    Choice::Fit => {}
                     Choice::Unlock => return self.load_unlocked(lane, pr),
                     Choice::FitArp | Choice::Cancel => return false,
                 }
             }
             // None (studio only) has nothing to break: the project simply
             // goes under the preset's profile (VISION.md "Hardware profiles").
-            self.set_chip(want);
+            self.set_target(want);
         }
-        let chip = self.s.chip.get_untracked();
+        let chip = self.s.target.get_untracked();
         // The channel: the track's own if it's already locked to one of the
         // type, else a free one.
         let chan = match lock {
@@ -206,7 +202,7 @@ impl AppState {
                     None => {
                         let owners: Vec<String> = self.s.arrangement.with_untracked(|a| chans.iter().filter_map(|&c| a.channel_owner(Chan(c)).map(|o| format!("\"{}\" ({})", a.lanes[o.0].name, tracks::channel_name(c)))).collect());
                         let text = format!(
-                            "\"{}\" locks its track to a {} channel, and every one the profile has is taken:\n\n{}\n\nLoad it on \"{tname}\" without a lock (a studio track), or cancel and unlock one of those tracks first.",
+                            "\"{}\" puts its track on a {} channel, and every one the target has is taken:\n\n{}\n\nLoad it on \"{tname}\" as a studio track, or cancel and move one of those tracks to Studio first.",
                             pr.name,
                             bank::voice_name(pr.voice),
                             owners.join("\n")
@@ -221,17 +217,8 @@ impl AppState {
             }
         };
         if lock.is_none() {
-            // 4a's lock rules: the fader and pan reset, chords fitted.
-            if self.s.arrangement.with_untracked(|a| a.lock_resets(lane)) {
-                let (db, pan) = self.s.arrangement.with_untracked(|a| (a.lanes[lane].vol_db, a.lanes[lane].pan));
-                let text = crate::track_ui::lock_reset_text(&tname, db, pan);
-                if self.ask(cx, &text, "Reset and lock", None) != Some(true) {
-                    return false;
-                }
-            }
-            if !self.check_mono_for_lock(cx, lane) {
-                return false;
-            }
+            // Nothing reset, nothing asked (spec §2): the checker marks a
+            // fader, pan or chord the hardware won't play the same way.
             self.s.arrangement.update(|a| {
                 a.set_voice(lane, VoiceKind::of_lane(chan));
                 a.lock_track(lane, chan);

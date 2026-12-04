@@ -392,7 +392,7 @@ impl Automation {
     /// parameters the track has now, never an overridden one.
     pub fn engine_track(&self, lane: &Lane) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
         let owner = AutoOwner::Track(lane.id);
-        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.channel.is_some() });
+        let reg = params::registry(Owner::Track { kind: lane.voice, locked: lane.console().is_some() });
         let mut envs = Vec::new();
         let mut pts = Vec::new();
         for ((o, id), e) in &self.envs {

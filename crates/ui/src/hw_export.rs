@@ -2,7 +2,7 @@
 //! NSFe and the NES ROM, next to WAV in one dialog.
 //!
 //! [`check`] runs the chosen target's export in memory against the
-//! checker's view of the project (`checker::adapter`) and says, in words,
+//! checker's view of the project (`checker::project`) and says, in words,
 //! whether the project fits and what the checker found: the dialog shows
 //! [`Check::lines`] and refuses a target the project doesn't fit with
 //! [`Check::refused`]. [`export`] makes the file's bytes the same way. No
@@ -111,13 +111,13 @@ fn mode(strict: bool) -> Mode {
 /// The export, or the words for its refusal (and the checker's report, when
 /// there is one).
 fn run(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Exported, (String, Option<checker::Report>)> {
-    if p.chip == crate::target::Target::None {
+    if p.target == crate::target::Target::None {
         return Err(("The project has no hardware target. Choose NES (2A03) or Famicom + VRC6 in File > Project Settings… first.".into(), None));
     }
     if !p.arrangement.lanes.iter().any(|l| l.channel.is_some()) {
         return Err(("No track plays on a console channel: a hardware export would be silent.".into(), None));
     }
-    let song = checker::adapter::song_of(p);
+    let song = checker::project::song_of(p);
     let r = match target {
         Target::Wav => return Err(("WAV is not a hardware export.".into(), None)),
         Target::Nsf => nsf::export(p, meta, Format::Nsf, mode(strict), song),
@@ -187,7 +187,7 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
             }
         }
     }
-    if target == Target::Rom && p.chip == crate::target::Target::FamicomVrc6 {
+    if target == Target::Rom && p.target == crate::target::Target::FamicomVrc6 {
         lines.push("VRC6 audio is heard on a Famicom; an NES needs a modification for it.".into());
     }
     Check { refused, lines, marks }
@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn no_target_is_refused_with_the_reason() {
         let mut p = load("docs/songs/v6/layout_0.chipdaw");
-        p.chip = crate::target::Target::None;
+        p.target = crate::target::Target::None;
         let c = check(&p, Target::Nsf, false);
         assert!(c.refused.as_deref().is_some_and(|r| r.contains("no hardware target")), "{c:?}");
     }
