@@ -60,7 +60,8 @@ pub struct Input<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompileError {
-    /// The song uses something the engine doesn't do yet (T47b, T48b).
+    /// The song uses something the engine doesn't do yet (T47b), or
+    /// can't hold in its tables.
     Unsupported(&'static str),
     /// The output buffer is too small.
     TooBig,
@@ -100,6 +101,8 @@ impl Out<'_> {
 }
 
 const MAX_INST: usize = 64;
+/// Instruments (per channel kind) played from envelopes.
+const MAX_ENV: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -130,6 +133,11 @@ struct Insts {
     range: [Option<Range>; MAX_INST],
     /// A pitch macro's sums seen (lowest, highest).
     acc: [Option<Range>; MAX_INST],
+    /// Played from envelopes: the slot in `env`.
+    slot: [u8; MAX_INST],
+    /// Per slot and note: the frames its envelope must cover (0: not played).
+    env: [[u16; 128]; MAX_ENV],
+    n_env: usize,
     n: usize,
 }
 
@@ -159,8 +167,8 @@ fn check_seq(s: &Seq) -> Result<(), CompileError> {
 
 /// Checks an instrument the engine is to play on a lane of kind `k`.
 fn check_inst(i: &Instrument, k: Kind) -> Result<(), CompileError> {
-    if has_pitch(i, k) && has_vib(i) {
-        return Err(CompileError::Unsupported("a pitch macro with vibrato"));
+    if has_pitch(i, k) && has_vib(i) && (i.pitch.release_at != NONE || i.arp.release_at != NONE) {
+        return Err(CompileError::Unsupported("a pitch macro with vibrato and a release point on the pitch or arpeggio"));
     }
     if has_vib(i) && vib_phases(i) > 127 {
         return Err(CompileError::Unsupported("a vibrato of more than 127 phases (2 × delay + period)"));
@@ -175,6 +183,15 @@ fn check_inst(i: &Instrument, k: Kind) -> Result<(), CompileError> {
 /// period and the DPCM don't read it).
 fn has_pitch(i: &Instrument, k: Kind) -> bool {
     !i.pitch.is_empty() && matches!(k, Kind::Pulse | Kind::Tri | Kind::V6 | Kind::Saw)
+}
+
+/// The period per frame comes from the note's envelope (`I_ENV`): a pitch
+/// macro with vibrato, whose sum the driver adds to the vibrato's sine in
+/// floating point. With no release point on the pitch or arpeggio, the
+/// period depends only on the note and the frames since its note-on
+/// (`MacroState::advance` steps them alike held and released).
+fn env_mode(i: &Instrument, k: Kind) -> bool {
+    has_pitch(i, k) && has_vib(i)
 }
 
 /// The vibrato moves the pitch (`MacroState::frame`).
@@ -322,7 +339,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         o.set(at + 2, s.len_reg);
     }
 
-    let mut insts = Insts { keys: [(0, Kind::Dmc); MAX_INST], range: [None; MAX_INST], acc: [None; MAX_INST], n: 0 };
+    let mut insts = Insts { keys: [(0, Kind::Dmc); MAX_INST], range: [None; MAX_INST], acc: [None; MAX_INST], slot: [NONE; MAX_INST], env: [[0; 128]; MAX_ENV], n_env: 0, n: 0 };
     let mut ranges = [None::<Range>; 4]; // pulse, triangle, VRC6 pulse, saw
     // The saw's rate rows: the base rates its notes use.
     let mut saw_rows = [0u8; 16];
@@ -339,6 +356,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         let mut instr = Instrument::PLAIN;
         let mut mac = MacroState::default();
         let mut cur_idx = 0usize;
+        let mut cur_pitch = 0u8;
         // What the engine holds already.
         let (mut sent_inst, mut sent_vol) = (None::<u8>, None::<u8>);
         let mut wait: u32 = 0;
@@ -360,6 +378,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                     check_inst(&i, kind(lane))?;
                     let idx = insts.index(inst, kind(lane))?;
                     cur_idx = idx as usize;
+                    cur_pitch = pitch;
                     flush(&mut o, &mut wait)?;
                     any = true;
                     if sent_inst != Some(idx) {
@@ -418,6 +437,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                         let (alo, ahi) = arp_range(&i);
                         let (lo, hi) = (pitch as i32 + alo, pitch as i32 + ahi);
                         let own = has_vib(&i) || has_pitch(&i, kind(lane));
+                        let (lo, hi) = if env_mode(&i, kind(lane)) { (pitch as i32, pitch as i32) } else { (lo, hi) };
                         let r = if own { &mut insts.range[idx as usize] } else { &mut ranges[k] };
                         *r = Some(match *r {
                             Some(r) => Range { lo: r.lo.min(lo), hi: r.hi.max(hi) },
@@ -433,7 +453,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                     wanting = true;
                     instr = i;
                     mac = MacroState::note_on(&instr);
-                    see_acc(&mut insts, cur_idx, &instr, kind(lane), &mac);
+                    see(&mut insts, cur_idx, &instr, kind(lane), &mac, cur_pitch)?;
                 }
                 Some(_) => {
                     if !wanting {
@@ -444,7 +464,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                         wait += 1;
                     }
                     mac.advance(&instr);
-                    see_acc(&mut insts, cur_idx, &instr, kind(lane), &mac);
+                    see(&mut insts, cur_idx, &instr, kind(lane), &mac, cur_pitch)?;
                 }
                 None if cur.is_some() => {
                     if wanting {
@@ -458,7 +478,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                     if instr.has_release() && lane != LANE_DMC {
                         if mac.released {
                             mac.advance(&instr);
-                            see_acc(&mut insts, cur_idx, &instr, kind(lane), &mac);
+                            see(&mut insts, cur_idx, &instr, kind(lane), &mac, cur_pitch)?;
                         } else {
                             mac.release(&instr);
                         }
@@ -500,7 +520,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         let (inst, kd) = insts.keys[k];
         let i = song_inst(inp.song, inst);
         let Some(osc) = kind_osc(kd) else { continue };
-        let Some(r) = insts.range[k].filter(|_| has_vib(&i)) else { continue };
+        let Some(r) = insts.range[k].filter(|_| has_vib(&i) && !env_mode(&i, kd)) else { continue };
         let at = o.len;
         o.set16(blocks[k], base + at as u16);
         let head = blocks[k] - I_VIB_BLOCK as usize;
@@ -515,7 +535,7 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         let (inst, kd) = insts.keys[k];
         let i = song_inst(inp.song, inst);
         let (Some(osc), Some(r), Some(acc)) = (kind_osc(kd), insts.range[k], insts.acc[k]) else { continue };
-        if !has_pitch(&i, kd) {
+        if !has_pitch(&i, kd) || env_mode(&i, kd) {
             continue;
         }
         let at = o.len;
@@ -526,6 +546,44 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             let t = pitch::period_for_f(osc, (16 * r.lo + acc.lo + j) as f64 / 16.0);
             o.push(t.map_or(0, |t| t as u8))?;
             o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+        }
+        stats.table_bytes += o.len - at;
+    }
+
+    // Envelopes: per note played, its period at each frame from the
+    // note-on (`MacroState::frame` and `Driver::period`, exactly), as many
+    // frames as the engine plays it; and the table of their addresses.
+    for k in 0..insts.n {
+        if insts.slot[k] == NONE {
+            continue;
+        }
+        let (inst, kd) = insts.keys[k];
+        let i = song_inst(inp.song, inst);
+        let (Some(osc), Some(r)) = (kind_osc(kd), insts.range[k]) else { continue };
+        let lens = &insts.env[insts.slot[k] as usize];
+        let head = blocks[k] - I_VIB_BLOCK as usize;
+        let at = o.len;
+        o.set16(head + I_ETAB as usize, (base as i32 + at as i32 - 2 * r.lo) as u16);
+        for _ in r.lo..=r.hi {
+            o.push(0)?;
+            o.push(0)?;
+        }
+        for note in r.lo..=r.hi {
+            let n = lens[note as usize];
+            if n == 0 {
+                continue;
+            }
+            o.set16(at + 2 * (note - r.lo) as usize, base + o.len as u16);
+            let mut mac = MacroState::note_on(&i);
+            for f in 0..n {
+                if f > 0 {
+                    mac.advance(&i);
+                }
+                let fr = mac.frame(&i);
+                let t = driver_period(osc, note as u8, fr.arp, fr.fine);
+                o.push(t.map_or(0, |t| t as u8))?;
+                o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+            }
         }
         stats.table_bytes += o.len - at;
     }
@@ -608,13 +666,15 @@ fn song_inst(song: &Song, idx: u8) -> Instrument {
 fn write_inst(o: &mut Out, i: &Instrument, k: Kind, vib_range: Option<Range>) -> Result<(), CompileError> {
     let start = o.len;
     let vol = k != Kind::Dmc && !i.volume.is_empty();
-    let arp = matches!(k, Kind::Pulse | Kind::Tri | Kind::Noise | Kind::V6 | Kind::Saw) && !i.arp.is_empty();
+    let env = env_mode(i, k);
+    // An envelope holds the arpeggio, the pitch macro and the vibrato.
+    let arp = matches!(k, Kind::Pulse | Kind::Tri | Kind::Noise | Kind::V6 | Kind::Saw) && !i.arp.is_empty() && !env;
     let duty = matches!(k, Kind::Pulse | Kind::Noise | Kind::V6) && !i.duty.is_empty();
     let rel = vol && i.volume.has_release();
-    let vib = matches!(k, Kind::Pulse | Kind::Tri | Kind::V6 | Kind::Saw) && has_vib(i);
-    let pitch = has_pitch(i, k);
+    let vib = matches!(k, Kind::Pulse | Kind::Tri | Kind::V6 | Kind::Saw) && has_vib(i) && !env;
+    let pitch = has_pitch(i, k) && !env;
     let bit = |on: bool, b: u8| if on { b } else { 0 };
-    let flags = bit(vol, I_VOL) | bit(arp, I_ARP) | bit(duty, I_DUTY) | bit(rel, I_RELEASE) | bit(vib, I_VIB) | bit(pitch, I_PITCH);
+    let flags = bit(vol, I_VOL) | bit(arp, I_ARP) | bit(duty, I_DUTY) | bit(rel, I_RELEASE) | bit(vib, I_VIB) | bit(pitch, I_PITCH) | bit(env, I_ENV);
     o.push(flags)?;
     // The speed only matters with an arpeggio (the engine's fast path).
     o.push(if arp { i.arp_speed.clamp(1, crate::instrument::ARP_SPEED_MAX) } else { 1 })?;
@@ -713,13 +773,35 @@ fn write_vib_block(o: &mut Out, i: &Instrument, osc: Osc, r: Range, base: u16) -
     Ok(())
 }
 
-/// Records the pitch macro's sum where the engine looks a period up.
-fn see_acc(insts: &mut Insts, idx: usize, i: &Instrument, k: Kind, mac: &MacroState) {
-    if has_pitch(i, k) {
+/// Records, for a frame the engine plays, the pitch macro's sum where the
+/// engine looks a period up; or, from an envelope, that the note's
+/// envelope reaches this frame.
+fn see(insts: &mut Insts, idx: usize, i: &Instrument, k: Kind, mac: &MacroState, pitch: u8) -> Result<(), CompileError> {
+    if env_mode(i, k) {
+        if insts.slot[idx] == NONE {
+            if insts.n_env == MAX_ENV {
+                return Err(CompileError::Unsupported("more than 16 instruments with a pitch macro and vibrato"));
+            }
+            insts.slot[idx] = insts.n_env as u8;
+            insts.n_env += 1;
+        }
+        let n = &mut insts.env[insts.slot[idx] as usize][pitch as usize];
+        let f = u16::try_from(mac.frames + 1).map_err(|_| CompileError::Unsupported("a note of more than 65,535 frames"))?;
+        *n = (*n).max(f);
+    } else if has_pitch(i, k) {
         let s = mac.pitch_acc;
         let r = &mut insts.acc[idx];
         *r = Some(r.map_or(Range { lo: s, hi: s }, |r| Range { lo: r.lo.min(s), hi: r.hi.max(s) }));
     }
+    Ok(())
+}
+
+/// `Driver::period` (a console channel has no detune).
+fn driver_period(osc: Osc, pitch: u8, arp: i32, fine: f64) -> Option<u16> {
+    if arp == 0 && fine == 0.0 {
+        return pitch::period_for(osc, pitch);
+    }
+    pitch::period_for_f(osc, pitch as f64 + arp as f64 + fine)
 }
 
 /// The vibrato's fine pitch at `phase` (`MacroState::frame`).
