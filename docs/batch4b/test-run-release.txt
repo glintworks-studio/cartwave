@@ -1,5 +1,5 @@
-   Compiling ui v0.1.0 (C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\crates\ui)
-   Compiling app v0.1.0 (C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\crates\app)
+   Compiling ui v0.1.0 (%USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\crates\ui)
+   Compiling app v0.1.0 (%USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\crates\app)
     Finished `release` profile [optimized] target(s) in 7.11s
      Running unittests src\main.rs (target\release\build\app/5f6a88690636fa79\out\app-5f6a88690636fa79.exe)
 

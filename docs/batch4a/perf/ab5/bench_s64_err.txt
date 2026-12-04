@@ -1,6 +1,6 @@
 dev: mode on; test hooks: [autoplay]; buffer None; filter None
 dev: project format 48000 24
-dev: CHIPDAW_PROJECT C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\songs\stress64.chipdaw (64 clips)
+dev: CHIPDAW_PROJECT %USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\songs\stress64.chipdaw (64 clips)
 dev: spectrum style bars (settings)
 dev: help Display: time, position, selection start and length, tempo · drag or wheel the BPM (Shift: finer) · double-click it to type
 dev: help Track height: drag the row's bottom edge · Alt+wheel over a track

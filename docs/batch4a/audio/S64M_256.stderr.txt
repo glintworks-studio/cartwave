@@ -1,6 +1,6 @@
 dev: mode on; test hooks: [pilot, autoplay, audiolog, quit_after]; buffer Some(256); filter None
 dev: project format 48000 24
-dev: CHIPDAW_PROJECT C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\songs\stress64_main-40.chipdaw (64 clips)
+dev: CHIPDAW_PROJECT %USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\songs\stress64_main-40.chipdaw (64 clips)
 dev: spectrum style bars (settings)
 # summary: 1800 s, device "VX3211-2K (NVIDIA High Definition Audio) · 48000 Hz · 2 ch · requested 256 frames"
 # callbacks 179999, frames/cb 480..1056, cost mean 5.103% p99 9.70% max 13.00% of period

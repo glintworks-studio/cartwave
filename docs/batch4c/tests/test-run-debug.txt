@@ -1,7 +1,7 @@
-   Compiling chip v0.1.0 (C:\Users\jeffrey\Development\glintworks_studio\rust\cartwave\crates\chip)
-   Compiling ui v0.1.0 (C:\Users\jeffrey\Development\glintworks_studio\rust\cartwave\crates\ui)
-   Compiling engine v0.1.0 (C:\Users\jeffrey\Development\glintworks_studio\rust\cartwave\crates\engine)
-   Compiling app v0.1.0 (C:\Users\jeffrey\Development\glintworks_studio\rust\cartwave\crates\app)
+   Compiling chip v0.1.0 (<repo>\crates\chip)
+   Compiling ui v0.1.0 (<repo>\crates\ui)
+   Compiling engine v0.1.0 (<repo>\crates\engine)
+   Compiling app v0.1.0 (<repo>\crates\app)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 15.20s
      Running unittests src\main.rs (target\debug\build\app/ca4123c416ea5afa\out\cartwave-ca4123c416ea5afa.exe)
 

@@ -1,6 +1,6 @@
 dev: mode on; test hooks: []; buffer None; filter None
 dev: project format 48000 16
-dev: CHIPDAW_PROJECT C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\old\design\dp01.chipdaw (4 clips)
+dev: CHIPDAW_PROJECT %USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\old\design\dp01.chipdaw (4 clips)
 dev: spectrum style bars (settings)
 dev: tap bpm 118.89 undo steps (1, 0)
 dev: tap bpm 119.49 undo steps (1, 0)

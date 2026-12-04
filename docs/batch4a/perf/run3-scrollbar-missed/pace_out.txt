@@ -1,13 +1,13 @@
 exe: .\target\release\app.exe
 Traceback (most recent call last):
-  File "C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\docs\perf\tools\pacing_analyze.py", line 18, in <module>
+  File "%USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\perf\tools\pacing_analyze.py", line 18, in <module>
     t_end = float(rows[-1]['t_ms'])
                   ~~~~^^^^
 IndexError: list index out of range
 scenario demo NOT REACHED (dev-mode lines missing on stderr, or no frame log)
 exe: .\target\release\app.exe
 Traceback (most recent call last):
-  File "C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\docs\perf\tools\pacing_analyze.py", line 18, in <module>
+  File "%USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\perf\tools\pacing_analyze.py", line 18, in <module>
     t_end = float(rows[-1]['t_ms'])
                   ~~~~^^^^
 IndexError: list index out of range

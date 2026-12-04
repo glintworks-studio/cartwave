@@ -1,6 +1,6 @@
 dev: mode on; test hooks: []; buffer None; filter None
 dev: project format 48000 24
-dev: CHIPDAW_PROJECT C:\Users\jeffrey\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\b4a\b405.chipdaw (2 clips)
+dev: CHIPDAW_PROJECT %USERPROFILE%\Documents\c++\pixelwide_studio\chipdaw\docs\batch4a\suites\b4a\b405.chipdaw (2 clips)
 dev: spectrum style bars (settings)
 dev: help Track: click to select · double-click the name to rename · right-click for its menu
 dev: menu Badge(0): Studio (unlocked)|2A03 Pulse 1|-2A03 Pulse 2  (Pulse 2)
