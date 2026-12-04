@@ -361,8 +361,10 @@ fn t32_a_drag_is_silent_outside_the_clip() {
 }
 
 /// What isn't heard off centre still exports in mono, the same samples as
-/// without it: an envelope that rounds to the centre, one overridden by hand
-/// (the centred knob plays), and one on a locked track (the console is mono).
+/// without it: an envelope that rounds to the centre, and one overridden by
+/// hand (the centred knob plays). T58b (phase A spec K-08): a pan envelope off
+/// centre on a channel track moves it off the console, so it is heard, in
+/// stereo; a centred one leaves the console's mono output as it was.
 #[test]
 fn pan_automation_never_heard_off_centre_exports_in_mono() {
     let plain = export::render_channels(&pan_project(&[]));
@@ -375,9 +377,11 @@ fn pan_automation_never_heard_off_centre_exports_in_mono() {
     let over = export::render_channels(&p);
     assert_eq!((over.1, render::hash(&over.0)), (1, render::hash(&plain.0)), "overridden: the knob plays");
     let mut p = scale_test();
-    let locked = export::render_channels(&p);
+    let console = export::render_channels(&p);
     let id = p.arrangement.lanes.iter().find(|l| l.channel.is_some()).unwrap().id;
-    *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.pan".into())) = Envelope::new(vec![Pt::new(0, 50.0)]);
+    *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.pan".into())) = Envelope::new(vec![Pt::new(0, 0.2)]);
     let x = export::render_channels(&p);
-    assert_eq!((x.1, render::hash(&x.0)), (1, render::hash(&locked.0)), "a locked track has no pan");
+    assert_eq!((x.1, render::hash(&x.0)), (1, render::hash(&console.0)), "a centred envelope on a channel track: the console plays, mono");
+    *p.arrangement.automation.edit(&(AutoOwner::Track(id), "track.pan".into())) = Envelope::new(vec![Pt::new(0, 50.0)]);
+    assert_eq!(export::render_channels(&p).1, 2, "off centre: a studio track, heard in stereo (K-08)");
 }

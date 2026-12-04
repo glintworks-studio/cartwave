@@ -792,7 +792,7 @@ impl View for DeviceView {
                 if d.voice == VoiceKind::Dpcm { "DPCM Sampler" } else { "Chip Synth" },
                 d.voice,
                 if d.on_channel() { "channel" } else { "studio" },
-                preset.0,
+                preset,
                 knobs(&d).iter().map(|k| k.label).collect::<Vec<_>>().join("|"),
                 tabs.join("|")
             );
@@ -844,15 +844,10 @@ fn seg_colour(k: usize) -> Rgba {
     }
 }
 
-/// The preset field's text and whether it's an authentic preset.
-fn preset_label(d: &Dev) -> (String, bool) {
-    let authentic = crate::bank::find(&d.inst.name).is_some_and(|p| p.authentic());
-    (d.inst.label(), authentic)
-}
-
-pub(crate) fn lock_glyph(c: &vg::Canvas, o: (f32, f32), s: f32, ink: Rgba) {
-    c.draw_path(&gfx::svg_path("M1 4H7V8.5H1Z", o, s), &gfx::fill(ink));
-    c.draw_path(&gfx::svg_path("M2 4V2.8a2 2 0 0 1 4 0V4", o, s), &gfx::stroke(ink, 1.2 * s));
+/// The preset field's text. No lock glyph before an authentic preset (T58b:
+/// loading one puts the track on a channel; nothing locks).
+fn preset_label(d: &Dev) -> String {
+    d.inst.label()
 }
 
 /// The board's key: `#0B0B0B → #262626`, a `#101010` border, the top sheen.
@@ -1064,7 +1059,7 @@ fn waveform(d: &Dev, w: f32, h: f32) -> Vec<(f32, f32)> {
 /// the window's canvas, as the arrangement's, the Overview's and the piano roll's layers (a CPU
 /// raster of the whole board took 13–35 ms whenever the selected track changed: PB-D21).
 #[allow(clippy::too_many_arguments)]
-fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: Part, bw: f32, bh: f32, s: f32) -> Option<vg::Image> {
+fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &str, hover: Part, bw: f32, bh: f32, s: f32) -> Option<vg::Image> {
     let pad = (16.0 * s).ceil();
     let size = ((bw + 0.5) as i32 + 2 * pad as i32, (bh + 0.5) as i32 + 2 * pad as i32);
     let mut surface = canvas.new_surface(&vg::ImageInfo::new_n32_premul(size, None), None)?;
@@ -1104,12 +1099,8 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &(String, bool), hover: 
     field_body(c, fr, s, hover == Part::Field);
     let ff = gfx::font(Face::SemiBold, 12.0 * s);
     let fbase = gfx::baseline_for_center(&ff, fr.center_y());
-    let mut tx = fr.left + 10.0 * s;
-    if preset.1 {
-        lock_glyph(c, (tx.round(), (fbase - 8.0 * s).round()), s, Rgba::hex(0x9A9A9A));
-        tx += 12.0 * s;
-    }
-    gfx::draw_text_clipped(c, &preset.0, tx.round(), fbase.round(), fr.right - 24.0 * s - tx, &ff, TEXT_HI);
+    let tx = fr.left + 10.0 * s;
+    gfx::draw_text_clipped(c, preset, tx.round(), fbase.round(), fr.right - 24.0 * s - tx, &ff, TEXT_HI);
     chevron(c, "M1 2L4 6L7 2", (fr.right - 18.0 * s, fr.top + 9.0 * s), s, Rgba::hex(0x9A9A9A));
     // ── Sections.
     let lbl = gfx::font(Face::SemiBold, 10.0 * s);
@@ -1396,7 +1387,7 @@ mod tests {
 
     fn header_amber(d: &Dev) -> Option<usize> {
         let mut surface = vg::surfaces::raster_n32_premul((900, 300)).unwrap();
-        let img = render(surface.canvas(), d, 0, &("Preset".to_string(), false), Part::None, DEVICE_W, DEVICE_H, 1.0)?;
+        let img = render(surface.canvas(), d, 0, "Preset", Part::None, DEVICE_W, DEVICE_H, 1.0)?;
         let (w, h) = (img.width(), img.height());
         let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
         let mut px = vec![0u8; (w * h * 4) as usize];

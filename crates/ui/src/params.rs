@@ -4,8 +4,8 @@
 //! default and **rate class**:
 //!
 //! - **frame-tick**: stepped at the driver's frame tick (60.0988 Hz), as game
-//!   sound drivers did: the chip registers and instrument macros on locked
-//!   tracks (VISION.md: "Hardware-locked tracks automate authentically").
+//!   sound drivers did: the chip registers and instrument macros on tracks
+//!   that play on a console channel (VISION.md "Automation").
 //!   Studio tracks' channel controls and macros are frame-tick too: a studio
 //!   voice runs the same driver code, which reads them once per frame tick
 //!   (RUNLOG B4A-D11).
@@ -25,8 +25,12 @@ pub enum Rate {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
-    /// A track of this voice type; `locked`: bound to a real channel.
-    Track { kind: VoiceKind, locked: bool },
+    /// A track of this voice type; `channel`: it has a console channel. A
+    /// channel track's fader and track switch aren't automatable (the
+    /// console channel has no gain or switch to automate); its pan and its
+    /// Unison, Detune and Drift are, last: moving them takes the track off
+    /// the console (phase A spec K-08, K-06; `Automation::studio_feature`).
+    Track { kind: VoiceKind, channel: bool },
     Main,
 }
 
@@ -87,27 +91,30 @@ fn macros(kind: VoiceKind) -> Vec<Param> {
 pub fn registry(o: Owner) -> Vec<Param> {
     match o {
         Owner::Main => vec![Param { id: "main.gain", name: "Main gain", unit: "dB", min: f32::NEG_INFINITY, max: crate::state::VOL_DB_MAX, default: 0.0, stepped: false, rate: Rate::Smooth }, crate::tempo::param()],
-        Owner::Track { kind, locked } => {
+        Owner::Track { kind, channel } => {
             let lane = kind.lane();
             let mut v = Vec::new();
-            // A locked track's fader and pan are pinned (§5.3): not automatable.
-            if !locked {
+            let pan = Param { id: "track.pan", name: "Pan", unit: "L/R", min: -(crate::state::PAN_MAX as f32), max: crate::state::PAN_MAX as f32, default: 0.0, stepped: false, rate: Rate::Smooth };
+            if !channel {
                 v.push(Param { id: "track.gain", name: "Volume", unit: "dB", min: f32::NEG_INFINITY, max: crate::state::VOL_DB_MAX, default: 0.0, stepped: false, rate: Rate::Smooth });
-                v.push(Param { id: "track.pan", name: "Pan", unit: "L/R", min: -(crate::state::PAN_MAX as f32), max: crate::state::PAN_MAX as f32, default: 0.0, stepped: false, rate: Rate::Smooth });
+                v.push(pan.clone());
                 // Batch 5: the track's on/off (the mixer's track switch), read
                 // at the frame tick.
                 v.push(Param { id: "track.active", name: "Track On", unit: "on/off", min: 0.0, max: 1.0, default: 1.0, stepped: true, rate: Rate::FrameTick });
             }
             v.extend(ParamId::for_lane(lane).iter().map(|&p| chip_param(p, lane)));
             v.extend(macros(kind));
+            // A channel track's studio features come after its channel's
+            // own controls (its first lane stays a channel control).
+            if channel {
+                v.push(pan);
+            }
             // Studio voices (Batch 4b §5, RUNLOG B4B-D8): frame-tick, like
             // every pitch control; Unison is structural (it re-allocates
-            // voices at the next tick). A locked track has none.
-            if !locked {
-                v.push(Param { id: "voice.unison", name: "Unison", unit: "voices", min: 1.0, max: engine::studio::UNISON_MAX as f32, default: 1.0, stepped: true, rate: Rate::FrameTick });
-                v.push(Param { id: "voice.detune", name: "Detune", unit: "cents (spread)", min: 0.0, max: engine::studio::DETUNE_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
-                v.push(Param { id: "voice.drift", name: "Drift", unit: "cents", min: 0.0, max: engine::studio::DRIFT_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
-            }
+            // voices at the next tick).
+            v.push(Param { id: "voice.unison", name: "Unison", unit: "voices", min: 1.0, max: engine::studio::UNISON_MAX as f32, default: 1.0, stepped: true, rate: Rate::FrameTick });
+            v.push(Param { id: "voice.detune", name: "Detune", unit: "cents (spread)", min: 0.0, max: engine::studio::DETUNE_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
+            v.push(Param { id: "voice.drift", name: "Drift", unit: "cents", min: 0.0, max: engine::studio::DRIFT_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
             v
         }
     }
@@ -120,8 +127,8 @@ mod tests {
     fn all_owners() -> Vec<Owner> {
         let mut o = vec![Owner::Main];
         for kind in VoiceKind::ALL {
-            o.push(Owner::Track { kind, locked: false });
-            o.push(Owner::Track { kind, locked: true });
+            o.push(Owner::Track { kind, channel: false });
+            o.push(Owner::Track { kind, channel: true });
         }
         o
     }
@@ -144,13 +151,17 @@ mod tests {
 
     #[test]
     fn rate_classes_follow_the_rules() {
-        // Locked: every parameter is on the frame tick; no gain or pan.
+        // A channel track: every parameter on the frame tick but pan; no
+        // fader or track switch; its channel's controls first, pan after.
         for kind in VoiceKind::ALL {
-            let locked = registry(Owner::Track { kind, locked: true });
-            assert!(locked.iter().all(|p| p.rate == Rate::FrameTick && p.stepped), "{kind:?}");
-            assert!(!locked.iter().any(|p| p.id == "track.gain" || p.id == "track.pan"));
+            let channel = registry(Owner::Track { kind, channel: true });
+            assert!(channel.iter().all(|p| (p.rate == Rate::FrameTick && p.stepped) == (p.id != "track.pan")), "{kind:?}");
+            assert!(!channel.iter().any(|p| p.id == "track.gain" || p.id == "track.active"));
+            assert!(channel[0].id.starts_with("chip.") || channel[0].id.starts_with("macro."), "{kind:?}: a channel control first");
+            let pan = channel.iter().position(|p| p.id == "track.pan").expect("pan");
+            assert!(channel[..pan].iter().all(|p| p.id.starts_with("chip.") || p.id.starts_with("macro.")), "{kind:?}");
             // Studio: gain and pan smooth, the chip and macros on the frame tick.
-            let studio = registry(Owner::Track { kind, locked: false });
+            let studio = registry(Owner::Track { kind, channel: false });
             for p in &studio {
                 let smooth = p.id == "track.gain" || p.id == "track.pan";
                 assert_eq!(p.rate == Rate::Smooth, smooth, "{kind:?} {}", p.id);
@@ -168,21 +179,24 @@ mod tests {
 
     #[test]
     fn the_triangle_has_a_gate_not_a_volume() {
-        let t = registry(Owner::Track { kind: VoiceKind::Triangle, locked: true });
+        let t = registry(Owner::Track { kind: VoiceKind::Triangle, channel: true });
         assert!(t.iter().any(|p| p.id == "macro.gate") && !t.iter().any(|p| p.id == "macro.volume" || p.id == "chip.volume"));
     }
 
-    /// B4B: studio tracks have Unison, Detune and Drift (frame-tick);
-    /// locked tracks hide them.
+    /// B4B: Unison, Detune and Drift (frame-tick) on every track; on a
+    /// channel track too (T58b: they work there and the checker marks them,
+    /// K-06), as its pan does (K-08).
     #[test]
-    fn studio_voices_are_registered_for_studio_tracks_only() {
+    fn studio_voices_and_pan_are_registered_for_every_track() {
         for kind in VoiceKind::ALL {
-            let studio = registry(Owner::Track { kind, locked: false });
-            for id in ["voice.unison", "voice.detune", "voice.drift"] {
-                let p = studio.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{kind:?} {id}"));
-                assert_eq!(p.rate, Rate::FrameTick);
+            for channel in [false, true] {
+                let r = registry(Owner::Track { kind, channel });
+                for id in ["voice.unison", "voice.detune", "voice.drift"] {
+                    let p = r.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{kind:?} {id}"));
+                    assert_eq!(p.rate, Rate::FrameTick);
+                }
+                assert!(r.iter().any(|p| p.id == "track.pan"), "{kind:?} channel {channel}");
             }
-            assert!(!registry(Owner::Track { kind, locked: true }).iter().any(|p| p.id.starts_with("voice.")));
         }
     }
 }
@@ -194,8 +208,8 @@ pub fn markdown() -> String {
     let fmt = |v: f32| if v == f32::NEG_INFINITY { "−inf".to_string() } else if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
     let mut owners = vec![("Main track".to_string(), Owner::Main)];
     for kind in VoiceKind::ALL {
-        owners.push((format!("{} track, studio", crate::tracks::kind_name(kind)), Owner::Track { kind, locked: false }));
-        owners.push((format!("{} track, locked", crate::tracks::kind_name(kind)), Owner::Track { kind, locked: true }));
+        owners.push((format!("{} track, studio", crate::tracks::kind_name(kind)), Owner::Track { kind, channel: false }));
+        owners.push((format!("{} track, on a channel", crate::tracks::kind_name(kind)), Owner::Track { kind, channel: true }));
     }
     for (title, o) in owners {
         out += &format!("\n### {title}\n\n| Id | Name | Unit | Range | Default | Rate |\n|---|---|---|---|---|---|\n");
@@ -215,7 +229,7 @@ mod doc {
     #[test]
     #[ignore]
     fn write_parameters_md() {
-        let head = "# Automatable parameters (Batch 4a §6)\n\nThe registry automation is built on (`crates/ui/src/params.rs`, unit-tested): Batch 5's lanes, chooser and engine targets all read it (Batch 5 added `track.active`).\n\n**Rate classes.** *frame-tick*: stepped at the driver's frame tick (60.0988 Hz), as game sound drivers did: on locked tracks the chip registers and the instrument macros (values quantised to the register's real steps, VISION.md \"Automation\"). A studio track's channel controls and macros are frame-tick too (RUNLOG B4A-D11): a studio voice runs the same driver code, which reads them once per frame tick, so automation there sounds like the chip's own macros. *smooth*: per audio block with de-zippering (a ramp over the block, as the engine does for track gains and the Main gain today): a studio track's volume and pan, and the Main gain.\n\nA locked track has no volume or pan parameters: its fader is pinned at 0 dB and its pan at centre (BATCH4A_PROMPT.md §5.3); its level comes from the chip's Volume register (`chip.volume`) and the volume macro.\n";
+        let head = "# Automatable parameters (Batch 4a §6)\n\nThe registry automation is built on (`crates/ui/src/params.rs`, unit-tested): Batch 5's lanes, chooser and engine targets all read it (Batch 5 added `track.active`).\n\n**Rate classes.** *frame-tick*: stepped at the driver's frame tick (60.0988 Hz), as game sound drivers did: on tracks on a console channel the chip registers and the instrument macros (values quantised to the register's real steps, VISION.md \"Automation\"). A studio track's channel controls and macros are frame-tick too (RUNLOG B4A-D11): a studio voice runs the same driver code, which reads them once per frame tick, so automation there sounds like the chip's own macros. *smooth*: per audio block with de-zippering (a ramp over the block, as the engine does for track gains and the Main gain today): a studio track's volume and pan, and the Main gain.\n\nA track on a channel has no Volume or Track On parameters (the console channel has no gain or switch to automate: phase A spec K-08; its level comes from the chip's Volume register, `chip.volume`, and the volume macro). Its pan, Unison, Detune and Drift come last: an envelope that takes the pan off centre, Unison above 1 or Drift above 0 plays the track as a studio track (K-08, K-06), and the checker marks it.\n";
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/batch4a/parameters.md");
         std::fs::write(path, format!("{head}{}", super::markdown())).unwrap();
     }

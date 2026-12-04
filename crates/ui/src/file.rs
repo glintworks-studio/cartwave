@@ -922,7 +922,7 @@ fn before_lock_dropped(name: &str, db: f32, pan: i8) -> String {
         p if p < 0 => format!("{}L", -(p as i32)),
         p => format!("{p}R"),
     };
-    format!("{name}: the fader and pan it had before it was locked ({}, {pan}) were never heard and aren't kept (format 12).", crate::state::format_db(db))
+    format!("{name}: the fader and pan saved from before it was put on its channel ({}, {pan}) were never heard and aren't kept (format 12).", crate::state::format_db(db))
 }
 
 /// Reads and checks the clips (any version) against the tracks.

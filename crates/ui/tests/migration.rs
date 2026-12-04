@@ -362,7 +362,7 @@ fn heights_pan_and_volume_are_saved_from_version_6() {
     assert_ne!(render::hash(&export::render(&again)), render::hash(&base));
     let mut pan_only = file::from_str(&text).unwrap();
     pan_only.arrangement.lanes[1].pan = -25;
-    assert_eq!((pan_only.arrangement.lanes[1].channel.is_some(), pan_only.arrangement.lanes[1].console(pan_only.target)), (true, None));
+    assert_eq!((pan_only.arrangement.lanes[1].channel.is_some(), pan_only.arrangement.console(&pan_only.arrangement.lanes[1], pan_only.target)), (true, None));
     assert_eq!(ui::tracks::channels(&pan_only.arrangement, pan_only.target), 2, "heard panned: a stereo project");
     // Out-of-range heights are clamped to the 4 px steps.
     let odd = saved.replacen("\"height\": 144.0", "\"height\": 1000.0", 1);
@@ -941,7 +941,7 @@ fn a_dropped_before_lock_is_listed_in_the_load_report() {
     let text = std::fs::read_to_string(v7_dir().join("v6_rows_pan_mute.chipdaw")).unwrap();
     assert!(text.contains("before_lock"));
     let p = file::from_str(&text).unwrap();
-    let lines: Vec<&String> = p.load_report.iter().filter(|l| l.contains("before it was locked") && l.contains("aren't kept")).collect();
+    let lines: Vec<&String> = p.load_report.iter().filter(|l| l.contains("before it was put on its channel") && l.contains("aren't kept")).collect();
     assert_eq!(lines.len(), text.matches("\"before_lock\"").count(), "{:?}", p.load_report);
     let (r, e, ..) = V7.iter().copied().find(|v| v.0 == "v6_rows_pan_mute").map(|v| (v.1, v.2, 0)).unwrap();
     assert_eq!((render::hash(&render::render(&p, secs(&p))), render::hash(&export::render(&p))), (r, e));

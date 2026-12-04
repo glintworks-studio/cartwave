@@ -289,12 +289,9 @@ impl View for PickerView {
                     let ink = if cur { Rgba::hex(0x111111) } else { Rgba::hex(0xB0B0B0) };
                     let x = rw.left + (8.0 + *depth as f32 * INDENT) * s;
                     canvas.draw_circle((x + 4.0 * s, rw.center_y()), 2.0 * s, &gfx::fill(Rgba::hex(0x5A5A5A)));
-                    let mut tx = x + 16.0 * s;
+                    // No lock glyph before an authentic preset (T58b).
+                    let tx = x + 16.0 * s;
                     let base = gfx::baseline_for_center(&fi, rw.center_y());
-                    if matches!(item, Item::Preset(p) if bank::get(*p).is_some_and(|p| p.authentic())) {
-                        super::device::lock_glyph(canvas, (tx.round(), (base - 8.0 * s).round()), s, if cur { Rgba::hex(0x333333) } else { Rgba::hex(0x9A9A9A) });
-                        tx += 12.0 * s;
-                    }
                     gfx::draw_text_clipped(canvas, &name_of(&self.s, *item), tx.round(), base.round(), rw.right - tx - 8.0 * s, &fi, ink);
                 }
             }

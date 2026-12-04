@@ -1212,7 +1212,7 @@ impl TrackRow {
                     let inst = a.instruments.lane(lane).map(|i| i.label()).unwrap_or_default();
                     let Some(l) = a.lanes.get(lane) else { return String::new() };
                     let kind = match l.channel {
-                        Some(c) => format!("locked to the {}", crate::tracks::channel_name(c)),
+                        Some(c) => format!("on the {}", crate::tracks::channel_name(c)),
                         None => format!("studio {}", crate::tracks::kind_name(l.voice)),
                     };
                     format!("{} · {kind} · {inst}", l.name)
@@ -1774,7 +1774,7 @@ impl View for VolumeFader {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.console(self.s.target.get_untracked())));
+        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| a.console(l, self.s.target.get_untracked())));
         event.map(|we, meta| match we {
             // The clip mark (G8): a press on it resets the held peak (locked
             // tracks too: it is a display, not a control).

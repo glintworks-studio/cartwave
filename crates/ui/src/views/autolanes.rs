@@ -447,7 +447,7 @@ pub fn help(g: &LaneGeo, draw: bool, snap: bool) -> String {
         ),
     };
     if g.stepped {
-        t.push_str(" · locked: plays per frame at the chip's steps");
+        t.push_str(" · stepped: plays per frame at the chip's steps");
     }
     if g.overridden {
         t.push_str(" · overridden by hand: Re-Enable Automation in the transport");

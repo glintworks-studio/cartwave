@@ -258,9 +258,24 @@ VISION.md "The core model". Code: `tracks.rs` (model), `track_ui.rs` (commands, 
 | M5 | *Retired by T45:* no locked header. The fader and pan work on every track; on a console track the fader is heard in the editor and the export plays at 0 dB (spec §9 answer 2); hover help says so | M | retired (T45) |
 | M6 | **The channel budget** (`Pulse 2/2 · Triangle 1/1 · …`), red when over: in Project Settings, and compact in the TRACKS cell (`P 2/2 · T 1/1 · …`, hover help in full). One expansion chip per project | M | done |
 | M7 | *Retired by T45:* no ask-first dialogs for a chord, a range, a DPCM row or a target switch: the checker marks the note or track and the status bar's problem list is its report (rule, message, then the Info lines). Layout and preset questions about another chip setup stay (M8, W2) | M | retired (T45) |
-| M8 | **Authentic presets** are the channel layouts: loading one puts the project under its profile and locks the tracks it fills (B4A-D14). *Presets batch: 42 authentic presets in the browser's Hardware folder (by profile and channel), the layouts there as Bands (§4g W2)* | L | done |
+| M8 | **Authentic presets** are the channel layouts: loading one puts the project under its target and puts the tracks it fills on their channels (B4A-D14; T58b wording). *Presets batch: 42 authentic presets in the browser's Hardware folder (by profile and channel), the layouts there as Bands (§4g W2)* | L | done |
 | M9 | **The Main track**: pinned at the bottom of the track list (Live 12 manual, ch. 18 Mixing, §18.4: "the bottom end of the Arrangement View"; never scrolling is ours), a black strip, "Main", OUT and the output device, PEAK (held; a click resets), the master fader (−inf … +6 dB) applied after the whole mix, saved in the project and the export JSON. It follows the header layouts. Its lane: the grid and the playhead (Batch 5: master automation) | M | done |
 | M10 | **Migration**: older projects open with every track locked to its channel; rendered audio is bit-identical (golden render and v2…v6 hashes) | M | done |
+
+### 4e-2. The checker's marks and report panel (phase A: T45, T58, T58b)
+
+Phase A spec §3; VISION.md "The hardware target and the checker". Code: `checker/` (rules,
+`adapter.rs`, `panel.rs`), `views/report.rs`, `track_ui.rs` (`report_jump`, `report_fit`).
+Visual spec: VISUAL-SPEC.md §4c.
+
+| # | Behaviour | Pri | Status |
+|---|---|---|---|
+| CK-01 | **Marks where the problem is**: an amber underline on a marked note, an amber mark on its clip, the device header, the mixer strip and the track badge; nothing is dimmed or hidden | M | done (T58) |
+| CK-02 | **The report panel** (the status bar's checker item): one row per finding: rule (amber for a Mark, grey for Info), where ("Pulse 1" · bar 1 beat 1 · note E4), the message; **Go to** where there is somewhere to go (a note opens selected in the piano roll; a device or strip selects its track); Close and Esc close. Tests: `checker::panel::tests`; clicks: `tests/report_panel.rs` | M | done (T58); click tests of the row buttons ignored, see T58b |
+| CK-03 | **Fit** on a row whose rule has one (N-01 the last note wins, N-02 octaves, N-08 remove), and **Fit all to hardware**: one undo step each. Test: `tests/report_panel.rs` `fit_all_fits_every_mark_with_a_fit` | M | done (T58, T58b) |
+| CK-04 | **Automation follows K-08 and K-06** (T58b): a channel track has no Volume or Track On lane (the console channel has no gain or switch to automate; a kept envelope is never heard and never marked); its Pan, Unison, Detune and Drift lanes come after the channel's own controls. An envelope that takes the pan off centre, Unison above 1 or Drift above 0 plays the track as a studio track, where the envelope is heard, and the checker marks it (Mark (S)); overridden, the track's own value decides again. Tests: `automation::tests::studio_automation_moves_a_channel_track_off_the_console`, `checker::adapter::tests::pan_and_unison_automation_reach_the_checker` | M | done (T58b) |
+| CK-05 | **Settings > Warnings** lists only questions that still ask (another chip setup, a studio preset on a channel track, no free channel, MIDI import); answers to the retired chord, range and DPCM questions stay in the settings file, unlisted. Test: `warn::tests::settings_rows_are_questions_that_still_ask` | S | done (T58b) |
+| CK-06 | **No lock in the interface**: no lock glyph before authentic presets (browser, preset picker, device preset field, the Hardware folder), the badge's menu is "Channel", texts say "on a channel" | M | done (T58b) |
 
 ## 4f. Stereo, unison, MIDI import and the mixer (Batch 4b)
 
@@ -299,7 +314,7 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 | P2 | **◀ ▶** step through the preset's folder and load at once, even while playing; a run of steps is one undo step; a locked track skips presets it can't play (PB-10, PB-B4) | M | done |
 | P3 | **A studio-only preset on a locked track** (Unison / Detune / Drift, or another voice) asks: Unlock track · Cancel (PB-11) | M | done |
 | P4 | **A preset remembers its voice**: on a studio track it switches the track's voice (PB-B3) | M | done |
-| W1 | **The browser** (Live 12 manual ch. 4): COLLECTIONS / LIBRARY (Sounds by role, Drums, Instruments by voice, 🔒 Hardware by profile, Clips, Samples) / PLACES (User Library, Current Project); folders open and close (PB-03); search across everything with tags (PB-04); select to preview (PB-05); double-click or drag to load (PB-06, PB-07); drag onto empty space for a new track (PB-08); collections from an item's context menu | M | done |
+| W1 | **The browser** (Live 12 manual ch. 4): COLLECTIONS / LIBRARY (Sounds by role, Drums, Instruments by voice, Hardware by target, Clips, Samples) / PLACES (User Library, Current Project); folders open and close (PB-03); search across everything with tags (PB-04); select to preview (PB-05); double-click or drag to load (PB-06, PB-07); drag onto empty space for a new track (PB-08); collections from an item's context menu | M | done |
 | W2 | **Loading from Hardware** locks the track and sets the profile; another chip setup asks, no free channel asks (PB-09) | M | done |
 | W3 | **Nothing pretends**: Audio Effects, MIDI Effects and Imported Projects aren't shown; no device-chain slots | M | done |
 
@@ -376,7 +391,7 @@ The rows below keep their numbers; where the new browser changed one, it says so
 | B3 | Double-click / drag preset | Load (today) | M | ✓ |
 | B4 | Click layout | Select only; double-click or drag loads (F-36). A layout is a template: if it needs another hardware profile, it asks first (decision 5). *Presets batch: the layouts are Hardware ▸ a profile ▸ Bands* | S | ✓ · **done** (B3) |
 | B5 | Right-click user preset | Rename, Delete, Show in Explorer/Finder | S | ✓ · **done** (B3) |
-| B6 | Authentic preset row | Shows 🔒 + profile; loading it locks the track (VISION) | L | ✓ · **done** (Presets batch, W2) |
+| B6 | Authentic preset row | Shows its target in the hover help; loading it puts the track on a channel (VISION; the 🔒 removed in T58b) | L | ✓ · **done** (Presets batch, W2) |
 | B7 | Preview on select | Selecting a preset (click or ↑/↓) auditions it while stopped; the header's Preview key (headphones) turns it off and on (on by default, remembered); while playing it says why it's silent | S | design pass · **done** |
 
 ### 5.5 Inspector

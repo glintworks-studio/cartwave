@@ -1525,7 +1525,7 @@ impl AppState {
             self.s.arrangement.with_untracked(|a| {
                 let mut cursor = 0;
                 for l in &a.lanes {
-                    match l.console(target) {
+                    match a.console(l, target) {
                         Some(c) => {
                             let kind = chip::voice::VoiceKind::of_lane(c);
                             let dac = (chan_levels[c].clamp(0.0, 1.0) * kind.full_scale() as f32).round() as u8;
@@ -1924,7 +1924,7 @@ impl AppState {
             self.s.dials.update(|d| d[slot] = v);
         }
         self.sync_piano_lane_volume();
-        let id = crate::params::registry(crate::params::Owner::Track { kind: chip::voice::VoiceKind::of_lane(chan), locked: true })
+        let id = crate::params::registry(crate::params::Owner::Track { kind: chip::voice::VoiceKind::of_lane(chan), channel: true })
             .into_iter()
             .find(|p| crate::automation::target_of(p.id, chip::voice::VoiceKind::of_lane(chan)) == Some(chip::auto::AutoTarget::Chip(pid)))
             .map(|p| p.id);
@@ -3856,7 +3856,7 @@ impl AppState {
         if done % 2 == 0 {
             let chip = self.s.target.get_untracked();
             let target = self.s.arrangement.with_untracked(|a| {
-                a.lanes.iter().enumerate().find(|(_, l)| l.console(chip).is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
+                a.lanes.iter().enumerate().find(|(_, l)| a.console(l, chip).is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
             });
             if let Some((lane, db)) = target {
                 // A hand on the fader: a tiny move, as SetLaneVolume does.

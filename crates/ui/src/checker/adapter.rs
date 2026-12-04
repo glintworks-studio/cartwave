@@ -128,10 +128,32 @@ pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (
         t.unison = l.unison.voices;
         t.detune = l.unison.detune;
         t.drift = l.unison.drift;
-        for id in a.automation.automated(AutoOwner::Track(l.id)) {
+        let owner = AutoOwner::Track(l.id);
+        for id in a.automation.automated(owner) {
+            // T58b: only what the track plays. A channel track has no fader
+            // lane (a kept envelope is never heard); its pan, Unison and
+            // Drift envelopes count when they leave the neutral value, as
+            // they then move it off the console (`Automation::console`).
+            if !crate::automation::valid_for(&id, l.voice, l.channel.is_some()) {
+                continue;
+            }
+            let peak = |lo, hi| a.automation.get(&(owner, id.clone())).map_or(0, |e| e.points.iter().map(|p| chip::auto::quantise(p.v, lo, hi).abs()).max().unwrap_or(0));
             let what = match id.as_str() {
                 "track.gain" => Automated::Fader,
-                "track.pan" => Automated::Pan,
+                "track.pan" if peak(-(engine::studio::PAN_MAX as i32), engine::studio::PAN_MAX as i32) != 0 => Automated::Pan,
+                "voice.unison" => {
+                    t.unison = t.unison.max(peak(1, engine::studio::UNISON_MAX as i32) as u8);
+                    continue;
+                }
+                "voice.drift" => {
+                    t.drift = t.drift.max(peak(0, engine::studio::DRIFT_MAX as i32) as u8);
+                    continue;
+                }
+                "voice.detune" => {
+                    t.detune = t.detune.max(peak(0, engine::studio::DETUNE_MAX as i32) as u8);
+                    continue;
+                }
+                "track.pan" => continue,
                 _ => Automated::Control,
             };
             if !t.automation.contains(&what) {
@@ -225,6 +247,28 @@ mod tests {
         assert!(k.track_marks(0).any(|f| f.rule == Rule::K06 && f.studio));
         assert!(k.track_marks(1).any(|f| f.rule == Rule::K08 && !f.studio), "the fader: a Mark");
         assert!(k.track_marks(3).any(|f| f.rule == Rule::K08 && f.studio), "pan: a studio feature");
+    }
+
+    /// T58b: K-08 and K-06 from automation. A pan envelope off centre and a
+    /// Unison envelope above 1 are marked as studio features; a centred pan
+    /// envelope isn't; a kept fader envelope on a channel track (no lane,
+    /// never heard) isn't marked.
+    #[test]
+    fn pan_and_unison_automation_reach_the_checker() {
+        use crate::automation::Envelope;
+        let mut a = Arrangement::empty();
+        let env = |v: &[(u32, f32)]| Envelope::new(v.iter().map(|&(t, v)| crate::automation::Pt::new(t, v)).collect());
+        let id = |a: &Arrangement, i: usize| AutoOwner::Track(a.lanes[i].id);
+        let (t0, t1, t2) = (id(&a, 0), id(&a, 1), id(&a, 2));
+        *a.automation.edit(&(t0, "track.pan".into())) = env(&[(0, 0.0), (960, -40.0)]);
+        *a.automation.edit(&(t1, "track.pan".into())) = env(&[(0, 0.0), (960, 0.2)]);
+        *a.automation.edit(&(t1, "track.gain".into())) = env(&[(0, -6.0)]);
+        *a.automation.edit(&(t2, "voice.unison".into())) = env(&[(0, 1.0), (960, 3.0)]);
+        let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
+        assert!(k.track_marks(0).any(|f| f.rule == Rule::K08 && f.studio), "pan automation off centre");
+        assert!(!k.track_marks(1).any(|f| f.rule == Rule::K08), "a centred pan envelope; a fader envelope with no lane");
+        assert!(k.track_marks(2).any(|f| f.rule == Rule::K06 && f.studio), "Unison automation");
+        assert_eq!((a.console(&a.lanes[0], Target::FamicomVrc6), a.console(&a.lanes[1], Target::FamicomVrc6), a.console(&a.lanes[2], Target::FamicomVrc6)), (None, Some(1), None), "the checker's studio marks are where the track plays");
     }
 
     /// T58: the marks reach what draws them: the note, its clip, the

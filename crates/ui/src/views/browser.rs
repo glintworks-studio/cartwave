@@ -287,15 +287,15 @@ fn item_help(s: &Signals, it: Item) -> String {
     let load = "double-click or drag to load (onto empty space: a new track)";
     match it {
         Item::Preset(i) => bank::get(i).map_or(String::new(), |p| {
-            let lock = match p.profile {
-                Some(pr) => format!(" · authentic ({}): loading it locks the track", pr.label()),
+            let target = match p.profile {
+                Some(pr) => format!(" · authentic ({}): loading it puts the track on a channel", pr.label()),
                 None if p.studio_only() => " · studio only (Unison, Detune or Drift)".into(),
                 None => String::new(),
             };
-            format!("{}: {} · {}{lock} · {load}", p.name, p.blurb, bank::voice_name(p.voice))
+            format!("{}: {} · {}{target} · {load}", p.name, p.blurb, bank::voice_name(p.voice))
         }),
         Item::User(u) => format!("{}: your preset · {load} · right-click to rename or delete", item_name(s, Item::User(u))),
-        Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or(String::new(), |l| format!("{}: {} · a whole band, locked to the hardware · double-click or drag to load", l.name, l.blurb)),
+        Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or(String::new(), |l| format!("{}: {} · a whole band, each part on its own channel · double-click or drag to load", l.name, l.blurb)),
         Item::Clip(i) => bank::PHRASES.get(i).map_or(String::new(), |p| format!("{}: a {}-bar MIDI clip · double-click: on the selected track at the insert marker · drag onto a track, or onto empty space", p.name, p.bars)),
         Item::Sample(i) => format!("{}: a DPCM sample · click to hear it · double-click or drag onto a DPCM Sampler track (empty space: a new one)", sample_name(s, i)),
         Item::ImportAudio => "Import a WAV file as a DPCM sample (into a free user slot)".into(),
@@ -819,10 +819,6 @@ impl View for LibraryView {
                         canvas.draw_rrect(gfx::rrect(sw, 2.0 * s), &gfx::fill(crate::collections::COLLECTIONS[*k].1));
                         x += 16.0 * s;
                     }
-                    if *sec == Section::Hardware {
-                        super::steady_lock::lock_glyph(canvas, (x.round(), (base - 8.0 * s).round()), s, Rgba::hex(0x9A9A9A));
-                        x += 12.0 * s;
-                    }
                     gfx::draw_text(canvas, sec.label(), x.round(), base.round(), &fside, if selected { TEXT_HI } else { Rgba::hex(0xB0B0B0) });
                     y += ROW_H * s;
                 }
@@ -866,17 +862,14 @@ impl View for LibraryView {
                         canvas.draw_rect(r, &gfx::fill(Rgba::white(0.05)));
                     }
                     let ink = if selected { Rgba::hex(0x111111) } else { Rgba::hex(0xB0B0B0) };
-                    let mut tx = x + 16.0 * s;
+                    // No lock glyph before an authentic preset (T58b).
+                    let tx = x + 16.0 * s;
                     if *item == Item::ImportAudio {
                         gfx::draw_text(canvas, "+", x.round(), gfx::baseline_for_center(&fside, r.center_y()).round(), &fside, ink);
                     } else {
                         canvas.draw_circle((x + 4.0 * s, r.center_y()), 2.0 * s, &gfx::fill(Rgba::hex(0x5A5A5A)));
                     }
                     let base = gfx::baseline_for_center(&fside, r.center_y());
-                    if matches!(item, Item::Preset(p) if bank::get(*p).is_some_and(|p| p.authentic())) {
-                        super::device::lock_glyph(canvas, (tx.round(), (base - 8.0 * s).round()), s, if selected { Rgba::hex(0x333333) } else { Rgba::hex(0x9A9A9A) });
-                        tx += 12.0 * s;
-                    }
                     gfx::draw_text_clipped(canvas, &item_name(&self.s, *item), tx.round(), base.round(), r.right - tx - 8.0 * s, &fside, ink);
                 }
             }
