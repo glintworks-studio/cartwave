@@ -1,8 +1,8 @@
 # VISION: Cartwave
 
-*Draft for CEO sign-off · 2026-11-25, updated 2026-11-26 (the meeting) and 2026-12-03 (the new
-direction: the hardware target and the checker, hardware export, phases A–D; **draft, waiting for
-the CEO's sign-off**) · Owners: Product (Marcus) and Design (Sam) · Sound design: Mika Torres*
+*Signed off by the CEO · 2026-11-25, updated 2026-11-26 (the meeting) and 2026-12-03 (the new
+direction: the hardware target and the checker, hardware export, phases A–D; signed off by the CEO
+on 2026-12-03) · Owners: Product (Marcus) and Design (Sam) · Sound design: Mika Torres*
 
 **Every prompt, spec and review starts from this page.** If a change conflicts with it,
 the change is wrong, or this page needs updating first, with the CEO's sign-off.
@@ -69,7 +69,7 @@ Three audiences, each with its own must (the creators research, December 2026):
 *Decided 2026-11-26:* principle 9 is open core (it was "open source"); hover help goes to the
 status bar (principle 3).
 
-*Decided 2026-12-03 (draft):* principles 4 and 5 are rewritten for the checker (they were
+*Decided 2026-12-03:* principles 4 and 5 are rewritten for the checker (they were
 "authenticity is opt-in, per track" and "any action that would break an active profile asks
 first").
 
@@ -131,11 +131,11 @@ and output device only). **To change in the device-chain batch** (MIDI effects, 
 effects).
 
 *Decided 2026-11-26:* this section is new; it answers the "first effects set" question.
-*Changed 2026-12-03 (draft):* effects on hardware channels are marked by the checker instead of
+*Changed 2026-12-03:* effects on hardware channels are marked by the checker instead of
 asking to unlock.
 
 ### The hardware target and the checker
-*Decided 2026-12-03 (draft): this section replaces "Hardware profiles and locked tracks".*
+*Decided 2026-12-03: this section replaces "Hardware profiles and locked tracks".*
 
 - A project can have a **hardware target**: one real console setup. The first targets are
   **NES (2A03)** and **Famicom + VRC6**. More consoles arrive as more targets. The default is
@@ -177,13 +177,13 @@ asking to unlock.
   same channel, the profile becomes the target, and every corpus project renders to the same
   hash before and after (the spec says how this is proven).
 
-*Built in 4a (superseded by the draft above):* the locked fader and pan, "Reset and lock",
+*Built in 4a (superseded by the section above):* the locked fader and pan, "Reset and lock",
 restore on unlock, and the Main track (black strip, PEAK, a master fader after the whole mix)
 (UX.md §4e); the channel budget and profile warnings. The Main track, the budget and Fit to
 hardware carry over; the locks and their dialogs go in phase A.
 
 ### Editor = export
-*Decided 2026-12-03 (draft).*
+*Decided 2026-12-03.*
 - **Hardware playback in the editor runs our own 6502 sound engine** inside our emulator: the
   same machine code, the same song data and the same emulated console as the exported file.
   **The song you hear is the export.**
@@ -225,7 +225,7 @@ hardware carry over; the locks and their dialogs go in phase A.
 
 *Decided 2026-11-26:* this section is new.
 
-*2026-12-03 (draft), NSF export and the "never NSF" rule:* the 2026-11-26 decision forbids NSF
+*2026-12-03, NSF export and the "never NSF" rule:* the 2026-11-26 decision forbids NSF
 **import**, and it stands: reading an NSF means running someone's game code and lifting its
 music. **Exporting** an NSF is a different act: the file holds only the user's own song and
 our own engine, written by us. So Cartwave writes NSFs and never reads them. The
@@ -284,7 +284,7 @@ consoles after it are paid **Emulations** (see "Company, product and business mo
 | 3 | **Game Boy** | DMG APU (two pulses, a 32-step wave channel, noise) | Thin pulses, wavetable bass, noise drums |
 | 4 | **SNES** | S-DSP (8 sample voices, BRR samples, ADSR, echo with FIR filter) | Sampled orchestra, pads and choirs, the famous echo |
 
-*Decided 2026-12-03 (draft):* Genesis, then Game Boy, then SNES, the order the creators research
+*Decided 2026-12-03:* Genesis, then Game Boy, then SNES, the order the creators research
 found the clearest demand and homebrew pipelines for. **The late-'80s arcade FM board (YM2151 +
 K007232 + µPD7759) is dropped from the plan**, and with it the FM Synth's arrival "with the
 arcade board" (FM now arrives with the Genesis).
@@ -302,6 +302,9 @@ arcade board" (FM now arrives with the Genesis).
   engineering one.
 - **Naming:** targets are named after the hardware ("Genesis (YM2612 + SN76489)"), never
   after a game or publisher. Publishers and game titles don't appear in the product.
+- **Not affiliated:** "Cartwave is not affiliated with, endorsed or sponsored by Nintendo, Sega
+  or any console maker. Console names are used only to say what hardware a song plays on."
+  A lawyer checks naming before the first release.
 
 **The authenticity method:**
 - **Never translate or paraphrase GPL code.**
@@ -317,7 +320,7 @@ only**. It lives in `reference-private/`, which is git-ignored, and never appear
 notes. Presets are never tuned to copy a specific game's sound.
 
 *Decided 2026-11-26:* the authenticity method, reference listening, ymfm for the YM2151, and
-paid Emulations after the NES. *Changed 2026-12-03 (draft):* the YM2151 is dropped; ymfm is
+paid Emulations after the NES. *Changed 2026-12-03:* the YM2151 is dropped; ymfm is
 for the YM2612; the full Famicom is free.
 
 ## Presets and the browser
@@ -389,7 +392,7 @@ Browser, Save Preset As…), UX.md §4g.
 there are no loudness targets and no devices on Main yet. **To change in the export polish**
 (authentic export once Main has devices).
 
-*Decided 2026-11-26:* this section is new. *Decided 2026-12-03 (draft):* hardware export.
+*Decided 2026-11-26:* this section is new. *Decided 2026-12-03:* hardware export.
 
 ## The app shell (baseline for a real app)
 - **Native menus.** On macOS the system menu bar: App, File, Edit, Create, View, Window, Help.
@@ -420,10 +423,10 @@ become a hardware target with a checker.
 
 ## Not in the first build (confirm)
 Audio recording tracks and third-party plugin hosting. The next consoles (phase D) come after
-the Famicom is complete. See IDEAS.md. *(2026-12-03, draft: hardware export moved into the
+the Famicom is complete. See IDEAS.md. *(2026-12-03: hardware export moved into the
 first build; it was listed here.)*
 
-## Dropped (2026-12-03, draft)
+## Dropped (2026-12-03)
 - **Locks:** locked tracks (🔒), "Reset and lock", pinned faders and pans, unlocking, and the
   dialogs that asked before breaking a profile. The hardware target and the checker replace
   them.
@@ -467,7 +470,7 @@ first build; it was listed here.)*
   (the rename prompt, 2026-11-27); the code rename is done (RENAME.md).
 
 *Decided 2026-11-26:* this section is new. It answers open questions 1 (business model) and 3
-(product name). *Decided 2026-12-03 (draft):* the full Famicom is free; a free NES plugin;
+(product name). *Decided 2026-12-03:* the full Famicom is free; a free NES plugin;
 Emulations are the next consoles.
 
 ## Open questions for the CEO
@@ -480,9 +483,9 @@ Emulations are the next consoles.
 
 *Decided 2026-11-25:* studio tracks are unlimited (tracks, voices, effects). Time
 signatures and tempo work exactly as in Ableton, including mid-song changes and tempo
-automation. The second system is the 1989 arcade FM board *(dropped 2026-12-03, draft)*.
+automation. The second system is the 1989 arcade FM board *(dropped 2026-12-03)*.
 
-## Build roadmap (draft 2026-12-03; replaces the order of 2026-11-26)
+## Build roadmap (2026-12-03; replaces the order of 2026-11-26)
 - **A: the route to hardware.** The hardware target and the checker (exact rules for the 2A03
   and VRC6, warn by default, strict export refuses); old projects migrate and sound the same;
   our own 6502 sound engine plays hardware tracks in the editor ("editor = export"); NSF,
@@ -554,7 +557,7 @@ polish, the Metal backend) keeps its place in the queue between phases; the orde
   each board's status).
 
 *2026-12-03, CEO, the meeting of 2026-12-02/03, from the creators research
-(`reviews/2026-12-creators/`), **draft for sign-off** on branch `factory/vision-checker`:*
+(`reviews/2026-12-creators/`), signed off by the CEO on 2026-12-03:*
 - **The checker replaces locks:** a hardware target (NES 2A03, Famicom + VRC6); the checker
   warns by default and a strict export refuses; the rules are exact; no locked tracks, "Reset
   and lock" or pinned faders; old projects move over and sound exactly the same.
