@@ -118,7 +118,8 @@ impl BudgetRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Budget {
     pub rows: Vec<BudgetRow>,
-    /// Locked tracks on a channel the profile lacks (each counts as over).
+    /// Tracks on a channel the target lacks (C-01: they play as studio
+    /// tracks; each counts as over).
     pub stray: usize,
 }
 
@@ -212,10 +213,10 @@ pub fn audible(a: &Arrangement, mute: &TrackSet, solo: &TrackSet) -> Vec<bool> {
 
 /// The console's mute mask (bit per channel) for the locked tracks heard;
 /// the console's own solo mask stays 0 (`audible` already applied it).
-pub fn console_mute(a: &Arrangement, heard: &[bool]) -> u8 {
+pub fn console_mute(a: &Arrangement, t: Target, heard: &[bool]) -> u8 {
     let mut m = 0u8;
     for (l, &h) in a.lanes.iter().zip(heard) {
-        if let (Some(c), false) = (l.console(), h) {
+        if let (Some(c), false) = (l.console(t), h) {
             m |= 1 << c;
         }
     }
@@ -468,10 +469,10 @@ impl Arrangement {
     }
 
     /// The console's channel controls (each locked track's into its channel).
-    pub fn console_params(&self) -> engine::Params {
+    pub fn console_params(&self, t: Target) -> engine::Params {
         let mut p = engine::Params::default();
         for l in &self.lanes {
-            if let Some(c) = l.console() {
+            if let Some(c) = l.console(t) {
                 p.values[c] = l.params;
             }
         }
@@ -480,10 +481,10 @@ impl Arrangement {
 
     /// Each console channel's gain (its locked track's fader; pinned at 0 dB,
     /// so 1.0 unless a file says otherwise).
-    pub fn gains(&self) -> [f32; 8] {
+    pub fn gains(&self, t: Target) -> [f32; 8] {
         let mut g = [1.0; 8];
         for l in &self.lanes {
-            if let Some(c) = l.console() {
+            if let Some(c) = l.console(t) {
                 g[c] = db_to_gain(l.vol_db);
             }
         }
@@ -493,16 +494,16 @@ impl Arrangement {
     /// The studio rack's shape: each studio track's id, type and pool size
     /// (the most notes its clips sound at once plus headroom, within its
     /// Voices setting).
-    pub fn rack_shape(&self) -> Vec<RackSlot> {
+    pub fn rack_shape(&self, t: Target) -> Vec<RackSlot> {
         // Runs on every content change (each frame of a note drag): nothing
         // to resolve or build without studio tracks (B4A-D26).
-        if self.lanes.iter().all(|l| l.console().is_some()) {
+        if self.lanes.iter().all(|l| l.console(t).is_some()) {
             return Vec::new();
         }
-        let snap = self.studio_lanes(&self.resolved_clips(), &crate::instruments::bank(&self.instruments, None));
+        let snap = self.studio_lanes(t, &self.resolved_clips(), &crate::instruments::bank(&self.instruments, None));
         self.lanes
             .iter()
-            .filter(|l| l.console().is_none())
+            .filter(|l| l.console(t).is_none())
             .map(|l| {
                 // Unison voices come from the track's pool (and count against
                 // its Voices cap): each note needs `unison` of them.
@@ -515,11 +516,11 @@ impl Arrangement {
     /// Studio tracks' notes for the engine, in track order.
     /// `clips`: the resolved clips (the caller has them already: resolving
     /// clones the arrangement while an edit is in progress).
-    fn studio_lanes(&self, clips: &[Arc<Clip>], b: &crate::instruments::Bank) -> Vec<StudioLane> {
+    fn studio_lanes(&self, t: Target, clips: &[Arc<Clip>], b: &crate::instruments::Bank) -> Vec<StudioLane> {
         self.lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.console().is_none())
+            .filter(|(_, l)| l.console(t).is_none())
             .map(|(i, l)| {
                 let notes: Vec<(u32, Vec<engine::NoteInput>)> = clips
                     .iter()
@@ -540,7 +541,7 @@ impl Arrangement {
 
     /// Builds the engine's immutable snapshot (UI thread): locked tracks'
     /// clips on their channels, studio tracks' notes by id.
-    pub fn song_snapshot(&self, version: u64) -> SongSnapshot {
+    pub fn song_snapshot(&self, t: Target, version: u64) -> SongSnapshot {
         let clips = self.resolved_clips();
         let b = crate::instruments::bank(&self.instruments, self.audition.as_ref());
         let notes: Vec<Vec<engine::NoteInput>> = clips
@@ -548,7 +549,7 @@ impl Arrangement {
             .map(|c| c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect())
             .collect();
         let console = clips.iter().zip(&notes).filter_map(|(c, n)| {
-            let chan = self.lanes.get(c.lane)?.console()?;
+            let chan = self.lanes.get(c.lane)?.console(t)?;
             Some(ClipInput {
                 lane: chan,
                 start: c.start_ticks,
@@ -560,21 +561,21 @@ impl Arrangement {
         });
         let mut lane_inst = [chip::instrument::NONE; engine::LANES];
         for (i, l) in self.lanes.iter().enumerate() {
-            if let Some(c) = l.console() {
+            if let Some(c) = l.console(t) {
                 lane_inst[c] = b.of(self.instruments.lane_id(i));
             }
         }
-        let mut studio = self.studio_lanes(&clips, &b);
+        let mut studio = self.studio_lanes(t, &clips, &b);
         // Batch 5: automation. Locked tracks on their channels, studio tracks
         // by id, the Main gain.
         let mut auto: [Vec<chip::auto::AutoEnv>; engine::LANES] = Default::default();
         let mut auto_points = Vec::new();
         for l in &self.lanes {
-            let (envs, pts) = self.automation.engine_track(l);
+            let (envs, pts) = self.automation.engine_track(l, t);
             if envs.is_empty() {
                 continue;
             }
-            match l.console() {
+            match l.console(t) {
                 Some(c) => {
                     let base = auto_points.len() as u32;
                     auto[c] = envs.into_iter().map(|e| chip::auto::AutoEnv { start: e.start + base, ..e }).collect();
@@ -603,8 +604,8 @@ impl Arrangement {
 /// always centred (the hardware is mono), so a project of locked tracks only
 /// is mono. Exports follow it: a mono WAV (byte-identical to before) or a
 /// stereo one, the mix and every stem alike.
-pub fn channels(a: &Arrangement) -> u16 {
-    if a.lanes.iter().any(|l| l.console().is_none() && l.pan != 0) || crate::export::pan_automated(a) {
+pub fn channels(a: &Arrangement, t: Target) -> u16 {
+    if a.lanes.iter().any(|l| l.console(t).is_none() && l.pan != 0) || crate::export::pan_automated(a, t) {
         2
     } else {
         1
@@ -704,7 +705,7 @@ mod tests {
     fn sync_ctls_sends_only_changes() {
         let mut a = studio_project();
         let id = a.lanes[8].id;
-        let shape = a.rack_shape();
+        let shape = a.rack_shape(Target::FamicomVrc6);
         let heard = vec![true; a.lanes.len()];
         let mut ctls = Vec::new();
         let _rack = build_rack(&shape, &mut ctls, &a, &heard);
@@ -779,7 +780,7 @@ mod tests {
         a.unlock_track(0);
         a.lock_track(i, 0);
         assert_eq!((a.lanes[i].vol_db, a.lanes[i].pan, a.lanes[i].channel), (-6.0, 0, Some(0)));
-        assert_eq!(a.gains()[0], db_to_gain(-6.0), "the fader is heard in the editor (§9 answer 2)");
+        assert_eq!(a.gains(Target::FamicomVrc6)[0], db_to_gain(-6.0), "the fader is heard in the editor (§9 answer 2)");
         let c = crate::checker::adapter::check_project(&a, Target::FamicomVrc6, 0.0, false);
         assert!(c.track_marks(i).any(|f| f.rule == crate::checker::Rule::K08), "the checker marks it");
         a.unlock_track(i);
@@ -793,28 +794,28 @@ mod tests {
     fn a_studio_feature_plays_a_channel_track_as_a_studio_track() {
         let mut a = Arrangement::empty();
         a.add_clip(0, 0, 960);
-        assert_eq!(a.lanes[0].console(), Some(0));
-        assert!(a.rack_shape().is_empty(), "every track on the console");
+        assert_eq!(a.lanes[0].console(Target::FamicomVrc6), Some(0));
+        assert!(a.rack_shape(Target::FamicomVrc6).is_empty(), "every track on the console");
         for f in [|l: &mut Lane| l.unison.voices = 2, |l: &mut Lane| l.unison.drift = 3, |l: &mut Lane| l.pan = 10] {
             let mut b = a.clone();
             f(&mut b.lanes[0]);
             assert_eq!(b.lanes[0].channel, Some(0), "it keeps its channel");
-            assert_eq!(b.lanes[0].console(), None);
+            assert_eq!(b.lanes[0].console(Target::FamicomVrc6), None);
             assert!(b.lanes[0].studio_feature().is_some());
-            assert_eq!(b.rack_shape().iter().map(|r| r.id).collect::<Vec<_>>(), vec![b.lanes[0].id], "a studio track");
-            assert_eq!(b.console_params().values[0], engine::Params::default().values[0], "not on the console");
-            let snap = b.song_snapshot(1);
+            assert_eq!(b.rack_shape(Target::FamicomVrc6).iter().map(|r| r.id).collect::<Vec<_>>(), vec![b.lanes[0].id], "a studio track");
+            assert_eq!(b.console_params(Target::FamicomVrc6).values[0], engine::Params::default().values[0], "not on the console");
+            let snap = b.song_snapshot(Target::FamicomVrc6, 1);
             assert_eq!(snap.studio.len(), 1);
         }
         // Detune alone (one voice) is never heard: not a studio feature.
         let mut b = a.clone();
         b.lanes[0].unison.detune = 20;
-        assert_eq!(b.lanes[0].console(), Some(0));
+        assert_eq!(b.lanes[0].console(Target::FamicomVrc6), Some(0));
         // A muted studio-routed channel track isn't in the console mute mask.
         b.lanes[0].pan = -5;
         let heard: Vec<bool> = (0..b.lanes.len()).map(|i| i != 0).collect();
-        assert_eq!(console_mute(&b, &heard) & 1, 0);
-        assert_eq!(channels(&b), 2, "panned: the project is stereo");
+        assert_eq!(console_mute(&b, Target::FamicomVrc6, &heard) & 1, 0);
+        assert_eq!(channels(&b, Target::FamicomVrc6), 2, "panned: the project is stereo");
     }
 
     /// Spec §2 "Channel assignment": a new track takes the first free
@@ -871,10 +872,10 @@ mod tests {
         mute.set(a.lanes[1].id, true);
         let h = audible(&a, &mute, &solo);
         assert_eq!(h.iter().filter(|x| !**x).count(), 1);
-        assert_eq!(console_mute(&a, &h), 0b10);
+        assert_eq!(console_mute(&a, Target::FamicomVrc6, &h), 0b10);
         solo.set(a.lanes[3].id, true);
         let h = audible(&a, &mute, &solo);
         assert_eq!(h, (0..8).map(|i| i == 3).collect::<Vec<_>>());
-        assert_eq!(console_mute(&a, &h), !0b1000u8);
+        assert_eq!(console_mute(&a, Target::FamicomVrc6, &h), !0b1000u8);
     }
 }

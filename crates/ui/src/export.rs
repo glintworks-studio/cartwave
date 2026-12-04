@@ -51,13 +51,13 @@ fn song(p: &Project, channels: u16, max_seconds: f64) -> Vec<f32> {
 /// drawing code this has nothing to do with.
 #[cold]
 #[inline(never)]
-pub(crate) fn pan_automated(a: &crate::state::Arrangement) -> bool {
+pub(crate) fn pan_automated(a: &crate::state::Arrangement, t: crate::state::Target) -> bool {
     const MAX: i32 = engine::studio::PAN_MAX as i32;
     for l in &a.lanes {
-        if l.console().is_some() {
+        if l.console(t).is_some() {
             continue;
         }
-        let (envs, pts) = a.automation.engine_track(l);
+        let (envs, pts) = a.automation.engine_track(l, t);
         for e in &envs {
             if e.target == chip::auto::AutoTarget::Pan {
                 for p in e.points(&pts) {
@@ -75,7 +75,7 @@ pub(crate) fn pan_automated(a: &crate::state::Arrangement) -> bool {
 /// with no panned studio track is mono (`tracks::channels`): then this is
 /// `render` exactly, one channel.
 pub fn render_channels(p: &Project) -> (Vec<f32>, u16) {
-    let ch = crate::tracks::channels(&p.arrangement);
+    let ch = crate::tracks::channels(&p.arrangement, p.target);
     (song(p, ch, MAX_SECONDS), ch)
 }
 

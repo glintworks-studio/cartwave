@@ -150,12 +150,12 @@ fn the_latch_only_matters_after_the_second_pass() {
     let (latched, l) = gx::render(&p, rate, 0, Range::Loop, 4, None).unwrap();
     let (a, b) = l.loop_.unwrap();
     // Free-running: the same player, never restored.
-    let snap = p.arrangement.song_snapshot(0);
+    let snap = p.arrangement.song_snapshot(p.target, 0);
     let mut pl = chip::player::Player::new(rate as f64);
     pl.set_bpm(p.bpm as f64);
     pl.set_vrc6(true);
     pl.synth.set_filter(p.filter);
-    pl.driver.params = p.arrangement.console_params();
+    pl.driver.params = p.arrangement.console_params(p.target);
     pl.synth.rom[chip::samples::USER_BASE..].copy_from_slice(&snap.dpcm.data);
     pl.driver.set_user_samples(snap.dpcm.refs);
     let (ls, le) = gx::loop_ticks(&p);

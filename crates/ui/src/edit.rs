@@ -220,13 +220,6 @@ impl AppState {
         self.s.piano_open.get_untracked() && self.editor == Ctx::PianoRoll
     }
 
-    /// Tracks that take edits (F-04: not the dimmed VRC6 lanes).
-    fn lane_open(&self) -> impl Fn(usize) -> bool {
-        let chip = self.s.target.get_untracked();
-        let off: Vec<bool> = self.s.arrangement.with_untracked(|a| (0..a.lanes.len()).map(|l| state::lane_off(chip, a, l)).collect());
-        move |l| !off.get(l).copied().unwrap_or(false)
-    }
-
     /// The time selection, else the selected clips' span.
     pub(crate) fn time_range(&self) -> Option<(u32, u32)> {
         self.s.time_sel.get_untracked().map(|t| (t.start, t.end)).or_else(|| self.s.arrangement.with_untracked(|a| a.selection_span()))
@@ -309,14 +302,13 @@ impl AppState {
     fn arr_paste(&mut self) {
         let Some(cb) = self.clip_board.clone() else { return self.set_status(WHY_EMPTY_CLIPBOARD.into()) };
         let (at, lane) = self.s.arrangement.with_untracked(|a| a.insert);
-        let open = self.lane_open();
         let mut n = 0;
-        self.s.arrangement.update(|a| n = a.paste(&cb, at, lane, &open).len());
+        self.s.arrangement.update(|a| n = a.paste(&cb, at, lane).len());
         self.s.time_sel.set(None);
         self.set_insert(at.saturating_add(cb.len), lane);
         self.commit();
         if n < cb.clips.len() {
-            self.set_status(format!("Pasted {n} of {} clip(s): the rest would land past the last track or on a dimmed VRC6 track.", cb.clips.len()));
+            self.set_status(format!("Pasted {n} of {} clip(s): the rest would land past the last track.", cb.clips.len()));
         }
     }
 
@@ -328,11 +320,10 @@ impl AppState {
             return self.duplicate_tracks(None);
         }
         if let Some(t) = self.s.time_sel.get_untracked() {
-            let open = self.lane_open();
             let len = t.end - t.start;
             self.s.arrangement.update(|a| {
                 let cb = a.copy_range(t.start, t.end, t.lane0..=t.lane1, false);
-                a.paste(&cb, t.end, t.lane0, &open);
+                a.paste(&cb, t.end, t.lane0);
             });
             self.s.time_sel.set(Some(TimeSel { start: t.end, end: t.end + len, ..t }));
             self.commit();
@@ -364,19 +355,18 @@ impl AppState {
     /// The …Time commands (R46) and Insert Silence (R47): every track.
     fn time_cmd(&mut self, a: Action) {
         let lanes = self.s.arrangement.with_untracked(|a| a.lanes.len());
-        let open = self.lane_open();
         let locked = self.s.settings.with_untracked(|st| st.lock_envelopes);
         match a {
             Action::PasteTime => {
                 let Some(cb) = self.clip_board.clone() else { return self.set_status(WHY_EMPTY_CLIPBOARD.into()) };
                 let (at, lane) = self.s.arrangement.with_untracked(|a| a.insert);
-                self.s.arrangement.update(|a| a.time_edit(TimeEdit::Paste { cb: &cb, at, lane }, locked, &open));
+                self.s.arrangement.update(|a| a.time_edit(TimeEdit::Paste { cb: &cb, at, lane }, locked));
                 self.s.time_sel.set(Some(TimeSel { start: at, end: at + cb.len, lane0: 0, lane1: lanes - 1 }));
             }
             Action::InsertSilence => {
                 // At the time selection, as long as it is (R47).
                 let Some(t) = self.s.time_sel.get_untracked() else { return self.set_status(format!("{WHY_NO_TIMESEL} Insert Silence inserts that much empty time there.")) };
-                self.s.arrangement.update(|a| a.time_edit(TimeEdit::Insert { at: t.start, len: t.end - t.start }, locked, &open));
+                self.s.arrangement.update(|a| a.time_edit(TimeEdit::Insert { at: t.start, len: t.end - t.start }, locked));
             }
             _ => {
                 let Some((start, end)) = self.time_range() else { return self.set_status(WHY_NO_RANGE.into()) };
@@ -388,16 +378,16 @@ impl AppState {
                     }
                     Action::CutTime => {
                         self.clip_board = Some(self.s.arrangement.with_untracked(|a| a.copy_range(start, end, 0..=lanes - 1, true)));
-                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Delete { start, end }, locked, &open));
+                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Delete { start, end }, locked));
                         self.s.time_sel.set(None);
                     }
                     Action::DeleteTime => {
-                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Delete { start, end }, locked, &open));
+                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Delete { start, end }, locked));
                         self.s.time_sel.set(None);
                     }
                     _ => {
                         // Duplicate Time: a copy of the range inserted after it.
-                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Duplicate { start, end }, locked, &open));
+                        self.s.arrangement.update(|a| a.time_edit(TimeEdit::Duplicate { start, end }, locked));
                         self.s.time_sel.set(Some(TimeSel { start: end, end: end + len, lane0: 0, lane1: lanes - 1 }));
                     }
                 }
@@ -586,11 +576,7 @@ impl AppState {
     /// ↑ ↓ (R50): the track above / below becomes the selected track.
     fn track_step(&mut self, dir: i32) {
         let (n, cur) = self.s.arrangement.with_untracked(|a| (a.lanes.len() as i32, a.track_sel.first().copied().unwrap_or(a.insert.1) as i32));
-        let open = self.lane_open();
-        let mut l = cur + dir;
-        while (0..n).contains(&l) && !open(l as usize) {
-            l += dir;
-        }
+        let l = cur + dir;
         if !(0..n).contains(&l) {
             return;
         }
@@ -1142,14 +1128,13 @@ impl AppState {
         self.s.arrangement.update(|a| p.restore(a));
     }
 
-    /// Insert MIDI Clip (Cmd+Shift+M): one clip per open track in the time
+    /// Insert MIDI Clip (Cmd+Shift+M): one clip per track in the time
     /// selection.
     pub(crate) fn insert_clips(&mut self) {
         let Some(ts) = self.s.time_sel.get_untracked() else { return self.set_status(WHY_NO_TIMESEL.into()) };
-        let open = self.lane_open();
         let random = self.settings.new_clip_colour == "random";
         self.s.arrangement.update(|a| {
-            let ids: Vec<u32> = (ts.lane0..=ts.lane1.min(a.lanes.len() - 1)).filter(|&l| open(l)).map(|lane| a.add_clip(lane, ts.start, ts.end - ts.start)).collect();
+            let ids: Vec<u32> = (ts.lane0..=ts.lane1.min(a.lanes.len() - 1)).map(|lane| a.add_clip(lane, ts.start, ts.end - ts.start)).collect();
             a.resolve_overlaps(&ids);
             a.colour_new_clips(&ids, random);
             a.selection = ids;

@@ -103,19 +103,17 @@ struct Drag {
     press_at: (u32, usize),
 }
 
-/// How many rows a drag moves its clips when the mouse has moved `want` rows.
-/// Clips can't be moved onto a dimmed track (F-04), but a drag passes one to
-/// the open tracks beyond it (R53). Where a clip would land on a dimmed track
-/// or past the ends, the drag holds at the nearest rows on the way that fit
-/// them all. The reference manual says only that a clip is dragged to another
-/// track (6.7); on a track that can't take the clip it is silent (unverified),
-/// so F-04 decides.
-fn drag_rows(a: &state::Arrangement, chip: state::Target, origins: &[Origin], want: i64) -> i64 {
+/// How many rows a drag moves its clips when the mouse has moved `want` rows
+/// (R53, manual 6.7: a clip is dragged to another track). Every track takes
+/// clips (none is dimmed for being "not hardware", VISION.md); where a clip
+/// would land past the ends, the drag holds at the nearest rows on the way
+/// that fit them all.
+fn drag_rows(a: &state::Arrangement, origins: &[Origin], want: i64) -> i64 {
     let n = a.lanes.len() as i64;
     let fits = |d: i64| {
         origins.iter().all(|o| {
             let l = o.lane as i64 + d;
-            (0..n).contains(&l) && !state::lane_off(chip, a, l as usize)
+            (0..n).contains(&l)
         })
     };
     (0..want.abs().min(n)).rev().map(|i| (i + 1) * want.signum()).find(|&d| fits(d)).unwrap_or(0)
@@ -157,8 +155,6 @@ pub struct Arrangement {
     sb_hover: Option<Axis>,
     /// A time-selection drag in empty lane space.
     time_drag: Option<TimeDrag>,
-    /// The lane under the mouse (for the dimmed-lane hint, F-04).
-    hover_lane: Option<usize>,
     /// Batch 5: the automation lanes' editor (Automation Mode).
     auto: super::autolanes::Editor,
 }
@@ -267,7 +263,6 @@ impl Arrangement {
             sb_drag: None,
             sb_hover: None,
             time_drag: None,
-            hover_lane: None,
             auto: Default::default(),
         }
         .build(cx, |_| {})
@@ -385,16 +380,6 @@ impl Arrangement {
             }
         }
         let hit = arr.with_untracked(|a| Self::hit_test(a, mx, my));
-
-        // F-04: a dimmed VRC6 lane takes no edits (its hover says why).
-        let lane = arr.with_untracked(|a| a.lane_at_clamped(my));
-        if arr.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, lane)) {
-            if !mods.shift() {
-                arr.update(|a| a.selection.clear());
-            }
-            self.s.time_sel.set(None);
-            return;
-        }
 
         let extend = mods.shift() && self.s.time_sel.with_untracked(|t| t.is_some());
         let hit = if extend { None } else { hit };
@@ -595,8 +580,6 @@ impl Arrangement {
             let Some(anchor) = drag.origins.iter().find(|o| o.id == drag.anchor) else {
                 return;
             };
-            let chip = self.s.target.get_untracked();
-
             match drag.mode {
                 DragMode::Move => {
                     // Snap the anchor's new start; everyone moves by the same delta.
@@ -610,7 +593,7 @@ impl Arrangement {
                     delta = delta.max(-min_start);
                     // Whole rows: the row under the mouse against the row pressed.
                     let want = a.lane_at_clamped(drag.press.1 + dy) as i64 - a.lane_at_clamped(drag.press.1) as i64;
-                    let dlane = drag_rows(a, chip, &drag.origins, want);
+                    let dlane = drag_rows(a, &drag.origins, want);
                     for o in &drag.origins {
                         if let Some(c) = a.clip_mut(o.id) {
                             c.start_ticks = (o.start as i64 + delta) as u32;
@@ -695,14 +678,6 @@ impl Arrangement {
 
     fn update_hover(&mut self, cx: &mut EventContext) {
         let (mx, my) = self.local_mouse(cx);
-        let lane = self.s.arrangement.with_untracked(|a| a.lane_at(my));
-        if lane != self.hover_lane {
-            let off = |l: Option<usize>| l.is_some_and(|l| self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, l)));
-            if off(lane) || off(self.hover_lane) {
-                cx.needs_redraw();
-            }
-            self.hover_lane = lane;
-        }
         let hit = self.s.arrangement.with_untracked(|a| Self::hit_test(a, mx, my));
         if hit.map(|h| h.0) != self.hover.map(|h| h.0) {
             cx.needs_redraw();
@@ -720,9 +695,6 @@ impl Arrangement {
     /// selection is made where you clicked).
     fn on_context_menu(&mut self, cx: &mut EventContext) {
         let (mx, my) = self.local_mouse(cx);
-        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, a.lane_at_clamped(my))) {
-            return;
-        }
         let time = self.s.time_sel.get_untracked();
         let (site, press) = self.s.arrangement.with_untracked(|a| context_at(a, self.auto.sel.as_ref(), time, mx, my));
         match press {
@@ -971,9 +943,7 @@ impl View for Arrangement {
                 // new 1-bar clip at the snapped position (it wins overlaps).
                 let (mx, my) = self.local_mouse(cx);
                 let hit = self.s.arrangement.with_untracked(|a| Self::hit_test(a, mx, my));
-                let off = self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, a.lane_at_clamped(my)));
                 match hit {
-                    _ if off => {}
                     Some((id, _)) => cx.emit(crate::AppEvent::OpenPiano(id)),
                     None => {
                         let lane = self.s.arrangement.with_untracked(|a| a.lane_at(my));
@@ -1146,10 +1116,7 @@ impl View for Arrangement {
                         }
                     }
                     Some(Action::SelectAll) => {
-                        let chip = self.s.target.get_untracked();
-                        self.s.arrangement.update(|a| {
-                            a.selection = a.clips.iter().filter(|c| !crate::state::lane_off(chip, a, c.lane)).map(|c| c.id).collect()
-                        });
+                        self.s.arrangement.update(|a| a.selection = a.clips.iter().map(|c| c.id).collect());
                         meta.consume();
                     }
                     _ => {}
@@ -1508,26 +1475,6 @@ impl View for Arrangement {
             }
         }
 
-        // F-04: the VRC6 lanes under the 2A03 profile are dimmed; the lane
-        // under the mouse says why.
-        let chip = self.s.target.get_untracked();
-        let offs: Vec<bool> = self.s.arrangement.with_untracked(|a| (0..a.lanes.len()).map(|l| crate::state::lane_off(chip, a, l)).collect());
-        if offs.iter().any(|&o| o) {
-            let lanes_top = (rect.top - self.s.lane_scroll.get_untracked() * s).round();
-            let (lanes, tops): (usize, Vec<(f32, f32)>) = self.s.arrangement.with_untracked(|a| (a.lanes.len(), (0..a.lanes.len()).map(|i| (a.lane_top(i), a.lanes[i].pitch())).collect()));
-            let f = gfx::font(Face::Medium, OFF_HINT_PX * s);
-            for lane in (0..lanes).filter(|&l| offs[l]) {
-                let band = vg::Rect::from_xywh(rect.left, lanes_top + tops[lane].0 * s, rect.width(), tops[lane].1 * s);
-                canvas.draw_rect(band, &gfx::fill(Rgba::black(OFF_DIM)));
-                if self.hover_lane == Some(lane) {
-                    let tw = gfx::text_width(&f, crate::state::VRC6_OFF_HINT);
-                    let x = (rect.left + (rect.width() - tw) * 0.5).max(rect.left + 12.0 * s).round();
-                    let base = gfx::baseline_for_center(&f, band.center_y()).round();
-                    gfx::draw_text(canvas, crate::state::VRC6_OFF_HINT, x, base, &f, TEXT_HI);
-                }
-            }
-        }
-
         // A .mid dragged over the window (Batch 4b §6): one ghost per part
         // where the drop would put it, with its name and note count, and a
         // warning on a part the profile can't play.
@@ -1624,9 +1571,6 @@ const GUIDE_TEXT_PX: f32 = 13.0;
 
 /// Lane scroll per wheel notch (logical px).
 pub const LANE_SCROLL_PER_NOTCH: f32 = 60.0;
-/// A dimmed VRC6 lane (F-04): the black veil over it and its hint's size.
-pub const OFF_DIM: f32 = 0.62;
-const OFF_HINT_PX: f32 = 12.0;
 
 // ───────────────────────────── Track headers ─────────────────────────────
 
@@ -2033,112 +1977,67 @@ mod carry_tests {
 #[cfg(test)]
 mod drag_tests {
     use super::{drag_rows, Origin};
-    use crate::state::{lane_off, Arrangement, Target};
+    use crate::state::Arrangement;
 
-    const CHIP: Target = Target::Nes2A03;
-
-    /// Eight studio tracks, the `off` ones locked to a VRC6 channel the 2A03
-    /// profile doesn't have (dimmed, F-04).
-    fn tracks(off: &[usize]) -> Arrangement {
+    /// Eight tracks, the `vrc6` ones on a VRC6 channel (which the NES target
+    /// lacks: C-01; they used to be dimmed and refuse clips, F-04).
+    fn tracks(vrc6: &[usize]) -> Arrangement {
         let mut a = Arrangement::empty();
         assert_eq!(a.lanes.len(), 8);
         for (i, l) in a.lanes.iter_mut().enumerate() {
-            l.channel = off.contains(&i).then_some(chip::driver::LANE_V1);
-        }
-        for i in 0..8 {
-            assert_eq!(lane_off(CHIP, &a, i), off.contains(&i), "track {i}");
+            l.channel = vrc6.contains(&i).then_some(chip::driver::LANE_V1);
         }
         a
     }
 
     /// The tracks that clips on `from` land on when the mouse moves `want` rows.
-    fn drag(off: &[usize], from: &[usize], want: i64) -> Vec<usize> {
+    fn drag(vrc6: &[usize], from: &[usize], want: i64) -> Vec<usize> {
         let origins: Vec<Origin> = from
             .iter()
             .enumerate()
             .map(|(i, &lane)| Origin { id: i as u32 + 1, lane, start: 0, len: 1, notes: Vec::new() })
             .collect();
-        let d = drag_rows(&tracks(off), CHIP, &origins, want);
+        let d = drag_rows(&tracks(vrc6), &origins, want);
         from.iter().map(|&l| (l as i64 + d) as usize).collect()
     }
 
-    /// R53 (manual 6.7): a clip is dragged onto another track. A dimmed track
-    /// in between doesn't hide the open ones below it.
+    /// R53 (manual 6.7): a clip is dragged onto another track, a track on a
+    /// channel the target lacks too (it is a studio track then, C-01; nothing
+    /// is dimmed for being "not hardware", VISION.md).
     #[test]
-    fn a_drag_down_passes_a_dimmed_track() {
-        assert_eq!(drag(&[3], &[1], 3), [4], "just past it");
-        assert_eq!(drag(&[3], &[1], 6), [7], "to the last track");
-        assert_eq!(drag(&[3, 4], &[1], 4), [5], "past two");
-        assert_eq!(drag(&[3], &[1, 2], 3), [4, 5], "two clips");
+    fn a_drag_lands_on_a_track_whose_channel_the_target_lacks() {
+        assert_eq!(drag(&[3], &[1], 2), [3]);
+        assert_eq!(drag(&[3], &[5], -2), [3]);
+        assert_eq!(drag(&[3, 4], &[1, 2], 2), [3, 4]);
     }
 
-    /// A sideways drag of a clip below a dimmed track stays on its track.
-    #[test]
-    fn a_clip_below_a_dimmed_track_stays_on_its_track() {
-        assert_eq!(drag(&[3], &[5], 0), [5]);
-        assert_eq!(drag(&[0], &[5], 0), [5]);
-        assert_eq!(drag(&[3], &[5], 1), [6], "and it can go down");
-        assert_eq!(drag(&[3], &[5], -1), [4], "or up");
-    }
-
-    /// F-04: upward too, no clip lands on a dimmed track.
-    #[test]
-    fn a_drag_up_never_lands_on_a_dimmed_track() {
-        assert_eq!(drag(&[0], &[2], -2), [1]);
-        assert_eq!(drag(&[1], &[2], -1), [2]);
-        assert_eq!(drag(&[1], &[2], -2), [0], "past it");
-    }
-
-    /// Unchanged: dimmed tracks at the bottom, and the ends of the list, hold
-    /// the drag at the last tracks that fit.
+    /// The ends of the list hold the drag at the last tracks that fit.
     #[test]
     fn a_drag_stops_at_the_last_track_that_fits() {
-        assert_eq!(drag(&[5, 6, 7], &[3], 4), [4]);
-        assert_eq!(drag(&[5, 6, 7], &[2, 3], 4), [3, 4]);
         assert_eq!(drag(&[], &[2], 100), [7]);
         assert_eq!(drag(&[], &[2], -100), [0]);
         assert_eq!(drag(&[], &[1, 3], -100), [0, 2]);
         assert_eq!(drag(&[], &[1, 3], 100), [5, 7]);
+        assert_eq!(drag(&[5, 6, 7], &[3], 4), [7]);
     }
 
-    /// Every set of dimmed tracks, every pair of open tracks, every distance:
-    /// no clip lands on a dimmed track or outside the list.
-    #[test]
-    fn no_drag_lands_on_a_dimmed_track() {
-        for mask in 0..256usize {
-            let off: Vec<usize> = (0..8).filter(|i| mask & (1 << i) != 0).collect();
-            let open: Vec<usize> = (0..8).filter(|i| !off.contains(i)).collect();
-            for &x in &open {
-                for &y in &open {
-                    for want in -8..=8 {
-                        let to = drag(&off, &[x, y], want);
-                        assert!(to.iter().all(|l| open.contains(l)), "dimmed {off:?}: {x}, {y} moved {want} → {to:?}");
-                    }
-                }
-            }
-        }
-    }
-
-    /// The specification, over every song of 1 to 6 tracks, every set of dimmed
-    /// tracks, every set of tracks with a dragged clip (dimmed ones too) and
-    /// every distance, past both ends:
+    /// The specification, over every song of 1 to 6 tracks, every set of
+    /// tracks on a channel the target lacks, every set of tracks with a
+    /// dragged clip and every distance, past both ends:
     ///  1. the clips move towards the mouse, never further than it went;
-    ///  2. if they move, every clip lands on a track, and not a dimmed one;
+    ///  2. if they move, every clip lands on a track;
     ///  3. no distance between theirs and the mouse's would do (so they stay
     ///     only if none would).
-    ///
-    /// `dimmed` is a plain array: the check asks nothing of the code under test.
     #[test]
     fn every_drag_over_up_to_six_tracks_follows_the_specification() {
         let full = tracks(&[]);
-        let (mut cases, mut moved, mut held, mut passed) = (0u32, 0u32, 0u32, 0u32);
+        let (mut cases, mut moved, mut held) = (0u32, 0u32, 0u32);
         for n in 1..=6usize {
-            for dim in 0..1u32 << n {
-                let dimmed: Vec<bool> = (0..n).map(|i| dim >> i & 1 == 1).collect();
+            for vrc6 in 0..1u32 << n {
                 let mut a = full.clone();
                 a.lanes.truncate(n);
-                for (l, &d) in a.lanes.iter_mut().zip(&dimmed) {
-                    l.channel = d.then_some(chip::driver::LANE_V1);
+                for (i, l) in a.lanes.iter_mut().enumerate() {
+                    l.channel = (vrc6 >> i & 1 == 1).then_some(chip::driver::LANE_V1);
                 }
                 for set in 1..1u32 << n {
                     let from: Vec<usize> = (0..n).filter(|i| set >> i & 1 == 1).collect();
@@ -2146,10 +2045,10 @@ mod drag_tests {
                         .iter()
                         .map(|&lane| Origin { id: lane as u32 + 1, lane, start: 0, len: 1, notes: Vec::new() })
                         .collect();
-                    let lands = |d: i64| from.iter().all(|&l| usize::try_from(l as i64 + d).is_ok_and(|to| to < n && !dimmed[to]));
+                    let lands = |d: i64| from.iter().all(|&l| usize::try_from(l as i64 + d).is_ok_and(|to| to < n));
                     for want in -(n as i64) - 1..=n as i64 + 1 {
-                        let d = drag_rows(&a, CHIP, &origins, want);
-                        let case = || format!("{n} tracks, dimmed {dimmed:?}, clips on {from:?}, mouse {want}: moved {d}");
+                        let d = drag_rows(&a, &origins, want);
+                        let case = || format!("{n} tracks, VRC6 {vrc6:b}, clips on {from:?}, mouse {want}: moved {d}");
                         assert!(d == 0 || (d.signum() == want.signum() && d.abs() <= want.abs()), "1. {}", case());
                         assert!(d == 0 || lands(d), "2. {}", case());
                         for further in d.abs() + 1..=want.abs() {
@@ -2158,34 +2057,30 @@ mod drag_tests {
                         cases += 1;
                         moved += (d != 0) as u32;
                         held += (d != want) as u32;
-                        passed += from.iter().any(|&l| (1..d.abs()).any(|i| dimmed[(l as i64 + i * d.signum()) as usize])) as u32;
                     }
                 }
             }
         }
-        println!("drag_rows: {cases} cases; {moved} moved, {held} stopped short, {passed} passed a dimmed track");
-        // Every case ran: n tracks have 2^n dimmed sets, 2^n - 1 clip sets, 2n + 3 distances.
+        println!("drag_rows: {cases} cases; {moved} moved, {held} stopped short");
+        // Every case ran: n tracks have 2^n channel sets, 2^n - 1 clip sets, 2n + 3 distances.
         assert_eq!(cases, (1..=6u32).map(|n| (1 << n) * ((1 << n) - 1) * (2 * n + 3)).sum::<u32>());
-        assert!(moved > 0 && held > 0 && passed > 0);
+        assert!(moved > 0 && held > 0);
     }
 
     /// 64 tracks and 1024 dragged clips, in the slowest case (the last clip
-    /// alone doesn't fit, so most distances are tried in full), is a small part
-    /// of a frame.
+    /// is on the bottom track, so most distances are tried in full), is a
+    /// small part of a frame.
     #[test]
     fn a_drag_over_64_tracks_is_fast() {
         let mut a = tracks(&[]);
         a.lanes = vec![a.lanes[0].clone(); 64];
-        a.lanes[63].channel = Some(chip::driver::LANE_V1);
         let one = |lane: usize| Origin { id: 1, lane, start: 0, len: 1, notes: Vec::new() };
-        // All on the first track but the last clip, on the one above the
-        // dimmed bottom track: it has nowhere to go down.
         let mut origins: Vec<Origin> = (0..1023).map(|_| one(0)).collect();
-        origins.push(one(62));
+        origins.push(one(63));
         const N: u32 = 200;
         let t0 = std::time::Instant::now();
         for _ in 0..N {
-            assert_eq!(std::hint::black_box(drag_rows(&a, CHIP, std::hint::black_box(&origins), 63)), 0);
+            assert_eq!(std::hint::black_box(drag_rows(&a, std::hint::black_box(&origins), 63)), 0);
         }
         let us = t0.elapsed().as_secs_f64() * 1e6 / N as f64;
         println!("drag_rows: 64 tracks, 1024 clips, slowest case: {us:.2} us");

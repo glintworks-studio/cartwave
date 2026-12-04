@@ -302,7 +302,7 @@ fn song(main: bool) -> (ui::file::Project, LaneTime, Envelope) {
 fn one_undo_step_restores_exactly() {
     for main in [false, true] {
         let (mut p, at, e) = song(main);
-        let doc = |a: &ui::state::Arrangement| Doc::of(a, 150.0, a.console_params());
+        let doc = |a: &ui::state::Arrangement| Doc::of(a, 150.0, a.console_params(ui::state::Target::FamicomVrc6));
         let key = (at.owner, if main { "main.gain" } else { "track.gain" }.to_string());
         let mut h = History::new(doc(&p.arrangement));
         let same = p.arrangement.automation.envs[&key].clone();

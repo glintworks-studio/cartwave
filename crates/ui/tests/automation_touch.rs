@@ -79,7 +79,7 @@ impl App {
 
     /// How many of the track's envelopes the engine hears.
     fn heard(&self) -> usize {
-        self.s.arrangement.with_untracked(|a| a.automation.engine_track(&a.lanes[self.lane]).0.len())
+        self.s.arrangement.with_untracked(|a| a.automation.engine_track(&a.lanes[self.lane], self.s.target.get_untracked()).0.len())
     }
 
     fn points(&self, id: &str) -> usize {

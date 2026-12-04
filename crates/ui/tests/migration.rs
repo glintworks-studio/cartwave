@@ -109,6 +109,12 @@ const V2: &[(&str, u64, u64)] = &[
 /// per-note volumes: the migration approximates it and must say so.
 const INEXACT: (&str, u64, u64) = ("saw_rate_50_inexact", 0x9f52229416ccc523, 0xae933e3dcb12e1a1);
 
+
+/// Nothing audible changes in the load report: its only lines (if any) are
+/// tracks the old profile silenced, opened muted (`file::mute_silenced`).
+fn only_muted(p: &file::Project) -> bool {
+    p.load_report.iter().all(|l| l.contains("opens muted and the song sounds the same"))
+}
 fn dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs/v2")
 }
@@ -183,7 +189,7 @@ fn version_3_files_render_bit_identically_in_version_4() {
         let text = std::fs::read_to_string(dir.join(format!("{name}.chipdaw"))).unwrap();
         assert!(text.contains("\"version\": 3"), "{name} is a version 3 file");
         let p = file::from_str(&text).unwrap();
-        assert!(p.load_report.is_empty(), "{name}: v3 -> v4 changes nothing audible: {:?}", p.load_report);
+        assert!(only_muted(&p), "{name}: v3 -> v4 changes nothing audible: {:?}", p.load_report);
         let names = |l: &[ui::state::Lane]| l.iter().map(|x| (x.name.clone(), ui::state::rgb_hex(x.color))).collect::<Vec<_>>();
         assert_eq!(names(&p.arrangement.lanes), names(&ui::state::default_lanes()), "{name}: default names and colours");
         assert!(p.arrangement.clips.iter().all(|c| c.color.is_none()));
@@ -256,7 +262,7 @@ fn version_4_files_render_bit_identically_in_version_5() {
         let text = std::fs::read_to_string(dir.join(format!("{name}.chipdaw"))).unwrap();
         assert!(text.contains("\"version\": 4"), "{name} is a version 4 file");
         let p = file::from_str(&text).unwrap();
-        assert!(p.load_report.is_empty(), "{name}: v4 -> v5 changes nothing audible: {:?}", p.load_report);
+        assert!(only_muted(&p), "{name}: v4 -> v5 changes nothing audible: {:?}", p.load_report);
         assert_eq!((p.rate, p.bits), (48_000, 16), "{name}: the export default it had");
         let v5 = file::to_string(&p);
         assert!(v5.contains(&format!("\"version\": {}", file::VERSION)) && v5.contains("\"rate\": 48000") && v5.contains("\"bits\": 16"), "{name}");
@@ -309,11 +315,11 @@ fn version_5_files_render_bit_identically_in_version_6() {
         let text = std::fs::read_to_string(dir.join(format!("{name}.chipdaw"))).unwrap();
         assert!(text.contains("\"version\": 5"), "{name} is a version 5 file");
         let p = file::from_str(&text).unwrap();
-        assert!(p.load_report.is_empty(), "{name}: {:?}", p.load_report);
+        assert!(only_muted(&p), "{name}: {:?}", p.load_report);
         for l in &p.arrangement.lanes {
             assert_eq!((l.height, l.pan, l.vol_db), (72.0, 0, 0.0), "{name}");
         }
-        assert_eq!(p.arrangement.gains(), [1.0; 8]);
+        assert_eq!(p.arrangement.gains(p.target), [1.0; 8]);
         let v6 = file::to_string(&p);
         assert!(v6.contains(&format!("\"version\": {}", file::VERSION)) && !v6.contains("\"height\"") && !v6.contains("\"pan\"") && !v6.contains("\"volume_db\""), "{name}");
         let again = file::from_str(&v6).unwrap();
@@ -356,8 +362,8 @@ fn heights_pan_and_volume_are_saved_from_version_6() {
     assert_ne!(render::hash(&export::render(&again)), render::hash(&base));
     let mut pan_only = file::from_str(&text).unwrap();
     pan_only.arrangement.lanes[1].pan = -25;
-    assert_eq!((pan_only.arrangement.lanes[1].channel.is_some(), pan_only.arrangement.lanes[1].console()), (true, None));
-    assert_eq!(ui::tracks::channels(&pan_only.arrangement), 2, "heard panned: a stereo project");
+    assert_eq!((pan_only.arrangement.lanes[1].channel.is_some(), pan_only.arrangement.lanes[1].console(pan_only.target)), (true, None));
+    assert_eq!(ui::tracks::channels(&pan_only.arrangement, pan_only.target), 2, "heard panned: a stereo project");
     // Out-of-range heights are clamped to the 4 px steps.
     let odd = saved.replacen("\"height\": 144.0", "\"height\": 1000.0", 1);
     assert_eq!(file::from_str(&odd).unwrap().arrangement.lanes[0].height, 300.0);
@@ -397,7 +403,7 @@ fn version_6_files_render_bit_identically_in_version_7() {
         let text = std::fs::read_to_string(v6_dir().join(format!("{name}.chipdaw"))).unwrap();
         assert!(text.contains("\"version\": 6"), "{name} is a version 6 file");
         let p = file::from_str(&text).unwrap();
-        assert!(p.load_report.is_empty(), "{name}: v6 -> v7 changes nothing audible: {:?}", p.load_report);
+        assert!(only_muted(&p), "{name}: v6 -> v7 changes nothing audible: {:?}", p.load_report);
         // Every track with clips (or in the profile) is locked to its own channel.
         let vrc6_clips = p.arrangement.clips.iter().any(|c| c.lane >= 5);
         for (i, l) in p.arrangement.lanes.iter().enumerate() {
@@ -447,7 +453,34 @@ fn an_unused_vrc6_opens_as_nes_with_its_filter_kept() {
     // 2A03 with VRC6 clips: locked to channels the profile lacks (over budget).
     let q = file::load(&v6_dir().join("v6_2a03_vrc6_clips.chipdaw")).unwrap();
     assert!(ui::tracks::budget(&q.arrangement, q.target).over());
-    assert!(ui::state::lane_off(q.target, &q.arrangement, 5));
+}
+
+/// A track on a channel the old profile lacked was silent; format 12 plays
+/// it as a studio track (C-01), so an old file opens with it muted and the
+/// song sounds the same (its hashes above). The load report says so; the
+/// track keeps its channel, and unmuting it is all it takes to hear it.
+#[test]
+fn an_old_track_the_profile_silenced_opens_muted() {
+    let q = file::load(&v6_dir().join("v6_2a03_vrc6_clips.chipdaw")).unwrap();
+    assert_eq!(q.target, ui::state::Target::Nes2A03);
+    let a = &q.arrangement;
+    let stray: Vec<usize> = (0..a.lanes.len()).filter(|&i| a.lanes[i].channel.is_some_and(|c| !q.target.has_channel(c))).collect();
+    let with_clips: Vec<usize> = stray.iter().copied().filter(|&i| a.clips.iter().any(|c| c.lane == i)).collect();
+    assert!(!with_clips.is_empty(), "the scenario: a VRC6 track with clips under NES");
+    for i in 0..a.lanes.len() {
+        assert_eq!(q.mute.contains(a.lanes[i].id), with_clips.contains(&i), "track {i}");
+    }
+    for &i in &with_clips {
+        let name = &a.lanes[i].name;
+        assert!(q.load_report.iter().any(|l| l.contains(name.as_str()) && l.contains("muted")), "{name}: {:?}", q.load_report);
+    }
+    // Unmuted, it is heard (as a studio track).
+    let mut heard = q.clone();
+    heard.mute = Default::default();
+    assert_ne!(render::hash(&render::render(&heard, 4.0)), render::hash(&render::render(&q, 4.0)));
+    // A format 12 file keeps its mute state as saved: nothing is muted on open.
+    let again = file::from_str(&file::to_string(&heard)).unwrap();
+    assert!(again.mute.0.is_empty() && again.load_report.is_empty(), "{:?}", again.load_report);
 }
 
 /// A v6 track at -3 dB is put on its channel like every other, so it plays
@@ -501,7 +534,7 @@ fn version_7_files_render_bit_identically_in_version_8() {
         assert!(text.contains("\"version\": 7"), "{name} is a version 7 file");
         let p = file::from_str(&text).unwrap();
         assert!(p.arrangement.lanes.iter().all(|l| l.unison == ui::state::Unison::default()), "{name}");
-        assert_eq!(ui::tracks::channels(&p.arrangement), 1, "{name}: mono");
+        assert_eq!(ui::tracks::channels(&p.arrangement, p.target), 1, "{name}: mono");
         let v8 = file::to_string(&p);
         assert!(v8.contains(&format!("\"version\": {}", file::VERSION)) && !v8.contains("\"unison\""), "{name}: defaults aren't written");
         let again = file::from_str(&v8).unwrap();
@@ -531,7 +564,7 @@ fn version_7_files_render_bit_identically_in_version_8() {
 #[test]
 fn a_v7_panned_studio_track_is_heard_now() {
     let p = file::load(&v7_dir().join("v7_studio_panned.chipdaw")).unwrap();
-    assert_eq!((p.arrangement.lanes[0].pan, ui::tracks::channels(&p.arrangement)), (-20, 2));
+    assert_eq!((p.arrangement.lanes[0].pan, ui::tracks::channels(&p.arrangement, p.target)), (-20, 2));
     let (x, ch) = export::render_channels(&p);
     assert_eq!(ch, 2);
     let (l, r): (Vec<f32>, Vec<f32>) = x.as_chunks::<2>().0.iter().map(|f| (f[0], f[1])).unzip();

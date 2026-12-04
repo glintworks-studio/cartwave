@@ -223,7 +223,7 @@ fn check_midi(b: Vec<u8>) {
             p.arrangement = imp.arrangement;
             p.bpm = imp.bpm.unwrap_or(p.bpm).clamp(40.0, 300.0);
             p.loop_end_ticks = imp.loop_end;
-            let _ = p.arrangement.song_snapshot(1);
+            let _ = p.arrangement.song_snapshot(p.target, 1);
             let _ = export::render_limited(&p, 0.05);
             // What the import writes must load back.
             file::from_str(&file::to_string(&p)).expect("an imported song saves and loads");
@@ -364,7 +364,7 @@ fn mutate_json(seed: &[u8], rng: &mut Rng) -> Vec<u8> {
 fn check_project(b: Vec<u8>) {
     let Ok(text) = std::str::from_utf8(&b) else { return };
     if let Ok(p) = file::from_str(text) {
-        let _ = p.arrangement.song_snapshot(1);
+        let _ = p.arrangement.song_snapshot(p.target, 1);
         let _ = dpcm::free_bytes(&p.arrangement.samples);
         let _ = export::render_limited(&p, 0.05);
         // Whatever loads must save and load again unchanged.

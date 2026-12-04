@@ -909,7 +909,7 @@ impl View for SplitHandle {
 // column A keep a 72 px band at the top of a taller row; only the fader
 // stretches (`row::fader_len`).
 
-use super::header_layout::{self as hl_, row, HeaderLayout, COL_A_W, COL_B_W, STRIP_W};
+use super::header_layout::{row, HeaderLayout, COL_A_W, COL_B_W, STRIP_W};
 
 /// The channel number: Inter 800 italic 40, centred in its 28 px column on
 /// a 40 px line box from y 16; tracking −.02em.
@@ -1248,7 +1248,6 @@ impl View for TrackRow {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let off = self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, self.lane));
         event.map(|we, meta| {
             match we {
                 WindowEvent::MouseEnter => {
@@ -1330,7 +1329,7 @@ impl View for TrackRow {
                 }
                 // T1: a click selects the track (Shift / Ctrl / Cmd adds); a
                 // drag moves it (T4, R88).
-                WindowEvent::MouseDown(MouseButton::Left) if !off => {
+                WindowEvent::MouseDown(MouseButton::Left) => {
                     let m = *cx.modifiers();
                     cx.emit(AppEvent::EditorFocus(crate::shortcuts::Ctx::Arrangement));
                     cx.emit(AppEvent::SelectTrack(self.lane, m.shift() || crate::input::command(&m)));
@@ -1368,7 +1367,7 @@ impl View for TrackRow {
                     meta.consume();
                 }
                 // A double-click on a value types it (§3); elsewhere it renames (T2).
-                WindowEvent::MouseDoubleClick(MouseButton::Left) if !off => {
+                WindowEvent::MouseDoubleClick(MouseButton::Left) => {
                     let (x, y) = local_mouse(cx);
                     let l = self.s.header.get_untracked();
                     let target = if inside(db_value_rect(&l, self.row_h()), x, y) {
@@ -1526,20 +1525,6 @@ impl View for TrackRow {
             if from == self.lane {
                 canvas.draw_rect(body, &gfx::fill(Rgba::white(0.04)));
             }
-        }
-
-        // F-04: a VRC6 lane under the 2A03 profile: dimmed, and it says why.
-        let bb = (r.top + BADGE_BASELINE * s).round();
-        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, self.lane)) {
-            canvas.draw_rect(body, &gfx::fill(Rgba::black(super::arrangement::OFF_DIM)));
-            let fh = gfx::font(Face::Medium, PRESET_PX * s);
-            let text = if self.hover { "Off: turn on VRC6 in File > Project Settings…" } else { "Off in the 2A03 target" };
-            let hx = (r.left + lay.name_x() * s).round();
-            let max_w = (lay.name_w() + hl_::CTRL_W) * s;
-            // An opaque band under the text so the badge below it doesn't show through.
-            let band = vg::Rect::from_ltrb(hx - 2.0 * s, bb - 12.0 * s, hx + max_w, bb + 5.0 * s);
-            canvas.draw_rect(band, &gfx::fill(BG_0));
-            gfx::draw_text_clipped(canvas, text, hx, bb, max_w, &fh, TEXT_HI);
         }
 
         // Dragging a preset from the browser: dim the lanes it can't play
@@ -1789,7 +1774,7 @@ impl View for VolumeFader {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.console()));
+        let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.console(self.s.target.get_untracked())));
         event.map(|we, meta| match we {
             // The clip mark (G8): a press on it resets the held peak (locked
             // tracks too: it is a display, not a control).

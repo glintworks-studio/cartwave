@@ -63,7 +63,7 @@ fn write_wav(path: &std::path::Path, x: &[f32], sr: u32) -> std::io::Result<()> 
 fn render_demo(dir: &str, secs: f64) {
     use engine::chip::player::Player;
     use ui::offline::{self, Console, Span, Start, Stop};
-    let song = ui::mock::demo_arrangement().song_snapshot(1);
+    let song = ui::mock::demo_arrangement().song_snapshot(ui::state::Target::FamicomVrc6, 1);
     let dir = std::path::Path::new(dir);
     std::fs::create_dir_all(dir).expect("output dir");
     for (suffix, mode) in [

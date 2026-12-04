@@ -86,9 +86,6 @@ impl AppState {
     /// AssignPreset: loads preset `p` on a track (`None`: the selected one).
     pub(crate) fn assign_preset(&mut self, cx: &mut EventContext, lane: Option<usize>, p: usize) {
         let Some(lane) = self.preset_target(lane) else { return };
-        if self.s.arrangement.with_untracked(|a| crate::state::lane_off(self.s.target.get_untracked(), a, lane)) {
-            return self.set_status(crate::state::VRC6_OFF_HINT.into());
-        }
         self.preset_step = None;
         self.load_preset(cx, lane, p, Load::Commit);
     }

@@ -49,11 +49,11 @@ fn main() {
         let p = ui::songs::many_notes(total, 100);
         let mut a = p.arrangement.clone();
         let runs = if total > 20_000 { 21 } else { 51 };
-        let key = time(runs, || a.content_key());
-        let snap = time(runs, || a.song_snapshot(1));
+        let key = time(runs, || a.content_key(p.target));
+        let snap = time(runs, || a.song_snapshot(p.target, 1));
         let first = a.clips[0].id;
         a.editing = vec![first];
-        let drag = time(runs, || a.song_snapshot(1));
+        let drag = time(runs, || a.song_snapshot(p.target, 1));
         a.editing.clear();
         let mut h = History::new(Doc::of(&a, 150.0, Params::default()));
         let mut i = 0u32;

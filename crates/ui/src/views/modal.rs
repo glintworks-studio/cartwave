@@ -418,7 +418,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
             }
         });
         if b.stray > 0 {
-            note(cx, format!("{} track(s) are on channels this target doesn't have: they are silent. Pick another channel or Studio from their badges, or pick another target.", b.stray));
+            note(cx, format!("{} track(s) are on channels this target doesn't have: they play as studio tracks, marked. Pick another channel or Studio from their badges, or pick another target.", b.stray));
         } else if b.over() {
             note(cx, "Over budget: more locked tracks than real channels.");
         } else if !b.rows.is_empty() {

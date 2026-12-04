@@ -28,7 +28,7 @@ const STEREO_GOLDEN: u64 = 0x9c28_b4d7_8851_947a;
 #[test]
 fn b4b_stereo_golden_render() {
     let p = panned_showcase();
-    assert_eq!(tracks::channels(&p.arrangement), 2);
+    assert_eq!(tracks::channels(&p.arrangement, p.target), 2);
     let (x, ch) = export::render_channels(&p);
     assert_eq!(ch, 2);
     let h = render::hash(&x);

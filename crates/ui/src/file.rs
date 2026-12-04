@@ -835,7 +835,35 @@ pub fn from_str(text: &str) -> Result<Project, String> {
         migrate_v2(&mut p.arrangement, &mut params, &mut p.load_report);
     }
     legacy_tracks(&mut p, &params, mute, solo);
+    mute_silenced(&mut p);
     Ok(p)
+}
+
+/// Format 11 and older → 12: a track on a channel the profile lacked (a
+/// VRC6 track under the 2A03 alone, F-04) was silent. Format 12 plays such a
+/// track as a studio track (C-01; the owner's decision of 2026-12-04), so it
+/// opens **muted** and the song sounds exactly as before; the load report
+/// says so, and unmuting it is all it takes to hear it. Only tracks with
+/// clips (an empty one sounds the same either way). Its solo is dropped too,
+/// since a solo outranks a mute; that is exact unless every soloed track was
+/// such a track (then the old song was silent throughout).
+fn mute_silenced(p: &mut Project) {
+    for (i, l) in p.arrangement.lanes.iter().enumerate() {
+        let Some(c) = l.channel else { continue };
+        if p.target.has_channel(c) || !p.arrangement.clips.iter().any(|x| x.lane == i) {
+            continue;
+        }
+        if !p.mute.contains(l.id) {
+            p.mute.set(l.id, true);
+            p.load_report.push(format!(
+                "{}: on {}, which {} doesn't have, so it was silent; it plays as a studio track now, so it opens muted and the song sounds the same (unmute it to hear it).",
+                l.name,
+                crate::tracks::channel_name(c),
+                p.target.label(),
+            ));
+        }
+        p.solo.set(l.id, false);
+    }
 }
 
 /// Format 6 and older → 7 (Batch 4a §4.2): the eight lanes become eight
@@ -1104,7 +1132,7 @@ fn from_v7(text: &str) -> Result<Project, String> {
         arrangement.automation.shown.insert(owner_of(l.track), l.params.clone());
     }
     let loop_end_ticks = f.loop_end.clamp(crate::state::PPQ, crate::state::MAX_SONG_TICKS);
-    Ok(Project {
+    let mut p = Project {
         arrangement,
         bpm: f.bpm.clamp(crate::state::Transport::MIN_BPM, crate::state::Transport::MAX_BPM),
         target: chip,
@@ -1122,7 +1150,11 @@ fn from_v7(text: &str) -> Result<Project, String> {
         rate: if PROJECT_RATES.contains(&f.rate) { f.rate } else { return Err(format!("Unsupported project sample rate {} Hz.", f.rate)) },
         bits: if BIT_DEPTHS.contains(&f.bits) { f.bits } else { return Err(format!("Unsupported project bit depth {}.", f.bits)) },
         load_report,
-    })
+    };
+    if !v12 {
+        mute_silenced(&mut p);
+    }
+    Ok(p)
 }
 
 /// The instrument table: version 3's `instruments` (lanes refer to ids), or

@@ -105,7 +105,7 @@ fn old_export(p: &Project, max_seconds: f64) -> Vec<f32> {
 }
 
 fn old_export_channels(p: &Project) -> (Vec<f32>, u16) {
-    if tracks::channels(&p.arrangement) == 1 {
+    if tracks::channels(&p.arrangement, p.target) == 1 {
         return (old_export(p, 3600.0), 1);
     }
     let (mut m, snap) = tracks::offline_mixdown(p, 48_000, &heard(p), true);
@@ -132,7 +132,7 @@ fn old_export_channels(p: &Project) -> (Vec<f32>, u16) {
 
 fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize) -> Vec<f32> {
     let (mut m, snap) = tracks::offline_mixdown(p, rate, heard, true);
-    let channels = tracks::channels(&p.arrangement);
+    let channels = tracks::channels(&p.arrangement, p.target);
     let samples = |ticks: f64| (ticks / (p.bpm as f64 / 60.0 * PPQ as f64) * rate as f64).round() as usize;
     let run = |pl: &mut engine::Mixdown, out: &mut Vec<f32>, n: usize| {
         let mut done = 0;
@@ -184,7 +184,7 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
 
 /// The app's `--render-demo`: the console alone, set up by hand.
 fn old_demo(mode: engine::FilterMode, secs: f64) -> (Vec<f32>, [u32; 8]) {
-    let song = ui::mock::demo_arrangement().song_snapshot(1);
+    let song = ui::mock::demo_arrangement().song_snapshot(ui::state::Target::FamicomVrc6, 1);
     let mut p = Box::new(Player::new(48_000.0));
     p.set_bpm(150.0);
     p.synth.set_filter(mode);
@@ -222,7 +222,7 @@ fn the_wav_export_is_its_own_loop() {
     for secs in [0.0, 0.05, 3.0] {
         same("cut off", &export::render_limited(&p, secs), &old_export(&p, secs));
     }
-    let stereo = projects().iter().filter(|(_, p)| tracks::channels(&p.arrangement) == 2).count();
+    let stereo = projects().iter().filter(|(_, p)| tracks::channels(&p.arrangement, p.target) == 2).count();
     assert!(stereo >= 2, "the stereo path ran on {stereo} projects");
 }
 
@@ -268,7 +268,7 @@ fn the_game_export_reports_progress_and_cancels() {
 #[test]
 fn the_demo_render_is_its_own_loop() {
     use ui::offline::{self, Console, Span, Start, Stop};
-    let song = ui::mock::demo_arrangement().song_snapshot(1);
+    let song = ui::mock::demo_arrangement().song_snapshot(ui::state::Target::FamicomVrc6, 1);
     for mode in [engine::FilterMode::Nes, engine::FilterMode::Famicom, engine::FilterMode::Off] {
         let mut p = Box::new(Player::new(48_000.0));
         p.set_bpm(150.0);

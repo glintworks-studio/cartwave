@@ -588,7 +588,7 @@ pub enum AppEvent {
     OpenModal(Modal),
     CloseModal,
     SetSetting(Set),
-    /// Project Settings: the hardware profile (asks first if VRC6 clips would go silent).
+    /// Project Settings: the hardware target (no question first: spec §2).
     SetProfile(Target),
     SetFilter(FilterPick),
     /// An editor got the mouse (Edit-menu commands act on it).
@@ -1510,10 +1510,11 @@ impl AppState {
             levels.clear();
             fire.clear();
             let (ctls, seen_ons) = (&self.rack_ctls, &self.studio_note_ons);
+            let target = self.s.target.get_untracked();
             self.s.arrangement.with_untracked(|a| {
                 let mut cursor = 0;
                 for l in &a.lanes {
-                    match l.console() {
+                    match l.console(target) {
                         Some(c) => {
                             let kind = chip::voice::VoiceKind::of_lane(c);
                             let dac = (chan_levels[c].clamp(0.0, 1.0) * kind.full_scale() as f32).round() as u8;
@@ -1651,9 +1652,6 @@ impl AppState {
     fn assign_preset_to_clip(&mut self, clip: u32, p: usize) {
         let Some(pr) = self.preset(p) else { return };
         let Some(lane) = self.s.arrangement.with_untracked(|a| a.clip(clip).map(|c| c.lane)) else { return };
-        if self.s.arrangement.with_untracked(|a| state::lane_off(self.s.target.get_untracked(), a, lane)) {
-            return self.set_status(state::VRC6_OFF_HINT.into());
-        }
         // A clip's instrument plays on its track's voice (it can't switch it).
         if !self.s.arrangement.with_untracked(|a| a.channel_of(TrackIx(lane)).is_some_and(|c| pr.fits(c.0))) {
             self.set_status(format!("{} plays on the {} voice: drop it on the track header to switch the track's voice.", pr.name, bank::voice_name(pr.voice)));
@@ -1868,14 +1866,9 @@ impl AppState {
     }
 
     fn set_target(&mut self, chip: Target) {
+        // Tracks on channels the new target lacks play as studio tracks
+        // (C-01): the engine follows on the next tick (the content key).
         self.s.target.set(chip);
-        // Clips on lanes that just went silent leave the selection (F-04).
-        {
-            self.s.arrangement.update(|a| {
-                let off: Vec<u32> = a.clips.iter().filter(|c| state::lane_off(chip, a, c.lane)).map(|c| c.id).collect();
-                a.selection.retain(|id| !off.contains(id));
-            });
-        }
         let on = chip.vrc6();
         self.send(Command::Vrc6(on));
         if !self.filter_manual {
@@ -2049,7 +2042,7 @@ impl AppState {
     /// Sends the track volumes to the engine when they changed (a fader
     /// drag, a typed value, undo, a project load).
     fn sync_gains(&mut self) {
-        let g = self.s.arrangement.with_untracked(|a| a.gains());
+        let g = self.s.arrangement.with_untracked(|a| a.gains(self.s.target.get_untracked()));
         if g != self.sent_gains {
             self.sent_gains = g;
             self.send(Command::LaneGains(g));
@@ -2115,8 +2108,9 @@ impl AppState {
     fn sync_tracks(&mut self) {
         let (heard, mute, params) = self.s.arrangement.with_untracked(|a| {
             let heard = self.s.mute.with_untracked(|m| self.s.solo.with_untracked(|so| tracks::audible(a, m, so)));
-            let mute = tracks::console_mute(a, &heard);
-            (heard, mute, a.console_params())
+            let t = self.s.target.get_untracked();
+            let mute = tracks::console_mute(a, t, &heard);
+            (heard, mute, a.console_params(t))
         });
         if self.sent_mute != Some(mute) {
             self.sent_mute = Some(mute);
@@ -2138,7 +2132,7 @@ impl AppState {
         // content key) and the shape then differs.
         let key = match self.pump_key {
             Some(k) => k,
-            None => self.s.arrangement.with_untracked(|a| a.content_key()),
+            None => self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked())),
         };
         // While an edit is in progress (a note or clip drag changes the key
         // every frame) the pools wait for the result: the commit changes the
@@ -2146,7 +2140,7 @@ impl AppState {
         let editing = self.s.arrangement.with_untracked(|a| !a.editing.is_empty() || a.editing_notes.is_some());
         if key != self.rack_key && !editing {
             self.rack_key = key;
-            let shape = self.s.arrangement.with_untracked(|a| a.rack_shape());
+            let shape = self.s.arrangement.with_untracked(|a| a.rack_shape(self.s.target.get_untracked()));
             if shape != self.rack_shape {
                 let rack = self.s.arrangement.with_untracked(|a| tracks::build_rack(&shape, &mut self.rack_ctls, a, &heard));
                 self.rack_shape = shape;
@@ -2203,7 +2197,7 @@ impl AppState {
         self.s.dial_state.set_if_changed(st);
         self.sync_gains();
         self.sync_checker();
-        self.pump_key = Some(self.s.arrangement.with_untracked(|a| a.content_key()));
+        self.pump_key = Some(self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked())));
         self.sync_tracks();
         let mut key = self.pump_key.take().unwrap_or_default();
         // Test B: scripted edits through the same model operations.
@@ -2235,7 +2229,7 @@ impl AppState {
         }
         if self.tests.auto_edit {
             // The scripted edit may have changed the song since the key.
-            key = self.s.arrangement.with_untracked(|a| a.content_key());
+            key = self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked()));
         }
         let Some(e) = self.engine.as_mut() else { return };
         e.collect_garbage();
@@ -2243,7 +2237,7 @@ impl AppState {
             self.song_key = key;
             self.song_version += 1;
             let v = self.song_version;
-            let snap = self.s.arrangement.with_untracked(|a| a.song_snapshot(v));
+            let snap = self.s.arrangement.with_untracked(|a| a.song_snapshot(self.s.target.get_untracked(), v));
             e.send_song(snap);
         }
         // After the song that carries the audition instrument.
@@ -2326,7 +2320,7 @@ impl AppState {
             if b.over() {
                 let mut m = format!("Over the {} channel budget: {}.", chip.label(), b.text(false));
                 if b.stray > 0 {
-                    m += &format!(" {} track(s) are on channels the target doesn't have and are silent (their badges show a mark).", b.stray);
+                    m += &format!(" {} track(s) are on channels the target doesn't have and play as studio tracks (their badges show a mark).", b.stray);
                 }
                 problems.push(m);
             }
@@ -3274,7 +3268,7 @@ impl AppState {
 
     fn doc(&self) -> Doc {
         let bpm = self.s.transport.with_untracked(|t| t.bpm);
-        self.s.arrangement.with_untracked(|a| Doc::of(a, bpm, a.console_params())).with_song(self.song_state())
+        self.s.arrangement.with_untracked(|a| Doc::of(a, bpm, a.console_params(self.s.target.get_untracked()))).with_song(self.song_state())
     }
 
     /// The undoable song settings (F-33).
@@ -3308,7 +3302,7 @@ impl AppState {
             // every tick): compared in place, without copying the document
             // (Batch 4c §2: the copy was the tick's largest cost).
             let (bpm, song) = (self.s.transport.with_untracked(|t| t.bpm), self.song_state());
-            if self.s.arrangement.with_untracked(|a| self.history.current().matches(a, bpm, a.console_params(), song)) {
+            if self.s.arrangement.with_untracked(|a| self.history.current().matches(a, bpm, a.console_params(self.s.target.get_untracked()), song)) {
                 self.update_dirty();
                 return;
             }
@@ -3786,10 +3780,6 @@ impl AppState {
         if dev::enabled() {
             eprintln!("dev: open piano roll {id}");
         }
-        let chip = self.s.target.get_untracked();
-        if self.s.arrangement.with_untracked(|a| a.clip(id).is_some_and(|c| state::lane_off(chip, a, c.lane))) {
-            return self.set_status(state::VRC6_OFF_HINT.into());
-        }
         let Some((lane, notes_mid)) = self.s.arrangement.with_untracked(|a| {
             a.clip(id).map(|c| {
                 let kind = RowKind::for_lane(a.lanes[c.lane].layout_chan().0);
@@ -3851,8 +3841,9 @@ impl AppState {
         }
         self.auto_over = Some((start, done + 1));
         if done % 2 == 0 {
+            let chip = self.s.target.get_untracked();
             let target = self.s.arrangement.with_untracked(|a| {
-                a.lanes.iter().enumerate().find(|(_, l)| l.console().is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
+                a.lanes.iter().enumerate().find(|(_, l)| l.console(chip).is_none() && a.automation.has(automation::AutoOwner::Track(l.id), "track.gain")).map(|(i, l)| (i, l.vol_db))
             });
             if let Some((lane, db)) = target {
                 // A hand on the fader: a tiny move, as SetLaneVolume does.
@@ -4386,8 +4377,8 @@ impl AppState {
     }
 
 
-    /// Project Settings: the hardware profile. Switching VRC6 off while its
-    /// lanes have clips asks first (F-04, principle 5).
+    /// Project Settings: the hardware target. Tracks on channels the new
+    /// target lacks play as studio tracks, marked (C-01); nothing asks first.
     fn set_profile(&mut self, cx: &mut EventContext, chip: Target) {
         if chip == self.s.target.get_untracked() {
             return;
@@ -4594,8 +4585,7 @@ impl AppState {
             // Keys: the focused editor handles these itself.
             Action::SelectAll | Action::OpenClip if !menu => return false,
             Action::SelectAll => {
-                let chip = self.s.target.get_untracked();
-                self.s.arrangement.update(|a| a.selection = a.clips.iter().filter(|c| !state::lane_off(chip, a, c.lane)).map(|c| c.id).collect());
+                self.s.arrangement.update(|a| a.selection = a.clips.iter().map(|c| c.id).collect());
             }
             Action::OpenClip => return false,
             Action::Settings => self.open_modal(Modal::Settings(SettingsTab::Audio)),
@@ -4945,7 +4935,7 @@ impl AppState {
 fn checker_key(a: &state::Arrangement, target: Target, main_db: f32, filter: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (a.content_key(), a.automation.content_hash(), target, main_db.to_bits(), filter).hash(&mut h);
+    (a.content_key(target), a.automation.content_hash(), target, main_db.to_bits(), filter).hash(&mut h);
     for l in &a.lanes {
         (&l.name, l.channel, l.vol_db.to_bits(), l.pan, l.unison.voices, l.unison.detune, l.unison.drift, l.params).hash(&mut h);
     }

@@ -113,15 +113,15 @@ mod tests {
     #[test]
     fn only_that_parameter_is_re_enabled() {
         let (mut a, owner) = song();
-        let n = a.automation.engine_track(&a.lanes[0]).0.len();
+        let n = a.automation.engine_track(&a.lanes[0], crate::state::Target::FamicomVrc6).0.len();
         for (o, id) in [(owner, "track.gain"), (owner, "track.pan"), (AutoOwner::Main, "main.gain")] {
             assert!(a.automation.override_key(&key(o, id)));
         }
         let before = a.automation.content_hash();
-        assert_eq!(a.automation.engine_track(&a.lanes[0]).0.len(), n - 2);
+        assert_eq!(a.automation.engine_track(&a.lanes[0], crate::state::Target::FamicomVrc6).0.len(), n - 2);
         assert!(re_enable(&mut a.automation, owner, "track.gain"));
         assert_eq!(a.automation.overridden, [key(owner, "track.pan"), key(AutoOwner::Main, "main.gain")].into_iter().collect());
-        assert_eq!(a.automation.engine_track(&a.lanes[0]).0.len(), n - 1);
+        assert_eq!(a.automation.engine_track(&a.lanes[0], crate::state::Target::FamicomVrc6).0.len(), n - 1);
         assert!(a.automation.engine_main().is_empty(), "Main stays overridden");
         assert_ne!(a.automation.content_hash(), before, "the engine's song is rebuilt");
         assert!(menu(&a, owner, "track.gain").is_empty(), "the item goes");

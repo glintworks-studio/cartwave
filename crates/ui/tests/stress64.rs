@@ -12,7 +12,7 @@ fn stress64_renders_512_voices_faster_than_real_time() {
     let p = file::load(&path).expect("loads");
     assert_eq!(p.arrangement.lanes.len(), 64);
     assert!(p.arrangement.lanes.iter().all(|l| l.channel.is_none()));
-    let shape = p.arrangement.rack_shape();
+    let shape = p.arrangement.rack_shape(p.target);
     assert_eq!(shape.len(), 64);
     assert!(shape.iter().all(|s| s.pool >= 8), "{shape:?}");
     let heard = tracks::audible(&p.arrangement, &p.mute, &p.solo);

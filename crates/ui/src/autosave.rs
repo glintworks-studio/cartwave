@@ -96,7 +96,7 @@ mod tests {
 
         /// One autosave interval goes by: the write it starts has ended.
         fn interval(&mut self) {
-            let d = Doc::of(&self.p.arrangement, self.p.bpm, self.p.arrangement.console_params());
+            let d = Doc::of(&self.p.arrangement, self.p.bpm, self.p.arrangement.console_params(self.p.target));
             let (p, path, tries) = (self.p.clone(), self.path(), &mut self.tries);
             self.a.due(d, (), Some(path), || {
                 *tries += 1;
@@ -170,13 +170,13 @@ mod tests {
         let mut r = Rig::new("single");
         r.writable();
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        let d = Doc::of(&r.p.arrangement, r.p.bpm, r.p.arrangement.console_params());
+        let d = Doc::of(&r.p.arrangement, r.p.bpm, r.p.arrangement.console_params(r.p.target));
         r.a.begin((d, ()), move || {
             let _ = wait.recv();
             Ok(())
         });
         r.p.bpm += 1.0;
-        let d = Doc::of(&r.p.arrangement, r.p.bpm, r.p.arrangement.console_params());
+        let d = Doc::of(&r.p.arrangement, r.p.bpm, r.p.arrangement.console_params(r.p.target));
         let (p, path) = (r.p.clone(), r.path());
         let mut second = false;
         r.a.due(d, (), Some(path), || {

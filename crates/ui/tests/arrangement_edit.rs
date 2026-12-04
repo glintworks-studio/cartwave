@@ -81,11 +81,7 @@ impl App {
         app.ids = ids;
         app.s.time_sel.set(None);
         app.send(AppEvent::Commit);
-        let chip = app.s.target.get_untracked();
-        app.s.arrangement.with_untracked(|a| {
-            assert!(a.lanes.len() >= 6, "the scenario needs six tracks");
-            assert!((0..4).all(|l| !state::lane_off(chip, a, l)), "the scenario: tracks 0–3 take edits");
-        });
+        app.s.arrangement.with_untracked(|a| assert!(a.lanes.len() >= 6, "the scenario needs six tracks"));
         assert_ne!(app.before_setup, app.start(), "the scenario: the setup is its own undo step");
         app
     }
@@ -253,18 +249,18 @@ fn copy_and_paste_with_nothing_say_why() {
     app.unchanged_no_step();
 }
 
-/// F-04: Paste skips a dimmed VRC6 track (the 2A03 alone) and says how many
-/// clips it placed.
+/// C-01 (the owner's decision of 2026-12-04): a track on a channel the
+/// target lacks (a VRC6 track under NES) plays as a studio track and takes
+/// edits like any other; nothing is dimmed for being "not hardware" (it used
+/// to be, F-04, and Paste skipped it).
 #[test]
-fn paste_skips_a_dimmed_track_and_says_so() {
+fn paste_lands_on_a_track_whose_channel_the_target_lacks() {
     let mut app = App::new();
-    // The profile switch itself asks first in a native dialog (which a test
-    // can't answer): the 2A03 alone, as switching anyway leaves it.
     app.s.target.set(Target::Nes2A03);
     app.send(AppEvent::Commit);
     let chip = app.s.target.get_untracked();
-    let (open4, off5) = app.s.arrangement.with_untracked(|a| (!state::lane_off(chip, a, 4), state::lane_off(chip, a, 5)));
-    assert!(open4 && off5, "the scenario: track 4 takes edits, track 5 is dimmed");
+    let lacks5 = app.s.arrangement.with_untracked(|a| a.lanes[5].channel.is_some_and(|c| !chip.has_channel(c)));
+    assert!(lacks5, "the scenario: track 5 is on a channel NES doesn't have");
     app.select(&[app.ids[0], app.ids[1]]);
     app.run(Action::Copy);
     app.insert_at(8 * BAR, 4);
@@ -272,9 +268,12 @@ fn paste_skips_a_dimmed_track_and_says_so() {
     app.run(Action::Paste);
     let s = app.song();
     assert!(s.clips.contains(&(4, 8 * BAR, 2 * BAR)), "A's copy on track 4: {:?}", s.clips);
-    assert!(!s.clips.iter().any(|c| c.0 == 5), "nothing on the dimmed track");
-    assert!(app.status().contains("1 of 2"), "says what it placed: {:?}", app.status());
+    assert!(s.clips.contains(&(5, 9 * BAR, 2 * BAR)), "B's copy on track 5: {:?}", s.clips);
     app.one_step(&before);
+    // Select All takes its clips too.
+    app.run(Action::SelectAll);
+    let (on5, sel) = app.s.arrangement.with_untracked(|a| (a.clips.iter().filter(|c| c.lane == 5).map(|c| c.id).collect::<Vec<_>>(), a.selection.clone()));
+    assert!(!on5.is_empty() && on5.iter().all(|id| sel.contains(id)), "{on5:?} in {sel:?}");
 }
 
 // ───────────────────────────── Duplicate ─────────────────────────────

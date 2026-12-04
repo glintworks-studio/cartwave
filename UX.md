@@ -160,7 +160,7 @@ Stored **in the project file** (v5 since the design pass).
 
 | Setting | Default | Notes | Pri | CEO |
 |---|---|---|---|---|
-| Hardware target | **None (studio only)** for a new project (4a); NES (2A03) / Famicom + VRC6 | The channel budget is shown under it (§4e). Switching never asks (phase A spec §2, T45): tracks on channels the new target lacks keep them and the checker marks them (C-01) | M | ✓ · **done** (4a; T45) |
+| Hardware target | **None (studio only)** for a new project (4a); NES (2A03) / Famicom + VRC6 | The channel budget is shown under it (§4e). Switching never asks (phase A spec §2, T45): tracks on channels the new target lacks keep them, play as studio tracks (not silent, not dimmed; Run 7) and the checker marks them (C-01) | M | ✓ · **done** (4a; T45) |
 | Output filter | Profile's default (NES / Famicom / Off for None) | Moves here from the top bar | M | ✓ · **done** |
 | Tempo | — | **Not here: it lives in the top bar** (decision 1, R116) | — | ✓ |
 | Time signature | — | **Not here: the top bar**, next to tempo (decision 1, R116) | L | ✓ |
@@ -420,7 +420,7 @@ saved file or screenshot), or as `crates/ui/tests` unit tests where marked [unit
 | AT-01 (F-01) | Edit a clip, press Ctrl+N: a "Save changes?" prompt appears; Cancel leaves the clip; Don't Save gives an empty project. Repeat for Ctrl+O, Import MIDI, a dropped `.cartwave` or `.chipdaw`, and closing the window. With no edits, Ctrl+N shows no prompt |
 | AT-02 (F-02) | In a release build without `CARTWAVE_DEV`, press F3–F7: the saved project is byte-identical and no overlay appears (screenshot diff) |
 | AT-03 (F-03) | Focus the browser search, type "a b": transport stays stopped (playhead tick unchanged in the saved file) and the field reads "a b". Rename a clip, press Ctrl+Z in the field: the saved clip name is the new one |
-| AT-04 (F-04) | Set the profile to 2A03 with clips on VRC6 lanes: a confirmation appears; after it, the VRC6 headers are drawn dimmed (pixel check) |
+| AT-04 (F-04) | *Rewritten (Run 7, the owner's decision of 2026-12-04; phase A spec C-01):* set the target to NES (2A03) with clips on VRC6 tracks: nothing asks, nothing is dimmed; the VRC6 tracks play as studio tracks (the same render as the same tracks with no channel), carry the C-01 mark on their badge and take edits like any other track (`tests/routing.rs`, `paste_lands_on_a_track_whose_channel_the_target_lacks`). An old file with such a track opens with it muted, so it sounds as before (`an_old_track_the_profile_silenced_opens_muted`) |
 | AT-06 (F-06) | Menus exist: invoking File > Save via the menu API writes the file; every menu item's accelerator matches the shortcut table [unit] |
 | AT-07 (F-07) | Select 2 clips, Ctrl+C, click bar 9, Ctrl+V: the file has 2 more clips starting at bar 9 with identical notes |
 | AT-08 (F-08) | Select a clip, Ctrl+R, type "Verse", Enter: the clip is named "Verse"; the same on a track header names the track |
