@@ -373,7 +373,7 @@ impl Driver {
     /// `note_at`, where a note is still running if it ends after `from`: the
     /// loop start on the first tick after a wrap (up to a frame before `pos`,
     /// so a note that ends in between gets its one frame), else `pos`.
-    fn note_from(notes: &[Note], prev: Option<f64>, pos: f64, from: f64) -> Option<Note> {
+    pub(crate) fn note_from(notes: &[Note], prev: Option<f64>, pos: f64, from: f64) -> Option<Note> {
         let i = notes.partition_point(|n| (n.start as f64) <= pos);
         if i == 0 {
             return None;
@@ -550,6 +550,11 @@ impl Driver {
         } else {
             sel as usize
         }
+    }
+
+    /// Where each DPCM sample is (the song compiler's input).
+    pub fn samples(&self) -> &[SampleRef; SAMPLE_COUNT] {
+        &self.samples
     }
 
     /// Installs the imported samples (their bytes are already in the ROM).

@@ -19,6 +19,7 @@ pub mod blep;
 pub mod cpu6502;
 pub mod dmc;
 pub mod driver;
+pub mod engine6502;
 pub mod filter;
 pub mod frame_counter;
 pub mod instrument;
