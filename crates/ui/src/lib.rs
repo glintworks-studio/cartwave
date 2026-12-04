@@ -5,6 +5,7 @@ mod audio_text;
 pub mod automation;
 mod autosave;
 pub mod bank;
+pub mod checker;
 pub mod collections;
 pub mod dev;
 pub mod hover;
