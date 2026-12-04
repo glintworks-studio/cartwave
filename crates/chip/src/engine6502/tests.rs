@@ -1,12 +1,12 @@
 //! The engine against the Rust driver, frame by frame, on songs written to
 //! reach every path (macros, release tails, kits, envelopes, the triangle's
-//! mute, noise, DPCM, a loop wrap); and the assembler's opcodes against the
-//! core's list of official ones.
+//! mute, noise, DPCM, a loop wrap; the VRC6's pulses and saw, T48); and the
+//! assembler's opcodes against the core's list of official ones.
 
 use super::asm::{Am, Asm, Op};
-use super::compile::{compile, CompileError, FrameTick, Input};
+use super::compile::{compile, uses_vrc6, CompileError, FrameTick, Input};
 use super::*;
-use crate::driver::{Note, ParamId, LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_TRI};
+use crate::driver::{Note, ParamId, LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_SAW, LANE_TRI, LANE_V1, LANE_V2};
 use crate::instrument::{Instrument, KitZone, Seq, Vibrato, NONE};
 use std::boxed::Box;
 use std::vec::Vec;
@@ -24,27 +24,33 @@ struct Outcome {
     peak: u32,
     total: u64,
     writes: usize,
+    /// Compiled for the VRC6 build.
+    vrc6: bool,
 }
 
-fn apu(w: &[(u16, u8)]) -> Vec<(u16, u8)> {
-    w.iter().filter(|x| (0x4000..=0x4017).contains(&x.0)).copied().collect()
+/// The writes compared: the APU's, and the VRC6's for a VRC6 song (the
+/// driver writes $9003 at power-up either way).
+fn regs(w: &[(u16, u8)], vrc6: bool) -> Vec<(u16, u8)> {
+    w.iter().filter(|x| if vrc6 { is_sound_reg(x.0) } else { (0x4000..=0x4017).contains(&x.0) }).copied().collect()
 }
 
 /// Runs the driver and the engine over `frames` frames and compares them.
 fn compare(p: &mut Player, song: &Song, frames: usize) -> Result<Outcome, CompileError> {
     let mut ticks: Vec<FrameTick> = Vec::new();
-    let mut want: Vec<Vec<(u16, u8)>> = Vec::new();
+    let mut traced: Vec<Vec<(u16, u8)>> = Vec::new();
     trace_player(p, song, frames, |t, w| {
         ticks.push(*t);
-        want.push(apu(w));
+        traced.push(w.to_vec());
     });
     let d = &p.driver;
     let inp = Input { song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
-    let eng = engine::build();
+    let vrc6 = uses_vrc6(&inp);
+    let want: Vec<Vec<(u16, u8)>> = traced.iter().map(|w| regs(w, vrc6)).collect();
+    let eng = engine::build_for(vrc6);
     let mut data = std::vec![0u8; 0x8000 - (eng.song - 0x8000) as usize];
     let stats = compile(&inp, &ticks, eng.song, &mut data)?;
     let mut m = Box::new(Machine::new(&eng, &data[..stats.bytes]));
-    let mut out = Outcome { frames, matched: 0, first_bad: None, peak: 0, total: 0, writes: 0 };
+    let mut out = Outcome { frames, matched: 0, first_bad: None, peak: 0, total: 0, writes: 0, vrc6 };
     for (k, w) in want.iter().enumerate() {
         let mut got = Vec::new();
         if k == 0 {
@@ -321,10 +327,10 @@ fn what_the_engine_does_not_do_yet_is_refused() {
     p.play();
     assert_eq!(compare(&mut p, &song, 4).unwrap_err(), CompileError::Unsupported("pitch macro (T47b)"));
     let mut vrc = lanes;
-    vrc[crate::driver::LANE_V1] = &n;
+    vrc[LANE_V1] = &n;
     let mut p = player(150.0);
     p.play();
-    assert_eq!(compare(&mut p, &Song::plain(vrc), 4).unwrap_err(), CompileError::Unsupported("VRC6 (T48)"));
+    assert_eq!(compare(&mut p, &Song { instruments: &pitchm, ..Song::plain(vrc) }, 4).unwrap_err(), CompileError::Unsupported("pitch macro (T47b)"));
 }
 
 #[test]
@@ -357,4 +363,133 @@ fn the_engine_fits_its_budgets() {
     // here, the hard limit: PLAY ends well inside the frame (S-03).
     std::println!("every lane busy: average {} cycles, peak {}", o.total / o.frames as u64, o.peak);
     assert!(o.peak < 29_780 / 4, "peak {}", o.peak);
+}
+
+/// VRC6 instruments: duty macros (the 16ths mapped to the VRC6's eight
+/// duties), volume with loop and release, arpeggio, vibrato.
+fn vrc6_bank() -> [Instrument; 4] {
+    let sweep = Instrument { duty: seq(&[1, 3, 5, 8, 12, 16, 0], 2, NONE), volume: seq(&[15, 11, 8, 10, 6, 3, 0], 2, 4), arp: seq(&[0, 12, 7], 0, NONE), ..Instrument::PLAIN };
+    let decay = Instrument { volume: seq(&[15, 14, 12, 9, 7, 4, 2, 1, 0], NONE, NONE), ..Instrument::PLAIN };
+    let vib = Instrument { vibrato: Vibrato { depth: 30, period: 7, delay: 5 }, volume: seq(&[15, 12, 13, 12], 1, 3), ..Instrument::PLAIN };
+    let arp = Instrument { arp: seq(&[0, 3, 7, 12, -12], 0, NONE), arp_speed: 3, ..Instrument::PLAIN };
+    [sweep, decay, vib, arp]
+}
+
+#[test]
+fn vrc6_pulses_and_saw_write_the_same_registers_every_frame() {
+    let bank = vrc6_bank();
+    // Pulse 1: macros, a low note the 2A03 pulse can't play, per-note volumes.
+    let v1 = [
+        Note { inst: 0, ..Note::new(0, 700, 60) },
+        Note { inst: 1, volume: Some(9), ..Note::new(800, 1200, 24) },
+        Note { inst: 2, ..Note::new(1300, 2600, 69) },
+        Note { inst: 3, volume: Some(4), ..Note::new(2700, 3500, 45) },
+        Note::new(3600, 3700, 120),
+    ];
+    // Pulse 2: plain notes, the lane's duty and volume.
+    let v2 = [Note::new(0, 500, 64), Note { volume: Some(0), ..Note::new(600, 900, 66) }, Note { volume: Some(12), ..Note::new(1000, 3000, 21) }];
+    // Saw: per-note volumes (its rate), a volume macro on top, vibrato, arpeggio.
+    let saw = [
+        Note::new(0, 400, 48),
+        Note { volume: Some(7), ..Note::new(480, 900, 50) },
+        Note { inst: 1, volume: Some(11), ..Note::new(960, 1500, 36) },
+        Note { inst: 2, ..Note::new(1600, 2800, 40) },
+        Note { inst: 3, volume: Some(15), ..Note::new(2900, 3600, 52) },
+        Note { inst: 0, volume: Some(2), ..Note::new(3600, 3900, 24) },
+    ];
+    let p1 = [Note { inst: 0, ..Note::new(0, 2000, 72) }];
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    lanes[LANE_V1] = &v1;
+    lanes[LANE_V2] = &v2;
+    lanes[LANE_SAW] = &saw;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    // The lane controls: duty (8 = the mode bit), volume, the saw's rate (above 42 it wraps).
+    for (duty, vol, rate) in [(7, 12, 42), (8, 15, 63), (0, 5, 20), (3, 0, 0)] {
+        let mut p = player(130.0);
+        p.driver.params.set(LANE_V2, ParamId::Duty, duty);
+        p.driver.params.set(LANE_V1, ParamId::Volume, vol);
+        p.driver.params.set(LANE_V2, ParamId::Volume, 15 - vol);
+        p.driver.params.set(LANE_SAW, ParamId::Rate, rate);
+        p.play();
+        let o = compare(&mut p, &song, 220).unwrap();
+        assert!(o.vrc6, "compiled for the VRC6 build");
+        assert_same(&o);
+    }
+}
+
+#[test]
+fn vrc6_power_up_tails_mute_and_a_missing_chip() {
+    let bank = vrc6_bank();
+    let v1 = [Note { inst: 0, ..Note::new(0, 300, 62) }, Note { inst: 2, ..Note::new(300, 500, 62) }];
+    let saw = [Note { inst: 0, ..Note::new(0, 250, 43) }, Note { inst: 0, ..Note::new(600, 700, 43) }];
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_V1] = &v1;
+    lanes[LANE_SAW] = &saw;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    // Frame 0 starts with the driver's power-up writes, $9003 = $00 last.
+    let mut p = player(150.0);
+    p.play();
+    let mut first = Vec::new();
+    trace_player(&mut p, &song, 1, |_, w| first.extend_from_slice(w));
+    assert_eq!(&first[..6], &[(0x4015, 0x0F), (0x4017, 0x40), (0x4001, 0x08), (0x4005, 0x08), (0x4008, 0x80), (0x9003, 0x00)]);
+    let mut p = player(150.0);
+    p.set_loop_end(960.0);
+    p.play();
+    assert_same(&compare(&mut p, &song, 120).unwrap());
+    // Muted or soloed away, the VRC6 lanes play nothing; without the chip,
+    // a 2A03 song (the 2A03 build) and nothing of the VRC6's.
+    for (mute, solo, chip) in [(1 << LANE_SAW, 0, true), (0, 1 << LANE_V1, true), (0, 0, false)] {
+        let mut p = player(150.0);
+        p.driver.mute = mute;
+        p.driver.solo = solo;
+        p.driver.vrc6 = chip;
+        p.play();
+        let o = compare(&mut p, &song, 60).unwrap();
+        assert_eq!(o.vrc6, chip, "the VRC6 build only with the chip");
+        if chip {
+            assert_same(&o);
+        } else {
+            assert!(o.first_bad.is_none() && o.matched == o.frames);
+        }
+    }
+}
+
+#[test]
+fn the_vrc6_engine_fits_its_budgets() {
+    let e = engine::build_for(true);
+    // Spec §6.3, + VRC6: engine code ≤ 3,200 bytes, ≤ 16 zero page, ≤ 200 RAM.
+    assert!(e.code().len() <= 3200, "{} bytes", e.code().len());
+    assert!(e.ram_bytes() <= 200);
+    const { assert!(engine::RAM_BYTES_VRC6 <= 200) };
+    // All eight lanes busy with macros every frame: the per-frame cost.
+    let bank = bank();
+    let vb = vrc6_bank();
+    let insts: Vec<Instrument> = bank.iter().chain(vb.iter()).copied().collect();
+    let a = [Note { inst: 0, ..Note::new(0, 4000, 64) }];
+    let b = [Note { inst: 0, ..Note::new(0, 4000, 67) }];
+    let t = [Note { inst: 0, ..Note::new(0, 4000, 52) }];
+    let nz: Vec<Note> = (0..40).map(|i| Note { inst: 3, ..Note::new(i * 100, i * 100 + 50, 60) }).collect();
+    let d: Vec<Note> = (0..40).map(|i| Note::new(i * 100, i * 100 + 50, 36 + (i % 4) as u8)).collect();
+    let v1 = [Note { inst: 6, ..Note::new(0, 4000, 60) }];
+    let v2 = [Note { inst: 8, ..Note::new(0, 4000, 64) }];
+    let sw: Vec<Note> = (0..20).map(|i| Note { inst: 6 + (i % 4) as u8, ..Note::new(i * 200, i * 200 + 150, 40 + (i % 5) as u8) }).collect();
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &a;
+    lanes[LANE_P2] = &b;
+    lanes[LANE_TRI] = &t;
+    lanes[LANE_NOISE] = &nz;
+    lanes[LANE_DMC] = &d;
+    lanes[LANE_V1] = &v1;
+    lanes[LANE_V2] = &v2;
+    lanes[LANE_SAW] = &sw;
+    let song = Song { instruments: &insts, ..Song::plain(lanes) };
+    let mut p = player(150.0);
+    p.play();
+    let o = compare(&mut p, &song, 100).unwrap();
+    assert_same(&o);
+    // A worst case, not a song (the corpus budget: crates/ui/tests/engine6502.rs);
+    // here the hard limit: PLAY ends well inside the frame (S-03).
+    std::println!("every lane busy (VRC6): average {} cycles, peak {}", o.total / o.frames as u64, o.peak);
+    assert!(o.peak < 29_780 / 3, "peak {}", o.peak);
 }

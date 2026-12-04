@@ -1,17 +1,17 @@
-//! Our 6502 sound engine for the 2A03, and the song compiler (phase A spec
-//! §6.1, ticket T47; VISION.md "Editor = export").
+//! Our 6502 sound engine for the 2A03 and the VRC6, and the song compiler
+//! (phase A spec §6.1, tickets T47 and T48; VISION.md "Editor = export").
 //!
 //! - [`asm`]: a small 6502 assembler in Rust (no external tool).
 //! - [`engine`]: the engine, written by us from the NESdev APU pages and
 //!   Cartwave's own driver; no other engine's source was read.
 //! - [`compile`]: the song compiler (driver song + frame ticks -> data).
 //! - [`Machine`]: runs the engine on our 6502 core ([`crate::cpu6502`])
-//!   with a bus that logs every write with its cycle, as an NSF player
-//!   would call it (INIT once, PLAY once per frame).
+//!   with a bus that logs every write to the APU and the VRC6 with its
+//!   cycle, as an NSF player would call it (INIT once, PLAY once per frame).
 //!
 //! The proof (tests here and `crates/ui/tests/engine6502.rs`): per frame,
-//! the engine's APU writes (register, value, order) equal the Rust driver's;
-//! only their cycle within the frame differs.
+//! the engine's APU and VRC6 writes (register, value, order) equal the Rust
+//! driver's; only their cycle within the frame differs.
 //!
 //! Not wired into playback (T49) or export (T50, T51). `no_std`, no
 //! allocation.
@@ -62,13 +62,19 @@ impl Bus for Mem {
             self.ram[addr as usize & 0x7FF] = v;
             return;
         }
-        if self.n < MAX_WRITES && (0x4000..=0x4017).contains(&addr) {
+        if self.n < MAX_WRITES && is_sound_reg(addr) {
             self.log[self.n] = (addr, v, (cycle - self.start) as u32);
             self.n += 1;
         } else if self.stray.is_none() {
             self.stray = Some((addr, v));
         }
     }
+}
+
+/// The APU's registers ($4000-$4017) and the VRC6's ($9000-$9003,
+/// $A000-$A002, $B000-$B002).
+pub fn is_sound_reg(addr: u16) -> bool {
+    matches!(addr, 0x4000..=0x4017 | 0x9000..=0x9003 | 0xA000..=0xA002 | 0xB000..=0xB002)
 }
 
 /// One call's result.
@@ -83,7 +89,7 @@ pub enum RunError {
     Cpu(CpuError),
     /// The routine didn't return within `MAX_CALL_CYCLES`.
     NoReturn,
-    /// It wrote outside RAM and the APU, or more than `MAX_WRITES` times.
+    /// It wrote outside RAM, the APU and the VRC6, or more than `MAX_WRITES` times.
     Stray(u16, u8),
 }
 
@@ -142,7 +148,7 @@ impl Machine {
         }
     }
 
-    /// The last call's APU writes: (register, value, cycle from the call).
+    /// The last call's APU and VRC6 writes: (register, value, cycle from the call).
     pub fn writes(&self) -> &[(u16, u8, u32)] {
         &self.mem.log[..self.mem.n]
     }
