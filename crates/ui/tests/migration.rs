@@ -467,8 +467,8 @@ fn an_old_track_the_profile_silenced_opens_muted() {
     let stray: Vec<usize> = (0..a.lanes.len()).filter(|&i| a.lanes[i].channel.is_some_and(|c| !q.target.has_channel(c))).collect();
     let with_clips: Vec<usize> = stray.iter().copied().filter(|&i| a.clips.iter().any(|c| c.lane == i)).collect();
     assert!(!with_clips.is_empty(), "the scenario: a VRC6 track with clips under NES");
-    for i in 0..a.lanes.len() {
-        assert_eq!(q.mute.contains(a.lanes[i].id), with_clips.contains(&i), "track {i}");
+    for (i, l) in a.lanes.iter().enumerate() {
+        assert_eq!(q.mute.contains(l.id), with_clips.contains(&i), "track {i}");
     }
     for &i in &with_clips {
         let name = &a.lanes[i].name;
