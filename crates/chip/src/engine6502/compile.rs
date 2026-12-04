@@ -11,7 +11,11 @@
 //! release tail), and waits in between. Everything else (macros, release
 //! tails, periods, volumes, which registers to write) the engine computes.
 //!
-//! **Layout** at the song's address: the header (`engine::H_*`), the
+//! **VRC6** (T48): a song with notes on an audible VRC6 lane is compiled
+//! for the VRC6 build of the engine (`engine::build_for(true)`: eight lanes,
+//! the header's VRC6 layout); any other song for the 2A03 build.
+//!
+//! **Layout** at the song's address: the header (`engine::Header`), the
 //! streams, the instrument table and instruments, the period tables.
 //! Instruments are compiled per channel kind (pulse duty pre-mapped to its
 //! four values, the noise "duty" to its mode bit, the noise arpeggio clamped
@@ -20,12 +24,12 @@
 //! `no_std`, no allocation: the output goes into the caller's buffer.
 
 use super::engine::*;
-use crate::driver::{Driver, Note, ParamId, Params, Song, LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_TRI};
-use crate::instrument::{duty_2a03, Instrument, MacroState, Seq, NONE, SEQ_LEN};
+use crate::driver::{saw_rate_for_volume, Driver, Note, ParamId, Params, Song, LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_SAW, LANE_TRI, LANE_V1, LANE_V2};
+use crate::instrument::{duty_2a03, duty_vrc6, Instrument, MacroState, Seq, NONE, SEQ_LEN};
 use crate::pitch::{self, Osc};
 use crate::samples::{sample_for_pitch, SampleRef, SAMPLE_COUNT};
 
-/// The 2A03's lanes the engine plays.
+/// The 2A03's lanes.
 pub const ENGINE_LANES: usize = 5;
 
 /// One frame tick as the player computed it (`player::TickHook::tick`).
@@ -50,7 +54,7 @@ pub struct Input<'a> {
     pub solo: u8,
     /// Where each DPCM sample is (`Driver::samples`).
     pub samples: &'a [SampleRef; SAMPLE_COUNT],
-    /// The VRC6 is present (its lanes are T48's).
+    /// The VRC6 is present (`Driver::vrc6`).
     pub vrc6: bool,
 }
 
@@ -70,6 +74,8 @@ pub struct Stats {
     pub instruments: usize,
     pub table_bytes: usize,
     pub note_ons: u32,
+    /// Compiled for the VRC6 build of the engine.
+    pub vrc6: bool,
 }
 
 struct Out<'o> {
@@ -101,6 +107,9 @@ enum Kind {
     Tri,
     Noise,
     Dmc,
+    /// VRC6 pulse.
+    V6,
+    Saw,
 }
 
 fn kind(lane: usize) -> Kind {
@@ -108,6 +117,8 @@ fn kind(lane: usize) -> Kind {
         LANE_P1 | LANE_P2 => Kind::Pulse,
         LANE_TRI => Kind::Tri,
         LANE_NOISE => Kind::Noise,
+        LANE_V1 | LANE_V2 => Kind::V6,
+        LANE_SAW => Kind::Saw,
         _ => Kind::Dmc,
     }
 }
@@ -149,8 +160,8 @@ fn check_inst(i: &Instrument) -> Result<(), CompileError> {
     if !i.pitch.is_empty() {
         return Err(CompileError::Unsupported("pitch macro (T47b)"));
     }
-    if has_vib(i) && vib_phases(i) > 128 {
-        return Err(CompileError::Unsupported("a vibrato delay above 63 frames"));
+    if has_vib(i) && vib_phases(i) > 127 {
+        return Err(CompileError::Unsupported("a vibrato of more than 127 phases (2 × delay + period)"));
     }
     for s in [&i.volume, &i.arp, &i.duty] {
         check_seq(s)?;
@@ -175,7 +186,11 @@ fn arp_range(i: &Instrument) -> (i32, i32) {
     i.arp.values().iter().fold((0, 0), |(lo, hi), &v| (lo.min(v as i32), hi.max(v as i32)))
 }
 
+/// The driver plays the lane (`Driver::tick_from`: a VRC6 lane needs the chip).
 fn audible(inp: &Input, lane: usize) -> bool {
+    if lane >= ENGINE_LANES && !inp.vrc6 {
+        return false;
+    }
     let bit = 1u8 << lane;
     if inp.solo != 0 {
         inp.solo & bit != 0
@@ -185,11 +200,25 @@ fn audible(inp: &Input, lane: usize) -> bool {
 }
 
 fn osc(lane: usize) -> Option<Osc> {
-    match lane {
-        LANE_P1 | LANE_P2 => Some(Osc::Pulse),
-        LANE_TRI => Some(Osc::Triangle),
+    match kind(lane) {
+        Kind::Pulse => Some(Osc::Pulse),
+        Kind::Tri => Some(Osc::Triangle),
+        Kind::V6 => Some(Osc::Vrc6Pulse),
+        Kind::Saw => Some(Osc::Saw),
         _ => None,
     }
+}
+
+/// The song needs the VRC6 build: notes on a VRC6 lane the driver plays.
+pub fn uses_vrc6(inp: &Input) -> bool {
+    (ENGINE_LANES..LANES).any(|l| !inp.song.lanes[l].is_empty() && audible(inp, l))
+}
+
+/// The saw's base rate for a note (`Driver::saw_rate`).
+fn saw_base(inp: &Input, vol: Option<u8>) -> u8 {
+    let base = vol.map_or(42, saw_rate_for_volume) as u32;
+    let r = inp.params.get(LANE_SAW, ParamId::Rate) as u32;
+    ((base * r + 21) / 42).min(63) as u8
 }
 
 /// The DMC sample a note plays (`Driver::dmc_sample`).
@@ -234,21 +263,21 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             return Err(CompileError::Unsupported("automation (T47b)"));
         }
     }
-    if inp.vrc6 && (ENGINE_LANES..LANES).any(|l| !inp.song.lanes[l].is_empty() && audible(inp, l)) {
-        return Err(CompileError::Unsupported("VRC6 (T48)"));
-    }
+    let vrc6 = uses_vrc6(inp);
+    let h = Header::new(vrc6);
+    let lanes = h.lanes as usize;
     if ticks.iter().any(|t| !t.playing) {
         return Err(CompileError::Unsupported("stopping (T47b)"));
     }
     let mut o = Out { buf: out, len: 0 };
-    for _ in 0..HEADER_LEN {
+    for _ in 0..h.len {
         o.push(0)?;
     }
     let p = inp.params;
     // Channel constants.
-    for lane in 0..ENGINE_LANES {
+    for lane in 0..lanes {
         let level = p.get(lane, ParamId::Volume) as u8;
-        let env = p.get(lane, ParamId::Envelope);
+        let env = lane_env(inp, lane);
         let mode = match env {
             0 => 0x80,
             1 => 0x00,
@@ -258,33 +287,40 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
             Kind::Pulse => (p.get(lane, ParamId::Duty) as u8) << 6,
             Kind::Noise => ((p.get(lane, ParamId::NoiseMode) != 0) as u8) << 7,
             Kind::Dmc => (p.get(lane, ParamId::Loop) != 0) as u8,
-            Kind::Tri => 0,
+            Kind::V6 => match p.get(lane, ParamId::Duty) {
+                d @ 0..=7 => (d as u8) << 4,
+                _ => 0xF0,
+            },
+            Kind::Tri | Kind::Saw => 0,
         };
         let s = p.get(lane, ParamId::Sweep);
         let sweep = if s == 0 { 0x08 } else { 0x80 | ((p.get(lane, ParamId::SweepRate) as u8) << 4) | if s < 0 { 0x08 } else { 0 } | s.unsigned_abs() as u8 };
-        o.set(H_LEVEL as usize + lane, level);
-        o.set(H_MODE as usize + lane, mode);
-        o.set(H_DUTY as usize + lane, duty);
-        o.set(H_SWEEP as usize + lane, sweep);
+        o.set((h.level as usize) + lane, level);
+        o.set((h.mode as usize) + lane, mode);
+        o.set((h.duty as usize) + lane, duty);
+        o.set((h.sweep as usize) + lane, sweep);
     }
     // DPCM samples: control (loop, rate), address, length.
     let rate = p.get(LANE_DMC, ParamId::Rate) as u8;
     let lp = ((p.get(LANE_DMC, ParamId::Loop) != 0) as u8) << 6;
     for (i, s) in inp.samples.iter().enumerate() {
-        let at = H_SAMP as usize + 3 * i;
+        let at = h.samp as usize + 3 * i;
         o.set(at, lp | s.rate.unwrap_or(rate));
         o.set(at + 1, s.addr_reg);
         o.set(at + 2, s.len_reg);
     }
 
     let mut insts = Insts { keys: [(0, Kind::Dmc); MAX_INST], range: [None; MAX_INST], n: 0 };
-    let mut ranges = [None::<Range>; 2]; // pulse, triangle
+    let mut ranges = [None::<Range>; 4]; // pulse, triangle, VRC6 pulse, saw
+    // The saw's rate rows: the base rates its notes use.
+    let mut saw_rows = [0u8; 16];
+    let mut n_rows = 0usize;
     let mut stats = Stats::default();
     let stream_start = o.len;
-    for lane in 0..ENGINE_LANES {
+    for lane in 0..lanes {
         let start = o.len;
         let level = p.get(lane, ParamId::Volume) as u8;
-        let env = p.get(lane, ParamId::Envelope);
+        let env = lane_env(inp, lane);
         // The lane's state as the driver keeps it.
         let mut cur: Option<(u32, u8)> = None;
         let mut wanting = false;
@@ -313,14 +349,36 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                     flush(&mut o, &mut wait)?;
                     any = true;
                     if sent_inst != Some(idx) {
+                        // The instrument's index until its address is known (`patch_insts`).
                         o.push(EV_INST)?;
                         o.push(idx)?;
+                        o.push(0)?;
                         sent_inst = Some(idx);
                     }
                     let byte = match kind(lane) {
-                        Kind::Pulse | Kind::Noise => {
+                        Kind::Saw => {
+                            // The note's rate row (its offset in the rows).
+                            let b = saw_base(inp, n.volume);
+                            let row = match saw_rows[..n_rows].iter().position(|&x| x == b) {
+                                Some(r) => r,
+                                None => {
+                                    saw_rows[n_rows] = b; // at most 16 bases: 16 volumes
+                                    n_rows += 1;
+                                    n_rows - 1
+                                }
+                            };
+                            let v = (row * 16) as u8;
+                            if sent_vol != Some(v) {
+                                o.push(EV_VOL)?;
+                                o.push(v)?;
+                                sent_vol = Some(v);
+                            }
+                            pitch
+                        }
+                        Kind::Pulse | Kind::Noise | Kind::V6 => {
                             // The volume the engine scales (Driver::env_bits).
-                            let v = if !i.volume.is_empty() || env == 0 { n.volume.map_or(15, |v| v.min(15)) } else { n.volume.map_or(level, |v| v.min(15)) };
+                            // × 16 where the engine scales it; as is for a hardware decay's speed.
+                            let v = if !i.volume.is_empty() || env == 0 { n.volume.map_or(15, |v| v.min(15)) << 4 } else { n.volume.map_or(level, |v| v.min(15)) };
                             if sent_vol != Some(v) {
                                 o.push(EV_VOL)?;
                                 o.push(v)?;
@@ -339,6 +397,8 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
                     if let Some(k) = match kind(lane) {
                         Kind::Pulse => Some(0),
                         Kind::Tri => Some(1),
+                        Kind::V6 => Some(2),
+                        Kind::Saw => Some(3),
                         _ => None,
                     } {
                         let (alo, ahi) = arp_range(&i);
@@ -397,29 +457,26 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         if any {
             o.push(EV_END)?;
             let addr = base + start as u16;
-            o.set(H_SPL as usize + lane, addr as u8);
-            o.set(H_SPH as usize + lane, (addr >> 8) as u8);
+            o.set(h.spl as usize + lane, addr as u8);
+            o.set(h.sph as usize + lane, (addr >> 8) as u8);
         } else {
             o.len = start;
         }
     }
     stats.stream_bytes = o.len - stream_start;
 
-    // Instruments: the table, then each one.
-    let itab = o.len;
-    o.set16(H_ITAB as usize, base + itab as u16);
-    for _ in 0..insts.n * 2 {
-        o.push(0)?;
-    }
+    // Instruments, then their addresses into the streams.
     let mut blocks = [0usize; MAX_INST];
+    let mut addrs = [0u16; MAX_INST];
     for k in 0..insts.n {
         let (inst, kd) = insts.keys[k];
         let at = o.len;
-        o.set16(itab + 2 * k, base + at as u16);
+        addrs[k] = base + at as u16;
         blocks[k] = at + I_VIB_BLOCK as usize;
-        write_inst(&mut o, &song_inst(inp.song, inst), kd)?;
+        write_inst(&mut o, &song_inst(inp.song, inst), kd, insts.range[k])?;
     }
     stats.instruments = insts.n;
+    patch_insts(&mut o, &h, base, &addrs);
     // Vibrato blocks.
     for k in 0..insts.n {
         let (inst, kd) = insts.keys[k];
@@ -427,6 +484,8 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         let osc = match kd {
             Kind::Pulse => Osc::Pulse,
             Kind::Tri => Osc::Triangle,
+            Kind::V6 => Osc::Vrc6Pulse,
+            Kind::Saw => Osc::Saw,
             _ => continue,
         };
         let Some(r) = insts.range[k].filter(|_| has_vib(&i)) else { continue };
@@ -434,7 +493,6 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         o.set16(blocks[k], base + at as u16);
         let head = blocks[k] - I_VIB_BLOCK as usize;
         o.set(head + I_VIB_BASE as usize, r.lo as u8);
-        o.set(head + I_VIB_NOTES as usize, (r.hi - r.lo + 1) as u8);
         write_vib_block(&mut o, &i, osc, r, base)?;
         stats.table_bytes += o.len - at;
     }
@@ -442,7 +500,8 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
     // Period tables (pitch + arpeggio -> period; none: high byte $FF).
     let tables_at = o.len;
     let vib_bytes = stats.table_bytes;
-    for (k, (h, osc)) in [(H_PT_PULSE, Osc::Pulse), (H_PT_TRI, Osc::Triangle)].into_iter().enumerate() {
+    let tabs = [(h.pt_pulse, Osc::Pulse), (h.pt_tri, Osc::Triangle), (h.pt_v6, Osc::Vrc6Pulse), (h.pt_saw, Osc::Saw)];
+    for (k, (h, osc)) in tabs.into_iter().enumerate() {
         let Some(r) = ranges[k] else { continue };
         let count = (r.hi - r.lo + 1) as usize;
         if count > 256 {
@@ -460,9 +519,52 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
         o.set16(h as usize + 2, base + hi_at as u16);
         o.set(h as usize + 4, r.lo as u8);
     }
+    // The saw's rate rows: per base rate b, the rate at each volume macro
+    // value v (`Driver::apply`: (b × v + 7) / 15; at 15, b itself).
+    if n_rows > 0 {
+        o.set16(h.sawt as usize, base + o.len as u16);
+        for &b in &saw_rows[..n_rows] {
+            for v in 0..16u32 {
+                o.push(((b as u32 * v + 7) / 15) as u8)?;
+            }
+        }
+    }
     stats.table_bytes = vib_bytes + o.len - tables_at;
     stats.bytes = o.len;
+    stats.vrc6 = vrc6;
     Ok(stats)
+}
+
+/// Replaces each `EV_INST`'s index with the instrument's address, walking
+/// every lane's stream from the header.
+fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
+    for lane in 0..h.lanes as usize {
+        let hi = o.buf[h.sph as usize + lane];
+        if hi == 0 {
+            continue;
+        }
+        let mut at = (u16::from_le_bytes([o.buf[h.spl as usize + lane], hi]) - base) as usize;
+        loop {
+            match o.buf[at] {
+                EV_END => break,
+                EV_INST => {
+                    o.set16(at + 1, addrs[o.buf[at + 1] as usize]);
+                    at += 3;
+                }
+                EV_VOL | EV_WAIT => at += 2,
+                _ => at += 1,
+            }
+        }
+    }
+}
+
+/// The lane's envelope mode: the control on the 2A03 pulse and noise;
+/// constant volume (0) on the VRC6 pulse, which has no envelope.
+fn lane_env(inp: &Input, lane: usize) -> i32 {
+    match kind(lane) {
+        Kind::Pulse | Kind::Noise => inp.params.get(lane, ParamId::Envelope),
+        _ => 0,
+    }
 }
 
 /// `Song::instrument`, with `NONE` (or out of range) as the plain one.
@@ -470,29 +572,40 @@ fn song_inst(song: &Song, idx: u8) -> Instrument {
     *song.instrument(idx)
 }
 
-fn write_inst(o: &mut Out, i: &Instrument, k: Kind) -> Result<(), CompileError> {
+fn write_inst(o: &mut Out, i: &Instrument, k: Kind, vib_range: Option<Range>) -> Result<(), CompileError> {
     let start = o.len;
     let vol = k != Kind::Dmc && !i.volume.is_empty();
-    let arp = matches!(k, Kind::Pulse | Kind::Tri | Kind::Noise) && !i.arp.is_empty();
-    let duty = matches!(k, Kind::Pulse | Kind::Noise) && !i.duty.is_empty();
+    let arp = matches!(k, Kind::Pulse | Kind::Tri | Kind::Noise | Kind::V6 | Kind::Saw) && !i.arp.is_empty();
+    let duty = matches!(k, Kind::Pulse | Kind::Noise | Kind::V6) && !i.duty.is_empty();
     let rel = vol && i.volume.has_release();
-    let vib = matches!(k, Kind::Pulse | Kind::Tri) && has_vib(i);
+    let vib = matches!(k, Kind::Pulse | Kind::Tri | Kind::V6 | Kind::Saw) && has_vib(i);
     let bit = |on: bool, b: u8| if on { b } else { 0 };
     let flags = bit(vol, I_VOL) | bit(arp, I_ARP) | bit(duty, I_DUTY) | bit(rel, I_RELEASE) | bit(vib, I_VIB);
     o.push(flags)?;
-    o.push(i.arp_speed.clamp(1, crate::instrument::ARP_SPEED_MAX))?;
+    // The speed only matters with an arpeggio (the engine's fast path).
+    o.push(if arp { i.arp_speed.clamp(1, crate::instrument::ARP_SPEED_MAX) } else { 1 })?;
     let offs = o.len;
     for _ in 2..I_HEADER {
         o.push(0)?;
     }
     if vib {
-        // The phase: a sequence with no values, looping after the fade.
-        let n = vib_phases(i);
-        let lp = 2 * i.vibrato.delay;
-        o.set(offs + (I_VIB_SEQ - 2) as usize, (o.len - start) as u8);
-        o.set(start + I_VIB_PHASES as usize, n as u8);
-        for b in [NONE, (n - 1) as u8, NONE, lp, lp, NONE, 1] {
-            o.push(b)?;
+        // The phase (× 2), looping after the fade.
+        o.set(start + I_VIB_LOOP as usize, 4 * i.vibrato.delay);
+        o.set(start + I_VIB_PHASES as usize, 2 * vib_phases(i) as u8);
+        // Per phase: the same periods as every phase that can come before
+        // it (the one before; the last one too, for the loop's start).
+        o.set(start + I_VIB_SAME as usize, (o.len - start) as u8);
+        let (n, lp) = (vib_phases(i), 2 * i.vibrato.delay as usize);
+        let osc = match k {
+            Kind::Pulse => Osc::Pulse,
+            Kind::Tri => Osc::Triangle,
+            Kind::V6 => Osc::Vrc6Pulse,
+            _ => Osc::Saw,
+        };
+        let same = |a: usize, b: usize| vib_range.is_some_and(|r| (r.lo..=r.hi).all(|v| vib_period(osc, v, vib_fine(i, a)) == vib_period(osc, v, vib_fine(i, b))));
+        for ph in 0..n {
+            let s = (ph == 0 || same(ph, ph - 1)) && (ph != lp || same(ph, n - 1));
+            o.push(s as u8)?;
         }
     }
     let seqs: [(bool, &Seq); 3] = [(vol, &i.volume), (arp, &i.arp), (duty, &i.duty)];
@@ -507,9 +620,10 @@ fn write_inst(o: &mut Out, i: &Instrument, k: Kind) -> Result<(), CompileError> 
         let held = if lp != NONE && lp <= rl { lp } else { rl };
         let end_held = if lp != NONE { lp } else { last };
         let end_rel = if lp != NONE && (rl == NONE || lp > rl) { lp } else { last };
+        let (stop_h, jump_h) = if rl != NONE { (rl, held) } else { (last, end_held) };
         let relpos = if rl != NONE && rl + 1 < s.len { rl + 1 } else { NONE };
         let can_end = !(lp != NONE && rl != NONE && lp > rl);
-        for b in [rl, last, held, end_held, end_rel, relpos, can_end as u8] {
+        for b in [stop_h, jump_h, last, end_rel, relpos, can_end as u8] {
             o.push(b)?;
         }
         for &v in s.values() {
@@ -518,6 +632,7 @@ fn write_inst(o: &mut Out, i: &Instrument, k: Kind) -> Result<(), CompileError> 
                 1 if k == Kind::Noise => v.clamp(-16, 16) as u8,
                 1 => v as u8,
                 _ if k == Kind::Noise => ((v.clamp(0, 16) != 0) as u8) << 7,
+                _ if k == Kind::V6 => duty_vrc6(v.clamp(0, 16) as u8) << 4,
                 _ => duty_2a03(v.clamp(0, 16) as u8) << 6,
             };
             o.push(b)?;
@@ -529,14 +644,14 @@ fn write_inst(o: &mut Out, i: &Instrument, k: Kind) -> Result<(), CompileError> 
     Ok(())
 }
 
-/// The periods under vibrato: per phase, a row of `r`'s notes (low bytes,
-/// then high bytes; none: $FF), each exactly the driver's `period`
+/// The periods under vibrato: per phase, a row of `r`'s notes (each its
+/// low and high byte; none: $FF high), each exactly the driver's `period`
 /// (`MacroState::frame`'s float offset). Identical rows are stored once.
 fn write_vib_block(o: &mut Out, i: &Instrument, osc: Osc, r: Range, base: u16) -> Result<(), CompileError> {
     let phases = vib_phases(i);
     let notes = (r.hi - r.lo + 1) as usize;
-    if notes > 255 {
-        return Err(CompileError::Unsupported("an arpeggio range above 256 notes"));
+    if notes > 128 {
+        return Err(CompileError::Unsupported("an arpeggio range above 128 notes under vibrato"));
     }
     let ptrs = o.len;
     for _ in 0..2 * phases {
@@ -544,14 +659,12 @@ fn write_vib_block(o: &mut Out, i: &Instrument, osc: Osc, r: Range, base: u16) -
     }
     let mut rows = [0usize; 128];
     for ph in 0..phases {
-        let mac = MacroState { frames: ph as u32, ..MacroState::default() };
-        let fine = mac.frame(i).fine;
+        let fine = vib_fine(i, ph);
         let at = o.len;
         for v in r.lo..=r.hi {
-            o.push(vib_period(osc, v, fine).map_or(0, |t| t as u8))?;
-        }
-        for v in r.lo..=r.hi {
-            o.push(vib_period(osc, v, fine).map_or(0xFF, |t| (t >> 8) as u8))?;
+            let t = vib_period(osc, v, fine);
+            o.push(t.map_or(0, |t| t as u8))?;
+            o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
         }
         // The same row as an earlier phase (no vibrato yet, or a repeat): share it.
         let row = rows[..ph].iter().copied().find(|&p| o.buf[p..p + 2 * notes] == o.buf[at..at + 2 * notes]);
@@ -563,11 +676,14 @@ fn write_vib_block(o: &mut Out, i: &Instrument, osc: Osc, r: Range, base: u16) -
             None => at,
         };
         rows[ph] = row;
-        let addr = base + row as u16;
-        o.set(ptrs + ph, addr as u8);
-        o.set(ptrs + phases + ph, (addr >> 8) as u8);
+        o.set16(ptrs + 2 * ph, base + row as u16);
     }
     Ok(())
+}
+
+/// The vibrato's fine pitch at `phase` (`MacroState::frame`).
+fn vib_fine(i: &Instrument, phase: usize) -> f64 {
+    MacroState { frames: phase as u32, ..MacroState::default() }.frame(i).fine
 }
 
 /// `Driver::period` for note + arpeggio `v` with the fine offset `fine`.

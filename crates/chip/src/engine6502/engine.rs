@@ -1,15 +1,21 @@
-//! Our 6502 sound engine for the 2A03 (phase A spec §6.1), as a program
+//! Our 6502 sound engine for the 2A03 and the VRC6 (phase A spec §6.1), as a program
 //! for [`super::asm`]. Written for Cartwave from the NESdev APU pages and
 //! Cartwave's own driver (`crate::driver`, `crate::instrument`): it does on
 //! the console what `Driver::tick_lane` does in Rust, lane by lane, so the
-//! APU writes of every frame are the same writes, in the same order.
+//! APU and VRC6 writes of every frame are the same writes, in the same order.
+//!
+//! **Two builds** ([`build_for`]): the 2A03's five lanes, or eight with the
+//! VRC6's (T48): Pulse 1 and 2 ($9000-$9002, $A000-$A002: duty and mode bit,
+//! volume, 12-bit period with the enable bit) and the saw ($B000-$B002: the
+//! accumulator rate, period). The VRC6 build's INIT also writes $9003 = $00
+//! after the 2A03's power-up writes, as the driver does.
 //!
 //! Entry points, as an NSF's: **INIT** (A = song, X = region; both ignored
 //! in phase A: one song, NTSC) and **PLAY**, once per frame. The song data
 //! (`super::compile`) follows the code; its header is at [`Engine::song`].
 //!
 //! What the 6502 does each frame, per lane (Pulse 1, Pulse 2, Triangle,
-//! Noise, DMC): read the lane's events (note-on, release, hold, instrument,
+//! Noise, DMC; then VRC6 Pulse 1, Pulse 2, Saw): read the lane's events (note-on, release, hold, instrument,
 //! volume, wait); step the volume, arpeggio and duty macros (loop, release
 //! point, arpeggio speed); end a release tail when the volume macro is done;
 //! look up the period (note + arpeggio) in the song's period table; scale
@@ -31,8 +37,8 @@
 //! gives exactly the writes the full computation would.
 //!
 //! Not yet (ticket T47b): pitch macros, frame-tick automation,
-//! the song's loop, the 4-bar seek snapshots, VRC6 (T48), and leaving out
-//! the code of features a song doesn't use.
+//! the song's loop, the 4-bar seek snapshots, and leaving out the code of
+//! features a song doesn't use (beyond the VRC6's, which only its build has).
 
 use super::asm::{Addr, Am, Am::*, Asm, Label, Op::*};
 
@@ -66,63 +72,133 @@ const V_SWP: u8 = 2;
 const V_NONE: u8 = 4;
 const V_STALE: u8 = 8;
 
-/// Lane fields: 5 bytes each (one per lane, indexed by X) from `RAM`.
+/// The engine's RAM: the globals, then the lane fields (one byte per lane
+/// each, indexed by X).
 pub const RAM: u16 = 0x0300;
-const LANES: u16 = 5;
-const fn f(k: u16) -> u16 {
-    RAM + LANES * k
-}
-const F_SPL: u16 = f(0);
-const F_SPH: u16 = f(1);
-const F_WAIT: u16 = f(2);
-const F_ON: u16 = f(3);
-const F_WANT: u16 = f(4);
-const F_REL: u16 = f(5);
-const F_PITCH: u16 = f(6);
-const F_VOL: u16 = f(7);
-const F_IPL: u16 = f(8);
-const F_IPH: u16 = f(9);
-const F_PV: u16 = f(10);
-const F_PA: u16 = f(11);
-const F_PD: u16 = f(12);
-const F_HOLD: u16 = f(13);
-const F_CTL: u16 = f(14);
-const F_SWP: u16 = f(15);
-const F_PLO: u16 = f(16);
-const F_PHI: u16 = f(17);
-const F_VALID: u16 = f(18);
-const F_NIL: u16 = f(19);
-const F_NIH: u16 = f(20);
-const F_NV: u16 = f(21);
-const F_PB: u16 = f(22); // vibrato phase
-const NFIELDS: u16 = 23;
-// Globals after the lane fields.
-const G: u16 = f(NFIELDS);
-const FVOL: u16 = G;
-const FARP: u16 = G + 1;
-const FDUTY: u16 = G + 2;
-const NLO: u16 = G + 3;
-const NHI: u16 = G + 4;
-const YSAVE: u16 = G + 5;
-/// RAM bytes the engine uses outside the zero page.
-pub const RAM_BYTES: usize = (LANES * NFIELDS) as usize + 6;
+const FVOL: u16 = RAM;
+const FARP: u16 = RAM + 1;
+const FDUTY: u16 = RAM + 2;
+const NLO: u16 = RAM + 3;
+const NHI: u16 = RAM + 4;
+const FIELDS: u16 = RAM + 5;
+// The lane fields, by number.
+const F_SPL: u16 = 0;
+const F_SPH: u16 = 1;
+const F_WAIT: u16 = 2;
+const F_ON: u16 = 3;
+const F_WANT: u16 = 4;
+const F_REL: u16 = 5;
+const F_PITCH: u16 = 6;
+const F_VOL: u16 = 7; // VRC6 pulse: the note's volume; saw: its rate row
+const F_IPL: u16 = 8;
+const F_IPH: u16 = 9;
+const F_PV: u16 = 10;
+const F_PA: u16 = 11;
+const F_PD: u16 = 12;
+const F_HOLD: u16 = 13;
+const F_CTL: u16 = 14;
+const F_SWP: u16 = 15;
+const F_PLO: u16 = 16;
+const F_PHI: u16 = 17;
+const F_VALID: u16 = 18;
+const F_NIL: u16 = 19;
+const F_NIH: u16 = 20;
+const F_NV: u16 = 21;
+const F_PB: u16 = 22; // vibrato phase
+const F_FRZ: u16 = 23; // sequences that can't move until a release or note-on (`Z_*`)
+const NFIELDS: u16 = 24;
+// F_FRZ bits: the volume, arpeggio, duty and vibrato sequences.
+const Z_VOL: u8 = 1;
+const Z_ARP: u8 = 2;
+const Z_DUTY: u8 = 4;
 
-// The song header (written by `super::compile`), offsets from `song`.
-pub const H_SPL: u16 = 0;
-pub const H_SPH: u16 = 5;
-pub const H_LEVEL: u16 = 10;
-pub const H_MODE: u16 = 15;
-pub const H_DUTY: u16 = 20;
-pub const H_SWEEP: u16 = 25;
-pub const H_PT_PULSE: u16 = 30;
-pub const H_PT_TRI: u16 = 35;
-pub const H_SAMP: u16 = 40;
-pub const H_ITAB: u16 = 64;
-pub const HEADER_LEN: usize = 66;
+/// The lanes: the 2A03's five (Pulse 1, Pulse 2, Triangle, Noise, DMC),
+/// then the VRC6's three (Pulse 1, Pulse 2, Saw) in a VRC6 build.
+pub const LANES_2A03: u16 = 5;
+pub const LANES_VRC6: u16 = 8;
+
+/// RAM bytes outside the zero page for `lanes` lanes.
+pub const fn ram_bytes(lanes: u16) -> usize {
+    5 + (lanes * NFIELDS) as usize
+}
+/// RAM bytes outside the zero page, a 2A03 song's engine.
+pub const RAM_BYTES: usize = ram_bytes(LANES_2A03);
+/// RAM bytes outside the zero page, a VRC6 song's engine.
+pub const RAM_BYTES_VRC6: usize = ram_bytes(LANES_VRC6);
+
+/// A lane field's address, indexed by X.
+#[derive(Clone, Copy)]
+struct Ly {
+    n: u16,
+}
+
+impl Ly {
+    fn x(self, k: u16) -> Am {
+        abx(FIELDS + self.n * k)
+    }
+}
+
+/// The song header (written by `super::compile`): offsets from the song's
+/// address. The per-lane rows have one byte per lane; a period table is
+/// its low bytes' address, its high bytes' address and its first note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub lanes: u16,
+    /// The lane's event stream (0 in the high byte: none).
+    pub spl: u16,
+    pub sph: u16,
+    /// The channel volume (Volume control).
+    pub level: u16,
+    /// Pulse and noise: the envelope mode ($80 constant, $00 decay, $20
+    /// loop). VRC6 pulse: $80.
+    pub mode: u16,
+    /// Pulse: duty << 6. VRC6 pulse: duty << 4 ($F0: the mode bit). Noise:
+    /// the mode bit. DMC: the loop flag.
+    pub duty: u16,
+    pub sweep: u16,
+    pub pt_pulse: u16,
+    pub pt_tri: u16,
+    /// VRC6 pulse and saw period tables (VRC6 build only).
+    pub pt_v6: u16,
+    pub pt_saw: u16,
+    /// DPCM samples: control, address, length.
+    pub samp: u16,
+    /// The saw's rate rows (VRC6 build only): per row, the rate for the
+    /// volume macro's 16 values; the note's row is its offset.
+    pub sawt: u16,
+    pub len: usize,
+}
+
+impl Header {
+    pub const fn new(vrc6: bool) -> Self {
+        let n = if vrc6 { LANES_VRC6 } else { LANES_2A03 };
+        let pt = 6 * n;
+        let samp = pt + if vrc6 { 20 } else { 10 };
+        let sawt = samp + 3 * crate::samples::SAMPLE_COUNT as u16;
+        let len = sawt + if vrc6 { 2 } else { 0 };
+        Header {
+            lanes: n,
+            spl: 0,
+            sph: n,
+            level: 2 * n,
+            mode: 3 * n,
+            duty: 4 * n,
+            sweep: 5 * n,
+            pt_pulse: pt,
+            pt_tri: pt + 5,
+            pt_v6: pt + 10,
+            pt_saw: pt + 15,
+            samp,
+            sawt,
+            len: len as usize,
+        }
+    }
+}
 
 // Event bytes (super::compile writes them).
 pub const EV_NOTE_MAX: u8 = 0x7F;
 pub const EV_REL: u8 = 0x80;
+/// The instrument's address follows (low, high).
 pub const EV_INST: u8 = 0x81;
 pub const EV_VOL: u8 = 0x82;
 pub const EV_WAIT: u8 = 0x83;
@@ -139,31 +215,34 @@ pub const I_ARP: u8 = 2;
 pub const I_DUTY: u8 = 4;
 pub const I_RELEASE: u8 = 8;
 pub const I_VIB: u8 = 16;
-/// Instrument header: the vibrato phase sequence's offset (slot 5), the
-/// first note of its period block, the notes per row, the block's address
-/// (row addresses: low bytes [phases], then high bytes [phases]; a row is
-/// the period low bytes [notes], then the high bytes [notes]), the phases.
-pub const I_VIB_SEQ: u8 = 5;
+/// Instrument header, the vibrato: where its phase loops back to (× 2), the
+/// first note of its period block, the block's address (per phase, its
+/// row's address; a row is per note, the period's low and high byte), the
+/// phases (× 2).
+pub const I_VIB_LOOP: u8 = 5;
 pub const I_VIB_BASE: u8 = 6;
-pub const I_VIB_NOTES: u8 = 7;
+/// The offset of a byte per phase: 1 if its periods are those of every
+/// phase that can come before it (the vibrato then moves nothing).
+pub const I_VIB_SAME: u8 = 7;
 pub const I_VIB_BLOCK: u8 = 8;
 pub const I_VIB_PHASES: u8 = 10;
 pub const I_HEADER: u8 = 11;
-/// The release point ($FF: none).
-pub const S_REL: u8 = 0;
+/// `Seq::step` as two (stop, jump) pairs, held then released: a step at
+/// or past the stop goes to the jump, else one on. (Held: the release
+/// point, else the last step; released: the last step.) The released pair
+/// is 2 on: `F_REL` is 0 held and 2 released.
+pub const S_STOP_H: u8 = 0;
+pub const S_JUMP_H: u8 = 1;
+pub const S_STOP_R: u8 = 2;
+pub const S_JUMP_R: u8 = 3;
 /// The last step.
-pub const S_LAST: u8 = 1;
-/// Where a held note goes from the release point.
-pub const S_HELD: u8 = 2;
-/// Where it goes from the last step, held and released.
-pub const S_END_HELD: u8 = 3;
-pub const S_END_REL: u8 = 4;
+pub const S_LAST: u8 = S_STOP_R;
 /// `Seq::release_pos` ($FF: stay).
-pub const S_RELPOS: u8 = 5;
+pub const S_RELPOS: u8 = 4;
 /// 1 if the tail can finish (`Seq::finished` at the last step).
-pub const S_CAN_END: u8 = 6;
+pub const S_CAN_END: u8 = 5;
 /// The values start here.
-pub const S_DATA: u8 = 7;
+pub const S_DATA: u8 = 6;
 
 /// The assembled engine.
 pub struct Engine {
@@ -174,12 +253,21 @@ pub struct Engine {
     /// Where the song data (its header first) must be loaded: the first
     /// address after the code.
     pub song: u16,
+    /// Built for a VRC6 song (eight lanes).
+    pub vrc6: bool,
+    /// The song header's layout for this build.
+    pub head: Header,
 }
 
 impl Engine {
     /// The machine code, loaded at [`ORG`].
     pub fn code(&self) -> &[u8] {
         &self.bytes[..self.len]
+    }
+
+    /// RAM bytes outside the zero page.
+    pub fn ram_bytes(&self) -> usize {
+        ram_bytes(self.head.lanes)
     }
 }
 
@@ -193,12 +281,21 @@ fn aby(a: u16) -> Am {
     AbsY(Addr::At(a))
 }
 
-/// Builds the engine.
+/// Builds the engine for a 2A03 song.
 pub fn build() -> Engine {
+    build_for(false)
+}
+
+/// Builds the engine for a 2A03 song, or with the VRC6 (`vrc6`).
+pub fn build_for(vrc6: bool) -> Engine {
+    let h = Header::new(vrc6);
+    let ly = Ly { n: h.lanes };
+    let lanes = h.lanes as u8;
     let mut a = Asm::new(ORG);
     let a = &mut a;
     let song = a.label();
     let stab = a.label();
+    let stab16 = a.label();
     let sx = |off: u16| AbsX(Addr::L(song, off));
     let sy = |off: u16| AbsY(Addr::L(song, off));
     let sa = |off: u16| Abs(Addr::L(song, off));
@@ -229,28 +326,31 @@ pub fn build() -> Engine {
     a.i(STA, ab(0x4005));
     a.i(LDA, Imm(0x80)); // triangle linear counter halted at 0
     a.i(STA, ab(0x4008));
-    a.i(LDX, Imm(0));
     a.i(LDA, Imm(0));
+    if vrc6 {
+        a.i(STA, ab(0x9003)); // the VRC6's frequency control: normal
+    }
+    a.i(TAX, Imp);
     let clr = a.here_label();
-    a.i(STA, abx(RAM));
+    a.i(STA, abx(FIELDS));
     a.i(INX, Imp);
-    a.i(CPX, Imm((LANES * NFIELDS) as u8));
+    a.i(CPX, Imm(lanes * NFIELDS as u8));
     a.i(BNE, Rel(clr));
-    a.i(LDX, Imm(LANES as u8 - 1));
+    a.i(LDX, Imm(lanes - 1));
     let il = a.here_label();
-    a.i(LDA, sx(H_SPL));
-    a.i(STA, abx(F_SPL));
-    a.i(LDA, sx(H_SPH));
-    a.i(STA, abx(F_SPH));
+    a.i(LDA, sx(h.spl));
+    a.i(STA, ly.x(F_SPL));
+    a.i(LDA, sx(h.sph));
+    a.i(STA, ly.x(F_SPH));
     a.i(LDA, Imm(0xFF));
-    a.i(STA, abx(F_PHI));
+    a.i(STA, ly.x(F_PHI));
     a.i(DEX, Imp);
     a.i(BPL, Rel(il));
     a.i(LDX, Imm(3));
     let pt = a.here_label();
-    a.i(LDA, sx(H_PT_PULSE));
+    a.i(LDA, sx(h.pt_pulse));
     a.i(STA, ZpX(PPL));
-    a.i(LDA, sx(H_PT_TRI));
+    a.i(LDA, sx(h.pt_tri));
     a.i(STA, ZpX(PTL));
     a.i(DEX, Imp);
     a.i(BPL, Rel(pt));
@@ -258,31 +358,29 @@ pub fn build() -> Engine {
 
     // ---- PLAY: every lane, in the driver's order.
     let play = a.here();
-    for x in 0..LANES as u8 - 1 {
+    for x in 0..lanes - 1 {
         a.i(LDX, Imm(x));
         a.i(JSR, Abs(lane.into()));
     }
-    a.i(LDX, Imm(LANES as u8 - 1));
+    a.i(LDX, Imm(lanes - 1));
     a.i(JMP, Abs(lane.into())); // its RTS is PLAY's
 
     // ---- One lane (X). Events first.
     a.bind(lane);
     let go = l(a);
-    a.i(LDA, sx(H_SPH));
+    a.i(LDA, sx(h.sph));
     a.i(BNE, Rel(go));
     a.i(RTS, Imp); // a lane with no events
     a.bind(go);
     let read = l(a);
-    a.i(LDA, abx(F_WAIT));
+    a.i(LDA, ly.x(F_WAIT));
     a.i(BEQ, Rel(read));
-    a.i(DEC, abx(F_WAIT));
+    a.i(DEC, ly.x(F_WAIT));
     a.i(JMP, Abs(update.into()));
     a.bind(read);
-    a.i(LDA, Imm(0));
-    a.i(STA, Zp(T2));
-    a.i(LDA, abx(F_SPL));
+    a.i(LDA, ly.x(F_SPL));
     a.i(STA, Zp(PTR));
-    a.i(LDA, abx(F_SPH));
+    a.i(LDA, ly.x(F_SPH));
     a.i(STA, Zp(PTR + 1));
     a.i(LDY, Imm(0));
     let rloop = a.here_label();
@@ -305,72 +403,62 @@ pub fn build() -> Engine {
     a.i(JMP, Abs(save.into()));
     a.bind(ev_inst);
     a.i(LDA, IzY(PTR));
+    a.i(STA, ly.x(F_NIL));
     a.i(INY, Imp);
-    a.i(STY, ab(YSAVE));
-    a.i(ASL, Imp);
-    a.i(TAY, Imp);
-    a.i(LDA, sa(H_ITAB));
-    a.i(STA, Zp(IP));
-    a.i(LDA, sa(H_ITAB + 1));
-    a.i(STA, Zp(IP + 1));
-    a.i(LDA, IzY(IP));
-    a.i(STA, abx(F_NIL));
+    a.i(LDA, IzY(PTR));
+    a.i(STA, ly.x(F_NIH));
     a.i(INY, Imp);
-    a.i(LDA, IzY(IP));
-    a.i(STA, abx(F_NIH));
-    a.i(LDY, ab(YSAVE));
     a.i(JMP, Abs(rloop.into()));
     a.bind(ev_vol);
     a.i(LDA, IzY(PTR));
     a.i(INY, Imp);
-    a.i(STA, abx(F_NV));
+    a.i(STA, ly.x(F_NV));
     a.i(JMP, Abs(rloop.into()));
     a.bind(ev_wait);
     a.i(LDA, IzY(PTR));
     a.i(INY, Imp);
     a.i(SEC, Imp);
     a.i(SBC, Imm(1));
-    a.i(STA, abx(F_WAIT));
+    a.i(STA, ly.x(F_WAIT));
     a.i(JMP, Abs(save.into()));
     a.bind(ev_hold);
     a.i(LDA, Imm(1));
-    a.i(STA, abx(F_WANT));
+    a.i(STA, ly.x(F_WANT));
     a.i(JMP, Abs(save.into()));
     a.bind(ev_rel);
     a.i(LDA, Imm(0));
-    a.i(STA, abx(F_WANT));
+    a.i(STA, ly.x(F_WANT));
     a.i(JMP, Abs(save.into()));
+    // The stream pointer moves on by Y; then the note-on, or the update.
+    let save_ptr = |a: &mut Asm| {
+        a.i(TYA, Imp);
+        a.i(CLC, Imp);
+        a.i(ADC, Zp(PTR));
+        a.i(STA, ly.x(F_SPL));
+        a.i(LDA, Zp(PTR + 1));
+        a.i(ADC, Imm(0));
+        a.i(STA, ly.x(F_SPH));
+    };
     a.bind(ev_note);
-    a.i(STA, abx(F_PITCH));
-    a.i(LDA, Imm(1));
-    a.i(STA, Zp(T2));
-    a.bind(save);
-    a.i(TYA, Imp);
-    a.i(CLC, Imp);
-    a.i(ADC, Zp(PTR));
-    a.i(STA, abx(F_SPL));
-    a.i(LDA, Zp(PTR + 1));
-    a.i(ADC, Imm(0));
-    a.i(STA, abx(F_SPH));
-    a.i(LDA, Zp(T2));
-    let to_on = l(a);
-    a.i(BNE, Rel(to_on));
-    a.i(JMP, Abs(update.into()));
-    a.bind(to_on);
+    a.i(STA, ly.x(F_PITCH));
+    save_ptr(a);
     a.i(JMP, Abs(note_on.into()));
+    a.bind(save);
+    save_ptr(a);
+    a.i(JMP, Abs(update.into()));
 
     // ---- No note-on this frame: hold, release tail, or nothing.
     a.bind(update);
     let u1 = l(a);
-    a.i(LDA, abx(F_ON));
+    a.i(LDA, ly.x(F_ON));
     a.i(BNE, Rel(u1));
     a.i(RTS, Imp);
     a.bind(u1);
-    load_ip(a);
+    load_ip(a, ly);
     a.i(LDA, Imm(0));
     a.i(STA, Zp(DIRTY));
     let (releasing, maybe) = (l(a), l(a));
-    a.i(LDA, abx(F_WANT));
+    a.i(LDA, ly.x(F_WANT));
     a.i(BEQ, Rel(releasing));
     a.i(JSR, Abs(advance.into()));
     a.i(JMP, Abs(maybe.into()));
@@ -382,7 +470,7 @@ pub fn build() -> Engine {
     a.i(LDA, IzY(IP));
     a.i(AND, Imm(I_RELEASE));
     a.i(BEQ, Rel(to_off));
-    a.i(LDA, abx(F_REL));
+    a.i(LDA, ly.x(F_REL));
     a.i(BNE, Rel(r_adv));
     a.i(JSR, Abs(release.into()));
     a.i(JMP, Abs(r_chk.into()));
@@ -406,21 +494,21 @@ pub fn build() -> Engine {
     // ---- Note-on: the macros restart, the shadows are forgotten.
     a.bind(note_on);
     a.i(LDA, Imm(1));
-    a.i(STA, abx(F_ON));
-    a.i(STA, abx(F_WANT));
+    a.i(STA, ly.x(F_ON));
+    a.i(STA, ly.x(F_WANT));
     a.i(LDA, Imm(0));
-    for fld in [F_REL, F_PV, F_PA, F_PD, F_PB, F_HOLD, F_VALID] {
-        a.i(STA, abx(fld));
+    for fld in [F_REL, F_PV, F_PA, F_PD, F_PB, F_HOLD, F_VALID, F_FRZ] {
+        a.i(STA, ly.x(fld));
     }
     a.i(LDA, Imm(0xFF));
-    a.i(STA, abx(F_PHI));
-    a.i(LDA, abx(F_NIL));
-    a.i(STA, abx(F_IPL));
-    a.i(LDA, abx(F_NIH));
-    a.i(STA, abx(F_IPH));
-    a.i(LDA, abx(F_NV));
-    a.i(STA, abx(F_VOL));
-    load_ip(a);
+    a.i(STA, ly.x(F_PHI));
+    a.i(LDA, ly.x(F_NIL));
+    a.i(STA, ly.x(F_IPL));
+    a.i(LDA, ly.x(F_NIH));
+    a.i(STA, ly.x(F_IPH));
+    a.i(LDA, ly.x(F_NV));
+    a.i(STA, ly.x(F_VOL));
+    load_ip(a, ly);
     a.i(LDA, Imm(D_CTL | D_PER));
     a.i(STA, Zp(DIRTY));
     a.i(JMP, Abs(apply.into()));
@@ -428,44 +516,81 @@ pub fn build() -> Engine {
     // ---- Macros one frame on (MacroState::advance). DIRTY: a position moved.
     a.bind(advance);
     let (adv_arp, adv_noarp, adv_d, adv_end) = (l(a), l(a), l(a), l(a));
+    let adv_hold = l(a);
     a.i(LDY, Imm(0));
     a.i(LDA, IzY(IP));
     a.i(AND, Imm(I_VOL | I_ARP | I_DUTY | I_VIB));
     a.far(BEQ, adv_end);
+    a.i(STA, Zp(T1));
     a.i(LDY, Imm(1));
     a.i(LDA, IzY(IP));
     a.i(CMP, Imm(2));
-    a.i(BCC, Rel(adv_arp));
+    a.i(BCS, Rel(adv_hold));
+    // Every sequence frozen and no vibrato: nothing can move (the
+    // arpeggio's hold count matters only with an arpeggio, whose speed
+    // is then the instrument's; else the compiler writes 1).
+    a.i(LDA, Zp(T1));
+    a.i(CMP, ly.x(F_FRZ));
+    a.far(BEQ, adv_end);
+    a.i(JMP, Abs(adv_arp.into()));
+    a.bind(adv_hold);
     a.i(STA, Zp(T0));
-    a.i(INC, abx(F_HOLD));
-    a.i(LDA, abx(F_HOLD));
+    a.i(INC, ly.x(F_HOLD));
+    a.i(LDA, ly.x(F_HOLD));
     a.i(CMP, Zp(T0));
     a.far(BCC, adv_noarp);
     a.i(LDA, Imm(0));
-    a.i(STA, abx(F_HOLD));
+    a.i(STA, ly.x(F_HOLD));
     a.bind(adv_arp);
-    step_inline(a, 3, F_PA, D_PER, adv_noarp);
+    step_inline(a, ly, 3, F_PA, D_PER, Z_ARP, adv_noarp);
     a.bind(adv_noarp);
-    step_inline(a, 2, F_PV, D_CTL, adv_d);
+    step_inline(a, ly, 2, F_PV, D_CTL, Z_VOL, adv_d);
     a.bind(adv_d);
     let adv_v = l(a);
-    step_inline(a, 4, F_PD, D_CTL, adv_v);
+    step_inline(a, ly, 4, F_PD, D_CTL, Z_DUTY, adv_v);
     a.bind(adv_v);
-    // The vibrato's phase: MacroState::frames, looped once the fade is in.
-    step_inline(a, I_VIB_SEQ, F_PB, D_PER, adv_end);
+    // The vibrato's phase (× 2): MacroState::frames, looped once the fade is in.
+    let vb_st = l(a);
+    a.i(LDY, Imm(0));
+    a.i(LDA, IzY(IP));
+    a.i(AND, Imm(I_VIB));
+    a.i(BEQ, Rel(adv_end));
+    a.i(LDA, ly.x(F_PB));
+    a.i(CLC, Imp);
+    a.i(ADC, Imm(2));
+    a.i(LDY, Imm(I_VIB_PHASES));
+    a.i(CMP, IzY(IP));
+    a.i(BCC, Rel(vb_st));
+    a.i(LDY, Imm(I_VIB_LOOP));
+    a.i(LDA, IzY(IP));
+    a.bind(vb_st);
+    a.i(STA, ly.x(F_PB));
+    // The same periods as the phase before: the period can't change.
+    a.i(LSR, Imp);
+    a.i(CLC, Imp);
+    a.i(LDY, Imm(I_VIB_SAME));
+    a.i(ADC, IzY(IP));
+    a.i(TAY, Imp);
+    a.i(LDA, IzY(IP));
+    a.i(BNE, Rel(adv_end));
+    a.i(LDA, Imm(D_PER));
+    a.i(ORA, Zp(DIRTY));
+    a.i(STA, Zp(DIRTY));
     a.bind(adv_end);
     a.i(RTS, Imp);
 
     // ---- MacroState::release.
     a.bind(release);
     let (rl_a, rl_d, rl_end) = (l(a), l(a), l(a));
-    a.i(LDA, Imm(1));
-    a.i(STA, abx(F_REL));
-    seq_call(a, 2, F_PV, relpos, rl_a, D_CTL);
+    a.i(LDA, Imm(2));
+    a.i(STA, ly.x(F_REL));
+    a.i(LDA, Imm(0)); // released: every sequence may move again
+    a.i(STA, ly.x(F_FRZ));
+    seq_call(a, ly, 2, F_PV, relpos, rl_a, D_CTL);
     a.bind(rl_a);
-    seq_call(a, 3, F_PA, relpos, rl_d, D_PER);
+    seq_call(a, ly, 3, F_PA, relpos, rl_d, D_PER);
     a.bind(rl_d);
-    seq_call(a, 4, F_PD, relpos, rl_end, D_CTL);
+    seq_call(a, ly, 4, F_PD, relpos, rl_end, D_CTL);
     a.bind(rl_end);
     a.i(RTS, Imp);
     // Seq::release_pos: Y = offset, T1 = pos; returns A.
@@ -488,8 +613,10 @@ pub fn build() -> Engine {
     a.i(LDY, Imm(2));
     a.i(LDA, IzY(IP));
     a.i(TAY, Imp);
-    a.i(INY, Imp);
-    a.i(LDA, abx(F_PV));
+    for _ in 0..S_LAST {
+        a.i(INY, Imp);
+    }
+    a.i(LDA, ly.x(F_PV));
     a.i(CMP, IzY(IP)); // S_LAST
     a.i(BCC, Rel(dn_no));
     for _ in S_LAST..S_CAN_END {
@@ -512,15 +639,22 @@ pub fn build() -> Engine {
     a.far(BEQ, ap_tri);
     a.i(CPX, Imm(3));
     a.far(BEQ, ap_noise);
-    a.i(JMP, Abs(ap_dmc.into()));
+    let ap_v6 = l(a);
+    if vrc6 {
+        a.i(CPX, Imm(4));
+        a.far(BEQ, ap_dmc);
+        a.i(JMP, Abs(ap_v6.into()));
+    } else {
+        a.i(JMP, Abs(ap_dmc.into()));
+    }
 
     // Pulse 1 and 2.
     a.bind(ap_pulse);
-    let (pp_have, pp_wc, pp_sw, pp_ws, pp_per, pp_end) = (l(a), l(a), l(a), l(a), l(a), l(a));
-    lookup(a, PPL, PPH, sa(H_PT_PULSE + 4), vperiod, pp_have);
+    let (pp_have, pp_wc, pp_sw, pp_per, pp_end) = (l(a), l(a), l(a), l(a), l(a));
+    lookup(a, ly, Tab { lo: PPL, hi: PPH, base: sa(h.pt_pulse + 4), copy: None }, vperiod, pp_have);
     a.bind(pp_have);
     // The control byte and sweep, unless nothing they depend on moved.
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_CTL | V_SWP | V_STALE));
     a.i(CMP, Imm(V_CTL | V_SWP));
     a.i(BNE, Rel(pp_wc));
@@ -528,8 +662,8 @@ pub fn build() -> Engine {
     a.i(AND, Imm(D_CTL));
     a.far(BEQ, pp_per);
     a.bind(pp_wc);
-    frame_value(a, 2, F_PV, FVOL, Imm(15));
-    frame_value(a, 4, F_PD, FDUTY, sx(H_DUTY));
+    frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
+    frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
     a.i(JSR, Abs(volbits.into()));
     a.i(ORA, ab(FDUTY));
     a.i(STA, Zp(T0));
@@ -538,39 +672,33 @@ pub fn build() -> Engine {
     a.i(ASL, Imp);
     a.i(TAY, Imp);
     let pp_w = l(a);
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_CTL));
     a.i(BEQ, Rel(pp_w));
-    a.i(LDA, abx(F_CTL));
+    a.i(LDA, ly.x(F_CTL));
     a.i(CMP, Zp(T0));
     a.i(BEQ, Rel(pp_sw));
     a.bind(pp_w);
     a.i(LDA, Zp(T0));
     a.i(STA, aby(0x4000));
-    a.i(STA, abx(F_CTL));
-    a.i(LDA, abx(F_VALID));
+    a.i(STA, ly.x(F_CTL));
+    a.i(LDA, ly.x(F_VALID));
     a.i(ORA, Imm(V_CTL));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
+    // The sweep is the lane's constant: written once after the note-on.
     a.bind(pp_sw);
-    a.i(LDA, sx(H_SWEEP));
-    a.i(STA, Zp(T0));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_SWP));
-    a.i(BEQ, Rel(pp_ws));
-    a.i(LDA, abx(F_SWP));
-    a.i(CMP, Zp(T0));
-    a.i(BEQ, Rel(pp_end));
-    a.bind(pp_ws);
-    a.i(LDA, Zp(T0));
+    a.i(BNE, Rel(pp_end));
+    a.i(LDA, sx(h.sweep));
     a.i(STA, aby(0x4001));
-    a.i(STA, abx(F_SWP));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(ORA, Imm(V_SWP));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.bind(pp_end);
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(!V_STALE));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.bind(pp_per);
     a.i(BIT, Zp(DIRTY));
     let pp_w2 = l(a);
@@ -586,9 +714,9 @@ pub fn build() -> Engine {
     // Triangle.
     a.bind(ap_tri);
     let (t1, t_mute, t_c, t_w, t_per) = (l(a), l(a), l(a), l(a), l(a));
-    lookup(a, PTL, PTH, sa(H_PT_TRI + 4), vperiod, t1);
+    lookup(a, ly, Tab { lo: PTL, hi: PTH, base: sa(h.pt_tri + 4), copy: None }, vperiod, t1);
     a.bind(t1);
-    frame_value(a, 2, F_PV, FVOL, Imm(15));
+    frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
     a.i(LDA, ab(FVOL));
     a.i(BEQ, Rel(t_mute));
     a.i(LDA, Imm(0xFF));
@@ -597,26 +725,26 @@ pub fn build() -> Engine {
     a.i(LDA, Imm(0x80));
     a.bind(t_c);
     a.i(STA, Zp(T0));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_CTL));
     a.i(BEQ, Rel(t_w));
-    a.i(LDA, abx(F_CTL));
+    a.i(LDA, ly.x(F_CTL));
     a.i(CMP, Zp(T0));
     a.i(BEQ, Rel(t_per));
     a.i(CMP, Imm(0x80));
     a.i(BNE, Rel(t_w));
     // Unmuted: the linear counter reloads only after a $400B write.
     a.i(LDA, Imm(0xFF));
-    a.i(STA, abx(F_PHI));
+    a.i(STA, ly.x(F_PHI));
     a.i(LDA, Imm(D_CTL | D_PER));
     a.i(STA, Zp(DIRTY));
     a.bind(t_w);
     a.i(LDA, Zp(T0));
     a.i(STA, ab(0x4008));
-    a.i(STA, abx(F_CTL));
-    a.i(LDA, abx(F_VALID));
+    a.i(STA, ly.x(F_CTL));
+    a.i(LDA, ly.x(F_VALID));
     a.i(ORA, Imm(V_CTL));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.bind(t_per);
     a.i(BIT, Zp(DIRTY));
     let t_w2 = l(a);
@@ -629,32 +757,32 @@ pub fn build() -> Engine {
     // Noise.
     a.bind(ap_noise);
     // A note-on frame: no shadow yet (the control byte is always written).
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(EOR, Imm(V_CTL));
     a.i(AND, Imm(V_CTL));
     a.i(STA, Zp(T2));
-    frame_value(a, 2, F_PV, FVOL, Imm(15));
-    frame_value(a, 3, F_PA, FARP, Imm(0));
-    frame_value(a, 4, F_PD, FDUTY, sx(H_DUTY));
+    frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
+    frame_value(a, ly, 3, F_PA, FARP, Imm(0));
+    frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
     let (n_wc, n_per, n_p1, n_p2, n_ws, n_len, n_end) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
     a.i(JSR, Abs(volbits.into()));
     a.i(STA, Zp(T0));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(1));
     a.i(BEQ, Rel(n_wc));
-    a.i(LDA, abx(F_CTL));
+    a.i(LDA, ly.x(F_CTL));
     a.i(CMP, Zp(T0));
     a.i(BEQ, Rel(n_per));
     a.bind(n_wc);
     a.i(LDA, Zp(T0));
     a.i(STA, ab(0x400C));
-    a.i(STA, abx(F_CTL));
-    a.i(LDA, abx(F_VALID));
+    a.i(STA, ly.x(F_CTL));
+    a.i(LDA, ly.x(F_VALID));
     a.i(ORA, Imm(1));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.bind(n_per);
     // Period index: the note's minus the arpeggio, clamped to 0..=15.
-    a.i(LDA, abx(F_PITCH));
+    a.i(LDA, ly.x(F_PITCH));
     a.i(SEC, Imp);
     a.i(SBC, ab(FARP));
     a.i(BPL, Rel(n_p1));
@@ -666,19 +794,19 @@ pub fn build() -> Engine {
     a.bind(n_p2);
     a.i(ORA, ab(FDUTY)); // the mode bit
     a.i(STA, Zp(T0));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(2));
     a.i(BEQ, Rel(n_ws));
-    a.i(LDA, abx(F_SWP));
+    a.i(LDA, ly.x(F_SWP));
     a.i(CMP, Zp(T0));
     a.i(BEQ, Rel(n_len));
     a.bind(n_ws);
     a.i(LDA, Zp(T0));
     a.i(STA, ab(0x400E));
-    a.i(STA, abx(F_SWP));
-    a.i(LDA, abx(F_VALID));
+    a.i(STA, ly.x(F_SWP));
+    a.i(LDA, ly.x(F_VALID));
     a.i(ORA, Imm(2));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.bind(n_len);
     a.i(LDA, Zp(T2));
     a.i(BEQ, Rel(n_end));
@@ -690,23 +818,23 @@ pub fn build() -> Engine {
     // DMC: everything at the note-on; nothing while it plays.
     a.bind(ap_dmc);
     let d_end = l(a);
-    a.i(LDA, abx(F_VALID)); // set at the note-on's frame
+    a.i(LDA, ly.x(F_VALID)); // set at the note-on's frame
     a.i(BNE, Rel(d_end));
     a.i(LDA, Imm(V_CTL));
-    a.i(STA, abx(F_VALID));
-    a.i(LDA, abx(F_PITCH)); // the sample's index
+    a.i(STA, ly.x(F_VALID));
+    a.i(LDA, ly.x(F_PITCH)); // the sample's index
     a.i(STA, Zp(T0));
     a.i(ASL, Imp);
     a.i(ADC, Zp(T0));
     a.i(TAY, Imp);
-    a.i(LDA, sy(H_SAMP));
+    a.i(LDA, sy(h.samp));
     a.i(STA, ab(0x4010));
-    a.i(STA, abx(F_CTL));
+    a.i(STA, ly.x(F_CTL));
     a.i(LDA, Imm(crate::samples::START_LEVEL));
     a.i(STA, ab(0x4011));
-    a.i(LDA, sy(H_SAMP + 1));
+    a.i(LDA, sy(h.samp + 1));
     a.i(STA, ab(0x4012));
-    a.i(LDA, sy(H_SAMP + 2));
+    a.i(LDA, sy(h.samp + 2));
     a.i(STA, ab(0x4013));
     // Clear D first so setting it restarts even mid-sample.
     a.i(LDA, Imm(0x0F));
@@ -716,85 +844,165 @@ pub fn build() -> Engine {
     a.bind(d_end);
     a.i(RTS, Imp);
 
+    // ---- VRC6 (Driver::apply's VRC6 arms): Pulse 1 and 2 (X = 5, 6) and
+    // the saw (X = 7). Like the 2A03 pulse without a sweep; the registers
+    // with `wr6`, the period's high byte with the enable bit.
+    if vrc6 {
+        a.bind(ap_v6);
+        let (v_have, v_wc, v_saw, v_cmp, v_w, v_end, v_per) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
+        let pv_tab = l(a);
+        a.i(CPX, Imm(7));
+        a.far(BNE, pv_tab);
+        let t = h.pt_saw;
+        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, vperiod, v_have);
+        a.bind(pv_tab);
+        let t = h.pt_v6;
+        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, vperiod, v_have);
+        a.bind(v_have);
+        // The control byte, unless nothing it depends on moved.
+        a.i(LDA, ly.x(F_VALID));
+        a.i(AND, Imm(V_CTL | V_STALE));
+        a.i(CMP, Imm(V_CTL));
+        a.i(BNE, Rel(v_wc));
+        a.i(LDA, Zp(DIRTY));
+        a.i(AND, Imm(D_CTL));
+        a.far(BEQ, v_per);
+        a.bind(v_wc);
+        frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
+        a.i(CPX, Imm(7));
+        a.i(BEQ, Rel(v_saw));
+        // Pulse: duty | V (note × macro × channel: volbits in its
+        // constant-volume mode, the header's mode byte being $80).
+        frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
+        a.i(JSR, Abs(volbits.into()));
+        a.i(AND, Imm(0x0F));
+        a.i(ORA, ab(FDUTY));
+        a.i(JMP, Abs(v_cmp.into()));
+        // Saw: the rate, from the note's row at the volume macro's value
+        // (15 without one: the row's last byte is the note's own rate).
+        a.bind(v_saw);
+        a.i(LDA, sa(h.sawt));
+        a.i(STA, Zp(PTR));
+        a.i(LDA, sa(h.sawt + 1));
+        a.i(STA, Zp(PTR + 1));
+        a.i(LDA, ly.x(F_VOL));
+        a.i(CLC, Imp);
+        a.i(ADC, ab(FVOL));
+        a.i(TAY, Imp);
+        a.i(LDA, IzY(PTR));
+        a.bind(v_cmp);
+        a.i(STA, Zp(T0));
+        a.i(LDA, ly.x(F_VALID));
+        a.i(AND, Imm(V_CTL));
+        a.i(BEQ, Rel(v_w));
+        a.i(LDA, ly.x(F_CTL));
+        a.i(CMP, Zp(T0));
+        a.i(BEQ, Rel(v_end));
+        a.bind(v_w);
+        a.i(LDA, Zp(T0));
+        a.i(STA, ly.x(F_CTL));
+        wr6(a, 0);
+        a.i(LDA, ly.x(F_VALID));
+        a.i(ORA, Imm(V_CTL));
+        a.i(STA, ly.x(F_VALID));
+        a.bind(v_end);
+        a.i(LDA, ly.x(F_VALID));
+        a.i(AND, Imm(!V_STALE));
+        a.i(STA, ly.x(F_VALID));
+        a.bind(v_per);
+        a.i(BIT, Zp(DIRTY));
+        let v_w2 = l(a);
+        a.i(BPL, Rel(v_w2));
+        a.i(RTS, Imp); // the period written already
+        a.bind(v_w2);
+        // Driver::write_period: the low byte when it changed; the high
+        // byte (with the enable bit) when its bits did.
+        let (wp_lo, wp_hi, wp_whi, wp_end) = (l(a), l(a), l(a), l(a));
+        a.i(LDA, ly.x(F_PHI));
+        a.i(CMP, Imm(0xFF));
+        a.i(BEQ, Rel(wp_lo));
+        a.i(LDA, ly.x(F_PLO));
+        a.i(CMP, ab(NLO));
+        a.i(BEQ, Rel(wp_hi));
+        a.bind(wp_lo);
+        a.i(LDA, ab(NLO));
+        wr6(a, 1);
+        a.bind(wp_hi);
+        a.i(LDA, ly.x(F_PHI));
+        a.i(CMP, Imm(0xFF));
+        a.i(BEQ, Rel(wp_whi));
+        a.i(CMP, ab(NHI));
+        a.i(BEQ, Rel(wp_end));
+        a.bind(wp_whi);
+        a.i(LDA, ab(NHI));
+        a.i(ORA, Imm(0x80));
+        wr6(a, 2);
+        a.bind(wp_end);
+        a.i(LDA, ab(NLO));
+        a.i(STA, ly.x(F_PLO));
+        a.i(LDA, ab(NHI));
+        a.i(STA, ly.x(F_PHI));
+        a.i(RTS, Imp);
+    }
+
     // ---- Envelope bits + volume for pulse and noise (Driver::env_bits).
     a.bind(volbits);
-    let (vb2, vb_raw) = (l(a), l(a));
-    a.i(LDA, abx(F_VOL));
-    a.i(STA, Zp(T0));
-    a.i(LDA, sx(H_MODE));
-    a.i(STA, Zp(T1));
+    // F_VOL is the note's volume × 16, or (a hardware decay without a
+    // volume macro) the decay speed as is (the compiler decides).
+    let (vb_nm, vb_lvl, vb_raw) = (l(a), l(a), l(a));
     a.i(LDY, Imm(0));
     a.i(LDA, IzY(IP));
     a.i(AND, Imm(I_VOL));
-    a.i(BEQ, Rel(vb2));
-    // A volume macro: note × macro, then always × channel.
-    a.i(LDA, Zp(T0));
-    for _ in 0..4 {
-        a.i(ASL, Imp);
-    }
+    a.i(BEQ, Rel(vb_nm));
+    // A volume macro: note × macro (× 16 from the second table), then
+    // always × channel.
+    a.i(LDA, ly.x(F_VOL));
     a.i(ORA, ab(FVOL));
     a.i(TAY, Imp);
-    a.i(LDA, AbsY(stab.into()));
-    a.i(STA, Zp(T0));
-    a.i(LDA, Imm(0x80));
-    a.i(STA, Zp(T1));
-    a.bind(vb2);
-    a.i(LDA, Zp(T1));
+    a.i(LDA, AbsY(stab16.into()));
+    a.i(JMP, Abs(vb_lvl.into()));
+    a.bind(vb_nm);
+    a.i(LDA, sx(h.mode));
     a.i(BPL, Rel(vb_raw));
-    a.i(LDA, Zp(T0));
-    for _ in 0..4 {
-        a.i(ASL, Imp);
-    }
-    a.i(ORA, sx(H_LEVEL));
+    a.i(LDA, ly.x(F_VOL));
+    a.bind(vb_lvl);
+    a.i(ORA, sx(h.level));
     a.i(TAY, Imp);
     a.i(LDA, AbsY(stab.into()));
     a.i(ORA, Imm(0x30));
     a.i(RTS, Imp);
     // A hardware decay: V is its speed, unscaled.
     a.bind(vb_raw);
-    a.i(LDA, Zp(T0));
-    a.i(ORA, Zp(T1));
+    a.i(ORA, ly.x(F_VOL));
     a.i(RTS, Imp);
 
     // ---- The period under vibrato: the instrument's block, row = the
     // vibrato's phase, column = note + arpeggio. C set: none.
     a.bind(vperiod);
-    let (vp_c, vp_none) = (l(a), l(a));
+    let vp_none = l(a);
     a.i(LDY, Imm(I_VIB_BLOCK));
     a.i(LDA, IzY(IP));
     a.i(STA, Zp(T0));
     a.i(INY, Imp);
     a.i(LDA, IzY(IP));
     a.i(STA, Zp(T1));
-    a.i(LDY, abx(F_PB));
+    a.i(LDY, ly.x(F_PB)); // the phase × 2
     a.i(LDA, IzY(T0));
     a.i(STA, Zp(PTR));
-    a.i(LDY, Imm(I_VIB_PHASES));
-    a.i(LDA, IzY(IP));
-    a.i(CLC, Imp);
-    a.i(ADC, abx(F_PB));
-    a.i(TAY, Imp);
+    a.i(INY, Imp);
     a.i(LDA, IzY(T0));
     a.i(STA, Zp(PTR + 1));
     a.i(LDY, Imm(I_VIB_BASE));
-    a.i(LDA, abx(F_PITCH));
+    a.i(LDA, ly.x(F_PITCH));
     a.i(CLC, Imp);
     a.i(ADC, ab(FARP));
     a.i(SEC, Imp);
     a.i(SBC, IzY(IP));
-    a.i(STA, Zp(T0));
+    a.i(ASL, Imp);
     a.i(TAY, Imp);
     a.i(LDA, IzY(PTR));
     a.i(STA, ab(NLO));
-    a.i(LDY, Imm(I_VIB_NOTES));
-    a.i(LDA, IzY(IP));
-    a.i(CLC, Imp);
-    a.i(ADC, Zp(PTR));
-    a.i(STA, Zp(PTR));
-    a.i(BCC, Rel(vp_c));
-    a.i(INC, Zp(PTR + 1));
-    a.bind(vp_c);
-    a.i(LDY, Zp(T0));
+    a.i(INY, Imp);
     a.i(LDA, IzY(PTR));
     a.i(CMP, Imm(0xFF));
     a.i(BEQ, Rel(vp_none));
@@ -809,17 +1017,17 @@ pub fn build() -> Engine {
     // changed; the high byte only when its bits changed (a click).
     a.bind(wperiod);
     let (wp_lo, wp_hi, wp_whi, wp_end) = (l(a), l(a), l(a), l(a));
-    a.i(LDA, abx(F_PHI));
+    a.i(LDA, ly.x(F_PHI));
     a.i(CMP, Imm(0xFF));
     a.i(BEQ, Rel(wp_lo));
-    a.i(LDA, abx(F_PLO));
+    a.i(LDA, ly.x(F_PLO));
     a.i(CMP, ab(NLO));
     a.i(BEQ, Rel(wp_hi));
     a.bind(wp_lo);
     a.i(LDA, ab(NLO));
     a.i(STA, aby(0x4002));
     a.bind(wp_hi);
-    a.i(LDA, abx(F_PHI));
+    a.i(LDA, ly.x(F_PHI));
     a.i(CMP, Imm(0xFF));
     a.i(BEQ, Rel(wp_whi));
     a.i(CMP, ab(NHI));
@@ -830,9 +1038,9 @@ pub fn build() -> Engine {
     a.i(STA, aby(0x4003));
     a.bind(wp_end);
     a.i(LDA, ab(NLO));
-    a.i(STA, abx(F_PLO));
+    a.i(STA, ly.x(F_PLO));
     a.i(LDA, ab(NHI));
-    a.i(STA, abx(F_PHI));
+    a.i(STA, ly.x(F_PHI));
     a.i(RTS, Imp);
 
     // ---- Note-off (Driver::note_off).
@@ -840,10 +1048,10 @@ pub fn build() -> Engine {
     let (no_p0, no1, no2, no3, no_clr) = (l(a), l(a), l(a), l(a), l(a));
     a.i(CPX, Imm(2));
     a.i(BCS, Rel(no1));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(1));
     a.i(BEQ, Rel(no_p0));
-    a.i(LDA, abx(F_CTL));
+    a.i(LDA, ly.x(F_CTL));
     a.i(AND, Imm(0xC0)); // keep the duty
     a.bind(no_p0);
     a.i(ORA, Imm(0x30));
@@ -867,24 +1075,51 @@ pub fn build() -> Engine {
     a.i(STA, ab(0x400C));
     a.i(JMP, Abs(no_clr.into()));
     a.bind(no3);
+    if vrc6 {
+        let (no_dmc, no_saw) = (l(a), l(a));
+        a.i(CPX, Imm(4));
+        a.i(BEQ, Rel(no_dmc));
+        a.i(CPX, Imm(7));
+        a.i(BEQ, Rel(no_saw));
+        // VRC6 pulse: the control byte with V = 0, keeping the duty.
+        let no_v0 = l(a);
+        a.i(LDA, ly.x(F_VALID));
+        a.i(AND, Imm(V_CTL));
+        a.i(BEQ, Rel(no_v0));
+        a.i(LDA, ly.x(F_CTL));
+        a.i(AND, Imm(0xF0));
+        a.bind(no_v0);
+        wr6(a, 0);
+        a.i(JMP, Abs(no_clr.into()));
+        // Saw: E cleared, the accumulator held at 0.
+        a.bind(no_saw);
+        a.i(LDA, Imm(0));
+        a.i(STA, ab(0xB002));
+        a.i(JMP, Abs(no_clr.into()));
+        a.bind(no_dmc);
+    }
     // DMC: a one-shot sample finishes on its own; a looping one is stopped.
-    a.i(LDA, sx(H_DUTY));
+    a.i(LDA, sx(h.duty));
     a.i(BEQ, Rel(no_clr));
     a.i(LDA, Imm(0x0F));
     a.i(STA, ab(0x4015));
     a.bind(no_clr);
     a.i(LDA, Imm(0));
-    for fld in [F_ON, F_WANT, F_REL, F_VALID, F_PV, F_PA, F_PD, F_PB, F_HOLD] {
-        a.i(STA, abx(fld));
+    for fld in [F_ON, F_WANT, F_REL, F_VALID, F_PV, F_PA, F_PD, F_PB, F_HOLD, F_FRZ] {
+        a.i(STA, ly.x(fld));
     }
     a.i(LDA, Imm(0xFF));
-    a.i(STA, abx(F_PHI));
+    a.i(STA, ly.x(F_PHI));
     a.i(RTS, Imp);
 
-    // ---- scale_volume(a, b) at a × 16 + b.
+    // ---- scale_volume(a, b) at a × 16 + b; then the same × 16.
     a.bind(stab);
     for x in 0..=255u8 {
         a.byte(crate::instrument::scale_volume(x >> 4, x & 15));
+    }
+    a.bind(stab16);
+    for x in 0..=255u8 {
+        a.byte(crate::instrument::scale_volume(x >> 4, x & 15) << 4);
     }
 
     a.bind(song);
@@ -893,14 +1128,41 @@ pub fn build() -> Engine {
     let code = a.finish();
     let mut bytes = [0u8; super::asm::MAX_BYTES];
     bytes[..code.len()].copy_from_slice(code);
-    Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr }
+    Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h }
+}
+
+/// Stores A in the VRC6 register `off` of the lane's channel: $9000 + off
+/// (X = 5), $A000 + off (X = 6), $B000 + off (X = 7). Keeps A.
+fn wr6(a: &mut Asm, off: u16) {
+    let (a6, a7, end) = (a.label(), a.label(), a.label());
+    a.i(CPX, Imm(6));
+    a.i(BEQ, Rel(a6));
+    a.i(BCS, Rel(a7));
+    a.i(STA, ab(0x9000 + off));
+    a.i(JMP, Abs(end.into()));
+    a.bind(a6);
+    a.i(STA, ab(0xA000 + off));
+    a.i(JMP, Abs(end.into()));
+    a.bind(a7);
+    a.i(STA, ab(0xB000 + off));
+    a.bind(end);
+}
+
+/// A period table: its low and high bytes' addresses in the zero page at
+/// `lo` and `hi`, its first note at `base`; with `copy`, the four header
+/// bytes to load them from first.
+struct Tab {
+    lo: u8,
+    hi: u8,
+    base: Am,
+    copy: Option<[Am; 4]>,
 }
 
 /// IP = the lane's instrument.
-fn load_ip(a: &mut Asm) {
-    a.i(LDA, abx(F_IPL));
+fn load_ip(a: &mut Asm, ly: Ly) {
+    a.i(LDA, ly.x(F_IPL));
     a.i(STA, Zp(IP));
-    a.i(LDA, abx(F_IPH));
+    a.i(LDA, ly.x(F_IPH));
     a.i(STA, Zp(IP + 1));
 }
 
@@ -909,26 +1171,27 @@ fn load_ip(a: &mut Asm) {
 /// the arpeggio and vibrato didn't move, the period is the one last found
 /// (D_SHADOW: already written). Else from the instrument's vibrato block
 /// (`vperiod`) or the table at `lo`/`hi` (zero page) starting at `base`.
-fn lookup(a: &mut Asm, lo: u8, hi: u8, base: Am, vperiod: Label, found: Label) {
+fn lookup(a: &mut Asm, ly: Ly, tab: Tab, vperiod: Label, found: Label) {
+    let Tab { lo, hi, base, copy } = tab;
     let (look, none, plain, got) = (a.label(), a.label(), a.label(), a.label());
     a.i(LDA, Zp(DIRTY));
     a.i(AND, Imm(D_PER));
     a.i(BNE, Rel(look));
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(V_NONE));
     a.i(BNE, Rel(none));
-    a.i(LDA, abx(F_PHI));
+    a.i(LDA, ly.x(F_PHI));
     a.i(CMP, Imm(0xFF));
     a.i(BEQ, Rel(look));
     a.i(STA, ab(NHI));
-    a.i(LDA, abx(F_PLO));
+    a.i(LDA, ly.x(F_PLO));
     a.i(STA, ab(NLO));
     a.i(LDA, Zp(DIRTY));
     a.i(ORA, Imm(D_SHADOW));
     a.i(STA, Zp(DIRTY));
     a.i(JMP, Abs(found.into()));
     a.bind(look);
-    frame_value(a, 3, F_PA, FARP, Imm(0));
+    frame_value(a, ly, 3, F_PA, FARP, Imm(0));
     a.i(LDY, Imm(0));
     a.i(LDA, IzY(IP));
     a.i(AND, Imm(I_VIB));
@@ -937,7 +1200,14 @@ fn lookup(a: &mut Asm, lo: u8, hi: u8, base: Am, vperiod: Label, found: Label) {
     a.i(BCS, Rel(none));
     a.i(BCC, Rel(got));
     a.bind(plain);
-    a.i(LDA, abx(F_PITCH));
+    if let Some(src) = copy {
+        // The table's addresses from the header into `lo` and `hi`.
+        for (k, m) in src.into_iter().enumerate() {
+            a.i(LDA, m);
+            a.i(STA, Zp(if k < 2 { lo + k as u8 } else { hi + k as u8 - 2 }));
+        }
+    }
+    a.i(LDA, ly.x(F_PITCH));
     a.i(CLC, Imp);
     a.i(ADC, ab(FARP));
     a.i(SEC, Imp);
@@ -950,55 +1220,48 @@ fn lookup(a: &mut Asm, lo: u8, hi: u8, base: Am, vperiod: Label, found: Label) {
     a.i(LDA, IzY(lo));
     a.i(STA, ab(NLO));
     a.bind(got);
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(AND, Imm(!V_NONE));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.i(JMP, Abs(found.into()));
     a.bind(none);
-    a.i(LDA, abx(F_VALID));
+    a.i(LDA, ly.x(F_VALID));
     a.i(ORA, Imm(V_NONE | V_STALE));
-    a.i(STA, abx(F_VALID));
+    a.i(STA, ly.x(F_VALID));
     a.i(RTS, Imp);
 }
 
 /// One step of the sequence whose offset is at IP + `slot` (`Seq::step`),
 /// for the lane's `pos` field; if it moved, `bit` goes into DIRTY. Without
-/// the sequence, on to `skip`.
-fn step_inline(a: &mut Asm, slot: u8, pos: u16, bit: u8, skip: Label) {
-    let (s_r, s_end, s_h, got) = (a.label(), a.label(), a.label(), a.label());
+/// the sequence, or frozen (`fb` in F_FRZ), on to `skip`. A step that
+/// stays where it is will stay until the next release or note-on: frozen.
+fn step_inline(a: &mut Asm, ly: Ly, slot: u8, pos: u16, bit: u8, fb: u8, skip: Label) {
+    let (jump, store) = (a.label(), a.label());
+    a.i(LDA, ly.x(F_FRZ));
+    a.i(AND, Imm(fb));
+    a.i(BNE, Rel(skip));
     a.i(LDY, Imm(slot));
     a.i(LDA, IzY(IP));
     a.i(BEQ, Rel(skip));
+    a.i(CLC, Imp);
+    a.i(ADC, ly.x(F_REL)); // the held or the released pair
     a.i(TAY, Imp);
-    a.i(LDA, abx(F_REL));
-    a.i(BNE, Rel(s_r));
-    // Held at or past the release point ($FF: none, never reached).
-    a.i(LDA, abx(pos));
-    a.i(CMP, IzY(IP));
-    a.i(BCC, Rel(s_r));
-    a.i(INY, Imp);
-    a.i(INY, Imp);
-    a.i(LDA, IzY(IP)); // S_HELD
-    a.i(JMP, Abs(got.into()));
-    a.bind(s_r);
-    a.i(INY, Imp);
-    a.i(LDA, abx(pos));
-    a.i(CMP, IzY(IP)); // S_LAST
-    a.i(BCS, Rel(s_end));
+    a.i(LDA, ly.x(pos));
+    a.i(CMP, IzY(IP)); // the stop
+    a.i(BCS, Rel(jump));
     a.i(ADC, Imm(1)); // C clear: pos + 1
-    a.i(JMP, Abs(got.into()));
-    a.bind(s_end);
+    a.i(JMP, Abs(store.into()));
+    a.bind(jump);
     a.i(INY, Imp);
-    a.i(INY, Imp);
-    a.i(LDA, abx(F_REL));
-    a.i(BEQ, Rel(s_h));
-    a.i(INY, Imp);
-    a.bind(s_h);
-    a.i(LDA, IzY(IP)); // S_END_HELD or S_END_REL
-    a.bind(got);
-    a.i(CMP, abx(pos));
-    a.i(BEQ, Rel(skip));
-    a.i(STA, abx(pos));
+    a.i(LDA, IzY(IP)); // the jump
+    a.i(CMP, ly.x(pos));
+    a.i(BNE, Rel(store));
+    a.i(LDA, ly.x(F_FRZ));
+    a.i(ORA, Imm(fb));
+    a.i(STA, ly.x(F_FRZ));
+    a.i(JMP, Abs(skip.into()));
+    a.bind(store);
+    a.i(STA, ly.x(pos));
     a.i(LDA, Imm(bit));
     a.i(ORA, Zp(DIRTY));
     a.i(STA, Zp(DIRTY));
@@ -1007,17 +1270,17 @@ fn step_inline(a: &mut Asm, slot: u8, pos: u16, bit: u8, skip: Label) {
 /// If the instrument has the sequence whose offset is at IP + `slot`, sets
 /// the lane's `pos` field to `routine(offset in Y, pos in T1)` and `bit`
 /// in DIRTY if it moved; else skips to `skip`.
-fn seq_call(a: &mut Asm, slot: u8, pos: u16, routine: Label, skip: Label, bit: u8) {
+fn seq_call(a: &mut Asm, ly: Ly, slot: u8, pos: u16, routine: Label, skip: Label, bit: u8) {
     a.i(LDY, Imm(slot));
     a.i(LDA, IzY(IP));
     a.i(BEQ, Rel(skip));
     a.i(TAY, Imp);
-    a.i(LDA, abx(pos));
+    a.i(LDA, ly.x(pos));
     a.i(STA, Zp(T1));
     a.i(JSR, Abs(routine.into()));
-    a.i(CMP, abx(pos));
+    a.i(CMP, ly.x(pos));
     a.i(BEQ, Rel(skip));
-    a.i(STA, abx(pos));
+    a.i(STA, ly.x(pos));
     a.i(LDA, Imm(bit));
     a.i(ORA, Zp(DIRTY));
     a.i(STA, Zp(DIRTY));
@@ -1025,14 +1288,14 @@ fn seq_call(a: &mut Asm, slot: u8, pos: u16, routine: Label, skip: Label, bit: u
 
 /// `dst` = the sequence's value at the lane's `pos`, or `default` if the
 /// instrument has no such sequence (MacroState::frame).
-fn frame_value(a: &mut Asm, slot: u8, pos: u16, dst: u16, default: Am) {
+fn frame_value(a: &mut Asm, ly: Ly, slot: u8, pos: u16, dst: u16, default: Am) {
     let (def, set) = (a.label(), a.label());
     a.i(LDY, Imm(slot));
     a.i(LDA, IzY(IP));
     a.i(BEQ, Rel(def));
     a.i(CLC, Imp);
     a.i(ADC, Imm(S_DATA));
-    a.i(ADC, abx(pos));
+    a.i(ADC, ly.x(pos));
     a.i(TAY, Imp);
     a.i(LDA, IzY(IP));
     a.i(JMP, Abs(set.into()));
