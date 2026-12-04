@@ -479,6 +479,8 @@ mod native {
 
     /// The live menu bar and the items whose state changes.
     pub struct NativeMenus {
+        // Owns the menu bar; only Windows and macOS attach it to a window, so Linux never reads it.
+        #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
         menu: Menu,
         items: HashMap<String, (Cmd, MenuItem)>,
         checks: HashMap<String, (Cmd, CheckMenuItem)>,
