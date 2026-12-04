@@ -697,3 +697,68 @@ fn the_dmc_reader_fetches_a_byte_every_eight_clocks() {
     e.idle(100_000, 200_000);
     assert!(e.wants(200_000).is_none(), "stopped");
 }
+
+/// The loop event: compiled to the end of pass 2 with a loop to pass 2's
+/// first frame, the engine's pass 3 is the driver's pass 2, frame for
+/// frame (and passes 1 and 2 are the driver's own).
+#[test]
+fn the_loop_event_replays_from_the_loop_frame() {
+    let bank = bank();
+    let p1 = [Note { inst: 0, ..Note::new(0, 300, 64) }, Note { inst: 1, ..Note::new(480, 700, 67) }];
+    let tri = [Note::new(120, 600, 45)];
+    let v1 = [Note { inst: 2, ..Note::new(0, 400, 60) }];
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    lanes[LANE_TRI] = &tri;
+    lanes[LANE_V1] = &v1;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    let mut p = player(150.0);
+    p.set_loop_end(960.0);
+    p.play();
+    let mut ticks: Vec<FrameTick> = Vec::new();
+    let mut traced: Vec<Vec<(u16, u8)>> = Vec::new();
+    trace_player(&mut p, &song, 200, |t, w| {
+        ticks.push(*t);
+        traced.push(regs(w, true));
+    });
+    let wraps: Vec<usize> = (1..ticks.len()).filter(|&k| ticks[k].pos < ticks[k - 1].pos).collect();
+    let (f1, f2) = (wraps[0], wraps[1]);
+    let d = &p.driver;
+    let inp = Input { song: &song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
+    let eng = engine::build_for(uses_vrc6(&inp));
+    let mut data = std::vec![0u8; 0x8000 - (eng.song - 0x8000) as usize];
+    let st = super::compile::compile_loop(&inp, &ticks[..f2], Some(f1), eng.song, &mut data).unwrap();
+    let mut m = Box::new(Machine::new(&eng, &data[..st.bytes]));
+    for k in 0..f2 + (f2 - f1) {
+        let mut got = Vec::new();
+        if k == 0 {
+            m.call(eng.init, 0, 0).unwrap();
+            got.extend(m.writes().iter().map(|x| (x.0, x.1)));
+        }
+        m.wait_until(frame_cycle(k));
+        m.call(eng.play, 0, 0).unwrap();
+        got.extend(m.writes().iter().map(|x| (x.0, x.1)));
+        let want = if k < f2 { &traced[k] } else { &traced[k - f2 + f1] };
+        assert_eq!(&got, want, "frame {k} (passes start at {f1} and {f2})");
+    }
+}
+
+#[test]
+fn a_loop_where_a_lane_differs_is_refused() {
+    let bank = bank();
+    // Held across the loop point: its macros are elsewhere at the end.
+    let p1 = [Note { inst: 0, ..Note::new(0, 960, 64) }];
+    let mut lanes: [&[Note]; LANES] = [&[]; LANES];
+    lanes[LANE_P1] = &p1;
+    let song = Song { instruments: &bank, ..Song::plain(lanes) };
+    let mut p = player(150.0);
+    p.play();
+    let mut ticks: Vec<FrameTick> = Vec::new();
+    trace_player(&mut p, &song, 60, |t, _| ticks.push(*t));
+    let d = &p.driver;
+    let inp = Input { song: &song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
+    let mut data = std::vec![0u8; 0x4000];
+    let e = super::compile::compile_loop(&inp, &ticks, Some(10), 0x8C00, &mut data).unwrap_err();
+    assert_eq!(e, CompileError::Unsupported("a loop where a lane's state differs from the loop's start"));
+    assert!(super::compile::compile_loop(&inp, &ticks, Some(60), 0x8C00, &mut data).is_err());
+}
