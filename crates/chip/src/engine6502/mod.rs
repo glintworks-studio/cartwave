@@ -18,8 +18,9 @@
 //! the engine's APU and VRC6 writes (register, value, order) equal the Rust
 //! driver's; only their cycle within the frame differs.
 //!
-//! Offline renders and the WAV export play through it ([`console`], T49a;
-//! live playback in the editor is T49b); the
+//! Offline renders, the WAV and game exports and live playback in the
+//! editor play through it ([`console`], T49 and T49b: the editor follows the
+//! compiled run's frame ticks and seeks from snapshots); the
 //! NSF and the ROM are T50 and T51. `no_std`, no allocation.
 
 pub mod asm;

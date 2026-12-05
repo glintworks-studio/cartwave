@@ -283,6 +283,25 @@ the RF modulator path is not modelled.
     sent ~200 a second.
   - Building one for 200 clips takes ~0.1 ms on the UI thread.
   - Measured send → engine latency was ≤ 10.8 ms (one device period); dequeue → frame tick ≤ 16.64 ms.
+- **The console through our 6502 engine, live (T49b; phase A spec §6.1).** A project with a
+  hardware target plays its console in the editor as the exports play it.
+  - A worker thread compiles a *console* when the song, tempo, loop, target or a channel control
+    changes (`offline::live_console`, ~0.15–0.2 s in release for a 3,000-frame-per-pass song): the
+    song compiled over a run from its start (intro, first loop pass, second pass), that run's frame
+    ticks, and a snapshot of the engine and the driver every 32 frames and at the loop's frame.
+    The audio thread takes it with `Command::Console` (a pointer swap; the old one goes back as
+    garbage) only if it was built for the song version and controls it plays.
+  - While joined, the player's frame ticks are the run's (`Console::push_tick`), so its writes are
+    the offline run's frame for frame. Play and seek join at the first frame at or after the
+    position, from the snapshot before it: up to 31 silent PLAYs and driver ticks (~70 µs); the
+    APU registers take the engine's values where they differ. After the second pass the loop goes
+    back to its start, as the loop export's latch replays it.
+  - A tempo, loop or control change, or a new tempo map, leaves the run until the next console:
+    the driver's writes play at the tick (the same values), on the player's own clock. During
+    continuous edits the console lags by its build time.
+  - Cost (release, 512-frame callbacks, the T49a song): 15.7 µs per callback with the engine,
+    11.1 µs with the driver alone. Snapshots every 32 frames rather than every 4 bars bound a seek's
+    silent run at any tempo.
 - **Playhead (the audio clock is the master).**
   - Each callback publishes, under a seqlock: the song position of its first frame, ticks per
     frame, the callback time, and the latency (cpal's `playback − callback` plus the 0.33 ms
