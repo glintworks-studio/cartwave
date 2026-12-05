@@ -9,6 +9,8 @@
 
 use crate::alloc_check::NoAllocGuard;
 use crate::command::Command;
+use crate::console::Live;
+use chip::engine6502::console::Queued;
 use crate::mixdown::Mixdown;
 use crate::studio::Rack;
 use crate::shared::{PositionSnapshot, Shared};
@@ -33,6 +35,7 @@ const CLICK_FRAMES: u32 = 48;
 pub enum Garbage {
     Song(Box<SongSnapshot>),
     Rack(Box<Rack>),
+    Console(Box<Live>),
 }
 
 pub struct Core {
@@ -70,6 +73,13 @@ pub struct Core {
     commands_seen: u64,
     /// Serial numbers for audition notes (each one retriggers).
     preview_serial: u32,
+    /// Live playback through our 6502 engine (T49b): the timeline and the
+    /// snapshots of the console the player holds (`Command::Console`).
+    live: Option<Box<Live>>,
+    /// The timeline's next frame to queue for the player; `None`: the
+    /// player follows its own clock (stopped, not joined, or a change the
+    /// console wasn't built for).
+    live_next: Option<usize>,
 }
 
 impl Core {
@@ -106,11 +116,18 @@ impl Core {
             marker_state: 0x9E37_79B9,
             commands_seen: 0,
             preview_serial: 0,
+            live: None,
+            live_next: None,
         })
     }
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    /// The console's player (read-only: tests and probes).
+    pub fn player(&self) -> &chip::player::Player {
+        &self.mix.player
     }
 
     /// A new output sample rate (host only, with no stream running).
@@ -137,7 +154,7 @@ impl Core {
         loop {
             // A new song or rack needs a free garbage slot for the old one;
             // otherwise leave it queued until the UI has collected garbage.
-            if let Ok(Command::Song(_) | Command::Rack(_)) = self.cmds.peek() {
+            if let Ok(Command::Song(_) | Command::Rack(_) | Command::Console(_)) = self.cmds.peek() {
                 if self.garbage.slots() == 0 {
                     break;
                 }
@@ -173,29 +190,76 @@ impl Core {
                     let wait_ns = (wait as f64 / CPU_HZ_NTSC * 1e9) as u64;
                     self.shared.edit_to_tick_max_ns.fetch_max(wait_ns, Ordering::Relaxed);
                     self.shared.edits_applied.fetch_add(1, Ordering::Relaxed);
+                    // Notes don't move the timeline; a new tempo map does.
+                    self.check_live();
                 }
                 Command::Rack(r) => {
                     let old = mix.adopt_rack(r);
                     // Cannot fail: checked above.
                     let _ = self.garbage.push(Garbage::Rack(old));
                 }
+                Command::Console(mut b) => {
+                    // Where the old timeline was: a console with the same
+                    // timeline carries on at the same frame.
+                    let at = mix.player.console.as_ref().and_then(|c| c.queued_frame()).or(self.live_next);
+                    let same = self.live.as_ref().is_some_and(|l| l.timeline_id == b.timeline_id);
+                    std::mem::swap(&mut mix.player.console, &mut b.console);
+                    // The old console holds nothing on the heap: dropped here.
+                    b.console = None;
+                    if let Some(old) = self.live.replace(b) {
+                        // Cannot fail: checked above.
+                        let _ = self.garbage.push(Garbage::Console(old));
+                    }
+                    self.join_live(if same { at } else { None });
+                }
                 Command::MasterGain(g) => mix.set_master(g),
-                Command::Play => mix.player.play(),
-                Command::Stop => mix.player.stop(),
-                Command::Seek(t) => mix.player.seek(t),
-                Command::Bpm(b) => mix.player.set_bpm(b),
-                Command::LoopEnd(t) => mix.player.set_loop_end(t),
-                Command::LoopStart(t) => mix.player.set_loop_start(t),
-                Command::Preview { lane, note } => preview(&mut mix.player, &mut self.preview_serial, lane, note, false),
-                Command::Audition { lane, pitch } => preview(&mut mix.player, &mut self.preview_serial, lane, Some((pitch, None)), true),
-                Command::Mute(m) => mix.player.driver.mute = m,
-                Command::Solo(m) => mix.player.driver.solo = m,
-                Command::Param { lane, id, value } => {
-                    if (lane as usize) < LANES {
-                        mix.player.driver.params.set(lane as usize, id, value as i32)
+                Command::Play => {
+                    let from_stop = !mix.player.playing();
+                    mix.player.play();
+                    if from_stop {
+                        self.join_live(None);
                     }
                 }
-                Command::Vrc6(on) => mix.player.set_vrc6(on),
+                Command::Stop => {
+                    mix.player.stop();
+                    self.leave_live();
+                }
+                Command::Seek(t) => {
+                    mix.player.seek(t);
+                    self.join_live(None);
+                }
+                Command::Bpm(b) => {
+                    mix.player.set_bpm(b);
+                    self.check_live();
+                }
+                Command::LoopEnd(t) => {
+                    mix.player.set_loop_end(t);
+                    self.check_live();
+                }
+                Command::LoopStart(t) => {
+                    mix.player.set_loop_start(t);
+                    self.check_live();
+                }
+                Command::Preview { lane, note } => preview(&mut mix.player, &mut self.preview_serial, lane, note, false),
+                Command::Audition { lane, pitch } => preview(&mut mix.player, &mut self.preview_serial, lane, Some((pitch, None)), true),
+                Command::Mute(m) => {
+                    mix.player.driver.mute = m;
+                    self.check_live();
+                }
+                Command::Solo(m) => {
+                    mix.player.driver.solo = m;
+                    self.check_live();
+                }
+                Command::Param { lane, id, value } => {
+                    if (lane as usize) < LANES {
+                        mix.player.driver.params.set(lane as usize, id, value as i32);
+                        self.check_live();
+                    }
+                }
+                Command::Vrc6(on) => {
+                    mix.player.set_vrc6(on);
+                    self.check_live();
+                }
                 Command::Filter(m) => mix.set_filter(m),
                 Command::Gain(g) => self.gain = g,
                 Command::LaneGains(g) => mix.player.synth.set_gains(g),
@@ -205,6 +269,69 @@ impl Core {
                 Command::TestMarker(on) => self.marker = on,
             }
         }
+    }
+
+    /// Whether the live console was built for what plays now (its song,
+    /// tempo, loop and controls).
+    fn live_fits(&self) -> bool {
+        let p = &self.mix.player;
+        self.live.as_ref().is_some_and(|l| {
+            p.console.is_some() && l.version == self.song.version && l.setup == crate::console::Setup::of(p, &self.song.view())
+        })
+    }
+
+    /// Live playback joins the console's timeline (T49b, spec §6.1): at
+    /// frame `at`, or else the first one at or after the position; the
+    /// console and the driver take that frame's state from the snapshot
+    /// before it (`Player::join_console`). Only while playing what the
+    /// console was built for; otherwise the player follows its own clock.
+    fn join_live(&mut self, at: Option<usize>) {
+        self.leave_live();
+        if !self.mix.player.playing() || !self.live_fits() {
+            return;
+        }
+        let Some(live) = self.live.as_ref() else { return };
+        let p = &mut self.mix.player;
+        let Some(k) = at.filter(|&k| k < live.ticks.len()).or_else(|| live.frame_at(p.position())) else { return };
+        let s = live.snap_before(k);
+        if p.join_console(&self.song.view(), k, (s.engine.as_ref(), &s.driver), &live.ticks[s.frame..k]) {
+            self.live_next = Some(k);
+            self.shared.console_joins.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The player follows its own clock from here.
+    fn leave_live(&mut self) {
+        self.live_next = None;
+        if let Some(c) = self.mix.player.console.as_mut() {
+            c.clear_ticks();
+        }
+    }
+
+    /// After a change: the timeline stops if the console no longer fits.
+    fn check_live(&mut self) {
+        if self.live_next.is_some() && !self.live_fits() {
+            self.leave_live();
+        }
+    }
+
+    /// Queues the timeline's next ticks for the player (more than a piece
+    /// of `SCRATCH_FRAMES` uses); after the last, the loop goes back.
+    fn feed_live(&mut self) {
+        let (Some(live), Some(mut k)) = (self.live.as_ref(), self.live_next) else { return };
+        let Some(c) = self.mix.player.console.as_mut() else { return };
+        while c.queue_room() > 0 {
+            if k < live.ticks.len() {
+                c.push_tick(Queued { tick: live.ticks[k], frame: k, back: false });
+                k += 1;
+            } else if let (Some(w), true) = (live.loop_frame, c.loop_point.is_some()) {
+                c.push_tick(Queued { tick: live.ticks[w], frame: w, back: true });
+                k = w + 1;
+            } else {
+                break;
+            }
+        }
+        self.live_next = Some(k);
     }
 
     /// The test click and pilot (harness hooks) on the left channel
@@ -324,6 +451,7 @@ impl Core {
         let mut done = 0usize;
         while done < frames as usize {
             let n = (frames as usize - done).min(SCRATCH_FRAMES);
+            self.feed_live();
             let buf = &mut self.scratch[..n];
             let right = &mut self.scratch_r[..n];
             // Stereo once a studio track is panned; until then `right` is a
@@ -857,4 +985,120 @@ mod tests {
             s.max_offset
         );
     }
+    /// The reference for live playback: a fresh player set up like the
+    /// core's, `song` compiled from the top (T49's offline path), each
+    /// frame's engine writes (register, value) and the engine's register
+    /// state before each frame.
+    #[allow(clippy::type_complexity)]
+    fn offline_frames(tpl: &chip::player::Player, song: &SongSnapshot, frames: usize) -> (Vec<Vec<(u16, u8)>>, Vec<[Option<u8>; chip::engine6502::SOUND_REGS]>) {
+        let mut p = Box::new(tpl.clone());
+        p.console = Some(crate::console::build(tpl, &song.view(), frames, None).expect("compiles"));
+        let (mut writes, mut regs) = (Vec::new(), Vec::new());
+        let mut buf = [0f32; 64];
+        regs.push([None; chip::engine6502::SOUND_REGS]);
+        while writes.len() < frames {
+            let t = p.driver.ticks;
+            p.render(&song.view(), &mut buf);
+            if p.driver.ticks > t {
+                let c = p.console.as_ref().unwrap();
+                assert!(c.running(), "offline frame {}", writes.len());
+                writes.push(c.frame_writes().collect());
+                regs.push(c.regs());
+            }
+        }
+        (writes, regs)
+    }
+
+    /// T49b: live playback plays the console through our 6502 engine on the
+    /// compiled run's timeline (frame for frame the offline run's writes),
+    /// loops back to the second pass after it, joins at a seek from the
+    /// snapshot before it (the engine's registers and every later frame's
+    /// writes as from the top), and takes a new console while playing: all
+    /// inside `process`, under the allocation checker.
+    #[test]
+    fn live_playback_plays_the_engine_seeks_and_swaps_without_allocating() {
+        let (mut c, mut tx, mut grx, shared) = core();
+        let notes: Vec<(u32, u32, u8, Option<u8>)> = (0..64).map(|i| (i * 240, 200, 48 + (i % 24) as u8, None)).collect();
+        let song = || {
+            let clips: Vec<ClipInput> = [0, 1, 2, 3, 5, 6, 7].iter().map(|&lane| ClipInput { lane, start: 0, len: 64 * 240, inst: chip::instrument::NONE, notes: &notes }).collect();
+            SongSnapshot::build(clips, 1)
+        };
+        // Four bars at 150 BPM: 385 frames a pass.
+        let loop_end = 4.0 * 4.0 * 960.0;
+        let mut tpl = chip::player::Player::new(48_000.0);
+        tpl.set_vrc6(true);
+        tpl.set_loop_end(loop_end);
+        tpl.play();
+        let live = crate::console::build_live(&tpl, &song().view(), 1, crate::console::MAX_FRAMES).expect("compiles");
+        let (len, w) = (live.ticks.len(), live.loop_frame.expect("loops"));
+        assert!(len > 700 && w > 300, "{len} {w}");
+        let (want, want_regs) = offline_frames(&tpl, &song(), len);
+        // Frame n of the live run plays compiled frame `at(n)`: the second
+        // pass again after the last (the loop export's passes).
+        let at = |n: usize| if n < len { n } else { w + (n - len) % (len - w) };
+        for cmd in [Command::Vrc6(true), Command::LoopEnd(loop_end), Command::Song(Box::new(song())), Command::Console(live), Command::Play] {
+            tx.push(cmd).ok().unwrap();
+        }
+        let mut out = vec![0f32; 512 * 2];
+        // 512 frames at 48 kHz: at most one frame tick a callback.
+        let mut frames = |c: &mut Core, n: usize, from: usize| -> usize {
+            let mut k = from;
+            for _ in 0..n {
+                let t = c.player().driver.ticks;
+                c.process(&mut out, 2, 30_000_000);
+                if c.player().driver.ticks > t {
+                    let con = c.player().console.as_ref().unwrap();
+                    assert!(con.running(), "live frame {k} not the engine's: {:?}", con.stats);
+                    let got: Vec<(u16, u8)> = con.frame_writes().collect();
+                    assert_eq!(got, want[at(k)], "live frame {k} (compiled frame {})", at(k));
+                    k += 1;
+                }
+            }
+            k
+        };
+        // From the top, through the loop and back twice.
+        // 512 frames are 0.64 frame ticks.
+        let n = frames(&mut c, 2 * len * 8 / 5 + 40, 0);
+        assert!(n > 2 * len - w + 10, "{n} frames");
+        // Seeks while playing: the engine's registers before the frame, and
+        // the frames after it, are the run's from the top.
+        for pos in [100.0, 3_000.0, 7_777.0, 12_000.0, loop_end - 50.0] {
+            tx.push(Command::Seek(pos)).ok().unwrap();
+            {
+                // The seek's join runs where `process` runs it: no allocation.
+                let _g = NoAllocGuard::new();
+                c.drain_commands();
+            }
+            let k = c.live_next.expect("joined");
+            assert!(k < w && (k == 0 || c.live.as_ref().unwrap().ticks[k - 1].pos < pos) && c.live.as_ref().unwrap().ticks[k].pos >= pos);
+            assert_eq!(c.player().console.as_ref().unwrap().regs(), want_regs[k], "registers before frame {k}");
+            frames(&mut c, 60, k);
+        }
+        // A new console for the same song and timeline carries on at the
+        // frame the old one was at; the old one comes back as garbage.
+        let next = c.player().console.as_ref().unwrap().next_frame().unwrap();
+        let joins = shared.console_joins.load(Ordering::Relaxed);
+        let live2 = crate::console::build_live(&tpl, &song().view(), 1, crate::console::MAX_FRAMES).unwrap();
+        tx.push(Command::Console(live2)).ok().unwrap();
+        {
+            let _g = NoAllocGuard::new();
+            c.drain_commands();
+        }
+        assert_eq!(c.live_next, Some(next));
+        assert_eq!(shared.console_joins.load(Ordering::Relaxed), joins + 1);
+        frames(&mut c, 60, next);
+        let mut consoles = 0;
+        while let Ok(g) = grx.pop() {
+            consoles += matches!(g, Garbage::Console(_)) as usize;
+        }
+        assert_eq!(consoles, 1);
+        // A tempo change leaves the timeline (the driver's writes play, on
+        // the player's clock); a stop and a play from there joins again.
+        tx.push(Command::Bpm(120.0)).ok().unwrap();
+        c.drain_commands();
+        assert_eq!(c.live_next, None);
+        let s = c.player().console.as_ref().unwrap().stats;
+        assert_eq!(s.differed, 0, "{s:?}");
+    }
 }
+

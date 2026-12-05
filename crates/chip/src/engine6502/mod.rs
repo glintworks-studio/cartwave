@@ -371,6 +371,12 @@ impl Machine {
         self.mem.regs = s.regs;
     }
 
+    /// The last value written to each sound register (`reg_index`), INIT
+    /// and every PLAY so far (or since the snapshot loaded).
+    pub fn regs(&self) -> [Option<u8>; SOUND_REGS] {
+        self.mem.regs
+    }
+
     /// The last call's APU and VRC6 writes: (register, value, cycle from the call).
     pub fn writes(&self) -> &[(u16, u8, u32)] {
         &self.mem.log[..self.mem.n]

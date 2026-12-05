@@ -13,7 +13,8 @@
 use crate::blep::MAX_FRAMES;
 use crate::driver::{Driver, Song, Writes};
 use crate::engine6502::compile::FrameTick;
-use crate::engine6502::console::Console;
+use crate::engine6502::console::{Console, Queued, TimelineTick};
+use crate::engine6502::{reg_index, Snapshot, SOUND_REGS};
 use crate::samples;
 use crate::synth::Synth;
 use crate::tables::{CPU_CYCLES_PER_FRAME_X2, CPU_HZ_NTSC};
@@ -45,6 +46,16 @@ fn before_loop(start: f64, end: f64) -> f64 {
     let start = effective_start(start, end);
     let floor = start as u64 as f64; // no_std: no ceil
     if floor < start { floor } else { floor - 1.0 }
+}
+
+/// The sound register at `reg_index` `i`.
+fn reg_addr(i: usize) -> u16 {
+    match i {
+        0..=23 => 0x4000 + i as u16,
+        24..=27 => 0x9000 + (i - 24) as u16,
+        28..=30 => 0xA000 + (i - 28) as u16,
+        _ => 0xB000 + (i - 31) as u16,
+    }
 }
 
 /// Called by `Player::render_with` on the console's clock.
@@ -100,6 +111,9 @@ pub struct Player {
     /// play, each at its cycle, while they equal the driver's
     /// (`engine6502::console`). `None`: the driver's, at the tick.
     pub console: Option<Console>,
+    /// The last value written to each sound register (`reg_index`), by the
+    /// driver or the engine: what a seek compares the engine's state with.
+    regs: [Option<u8>; SOUND_REGS],
 }
 
 impl Player {
@@ -122,6 +136,7 @@ impl Player {
             jumped: false,
             tempo: tempo::Clock::OFF,
             console: None,
+            regs: [None; SOUND_REGS],
         };
         p.set_bpm(150.0);
         p
@@ -276,19 +291,100 @@ impl Player {
         }
     }
 
-    fn frame_tick(&mut self, song: &Song, cycle: u64) {
-        let (prev, pos, wrapped) = self.tick_positions();
+    /// The next frame tick's positions: the console's timeline's while it
+    /// has one queued and the transport plays (live playback, T49b: the
+    /// compiled ticks exactly; the clock follows them), else the clock's.
+    fn next_positions(&mut self, cycle: u64) -> (Option<f64>, f64, Option<f64>) {
+        let queued = match self.console.as_mut() {
+            Some(c) if self.playing => c.pop_tick(),
+            _ => None,
+        };
+        let Some(q) = queued else { return self.tick_positions() };
+        if q.back {
+            self.loop_back(q);
+        }
+        // The clock goes on from this tick (and from here if the timeline ends).
+        self.pos0 = q.tick.pos;
+        self.cycle0 = cycle;
+        self.jumped = false;
+        self.tempo.moved();
+        (q.tick.prev, q.tick.pos, q.tick.wrapped)
+    }
+
+    /// The song's loop goes back to frame `q.frame`: the console and the
+    /// driver take the state they had before it (the loop point).
+    #[cold]
+    fn loop_back(&mut self, q: Queued) {
+        let Some(c) = self.console.as_mut() else { return };
+        let Some(lp) = c.loop_point.as_ref() else { return };
+        let snap = lp.engine;
+        self.driver.take_play_state(&lp.driver);
+        if c.join(q.frame, Some(&snap)) {
+            let regs = c.regs();
+            self.write_changed(&regs);
+        }
+    }
+
+    /// Writes every register in `regs` whose value differs from the last
+    /// one written (`None`: leave it).
+    fn write_changed(&mut self, regs: &[Option<u8>; SOUND_REGS]) {
+        for (i, v) in regs.iter().enumerate() {
+            if let Some(v) = *v {
+                if self.regs[i] != Some(v) {
+                    self.write(reg_addr(i), v);
+                }
+            }
+        }
+    }
+
+    fn write(&mut self, a: u16, v: u8) {
+        if let Some(i) = reg_index(a) {
+            self.regs[i] = Some(v);
+        }
+        self.synth.write(a, v);
+    }
+
+    /// Seeking (spec §6.1, T49b): the console and the driver take the state
+    /// of a run from the song's start just before compiled frame `k`, from
+    /// `from` (the engine's snapshot before frame `f` and the driver's state
+    /// then; `None`: power-on, frame 0), each running silently over `ticks`
+    /// (the frames from `f` to `k`); the APU's registers take the engine's
+    /// values where they differ. The next frame tick should be frame `k`'s.
+    /// Returns whether the engine runs. Bounded work, no allocation.
+    pub fn join_console(&mut self, song: &Song, k: usize, from: (Option<&Snapshot>, &Driver), ticks: &[TimelineTick]) -> bool {
+        let Some(c) = self.console.as_mut() else { return false };
+        self.driver.take_play_state(from.1);
+        // The silent run isn't heard: the frame-tick and note-on counters
+        // (the UI's channel lights) don't count it.
+        let (ticks_run, note_ons) = (self.driver.ticks, self.driver.note_ons);
+        for t in ticks {
+            let f = t.frame_tick();
+            self.writes.clear();
+            self.driver.tick_from(song, f.prev, f.pos, f.from, true, &mut self.writes);
+        }
+        (self.driver.ticks, self.driver.note_ons) = (ticks_run, note_ons);
+        self.writes.clear();
+        if !c.join(k, from.0) {
+            return false;
+        }
+        let regs = c.regs();
+        self.write_changed(&regs);
+        true
+    }
+
+    fn frame_tick(&mut self, song: &Song, cycle: u64, (prev, pos, wrapped): (Option<f64>, f64, Option<f64>)) {
         self.jumped = false;
         self.writes.clear();
         let from = wrapped.unwrap_or(pos);
         self.driver.tick_from(song, prev, pos, from, self.playing, &mut self.writes);
         let engine = match self.console.as_mut() {
-            Some(c) => c.tick(&FrameTick { prev, pos, from, playing: self.playing }, self.writes.as_slice(), cycle).then_some(&*c),
-            None => None,
+            Some(c) => c.tick(&FrameTick { prev, pos, from, playing: self.playing }, self.writes.as_slice(), cycle),
+            None => false,
         };
-        for &(a, v) in self.writes.as_slice() {
-            if !engine.is_some_and(|c| c.covers(a)) {
-                self.synth.write(a, v);
+        for i in 0..self.writes.len() {
+            let (a, v) = self.writes.as_slice()[i];
+            if !(engine && self.console.as_ref().is_some_and(|c| c.covers(a))) {
+                self.write(a, v);
             }
         }
         self.prev_tick_pos = if self.playing { Some(pos) } else { None };
@@ -311,9 +407,9 @@ impl Player {
                 self.engine_writes_until(t);
                 self.synth.run_until(t);
                 self.sync_tempo(song);
-                let (prev, pos, wrapped) = self.tick_positions();
+                let (prev, pos, wrapped) = self.next_positions(t);
                 hook.tick(&self.synth.rom, t, prev, pos, wrapped, self.playing);
-                self.frame_tick(song, t);
+                self.frame_tick(song, t, (prev, pos, wrapped));
                 self.next_tick_x2 += CPU_CYCLES_PER_FRAME_X2;
             }
             self.engine_writes_until(end);
@@ -329,6 +425,9 @@ impl Player {
         if let Some(c) = self.console.as_mut() {
             while let Some((at, a, v)) = c.next_before(end) {
                 self.synth.run_until(at);
+                if let Some(i) = reg_index(a) {
+                    self.regs[i] = Some(v);
+                }
                 self.synth.write(a, v);
             }
         }
@@ -338,6 +437,11 @@ impl Player {
     /// authenticity A/B pass logs them, Batch 4c §4).
     pub fn tick_writes(&self) -> &[(u16, u8)] {
         self.writes.as_slice()
+    }
+
+    /// The last value written to each sound register (`engine6502::reg_index`).
+    pub fn regs(&self) -> &[Option<u8>; SOUND_REGS] {
+        &self.regs
     }
 
     /// CPU cycle of the next frame tick (for tests and latency accounting).

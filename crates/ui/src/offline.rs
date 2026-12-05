@@ -74,6 +74,29 @@ pub fn console_engine(p: &Project, m: &mut Mixdown, snap: &SongSnapshot, samples
     }
 }
 
+/// T49b, live playback through our 6502 engine: the console for the
+/// editor's audio thread (`engine::Command::Console`), `snap` compiled over
+/// a run from the song's start by a player set up as the engine's is (the
+/// project's target, tempo and channel controls, `heard`, the loop
+/// `loop_start..loop_end`), started as the offline renders start one. With
+/// no loop (`NO_LOOP_TICKS`) the run ends 2 s after the song. `None` for a
+/// studio-only project; the compiler's refusal as text. Not on the audio
+/// thread.
+pub fn live_console(p: &Project, snap: &SongSnapshot, rate: u32, heard: &[bool], loop_start: f64, loop_end: f64) -> Option<Result<Box<engine::console::Live>, String>> {
+    if p.chip == crate::target::Target::None {
+        return None;
+    }
+    let (mut m, _) = mixdown(p, rate, heard, true);
+    Start { loop_start: Some(loop_start), loop_end: Some(loop_end), seek: Some(0.0) }.play(&mut m.player);
+    let max = if loop_end >= crate::NO_LOOP_TICKS {
+        let secs = crate::tempo::seconds(p, p.loop_end_ticks as f64) + 2.0;
+        (secs * chip::tables::FRAME_HZ_NTSC) as usize
+    } else {
+        engine::console::MAX_FRAMES
+    };
+    Some(engine::console::build_live(&m.player, &snap.view(), snap.version, max).map_err(|e| format!("{e:?}")))
+}
+
 /// What is rendered: a whole mixdown, or the console's player alone.
 pub trait Source {
     fn player(&mut self) -> &mut Player;

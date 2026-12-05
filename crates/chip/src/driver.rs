@@ -247,6 +247,14 @@ impl Writes {
         }
     }
 
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+
     pub fn as_slice(&self) -> &[(u16, u8)] {
         &self.buf[..self.len]
     }
@@ -333,6 +341,18 @@ impl Driver {
             detune: [0.0; LANES],
             auto: [LaneAuto::default(); LANES],
         }
+    }
+
+    /// Live seeking (T49b): takes what `from` (the driver of a run from the
+    /// song's start) plays with: each lane's note, macros and registers'
+    /// shadows, the power-up writes made, the automation. The controls
+    /// (params, mute, solo, the VRC6), the auditions, the samples and the
+    /// counters stay this driver's.
+    pub fn take_play_state(&mut self, from: &Driver) {
+        self.lanes = from.lanes;
+        self.initialised = from.initialised;
+        self.sounding = from.sounding;
+        self.auto = from.auto;
     }
 
     /// Channel control `p` of `lane` as it plays this frame: the automation's
