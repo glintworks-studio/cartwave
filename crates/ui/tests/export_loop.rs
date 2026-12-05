@@ -4,8 +4,8 @@
 //! continuous render of the same length, at 44.1 and 48 kHz, 16 and 24 bit,
 //! for the showcase and the test song. Native 44.1 kHz rendering is checked
 //! by pitch. C2: stems have the loop's length and points; the sum of solo
-//! stems against the mix is measured (it can't be zero: the mixer is
-//! non-linear).
+//! stems against the mix is measured: the stems play the mix's console with
+//! the other channels at gain 0 (T49b), so they sum to the mix.
 
 use ui::game_export::{self as gx, Options, Range, Stems};
 use ui::state::TICKS_PER_BAR;
@@ -132,7 +132,7 @@ fn stems_share_the_loop_and_their_sum_error_is_measured() {
     let refs: Vec<&[f32]> = stems.iter().map(|s| s.as_slice()).collect();
     let (rms_db, peak_db) = gx::sum_error(&mix, &refs);
     println!("channel stems: sum - mix = {rms_db:.1} dB RMS (relative to the mix), peak {peak_db:.1} dBFS");
-    assert!(rms_db < -3.0 && rms_db > -80.0, "measurable but small: {rms_db}");
+    assert!(rms_db < -100.0, "the stems sum to the mix (T49b: the mix's console, the other channels at gain 0): {rms_db}");
     let groups = gx::default_groups();
     let g: Vec<Vec<f32>> = groups.iter().map(|g| gx::render(&p, 48_000, g.lanes, Range::Loop, 2, None).unwrap().0).collect();
     let refs: Vec<&[f32]> = g.iter().map(|s| s.as_slice()).collect();
