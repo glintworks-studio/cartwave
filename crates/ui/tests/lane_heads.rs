@@ -47,9 +47,7 @@ impl App {
             std::env::set_var("CARTWAVE_DATA_DIR", &dir);
             std::env::set_var("CARTWAVE_AUDIO", "0");
         });
-        let mut cx = Context::new();
-        cx.windows.insert(Entity::root(), WindowState::default());
-        ui::build_ui(&mut cx);
+        let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         App { cx, ev: EventManager::new(), s }
     }

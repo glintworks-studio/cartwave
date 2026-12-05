@@ -78,8 +78,7 @@ mod tests {
 
     impl Win {
         fn new(fix: bool) -> Win {
-            let mut cx = Context::new();
-            cx.windows.entry(Entity::root()).or_default();
+            let mut cx = crate::headless::context();
             if fix {
                 super::find_view_on_return(&mut cx);
             }
