@@ -24,6 +24,12 @@
 //!                         of its output vs the loopback capture, sample for
 //!                         sample; ENGINE.md §7a), scored per injected stall
 //!
+//! On Linux a run without `--inject` or `--console` ends with a judgement
+//! line (overruns, late wakes, and driver ticks from 1 s in to the end against
+//! that window's length and the buffer size;
+//! `testkit::LINUX_DROPOUT_LIMITS`) and exits 1 if it fails: PipeWire never
+//! shows a slow callback as `starved` (T74). Windows and macOS are unchanged.
+//!
 //! The "UI" here is the main thread running at ~60 Hz.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -256,6 +262,10 @@ fn main() {
     let mut frames = 0u64;
     let mut edits = 0u64;
     let mut wait_max = 0f64;
+    // T74: the tick count and time at the start of the judged window (after the
+    // stream's start-up, which takes 30-60 ms on PipeWire and plays no ticks).
+    #[cfg(target_os = "linux")]
+    let mut tick_mark: Option<(f64, u64)> = None;
     while t0.elapsed().as_secs_f64() < secs {
         let now = t0.elapsed().as_secs_f64();
         // ~60 Hz "UI" frame.
@@ -311,7 +321,26 @@ fn main() {
             e.send(Command::TestStall((ms * 1000.0) as u32));
         }
         wait_max = wait_max.max(e.pending() as f64);
+        #[cfg(target_os = "linux")]
+        if tick_mark.is_none() && t0.elapsed().as_secs_f64() >= engine::testkit::DROPOUT_TICKS_FROM_S {
+            tick_mark = Some((t0.elapsed().as_secs_f64(), e.shared().driver_ticks.load(Ordering::Relaxed)));
+        }
     }
+    // T74: on Linux the run is judged on overruns, late wakes and the tick
+    // rate (PipeWire's callbacks never show as `starved`); read as it ends.
+    #[cfg(target_os = "linux")]
+    let judged = tick_mark.filter(|_| inject.is_empty() && !console).map(|(t1, ticks1)| {
+        let sh = e.shared();
+        engine::testkit::DropoutRun {
+            secs: t0.elapsed().as_secs_f64() - t1,
+            period_frames: sh.cb_frames_max.load(Ordering::Relaxed),
+            sample_rate: e.sample_rate(),
+            ticks: sh.driver_ticks.load(Ordering::Relaxed).saturating_sub(ticks1),
+            callbacks: sh.callbacks.load(Ordering::Relaxed),
+            overrun: sh.xrun_overrun.load(Ordering::Relaxed),
+            late: sh.xrun_late.load(Ordering::Relaxed),
+        }
+    });
 
     if !injected.is_empty() {
         std::thread::sleep(Duration::from_millis(300));
@@ -420,5 +449,13 @@ fn main() {
             d.len(),
             d.iter().map(|t| format!("{t:.2}")).collect::<Vec<_>>()
         );
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(run) = judged {
+        let limits = engine::testkit::LINUX_DROPOUT_LIMITS;
+        println!("{}", run.verdict(&limits));
+        if !run.failures(&limits).is_empty() {
+            std::process::exit(1);
+        }
     }
 }
