@@ -249,3 +249,108 @@ fn s03_counts_dmc_stalls_through_the_file() {
     let x = nsf::export(&load(rel), &meta(), Format::Nsf, Mode::Warn, checker::Song::new(Target::Nes2A03)).unwrap();
     assert!(x.report.infos().any(|f| f.rule == Rule::S03));
 }
+
+/// Plays the file for `n` frames: each frame's writes (INIT's in frame 0).
+fn file_frames(file: &[u8], n: usize) -> Vec<Vec<(u16, u8)>> {
+    let mut pl = Player::load(file).unwrap();
+    pl.init().unwrap();
+    let mut out = Vec::with_capacity(n);
+    let mut first = pl.writes().to_vec();
+    for _ in 0..n {
+        pl.play().unwrap();
+        first.extend_from_slice(pl.writes());
+        out.push(std::mem::take(&mut first));
+    }
+    out
+}
+
+/// The loop point: with the project's loop on, the file plays the intro and
+/// two passes of the loop as the editor does, frame for frame, then loops
+/// to the second pass's first frame: its third pass is the editor's second,
+/// frame for frame (the driver's later passes may fall on frames slightly
+/// differently when the loop isn't a whole number of frames: counted).
+#[test]
+fn the_loop_point_replays_the_loop_through_the_file() {
+    let mut looped = 0;
+    for rel in ["docs/songs/v6/layout_0.chipdaw", "docs/batch4a/perf/piano_bench.chipdaw", "docs/songs/v6/layout_3.chipdaw", "docs/songs/v9/scale_test.chipdaw"] {
+        let mut p = load(rel);
+        p.loop_on = true;
+        let b = nsf::build(&p).unwrap_or_else(|e| panic!("{rel}: {e:?}"));
+        let Some(f1) = b.loop_from else {
+            println!("{rel}: loop not exact ({}), plays once and stops", b.loop_refused.unwrap_or("?"));
+            continue;
+        };
+        let f2 = b.frames;
+        assert_eq!(b.driver.len(), f2);
+        let f = nsf::write_nsf(&b.image, &meta());
+        let got = file_frames(&f, f2 + 2 * (f2 - f1));
+        for (k, g) in got.iter().enumerate() {
+            let want = if k < f2 { &b.driver[k] } else { &b.driver[f1 + (k - f2) % (f2 - f1)] };
+            assert_eq!(g, want, "{rel}: frame {k} (passes from {f1} and {f2})");
+        }
+        // The driver's own third pass, to see how far "exact" reaches.
+        let three = nsf::trace_driver(&p, f2 + (f2 - f1));
+        let same = (f2..f2 + (f2 - f1)).filter(|&k| three.get(k) == Some(&b.driver[k - f2 + f1])).count();
+        println!("{rel}: intro + loop to frame {f2}, loop from {f1}; the driver's pass 3: {same} of {} frames as pass 2", f2 - f1);
+        looped += 1;
+    }
+    assert!(looped > 0, "at least one corpus song loops exactly");
+}
+
+/// Stop: with the loop off, the file plays the song and its tails as the
+/// editor does, then stops: no write at all for ten seconds after.
+#[test]
+fn with_the_loop_off_the_file_plays_once_and_stops() {
+    for rel in ["docs/songs/v6/layout_0.chipdaw", "docs/songs/v9/scale_test.chipdaw"] {
+        let mut p = load(rel);
+        p.loop_on = false;
+        let b = nsf::build(&p).unwrap();
+        assert_eq!(b.loop_from, None);
+        let f = nsf::write_nsf(&b.image, &meta());
+        let extra = 600;
+        let got = file_frames(&f, b.frames + extra);
+        assert_eq!(&got[..b.frames], &b.driver[..], "{rel}");
+        let driver = nsf::trace_driver(&p, b.frames + extra);
+        for k in b.frames..b.frames + extra {
+            assert!(got[k].is_empty(), "{rel}: the file wrote {:x?} at frame {k}, after the end", got[k]);
+            assert!(driver[k].is_empty(), "{rel}: the editor still writes at frame {k}: the tail is cut");
+        }
+    }
+}
+
+/// D-03: the song data spills around the DPCM samples. A corpus song whose
+/// looped data (intro and two passes) is far larger than the room between
+/// the engine and the first sample at $C000 fits by going on after the
+/// samples; the samples stay the editor's, byte for byte, at the editor's
+/// addresses, and the file plays the driver's writes frame for frame.
+#[test]
+fn song_data_spills_around_the_samples() {
+    let rel = "docs/songs/v6/layout_3.chipdaw";
+    let mut p = load(rel);
+    p.loop_on = true;
+    let b = nsf::build(&p).unwrap();
+    assert_eq!(b.over, 0, "{rel} fits");
+    let img = &b.image;
+    assert!(!img.sample_ranges.is_empty(), "{rel} plays the DMC");
+    let first = img.sample_ranges[0].0 as usize - 0x8000;
+    assert!(img.code > first, "the data is more than the room below the first sample ({} > {first})", img.code);
+    assert!(img.code_end > img.sample_ranges.last().unwrap().1 as usize - 0x8000, "it goes on after the samples");
+    let f = nsf::write_nsf(img, &meta());
+    // The samples, byte for byte.
+    let heard = ui::tracks::audible(&p.arrangement, &p.mute, &p.solo);
+    let (m, _) = ui::offline::mixdown(&p, ui::render::SAMPLE_RATE, &heard, true);
+    let mut pl = Player::load(&f).unwrap();
+    for s in m.player.driver.samples().iter().filter(|s| s.present) {
+        let at = s.addr_reg as usize * 64;
+        for i in 0..s.len_reg as usize * 16 + 1 {
+            assert_eq!(pl.peek((0xC000 + at + i) as u16), m.player.synth.rom[at + i], "sample at ${:04X} byte {i}", 0xC000 + at);
+        }
+    }
+    // Per frame through the file, the loop included.
+    let r = through_the_file(rel, &f, &b.driver);
+    assert_eq!(r.1, r.0);
+    println!("{rel} looped: engine + song {} bytes, to ${:04X}; samples {:04X?}; {} frames identical", img.code, 0x8000 + img.code_end, img.sample_ranges, r.1);
+    // The checker agrees: no size mark.
+    let x = nsf::export(&p, &meta(), Format::Nsf, Mode::Strict, checker::Song::new(Target::FamicomVrc6)).expect("Strict exports");
+    assert!(x.report.of(Rule::S01).next().is_none() && x.report.of(Rule::D03).next().is_none());
+}

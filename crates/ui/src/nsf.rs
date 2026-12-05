@@ -7,8 +7,13 @@
 //! - $8000: the engine's code, then the song data (`Engine::song`);
 //! - $C000 + 64 A: each DPCM sample at the address the editor plays it from
 //!   (the editor's sample ROM is the window $C000-$FFFF, D-02), so the
-//!   engine's $4012/$4013 writes are the editor's. The image ends after the
-//!   last sample (or after the song data when the DMC plays nothing).
+//!   engine's $4012/$4013 writes are the editor's;
+//! - the song data spills around the samples (D-03): a channel's stream
+//!   jumps over a sample, a table or an instrument goes after it
+//!   (`compile::compile_around`). The image ends after the last sample or
+//!   the song data, whichever is later.
+//!
+//! The song's loop and stop: see [`build`].
 //!
 //! The format code is written from the NESdev wiki pages
 //! [NSF](https://www.nesdev.org/wiki/NSF) and
@@ -28,7 +33,7 @@
 //! (`tests/nsf_export.rs`) and the CPU measure for S-03.
 
 use chip::cpu6502::{Bus, Cpu};
-use chip::engine6502::compile::{compile, uses_vrc6, CompileError, FrameTick, Input};
+use chip::engine6502::compile::{compile_around, uses_vrc6, CompileError, FrameTick, Input};
 use chip::engine6502::{engine, frame_cycle, is_sound_reg, trace_player, DmcReader};
 
 use crate::checker;
@@ -75,7 +80,7 @@ pub enum Mode {
 }
 
 /// The laid-out image and what the file's header says about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     pub load: u16,
     pub init: u16,
@@ -83,14 +88,24 @@ pub struct Image {
     pub vrc6: bool,
     /// The bytes from `load`.
     pub data: Vec<u8>,
-    /// Engine code + song data, from $8000.
+    /// Engine code + song data in bytes, from $8000; the song data may
+    /// spill around the samples (D-03), so it may end past them.
     pub code: usize,
+    /// The samples' address ranges `[start, end)` (D-02: each on a 64-byte
+    /// boundary from $C000), in order; the song data goes around them.
+    pub sample_ranges: Vec<(u16, u16)>,
+    /// Where the song data ends, from $8000 (holes included).
+    pub code_end: usize,
     /// The samples' span from $C000 (0: the DMC plays nothing).
     pub samples: usize,
     /// The first sample's offset from $C000 (0 without samples).
     pub first_sample: usize,
-    /// The song's length in milliseconds (one pass, without the tail).
+    /// The song's length in milliseconds: one pass without the tail, or,
+    /// when it loops, the intro and two passes of the loop (the NSFe's `time`).
     pub length_ms: u32,
+    /// The file loops (the NSFe fades out after `length_ms`; otherwise it
+    /// stops by itself).
+    pub looping: bool,
 }
 
 /// The compiled song and the editor's reference.
@@ -103,6 +118,12 @@ pub struct Built {
     pub driver: Vec<Vec<(u16, u8)>>,
     /// Bytes over $8000-$FFFF (S-01); 0: it fits, and `image.data` holds it.
     pub over: usize,
+    /// The loop: after the last compiled frame the file plays on as from
+    /// this frame (the loop's second pass). `None`: it plays once and stops.
+    pub loop_from: Option<usize>,
+    /// The project's loop is on but the file can't loop exactly (why): it
+    /// plays once and stops.
+    pub loop_refused: Option<&'static str>,
 }
 
 /// Why an export didn't happen.
@@ -148,14 +169,30 @@ pub fn sound_writes(w: &[(u16, u8)], vrc6: bool) -> Vec<(u16, u8)> {
     w.iter().filter(|x| if vrc6 { is_sound_reg(x.0) } else { (0x4000..=0x4017).contains(&x.0) }).copied().collect()
 }
 
-/// Compiles `p` and lays out the image (no checker, no file yet).
-pub fn build(p: &Project) -> Result<Built, Refused> {
+/// The editor's playback for the export: the song's loop when it is on,
+/// else one pass past the end without wrapping (the tails ring out).
+fn start_for(p: &Project) -> Start {
+    if looping(p) {
+        Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: None }
+    } else {
+        Start { loop_end: Some(crate::NO_LOOP_TICKS), ..Default::default() }
+    }
+}
+
+fn looping(p: &Project) -> bool {
+    p.loop_on && p.loop_start_ticks < p.loop_end_ticks
+}
+
+/// The editor's driver over `frames` frame ticks as the export plays the
+/// song ([`start_for`]): the ticks and each frame's sound writes.
+/// What [`trace`] returns: the mixdown (its driver as it ended), the song,
+/// the frame ticks and each frame's writes.
+type Traced = (Box<::engine::Mixdown>, ::engine::SongSnapshot, Vec<FrameTick>, Vec<Vec<(u16, u8)>>);
+
+fn trace(p: &Project, frames: usize) -> Traced {
     let heard = crate::tracks::audible(&p.arrangement, &p.mute, &p.solo);
     let (mut m, snap) = offline::mixdown(p, crate::render::SAMPLE_RATE, &heard, true);
-    let seconds = crate::tempo::seconds(p, p.loop_end_ticks as f64);
-    let frames = (((seconds + TAIL_SECONDS).min(MAX_SECONDS)) * chip::tables::FRAME_HZ_NTSC) as usize;
-    // One pass: past the end without wrapping (the loop event is T47b).
-    Start { loop_end: Some(crate::NO_LOOP_TICKS), ..Default::default() }.play(&mut m.player);
+    start_for(p).play(&mut m.player);
     let song = snap.view();
     let mut ticks: Vec<FrameTick> = Vec::with_capacity(frames);
     let mut traced: Vec<Vec<(u16, u8)>> = Vec::with_capacity(frames);
@@ -163,73 +200,177 @@ pub fn build(p: &Project) -> Result<Built, Refused> {
         ticks.push(*t);
         traced.push(w.to_vec());
     });
+    (m, snap, ticks, traced)
+}
+
+/// The editor's sound writes per frame, as [`Built::driver`] holds them,
+/// for any number of frames (past the compiled ones: what the editor plays
+/// after the file's end or loop).
+pub fn trace_driver(p: &Project, frames: usize) -> Vec<Vec<(u16, u8)>> {
+    let (m, snap, _, traced) = trace(p, frames);
+    let d = &m.player.driver;
+    let song = snap.view();
+    let inp = Input { song: &song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
+    let vrc6 = uses_vrc6(&inp);
+    traced.iter().map(|w| sound_writes(w, vrc6)).collect()
+}
+
+/// Compiles `p` and lays out the image (no checker, no file yet).
+///
+/// **Loop and stop.** With the project's loop on, the compiled frames are
+/// the intro and two passes of the loop, and each channel's stream ends in
+/// a loop to the second pass's first frame (`compile_loop`): the file plays
+/// the editor's first two passes frame for frame, then the second again and
+/// again. The second pass, not the first, because the first pass's start
+/// follows the intro (or the song's start) and the second's follows the
+/// loop's end, as every later pass does. When a channel's state at the end
+/// differs from the loop's start (a note held across the loop point), the
+/// loop can't be exact: the file plays once and stops, and `loop_refused`
+/// says why. With the loop off, the song plays once, its tails ring out
+/// ([`TAIL_SECONDS`]) and every stream ends: the file writes nothing more.
+pub fn build(p: &Project) -> Result<Built, Refused> {
+    build_with(p, 0)
+}
+
+/// [`build`], keeping the last `reserve` bytes below $10000 free of song
+/// data (a ROM's player shell and vectors), unless a sample is there.
+pub fn build_with(p: &Project, reserve: usize) -> Result<Built, Refused> {
+    let seconds = crate::tempo::seconds(p, p.loop_end_ticks as f64);
+    let fps = chip::tables::FRAME_HZ_NTSC;
+    let max = (MAX_SECONDS * fps) as usize;
+    let (frames, length_ms) = if looping(p) {
+        let lp = seconds - crate::tempo::seconds(p, p.loop_start_ticks as f64);
+        // Past the second wrap (found below), a few frames to spare.
+        (((seconds + lp) * fps) as usize + 4, ((seconds + lp) * 1000.0).round() as u32)
+    } else {
+        ((((seconds + TAIL_SECONDS).min(MAX_SECONDS)) * fps) as usize, (seconds * 1000.0).round() as u32)
+    };
+    let (m, snap, mut ticks, mut traced) = trace(p, frames.min(max));
+    let mut loop_from = None;
+    if looping(p) {
+        let wraps: Vec<usize> = (1..ticks.len()).filter(|&k| ticks[k].pos < ticks[k - 1].pos).collect();
+        let [f1, f2, ..] = wraps[..] else {
+            return Err(Refused::Unsupported("a loop longer than the export's limit"));
+        };
+        ticks.truncate(f2);
+        traced.truncate(f2);
+        loop_from = Some(f1);
+    }
+    let frames = ticks.len();
+    let song = snap.view();
     let d = &m.player.driver;
     let inp = Input { song: &song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
     let vrc6 = uses_vrc6(&inp);
     let eng = engine::build_for(vrc6);
     let code_len = (eng.song - LOAD) as usize;
-    // The song data's room: up to $FFFF (the compiler's addresses are 16-bit).
-    let mut buf = vec![0u8; CAPACITY - code_len];
-    let stats = match compile(&inp, &ticks, eng.song, &mut buf) {
-        // Over: measured again at base 0 with 64 KB of room (the data's size
-        // doesn't depend on its address: pointers are two bytes), so the
-        // bytes over are exact; this pass's data is never written.
-        Err(CompileError::TooBig) => compile(&inp, &ticks, 0, &mut vec![0u8; 0xFFFF]).map_err(compile_error)?,
-        r => r.map_err(compile_error)?,
-    };
-    let code = code_len + stats.bytes;
-
     // The samples the DMC can play: every present one when the DMC lane
     // is heard and has notes (the song's sample table names them all).
+    // They stay at the editor's addresses (so the engine's $4012 writes are
+    // the editor's); the song data goes around them (D-03).
     let dmc = chip::driver::LANE_DMC;
     let dmc_plays = !song.lanes[dmc].is_empty() && heard_lane(d.mute, d.solo, dmc);
-    let mut lo = usize::MAX;
-    let mut hi = 0usize;
+    let mut ranges: Vec<(u16, u16)> = Vec::new();
     if dmc_plays {
         for s in d.samples().iter().filter(|s| s.present) {
-            let at = s.addr_reg as usize * 64;
-            lo = lo.min(at);
-            hi = hi.max(at + s.len_reg as usize * 16 + 1);
+            let at = SAMPLE_BASE as u32 + s.addr_reg as u32 * 64;
+            let end = (at + s.len_reg as u32 * 16 + 1).min(0x10000);
+            ranges.push((at as u16, (end - 1) as u16));
         }
     }
-    let samples = hi;
-    let base = (SAMPLE_BASE - LOAD) as usize;
-    let end = if samples > 0 { base + samples } else { code };
-    let first_sample = if samples > 0 { lo } else { 0 };
-    let over = layout_over(code, samples, first_sample);
-    let driver = traced.iter().map(|w| sound_writes(w, vrc6)).collect();
-    let length_ms = (seconds * 1000.0).round() as u32;
-    if over > 0 {
-        let image = Image { load: LOAD, init: eng.init, play: eng.play, vrc6, data: Vec::new(), code, samples, first_sample, length_ms };
-        return Ok(Built { image, frames, driver, over });
+    ranges.sort_unstable();
+    // Merged; `end` inclusive while merging ($FFFF fits a u16).
+    let mut merged: Vec<(u16, u16)> = Vec::new();
+    for (a, b) in ranges {
+        match merged.last_mut() {
+            Some(m) if a as u32 <= m.1 as u32 + 1 => m.1 = m.1.max(b),
+            _ => merged.push((a, b)),
+        }
     }
+    let sample_bytes: usize = merged.iter().map(|&(a, b)| (b - a) as usize + 1).sum();
+    let (samples, first_sample) = match (merged.first(), merged.last()) {
+        (Some(f), Some(l)) => ((l.1 - SAMPLE_BASE) as usize + 1, (f.0 - SAMPLE_BASE) as usize),
+        _ => (0, 0),
+    };
+    // The compiler's holes: `[start, end)`; the data's room ends at $FFFF.
+    let mut holes: Vec<(u16, u16)> = merged.iter().map(|&(a, b)| (a, b.saturating_add(1))).collect();
+    let top = (0x10000 - reserve.min(CAPACITY)) as u32;
+    if reserve > 0 && !merged.iter().any(|&(_, b)| b as u32 >= top) {
+        holes.push((top as u16, 0xFFFF));
+    }
+    let room = 0xFFFF - eng.song as usize;
+    let mut buf = vec![0u8; room];
+    let mut loop_refused = None;
+    let run = |from: Option<usize>, buf: &mut [u8]| compile_around(&inp, &ticks, from, eng.song, &holes, buf);
+    let compiled = match run(loop_from, &mut buf) {
+        Err(CompileError::Unsupported(why)) if loop_from.is_some() => {
+            // Not exact as a loop: once, then stop (the frames compiled
+            // end after the second pass; the streams end there).
+            loop_refused = Some(why);
+            loop_from = None;
+            run(None, &mut buf)
+        }
+        r => r,
+    };
+    let driver = traced.iter().map(|w| sound_writes(w, vrc6)).collect();
+    let looping = loop_from.is_some();
+    let mut image = Image { load: LOAD, init: eng.init, play: eng.play, vrc6, data: Vec::new(), code: 0, sample_ranges: holes_of(&merged), code_end: 0, samples, first_sample, length_ms, looping };
+    let stats = match compiled {
+        Ok(st) => st,
+        Err(CompileError::TooBig) => {
+            // Over: the data measured with 64 KB of room and no holes (its
+            // size doesn't depend on its address: pointers are two bytes);
+            // the bytes over are at least engine + song + samples - 32 KB
+            // (and 1 when only the gaps between samples are too small).
+            let st = compile_around(&inp, &ticks, loop_from, 0, &[], &mut vec![0u8; 0xFFFF]).map_err(compile_error)?;
+            image.code = code_len + st.bytes;
+            let over = layout_over(image.code + reserve, sample_bytes).max(1);
+            return Ok(Built { image, frames, driver, over, loop_from, loop_refused });
+        }
+        Err(e) => return Err(compile_error(e)),
+    };
+    // Engine + song bytes without the holes inside the data's extent.
+    let code_end = code_len + stats.bytes;
+    let in_holes: usize = holes.iter().map(|&(a, b)| {
+        let (a, b) = ((a - LOAD) as usize, (b - LOAD) as usize);
+        b.min(code_end).saturating_sub(a.max(code_len))
+    }).sum();
+    image.code = code_end - in_holes;
+    image.code_end = code_end;
+    let end = code_end.max(if samples > 0 { (SAMPLE_BASE - LOAD) as usize + samples } else { 0 });
     let mut data = vec![0u8; end];
     data[..code_len].copy_from_slice(eng.code());
-    data[code_len..code].copy_from_slice(&buf[..stats.bytes]);
+    data[code_len..code_end].copy_from_slice(&buf[..stats.bytes]);
+    // The holes hold nothing of the song's: zero, then the samples.
+    for &(a, b) in &holes {
+        let (a, b) = ((a - LOAD) as usize, ((b - LOAD) as usize).min(end));
+        if a < b {
+            data[a..b].fill(0);
+        }
+    }
     if samples > 0 {
         let rom = &m.player.synth.rom;
+        let base = (SAMPLE_BASE - LOAD) as usize;
         for s in d.samples().iter().filter(|s| s.present) {
             let at = s.addr_reg as usize * 64;
-            let n = s.len_reg as usize * 16 + 1;
+            let n = (s.len_reg as usize * 16 + 1).min(0x4000 - at);
             data[base + at..base + at + n].copy_from_slice(&rom[at..at + n]);
         }
     }
-    let image = Image { load: LOAD, init: eng.init, play: eng.play, vrc6, data, code, samples, first_sample, length_ms };
-    Ok(Built { image, frames, driver, over: 0 })
+    image.data = data;
+    Ok(Built { image, frames, driver, over: 0, loop_from, loop_refused })
 }
 
-/// Bytes over the layout (S-01, D-03): engine + song from $8000 must end
-/// before the first sample (`first`, its offset from $C000) when there are
-/// samples (`samples`: their span from $C000), and everything inside
-/// $8000-$FFFF. 0: it fits.
-pub fn layout_over(code: usize, samples: usize, first: usize) -> usize {
-    let base = (SAMPLE_BASE - LOAD) as usize;
-    if samples == 0 {
-        return code.saturating_sub(CAPACITY);
-    }
-    let into_samples = code.saturating_sub(base + first);
-    let past_end = (base + samples).saturating_sub(CAPACITY);
-    into_samples.max(past_end)
+/// `[start, end)` ranges from inclusive ones, saturating at $FFFF.
+fn holes_of(r: &[(u16, u16)]) -> Vec<(u16, u16)> {
+    r.iter().map(|&(a, b)| (a, b.saturating_add(1))).collect()
+}
+
+/// Bytes over $8000-$FFFF (S-01, D-03): engine + song (`code`) and the
+/// samples (`sample_bytes`) share the 32 KB, the song data spilling around
+/// the samples. 0: they fit (the compiler then places the data exactly; a
+/// gap between samples too small for a table can cost a few bytes more).
+pub fn layout_over(code: usize, sample_bytes: usize) -> usize {
+    (code + sample_bytes).saturating_sub(CAPACITY)
 }
 
 /// The driver's own mute/solo rule for one lane (bit per lane).
@@ -320,7 +461,8 @@ pub fn write_nsfe(img: &Image, meta: &Meta) -> Vec<u8> {
     cstr(&mut tlbl, &meta.title);
     chunk(&mut f, b"tlbl", &tlbl);
     chunk(&mut f, b"time", &(img.length_ms.min(i32::MAX as u32) as i32).to_le_bytes());
-    chunk(&mut f, b"fade", &FADE_MS.to_le_bytes());
+    // A looping file fades out after `time`; one that stops needs none.
+    chunk(&mut f, b"fade", &(if img.looping { FADE_MS } else { 0 }).to_le_bytes());
     chunk(&mut f, b"NEND", &[]);
     f
 }
@@ -329,14 +471,19 @@ pub fn write_nsfe(img: &Image, meta: &Meta) -> Vec<u8> {
 // Warn and Strict
 // ----------------------------------------------------------------------------
 
-/// The checker's size numbers for this image (S-01, D-03). The samples
-/// stay at the editor's addresses and the song data is one block from the
-/// engine's end, so the samples reserve the window from the first sample to
-/// $FFFF: with that as `samples`, the checker's "code + samples over 32 KB"
-/// is exactly [`layout_over`] (the editor's sample window never passes $FFFF).
+/// The checker's size numbers for this image (S-01, D-03): engine + song
+/// bytes and the samples' bytes, which share $8000-$FFFF (the song data
+/// spills around the samples), so the checker's "code + samples over
+/// 32 KB" is [`layout_over`].
 pub fn export_size(img: &Image) -> checker::ExportSize {
-    let reserved = if img.samples > 0 { (0x10000 - SAMPLE_BASE as usize) - img.first_sample } else { 0 };
-    checker::ExportSize { kind: checker::ExportKind::Nsf, code: img.code as u32, samples: reserved as u32 }
+    checker::ExportSize { kind: checker::ExportKind::Nsf, code: img.code as u32, samples: img.sample_bytes() as u32 }
+}
+
+impl Image {
+    /// The bytes the samples take.
+    pub fn sample_bytes(&self) -> usize {
+        self.sample_ranges.iter().map(|&(a, b)| (b - a) as usize).sum()
+    }
 }
 
 /// Exports `p`: builds the image, plays the file on our core for the CPU

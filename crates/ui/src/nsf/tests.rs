@@ -5,7 +5,7 @@
 use super::*;
 
 fn image(vrc6: bool) -> Image {
-    Image { load: 0x8000, init: 0x8123, play: 0x8456, vrc6, data: vec![0xEA, 0x60, 0x00, 0xFF], code: 4, samples: 0, first_sample: 0, length_ms: 61_234 }
+    Image { load: 0x8000, init: 0x8123, play: 0x8456, vrc6, data: vec![0xEA, 0x60, 0x00, 0xFF], code: 4, code_end: 4, length_ms: 61_234, looping: true, ..Image::default() }
 }
 
 fn meta() -> Meta {
@@ -99,19 +99,14 @@ fn nsfe_without_vrc6_has_no_expansion_and_keeps_utf8_text() {
 }
 
 #[test]
-fn layout_limits_at_32_kb_and_the_sample_window() {
+fn layout_limits_at_32_kb_shared_with_the_samples() {
     // No samples: the code may fill $8000-$FFFF exactly; one byte more is over.
-    assert_eq!(layout_over(0x8000, 0, 0), 0);
-    assert_eq!(layout_over(0x8001, 0, 0), 1);
-    // Samples from $C000: the code must end at $C000 (the first sample's start).
-    assert_eq!(layout_over(0x4000, 0x401, 0), 0);
-    assert_eq!(layout_over(0x4001, 0x401, 0), 1);
-    // The first sample at $C000 + 64 * 96 (the user area): code may use the gap.
-    assert_eq!(layout_over(0x4000 + 96 * 64, 0x4000, 96 * 64), 0);
-    assert_eq!(layout_over(0x4000 + 96 * 64 + 10, 0x4000, 96 * 64), 10);
-    // The window's last sample ends at $FFFF: fits; never past it.
-    assert_eq!(layout_over(0x100, 0x4000, 0), 0);
-    assert_eq!(layout_over(0x100, 0x4001, 0), 1);
+    assert_eq!(layout_over(0x8000, 0), 0);
+    assert_eq!(layout_over(0x8001, 0), 1);
+    // With samples the song data spills around them (D-03): only the sum counts.
+    assert_eq!(layout_over(0x4000 + 0x400, 0x4000 - 0x400), 0);
+    assert_eq!(layout_over(0x4000 + 0x401, 0x4000 - 0x400), 1);
+    assert_eq!(layout_over(0x100, 0x4000), 0);
 }
 
 #[test]
@@ -131,7 +126,7 @@ fn the_player_refuses_what_it_cannot_map() {
 #[test]
 fn the_player_catches_a_write_to_rom() {
     // INIT: STA $8000; RTS. A file must never write its own ROM.
-    let img = Image { load: 0x8000, init: 0x8000, play: 0x8000, vrc6: false, data: vec![0x8D, 0x00, 0x80, 0x60], code: 4, samples: 0, first_sample: 0, length_ms: 0 };
+    let img = Image { load: 0x8000, init: 0x8000, play: 0x8000, vrc6: false, data: vec![0x8D, 0x00, 0x80, 0x60], code: 4, code_end: 4, ..Image::default() };
     let mut p = Player::load(&write_nsf(&img, &meta())).unwrap();
     assert!(p.init().unwrap_err().contains("$8000"));
     // A VRC6 register is a write only a VRC6 file may make.
@@ -145,13 +140,13 @@ fn the_player_catches_a_write_to_rom() {
 
 #[test]
 fn the_checkers_size_mark_is_the_layouts_bytes_over() {
-    // The checker's S-01 is code + samples over 32 KB; fed the reserved
-    // window it says exactly what the layout says, at and past the limits.
-    for (code, samples, first) in [(0x8000, 0, 0), (0x8001, 0, 0), (0x4000, 0x401, 0), (0x4001, 0x401, 0), (0x4000 + 96 * 64, 0x4000, 96 * 64), (0x4000 + 96 * 64 + 10, 0x4000, 96 * 64), (0x7000, 0x800, 0)] {
-        let img = Image { code, samples, first_sample: first, ..image(false) };
+    // The checker's S-01 is code + samples over 32 KB; fed the image's
+    // engine + song bytes and its samples' bytes it says what the layout says.
+    for (code, ranges) in [(0x8000, vec![]), (0x8001, vec![]), (0x4000, vec![(0xC000u16, 0xC401u16)]), (0x7000, vec![(0xC000, 0xC400), (0xE000, 0xE401)]), (0x6000, vec![(0xC000, 0xE000)]), (0x6001, vec![(0xC000, 0xE000)])] {
+        let img = Image { code, sample_ranges: ranges.clone(), ..image(false) };
         let x = export_size(&img);
         let over = (x.code + x.samples).saturating_sub(0x8000) as usize;
-        assert_eq!(over, layout_over(code, samples, first), "code {code:#x} samples {samples:#x} first {first:#x}");
+        assert_eq!(over, layout_over(code, img.sample_bytes()), "code {code:#x} samples {ranges:x?}");
         let mut song = checker::Song::new(checker::Target::Nes2A03);
         song.export = Some(x);
         let r = checker::check(&song);

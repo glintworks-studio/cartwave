@@ -8,7 +8,8 @@ fn image(vrc6: bool, code: usize, samples: usize, first: usize) -> Image {
     let e = chip::engine6502::engine::build_for(vrc6);
     let base = 0x4000;
     let end = if samples > 0 { base + samples } else { code };
-    Image { load: 0x8000, init: e.init, play: e.play, vrc6, data: vec![0xEA; end], code, samples, first_sample: first, length_ms: 1000 }
+    let sample_ranges = if samples > 0 { vec![((0xC000 + first) as u16, (0xC000 + samples).min(0xFFFF) as u16)] } else { vec![] };
+    Image { load: 0x8000, init: e.init, play: e.play, vrc6, data: vec![0xEA; end], code, code_end: code, sample_ranges, samples, first_sample: first, length_ms: 1000, looping: false }
 }
 
 #[test]
@@ -73,20 +74,28 @@ fn samples_keep_the_vectors_and_the_shell_apart() {
     // Samples from $C000 + 1,024 over 2,000 bytes: the tail is free, the shell goes there.
     let img = image(false, 5000, 0x400 + 2000, 0x400);
     assert_eq!(place(&img), Ok((0x10000 - VECTORS - n) as u16));
-    // Samples reaching $FFF0 leave no tail: NROM puts the shell after the song, the VRC6 can't.
+    // Samples reaching $FFF0 leave no tail: NROM puts the shell after the song; the VRC6 in the fixed bank.
     let top = 0x4000 - 16;
     let first = top - 4000;
     let mut img = image(false, 3000, top, first);
     assert_eq!(place(&img), Ok(0x8000 + 3000), "NROM: between the song and the samples");
     img.vrc6 = true;
     let n6 = shell(0xF000, 0x8000, 0x8100, true).bytes.len();
+    // Samples from $F050: the fixed bank ($E000-$FFFF) has room below them.
+    assert_eq!(place(&img), Ok(0xE000), "VRC6: the fixed bank's first gap");
+    // Samples over the whole fixed bank but its last 10 bytes: no room, the bytes short.
+    let img = image(true, 3000, top, 0x2000);
     assert_eq!(place(&img), Err(0x4000 + top + n6 + VECTORS - PRG), "VRC6: the fixed bank has no room");
     // The vectors over the last sample bytes: refused with the exact bytes.
     let img = image(false, 3000, 0x4000, 0x4000 - 100);
     assert!(matches!(place(&img), Err(o) if o > 0));
-    // The song running into the first sample.
-    let img = image(false, 0x4000 + 0x400 + 10, 0x400 + 2000, 0x400);
-    assert_eq!(place(&img), Err(10));
+    // The song data spilled past the samples (D-03): the shell goes in the tail after it.
+    let n = shell(0xF000, 0x8000, 0x8100, false).bytes.len();
+    let img = image(false, 0x5000, 0x400 + 2000, 0x400);
+    assert_eq!(place(&img), Ok((0x10000 - VECTORS - n) as u16));
+    // ... and when the data reaches into the tail, the shell has no room: the bytes short.
+    let img = Image { code_end: 0x8000 - VECTORS - n + 7, ..img };
+    assert_eq!(place(&img), Err(7));
 }
 
 #[test]
