@@ -122,7 +122,7 @@ fn run(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Ex
         Target::Wav => return Err(("WAV is not a hardware export.".into(), None)),
         Target::Nsf => nsf::export(p, meta, Format::Nsf, mode(strict), song),
         Target::Nsfe => nsf::export(p, meta, Format::Nsfe, mode(strict), song),
-        Target::Rom => crate::rom::export(p, mode(strict), song),
+        Target::Rom => crate::rom::export(p, mode(strict), song, meta),
     };
     r.map_err(|e| {
         let report = match &e {
