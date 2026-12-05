@@ -30,7 +30,7 @@ type Frames = Vec<Vec<(u16, u8)>>;
 fn offline_frames(p: &ui::file::Project, heard: &[bool], frames: usize) -> (Frames, Vec<[Option<u8>; SOUND_REGS]>) {
     let (mut m, snap) = offline::mixdown(p, 48_000, heard, true);
     Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: Some(0.0) }.play(&mut m.player);
-    m.player.console = Some(engine::console::build(&m.player, &snap.view(), frames, None).expect("compiles"));
+    m.player.console = Some(engine::console::build(&m.player, &snap.view(), &engine::console::Plan { frames, looping: false, stop_at: None, reserve: 0 }).expect("compiles"));
     let (mut writes, mut regs) = (Vec::new(), vec![[None; SOUND_REGS]]);
     let mut buf = [0f32; 64];
     while writes.len() < frames {
