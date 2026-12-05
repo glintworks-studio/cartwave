@@ -24,7 +24,8 @@
 //! `MAX_WRITES` writes. No allocation.
 
 use super::compile::FrameTick;
-use super::{engine::Engine, frame_cycle, Machine, MAX_WRITES};
+use super::{engine::Engine, frame_cycle, Machine, Snapshot, MAX_WRITES, SOUND_REGS};
+use crate::driver::Driver;
 
 /// The most writes one frame can make (INIT and PLAY on the first).
 const FRAME_WRITES: usize = 2 * MAX_WRITES;
@@ -74,6 +75,43 @@ impl Default for ConsoleStats {
     }
 }
 
+/// One frame tick of a traced run, as the player's clock gave it
+/// (`player::TickHook::tick`): live playback (T49b) replays these, so the
+/// player's ticks are the compiled ones exactly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimelineTick {
+    pub prev: Option<f64>,
+    pub pos: f64,
+    pub wrapped: Option<f64>,
+}
+
+impl TimelineTick {
+    /// The tick as the compiler and the console see it (while playing).
+    pub fn frame_tick(&self) -> FrameTick {
+        FrameTick { prev: self.prev, pos: self.pos, from: self.wrapped.unwrap_or(self.pos), playing: true }
+    }
+}
+
+/// A queued timeline tick: compiled frame `frame`'s; `back`: the loop goes
+/// back to it (the console and the driver take the loop point's state first).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Queued {
+    pub tick: TimelineTick,
+    pub frame: usize,
+    pub back: bool,
+}
+
+/// The timeline ticks queued ahead of the player (more than one callback's).
+pub const QUEUE: usize = 16;
+
+/// The state before the frame the song's loop goes back to (the first after
+/// the first wrap): the engine's snapshot and the driver's.
+#[derive(Clone)]
+pub struct LoopPoint {
+    pub engine: Snapshot,
+    pub driver: Driver,
+}
+
 /// Our engine with a compiled song, playing on the console's clock.
 #[derive(Clone)]
 pub struct Console {
@@ -95,6 +133,13 @@ pub struct Console {
     n: usize,
     pending: Pending,
     pub stats: ConsoleStats,
+    /// Live playback (T49b): the compiled frames' ticks queued for the
+    /// player, which plays them instead of its clock's while it has any.
+    queue: [Queued; QUEUE],
+    q_head: usize,
+    q_len: usize,
+    /// Where the song's loop goes back to, after the last compiled frame.
+    pub loop_point: Option<LoopPoint>,
 }
 
 impl Console {
@@ -113,7 +158,107 @@ impl Console {
             n: 0,
             pending: Pending { buf: [(0, 0, 0); FRAME_WRITES], head: 0, len: 0 },
             stats: ConsoleStats::default(),
+            queue: [Queued { tick: TimelineTick { prev: None, pos: 0.0, wrapped: None }, frame: 0, back: false }; QUEUE],
+            q_head: 0,
+            q_len: 0,
+            loop_point: None,
         }
+    }
+
+    /// Frames compiled.
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// The frame PLAY runs next, while the engine is running.
+    pub fn next_frame(&self) -> Option<usize> {
+        self.next
+    }
+
+    /// Room left in the timeline queue.
+    pub fn queue_room(&self) -> usize {
+        QUEUE - self.q_len
+    }
+
+    /// The next queued timeline tick's frame, if any.
+    pub fn queued_frame(&self) -> Option<usize> {
+        (self.q_len > 0).then(|| self.queue[self.q_head].frame)
+    }
+
+    /// Queues a timeline tick (dropped when full).
+    pub fn push_tick(&mut self, q: Queued) {
+        if self.q_len < QUEUE {
+            self.queue[(self.q_head + self.q_len) % QUEUE] = q;
+            self.q_len += 1;
+        }
+    }
+
+    /// Takes the next timeline tick.
+    pub fn pop_tick(&mut self) -> Option<Queued> {
+        if self.q_len == 0 {
+            return None;
+        }
+        let q = self.queue[self.q_head];
+        self.q_head = (self.q_head + 1) % QUEUE;
+        self.q_len -= 1;
+        Some(q)
+    }
+
+    /// Drops the queued timeline ticks (a stop, a tempo or loop change: the
+    /// player's own clock goes on from the last one played).
+    pub fn clear_ticks(&mut self) {
+        self.q_len = 0;
+    }
+
+    /// Seeking (spec §6.1, T49b): the engine takes the state a run from the
+    /// song's start has just before frame `k`, from snapshot `from` (`None`:
+    /// power-on, INIT on frame 0) and PLAY run silently over the frames in
+    /// between; frame `k`'s PLAY runs at the next tick. The engine stops (the
+    /// driver plays) if `k` is past the compiled frames or the engine fails.
+    /// Bounded work: `k - from.frame` PLAYs. No allocation.
+    pub fn join(&mut self, k: usize, from: Option<&Snapshot>) -> bool {
+        let f0 = match from {
+            Some(s) if s.frame <= k && s.frame > 0 => {
+                self.machine.reset();
+                self.machine.restore(s);
+                self.machine.cpu.cycle = frame_cycle(s.frame);
+                s.frame
+            }
+            _ => {
+                self.machine.reset();
+                0
+            }
+        };
+        self.next = None;
+        self.pending.len = 0;
+        if k >= self.frames {
+            return false;
+        }
+        for f in f0..k {
+            if !self.run(f) {
+                return false;
+            }
+        }
+        self.n = 0;
+        self.next = Some(k);
+        true
+    }
+
+    /// The engine's writes on the frame it played last: (register, value).
+    pub fn frame_writes(&self) -> impl Iterator<Item = (u16, u8)> + '_ {
+        self.frame[..self.n].iter().map(|w| (w.1, w.2))
+    }
+
+    /// The engine's state before its next frame (the snapshot a seek loads).
+    pub fn snapshot(&self) -> Snapshot {
+        self.machine.snapshot(self.next.unwrap_or(0))
+    }
+
+    /// The last value the engine wrote to each sound register
+    /// (`engine6502::reg_index`): what the APU must hold for the engine's
+    /// next writes to be a run's from the start.
+    pub fn regs(&self) -> [Option<u8>; SOUND_REGS] {
+        self.machine.regs()
     }
 
     /// Whether the engine writes `addr` (else the driver's write to it plays).

@@ -23,6 +23,9 @@ pub mod tempo;
 pub mod testkit;
 
 pub use chip;
+/// The lock-free queues the audio thread reads (for a `core::Core` driven
+/// outside `Engine`: tests and probes).
+pub use rtrb;
 pub use chip::driver::{ParamId, Params, LANES};
 pub use chip::filter::FilterMode;
 pub use command::Command;

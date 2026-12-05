@@ -89,6 +89,9 @@ pub struct Shared {
     pub edits_applied: AtomicU64,
     pub edit_to_tick_max_ns: AtomicU64,
     pub send_to_engine_max_ns: AtomicU64,
+    /// Live playback joined the 6502 engine's timeline (T49b): a play, a
+    /// seek or a new console.
+    pub console_joins: AtomicU64,
     pub commands: AtomicU64,
     /// Frame ticks run by the driver.
     pub driver_ticks: AtomicU64,

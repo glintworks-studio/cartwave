@@ -39,6 +39,10 @@ pub enum Command {
     /// grown). The sounding voices carry over; the old rack goes back to the
     /// UI thread to be freed.
     Rack(Box<Rack>),
+    /// Live playback through our 6502 engine (T49b): a console built off
+    /// the audio thread (`console::build_live`) replaces the player's; the
+    /// old one goes back to the UI thread to be freed.
+    Console(Box<crate::console::Live>),
     /// The Main track's gain (linear), after the whole mix.
     MasterGain(f32),
     /// Test only: busy-wait this many microseconds inside the next callback,
