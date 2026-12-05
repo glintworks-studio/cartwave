@@ -229,7 +229,7 @@ if f:
     texts = o("t25_texts", [])
     # PB (PB-D16): the device panel shows the track's instrument (its dev line).
     dev = (o("t25_device", []) or [""])[-1]
-    check(A, "Pulse locked" in dev and '"Bright Lead"' in dev, f"a click on a track header selects it; the inspector shows it (I1): {dev}")
+    check(A, "Pulse channel" in dev and '"Bright Lead"' in dev, f"a click on a track header selects it; the inspector shows it (I1): {dev}")
     check(A, [l["solo"] for l in f["lanes"][:3]] == [False, True, True], f"exclusive solo, Ctrl-click adds: {[l['solo'] for l in f['lanes'][:3]]}")
     check(A, o("t25_tip") is True and os.path.exists(os.path.join(work, "at25_tooltip_disabled.png")), "a disabled button's tooltip (screenshot)")
 
