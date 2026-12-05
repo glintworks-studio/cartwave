@@ -638,7 +638,8 @@ pub fn valid_for(id: &str, kind: chip::voice::VoiceKind, channel: bool) -> bool 
     use chip::voice::VoiceKind as K;
     match id {
         "track.gain" | "track.active" => !channel,
-        "track.pan" | "voice.unison" | "voice.detune" | "voice.drift" => true,
+        "track.pan" | "voice.unison" | "voice.detune" => true,
+        "voice.drift" => crate::params::has_drift(kind),
         "macro.arpeggio" | "macro.pitch" | "macro.vibrato" => true,
         "macro.volume" => kind != K::Triangle,
         "macro.gate" => kind == K::Triangle,

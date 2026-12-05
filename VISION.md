@@ -98,7 +98,7 @@ locked tracks.
 - **Chip Synth** is the main instrument. Its **Voice** selector picks the sound source:
   **Pulse · Triangle · Noise · VRC6 Pulse · VRC6 Saw**. A preset remembers its voice.
 - **DPCM Sampler** is a separate instrument. **FM Synth** arrives with the Genesis.
-- **Studio-only controls:** Unison, Detune and pulse-width drift. They always work; on a track
+- **Studio-only controls:** Unison, Detune and Drift (pitch wander). They always work; on a track
   that plays on a hardware channel the checker marks them (the console has none).
 - **On a hardware channel** the voice is the channel's, and the device shows which of its
   controls the console has. Nothing is dimmed or hidden for being "not hardware": it is
@@ -575,7 +575,7 @@ The road to 1.0, in batches; each ends when its exit check passes:
 [DOCS-2026-11-26.md](DOCS-2026-11-26.md), RUNLOG DOC-D*):*
 - Cartwave by Glintworks, open core, the icon and the logo; Mika Torres joins (Sound Design).
 - Chip Synth with a Voice selector, DPCM Sampler, FM Synth later; studio-only Unison, Detune
-  and pulse-width drift; locked devices dimmed.
+  and Drift (pitch wander); locked devices dimmed.
 - Locked tracks in the mixer; the Main track; the device chain and which effects are allowed
   where; export loudness targets and authentic export.
 - The browser in Live's structure (replacing the flat one) and the in-instrument preset picker;

@@ -99,7 +99,6 @@ A track on a channel has no Volume or Track On parameters (the console channel h
 | `macro.duty` | Duty macro | step | 0 … 15 | 0 | frame-tick |
 | `voice.unison` | Unison | voices | 1 … 4 | 1 | frame-tick |
 | `voice.detune` | Detune | cents (spread) | 0 … 50 | 0 | frame-tick |
-| `voice.drift` | Drift | cents | 0 … 10 | 0 | frame-tick |
 
 ### Noise track, on a channel
 
@@ -117,7 +116,6 @@ A track on a channel has no Volume or Track On parameters (the console channel h
 | `track.pan` | Pan | L/R | -50 … 50 | 0 | smooth |
 | `voice.unison` | Unison | voices | 1 … 4 | 1 | frame-tick |
 | `voice.detune` | Detune | cents (spread) | 0 … 50 | 0 | frame-tick |
-| `voice.drift` | Drift | cents | 0 … 10 | 0 | frame-tick |
 
 ### DPCM track, studio
 
@@ -135,7 +133,6 @@ A track on a channel has no Volume or Track On parameters (the console channel h
 | `macro.vibrato` | Vibrato depth | cents | 0 … 100 | 0 | frame-tick |
 | `voice.unison` | Unison | voices | 1 … 4 | 1 | frame-tick |
 | `voice.detune` | Detune | cents (spread) | 0 … 50 | 0 | frame-tick |
-| `voice.drift` | Drift | cents | 0 … 10 | 0 | frame-tick |
 
 ### DPCM track, on a channel
 
@@ -151,7 +148,6 @@ A track on a channel has no Volume or Track On parameters (the console channel h
 | `track.pan` | Pan | L/R | -50 … 50 | 0 | smooth |
 | `voice.unison` | Unison | voices | 1 … 4 | 1 | frame-tick |
 | `voice.detune` | Detune | cents (spread) | 0 … 50 | 0 | frame-tick |
-| `voice.drift` | Drift | cents | 0 … 10 | 0 | frame-tick |
 
 ### VRC6 Pulse track, studio
 

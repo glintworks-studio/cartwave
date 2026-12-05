@@ -27,8 +27,9 @@
 //! track on a console channel the voice is the channel's and the envelopes
 //! read "4-BIT · PER FRAME"; Unison, Detune and Drift are there on every
 //! track (on a console track the checker marks them, K-06), and nothing is
-//! dimmed for not being hardware (VISION.md). Drift is hidden on the noise
-//! and the triangle, which have no pulse width (Run 10 §0.7, `has_drift`).
+//! dimmed for not being hardware (VISION.md). Drift (pitch wander) is
+//! hidden on the noise and the DPCM, where it does nothing (the owner,
+//! 2026-12-05; `has_drift`).
 //!
 //! **Performance.** Everything but the meter's lit segments is drawn into
 //! one cached image, rebuilt only when what it shows changes (an edit, a
@@ -270,12 +271,13 @@ fn knobs(d: &Dev) -> Vec<Knob> {
     v
 }
 
-/// Whether the device shows Drift: not on the noise or the triangle, which
-/// have no pulse width (Run 10 §0.7; VISION.md names it pulse-width drift and
-/// hides controls a voice doesn't have). Hidden, not disabled; Unison and
-/// Detune stay on every Chip Synth.
+/// Whether the device shows Drift: a slow pitch wander (the owner,
+/// 2026-12-05; `engine::studio::drift_cents`), so not on the noise or the
+/// DPCM, where it does nothing (VISION.md hides controls a voice doesn't
+/// have). Hidden, not disabled; Unison and Detune stay on every Chip Synth.
+/// The automation registry follows the same rule (`params::has_drift`).
 fn has_drift(v: VoiceKind) -> bool {
-    !matches!(v, VoiceKind::Noise | VoiceKind::Triangle)
+    crate::params::has_drift(v)
 }
 
 /// Lays a row of knobs out in a section's content box (x, w) at row top y:
@@ -1396,22 +1398,27 @@ mod tests {
         assert!((0..4).all(|m| !macro_used(VoiceKind::Dpcm, m)));
     }
 
-    /// T68 (Run 10 §0.7): Drift is hidden, not disabled, on the noise and the
-    /// triangle (no pulse width), studio or on their channel; the pulse
-    /// voices and the saw keep it. Unison and Detune stay on every Chip Synth.
+    /// T73 (the owner, 2026-12-05: Drift is pitch wander): Drift is hidden,
+    /// not disabled, on the noise and the DPCM, where it does nothing; the
+    /// pulses (2A03 and VRC6), the triangle and the saw show it, studio or on
+    /// their channel. Unison and Detune stay on every Chip Synth. (Replaces
+    /// T68's test, which hid it on the noise and the triangle.)
     #[test]
-    fn drift_is_hidden_on_the_noise_and_the_triangle() {
+    fn drift_is_hidden_on_the_noise_and_the_dpcm() {
         let cases = [
             (VoiceKind::Pulse, None, true),
             (VoiceKind::Pulse, Some(0), true),
             (VoiceKind::Pulse, Some(1), true),
             (VoiceKind::Vrc6Pulse, None, true),
             (VoiceKind::Vrc6Pulse, Some(5), true),
+            (VoiceKind::Saw, None, true),
             (VoiceKind::Saw, Some(7), true),
-            (VoiceKind::Triangle, None, false),
-            (VoiceKind::Triangle, Some(2), false),
+            (VoiceKind::Triangle, None, true),
+            (VoiceKind::Triangle, Some(2), true),
             (VoiceKind::Noise, None, false),
             (VoiceKind::Noise, Some(3), false),
+            (VoiceKind::Dpcm, None, false),
+            (VoiceKind::Dpcm, Some(4), false),
         ];
         for (v, ch, drift) in cases {
             let d = dev(v, ch);
@@ -1419,12 +1426,16 @@ mod tests {
             assert_eq!(k.iter().any(|k| k.label == "DRIFT"), drift, "{v:?} {ch:?}");
             assert_eq!(k.iter().any(|k| k.ctl == Ctl::Uni(2)), drift, "{v:?} {ch:?}: the control itself");
             assert!(k.iter().all(|k| k.inert.is_none() || k.ctl != Ctl::Uni(2)), "hidden, never shown inert");
-            assert!(["UNISON", "DETUNE"].iter().all(|l| k.iter().any(|k| k.label == *l)), "{v:?} {ch:?}: Unison and Detune stay");
+            if v != VoiceKind::Dpcm {
+                assert!(["UNISON", "DETUNE"].iter().all(|l| k.iter().any(|k| k.label == *l)), "{v:?} {ch:?}: Unison and Detune stay");
+            }
         }
-        // OSCILLATOR's second row: the noise keeps its Period, the triangle has none.
+        // OSCILLATOR's second row: the noise keeps its Period (no Drift), the
+        // triangle has Drift alone.
         let osc_small = |v, ch| knobs(&dev(v, Some(ch))).into_iter().filter(|k| k.d == SMALL_D && k.c.0 < OSC.0 + OSC.1).map(|k| k.label).collect::<Vec<_>>();
         assert_eq!(osc_small(VoiceKind::Noise, 3), ["PERIOD"]);
-        assert!(osc_small(VoiceKind::Triangle, 2).is_empty());
+        assert_eq!(osc_small(VoiceKind::Triangle, 2), ["DRIFT"]);
+        assert_eq!(osc_small(VoiceKind::Saw, 7), ["DRIFT"]);
         assert_eq!(osc_small(VoiceKind::Pulse, 0), ["DRIFT", "SWEEP", "SWEEP RATE"]);
     }
 
