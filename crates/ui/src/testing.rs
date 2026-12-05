@@ -519,6 +519,9 @@ impl Tests {
             self.stalls,
             sh.generation.load(Relaxed).saturating_sub(1),
         );
+        // T49b: live playback joined our 6502 engine's run (play, seek, a
+        // new console).
+        s += &format!("# console joins {}\n", sh.console_joins.load(Relaxed));
         let (a, na) = self.acc_audio;
         let (u, nu) = self.acc_ui;
         let (p, secs) = self.acc_proc;

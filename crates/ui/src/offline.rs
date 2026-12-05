@@ -56,7 +56,7 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
 /// T49, "editor = export": a project with a hardware target plays its
 /// console through our 6502 engine (`engine::console`), for the next
 /// `samples` output samples of `m`, started as it will play, stopping after
-/// `stop_at` samples (a multiple of 64) if given. Studio-only projects, and
+/// `stop_at` samples if given. Studio-only projects, and
 /// a song the compiler refuses, keep the driver's writes. Returns whether
 /// the engine was installed.
 pub fn console_engine(p: &Project, m: &mut Mixdown, snap: &SongSnapshot, samples: usize, stop_at: Option<usize>) -> bool {
@@ -77,16 +77,17 @@ pub fn console_engine(p: &Project, m: &mut Mixdown, snap: &SongSnapshot, samples
 /// T49b, live playback through our 6502 engine: the console for the
 /// editor's audio thread (`engine::Command::Console`), `snap` compiled over
 /// a run from the song's start by a player set up as the engine's is (the
-/// project's target, tempo and channel controls, `heard`, the loop
+/// project's target and channel controls, `heard`, the tempo `bpm`, the loop
 /// `loop_start..loop_end`), started as the offline renders start one. With
 /// no loop (`NO_LOOP_TICKS`) the run ends 2 s after the song. `None` for a
 /// studio-only project; the compiler's refusal as text. Not on the audio
 /// thread.
-pub fn live_console(p: &Project, snap: &SongSnapshot, rate: u32, heard: &[bool], loop_start: f64, loop_end: f64) -> Option<Result<Box<engine::console::Live>, String>> {
-    if p.chip == crate::target::Target::None {
+pub fn live_console(p: &Project, snap: &SongSnapshot, rate: u32, heard: &[bool], bpm: f64, loop_start: f64, loop_end: f64) -> Option<Result<Box<engine::console::Live>, String>> {
+    if p.target == crate::target::Target::None {
         return None;
     }
     let (mut m, _) = mixdown(p, rate, heard, true);
+    m.player.set_bpm(bpm);
     Start { loop_start: Some(loop_start), loop_end: Some(loop_end), seek: Some(0.0) }.play(&mut m.player);
     let max = if loop_end >= crate::NO_LOOP_TICKS {
         let secs = crate::tempo::seconds(p, p.loop_end_ticks as f64) + 2.0;

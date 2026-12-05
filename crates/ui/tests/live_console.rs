@@ -103,7 +103,7 @@ fn live_playback_is_the_offline_run_frame_for_frame_and_seeks_as_from_the_top() 
         let heard = ui::tracks::audible(&p.arrangement, &p.mute, &p.solo);
         let (_, snap) = offline::mixdown(&p, 48_000, &heard, true);
         let t0 = Instant::now();
-        let live = offline::live_console(&p, &snap, 48_000, &heard, p.loop_start_ticks as f64, p.loop_end_ticks as f64).expect("a console project").expect("compiles");
+        let live = offline::live_console(&p, &snap, 48_000, &heard, p.bpm as f64, p.loop_start_ticks as f64, p.loop_end_ticks as f64).expect("a console project").expect("compiles");
         let built = t0.elapsed();
         let (len, w, snaps, bytes) = (live.ticks.len(), live.loop_frame.expect("the song loops"), live.snaps.len(), live.stats.bytes);
         let (want, regs) = offline_frames(&p, &heard, len);
@@ -154,3 +154,4 @@ fn live_playback_is_the_offline_run_frame_for_frame_and_seeks_as_from_the_top() 
         println!("{rel}: {len} frames (loop from {w}), {snaps} snapshots, {bytes} bytes; built in {:.0} ms; seeks {seeks:?}", built.as_secs_f64() * 1e3);
     }
 }
+

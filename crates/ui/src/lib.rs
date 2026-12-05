@@ -307,6 +307,12 @@ pub struct AppState {
     conflicts_seen: Vec<track_ui::Conflict>,
     song_key: u64,
     song_version: u64,
+    /// T49b, live playback through our 6502 engine: what the engine's player
+    /// was last sent (the console must be built for exactly that), the
+    /// console built for it last, and the worker building one.
+    live_sent: LiveInputs,
+    live_built: Option<LiveInputs>,
+    live_job: Option<(LiveInputs, LiveJob)>,
     filter: FilterMode,
     /// The user picked the filter (F7 or `CARTWAVE_FILTER`); it no longer
     /// follows the chip.
@@ -1902,8 +1908,55 @@ impl AppState {
     }
 
     fn send(&mut self, c: Command) {
+        match &c {
+            Command::Bpm(b) => self.live_sent.bpm = *b,
+            Command::LoopStart(t) => self.live_sent.loop_start = *t,
+            Command::LoopEnd(t) => self.live_sent.loop_end = *t,
+            _ => {}
+        }
         if let Some(e) = self.engine.as_mut() {
             e.send(c);
+        }
+    }
+
+    /// T49b: keeps the engine's console (live playback through our 6502
+    /// engine) built for what it plays: when the song, the tempo, the loop,
+    /// the target or a channel control changed, a worker compiles a new one
+    /// from the project (`offline::live_console`); a result still current
+    /// goes to the audio thread (`Command::Console`). One worker at a time;
+    /// the newest inputs win. Pump tick.
+    fn sync_live_console(&mut self) {
+        let Some(rate) = self.engine.as_ref().map(|e| e.sample_rate()) else { return };
+        let chip = self.s.target.get_untracked();
+        let (heard, mute, params) = self.s.arrangement.with_untracked(|a| {
+            let heard = self.s.mute.with_untracked(|m| self.s.solo.with_untracked(|so| tracks::audible(a, m, so)));
+            (heard.clone(), tracks::console_mute(a, chip, &heard), a.console_params(chip))
+        });
+        let want = LiveInputs { version: self.song_version, chip: Some(chip), mute, params: Some(params), ..self.live_sent };
+        if let Some((inp, h)) = self.live_job.take() {
+            if !h.is_finished() {
+                self.live_job = Some((inp, h));
+                return;
+            }
+            if let Ok(Some(Ok(live))) = h.join() {
+                if inp == want {
+                    self.send(Command::Console(live));
+                }
+            }
+            self.live_built = Some(inp);
+        }
+        if self.live_built == Some(want) || self.song_version == 0 {
+            return;
+        }
+        let project = self.project();
+        let v = self.song_version;
+        let job = std::thread::Builder::new().name("live-console".into()).spawn(move || {
+            let snap = project.arrangement.song_snapshot(project.target, v);
+            offline::live_console(&project, &snap, rate, &heard, want.bpm, want.loop_start, want.loop_end)
+        });
+        match job {
+            Ok(h) => self.live_job = Some((want, h)),
+            Err(_) => self.live_built = Some(want),
         }
     }
 
@@ -2251,6 +2304,8 @@ impl AppState {
             let snap = self.s.arrangement.with_untracked(|a| a.song_snapshot(self.s.target.get_untracked(), v));
             e.send_song(snap);
         }
+        self.sync_live_console();
+        let Some(e) = self.engine.as_mut() else { return };
         // After the song that carries the audition instrument.
         if let Some((lane, pitch)) = self.pending_audition.take() {
             e.send(Command::Audition { lane: lane as u8, pitch });
@@ -2682,6 +2737,9 @@ pub fn build_ui(cx: &mut Context) {
         conflicts_seen: Vec::new(),
         song_key: 0,
         song_version: 0,
+        live_sent: LiveInputs::default(),
+        live_built: None,
+        live_job: None,
         filter: tests
             .filter
             .unwrap_or(FilterMode::default_for(chip == Target::FamicomVrc6)),
@@ -4979,4 +5037,20 @@ pub fn checker_lines(r: &checker::Report) -> Vec<String> {
     out.extend(marks.iter().map(|f| format!("{} · {}", f.rule.id(), f.message)));
     out.extend(r.infos().map(|f| format!("{} · Info · {}", f.rule.id(), f.message)));
     out
+}
+
+/// The worker building a live console (`offline::live_console`'s result).
+type LiveJob = std::thread::JoinHandle<Option<Result<Box<engine::console::Live>, String>>>;
+
+/// What a live console is built for (T49b): the song version and the
+/// player's tempo, loop, target and channel controls as last sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct LiveInputs {
+    version: u64,
+    bpm: f64,
+    loop_start: f64,
+    loop_end: f64,
+    chip: Option<crate::target::Target>,
+    mute: u8,
+    params: Option<engine::Params>,
 }
