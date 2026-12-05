@@ -2,7 +2,7 @@
 ; assembler; kept in ca65 syntax. NMI calls the engine's PLAY once per frame.
 .setcpu "6502"
 ENGINE_INIT = $8000
-ENGINE_PLAY = $804B
+ENGINE_PLAY = $804D
 PPUCTRL = $2000
 PPUMASK = $2001
 PPUSTATUS = $2002
@@ -62,6 +62,6 @@ F057  8D 00 20            sta PPUCTRL
                       forever:
 F05A  4C 5A F0            jmp forever
                       nmi:
-F05D  20 4B 80            jsr ENGINE_PLAY
+F05D  20 4D 80            jsr ENGINE_PLAY
                       irq:
 F060  40                  rti
