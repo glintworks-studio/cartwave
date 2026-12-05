@@ -27,6 +27,7 @@ use chip::driver::{LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_SAW, LANE
 use chip::pitch::{self, Osc};
 use chip::voice::VoiceKind;
 
+pub mod adapter;
 #[cfg(test)]
 mod tests;
 
