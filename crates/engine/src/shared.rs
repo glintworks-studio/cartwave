@@ -92,6 +92,10 @@ pub struct Shared {
     /// Live playback joined the 6502 engine's timeline (T49b): a play, a
     /// seek or a new console.
     pub console_joins: AtomicU64,
+    /// Frame ticks the console's engine played, and the driver played, since
+    /// the console arrived.
+    pub console_engine_frames: AtomicU64,
+    pub console_driver_frames: AtomicU64,
     pub commands: AtomicU64,
     /// Frame ticks run by the driver.
     pub driver_ticks: AtomicU64,

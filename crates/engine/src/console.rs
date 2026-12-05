@@ -310,11 +310,13 @@ pub struct Live {
 
 impl Live {
     /// The frame a playback starting at song position `pos` joins: the
-    /// first of the first pass (intro included) at or after `pos`.
+    /// first of the first pass (intro included) at or after `pos`, else the
+    /// loop's.
     pub fn frame_at(&self, pos: f64) -> Option<usize> {
         let end = self.loop_frame.unwrap_or(self.ticks.len());
         let k = self.ticks[..end].partition_point(|t| t.pos < pos);
-        (k < end).then_some(k)
+        // Past the first pass's last frame: the next one is the loop's.
+        (k < end).then_some(k).or(self.loop_frame)
     }
 
     /// The last snapshot at or before frame `k`.

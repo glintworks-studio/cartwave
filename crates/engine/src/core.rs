@@ -524,6 +524,10 @@ impl Core {
         }
         sh.sounding.store(self.mix.player.driver.sounding, Ordering::Relaxed);
         sh.driver_ticks.store(self.mix.player.driver.ticks, Ordering::Relaxed);
+        if let Some(c) = self.mix.player.console.as_ref() {
+            sh.console_engine_frames.store(c.stats.engine_frames, Ordering::Relaxed);
+            sh.console_driver_frames.store(c.stats.driver_frames, Ordering::Relaxed);
+        }
         sh.frames.fetch_add(frames as u64, Ordering::Relaxed);
         // After the position: a reader that sees this count sees that position.
         sh.commands.store(self.commands_seen, Ordering::Release);
@@ -1100,5 +1104,71 @@ mod tests {
         let s = c.player().console.as_ref().unwrap().stats;
         assert_eq!(s.differed, 0, "{s:?}");
     }
+    /// T49b: what live playback through the engine adds to a 512-frame
+    /// callback (as T49a measured it: the same song, with and without the
+    /// console), and the worst seek: a join 31 frames past a snapshot.
+    #[test]
+    fn the_live_console_cost_per_callback() {
+        let notes: Vec<(u32, u32, u8, Option<u8>)> = (0..64).map(|i| (i * 240, 200, 48 + (i % 24) as u8, None)).collect();
+        let song = || {
+            let clips: Vec<ClipInput> = [0, 1, 2, 3, 5, 6, 7].iter().map(|&lane| ClipInput { lane, start: 0, len: 64 * 240, inst: chip::instrument::NONE, notes: &notes }).collect();
+            SongSnapshot::build(clips, 1)
+        };
+        let mut tpl = chip::player::Player::new(48_000.0);
+        tpl.set_vrc6(true);
+        tpl.play();
+        let run = |live: bool| {
+            let (mut c, mut tx, _grx, _shared) = core();
+            tx.push(Command::Vrc6(true)).ok().unwrap();
+            tx.push(Command::Song(Box::new(song()))).ok().unwrap();
+            if live {
+                tx.push(Command::Console(crate::console::build_live(&tpl, &song().view(), 1, crate::console::MAX_FRAMES).unwrap())).ok().unwrap();
+            }
+            tx.push(Command::Play).ok().unwrap();
+            let mut out = vec![0f32; 512 * 2];
+            c.process(&mut out, 2, 30_000_000);
+            let t = Instant::now();
+            for _ in 0..600 {
+                c.process(&mut out, 2, 30_000_000);
+            }
+            let ns = t.elapsed().as_nanos() as f64 / 600.0;
+            // The worst seek: 31 frames past a snapshot, timed on its own.
+            let mut join = 0f64;
+            if live {
+                let k = 31 * crate::console::SNAP_EVERY + 31;
+                let pos = c.live.as_ref().unwrap().ticks[k].pos;
+                let t = Instant::now();
+                for _ in 0..20 {
+                    tx.push(Command::Seek(pos)).ok().unwrap();
+                    let _g = NoAllocGuard::new();
+                    c.drain_commands();
+                }
+                join = t.elapsed().as_nanos() as f64 / 20.0;
+                assert_eq!(c.live_next, Some(k));
+                let s = c.player().console.as_ref().unwrap().stats;
+                assert_eq!((s.driver_frames, s.differed), (0, 0), "{s:?}");
+            }
+            (ns, join)
+        };
+        // Interleaved rounds, the median of each.
+        let (mut with, mut without, mut joins) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..5 {
+            let (w, j) = run(true);
+            with.push(w);
+            joins.push(j);
+            without.push(run(false).0);
+        }
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        println!(
+            "live console: {:.1} us per callback (512 frames), driver only: {:.1} us; worst seek (31 PLAYs from a snapshot): {:.1} us",
+            med(&mut with) / 1e3,
+            med(&mut without) / 1e3,
+            med(&mut joins) / 1e3
+        );
+    }
 }
+
 

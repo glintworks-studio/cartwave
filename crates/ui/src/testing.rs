@@ -521,7 +521,12 @@ impl Tests {
         );
         // T49b: live playback joined our 6502 engine's run (play, seek, a
         // new console).
-        s += &format!("# console joins {}\n", sh.console_joins.load(Relaxed));
+        s += &format!(
+            "# console joins {}, frame ticks by the engine {} and by the driver {} (since the last console)\n",
+            sh.console_joins.load(Relaxed),
+            sh.console_engine_frames.load(Relaxed),
+            sh.console_driver_frames.load(Relaxed)
+        );
         let (a, na) = self.acc_audio;
         let (u, nu) = self.acc_ui;
         let (p, secs) = self.acc_proc;

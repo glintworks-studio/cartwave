@@ -356,7 +356,12 @@ fn main() {
         sh.device_error.load(Ordering::Relaxed)
     );
     if console {
-        println!("console: {consoles} consoles sent, {seeks} seeks, {} joins", sh.console_joins.load(Ordering::Relaxed));
+        println!(
+            "console: {consoles} consoles sent, {seeks} seeks, {} joins; the last console's frame ticks: engine {}, driver {}",
+            sh.console_joins.load(Ordering::Relaxed),
+            sh.console_engine_frames.load(Ordering::Relaxed),
+            sh.console_driver_frames.load(Ordering::Relaxed)
+        );
     }
     if !injected.is_empty() {
         let pilot: Vec<f64> = lb.as_ref().map(|l| l.dropouts.lock().unwrap().clone()).unwrap_or_default();
