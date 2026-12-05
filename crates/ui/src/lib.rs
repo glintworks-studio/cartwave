@@ -421,8 +421,8 @@ pub struct AppState {
     bpm_rename_at: (f32, f32, f32),
     /// The track gains the engine has (it starts at unity).
     sent_gains: [f32; 8],
-    /// What the checker last read (`sync_checker`).
-    checked_key: Option<u64>,
+    /// The checker, frame by frame (`sync_checker`).
+    checker: checker::adapter::Live,
     /// Buffer underruns seen so far and when the count last rose (the
     /// status bar's dropout problem).
     underruns_seen: (u64, Option<Instant>),
@@ -2091,16 +2091,27 @@ impl AppState {
     /// Runs the checker when what it reads changed (the notes, the tracks'
     /// channels, faders, pans and unison, automation, samples, the target,
     /// Main): the marks and the report follow every edit.
+    ///
+    /// Not while an edit is in progress (a drag, a gesture: T67): the marks
+    /// stay as they were until it ends, then the result is checked once. The
+    /// signal is set (and the marks redrawn) only when the result changed.
     fn sync_checker(&mut self) {
         let target = self.s.target.get_untracked();
         let (main_db, filter) = (self.s.master_db.get_untracked(), self.filter != FilterMode::Off);
-        let key = self.s.arrangement.with_untracked(|a| checker_key(a, target, main_db, filter));
-        if self.checked_key == Some(key) {
-            return;
+        let busy = self.edit_in_progress();
+        let before = self.checker.checks();
+        if let Some(checked) = self.s.arrangement.with_untracked(|a| self.checker.sync(a, target, main_db, filter, busy)) {
+            self.s.checked.set(checked);
         }
-        self.checked_key = Some(key);
-        let checked = self.s.arrangement.with_untracked(|a| checker::adapter::check_project(a, target, main_db, filter));
-        self.s.checked.set(std::sync::Arc::new(checked));
+        if dev::enabled() && self.checker.checks() != before {
+            eprintln!("dev: checker checked ({} so far)", self.checker.checks());
+        }
+    }
+
+    /// An edit is in progress: a gesture (a drag), or clips or notes being
+    /// dragged (their overlaps resolve when it ends).
+    fn edit_in_progress(&self) -> bool {
+        self.gesture_depth > 0 || self.s.arrangement.with_untracked(|a| !a.editing.is_empty() || a.editing_notes.is_some())
     }
 
     /// Sends the track volumes to the engine when they changed (a fader
@@ -2810,7 +2821,7 @@ pub fn build_ui(cx: &mut Context) {
         auto_over: None,
         bpm_rename_at: (0.0, 0.0, 0.0),
         sent_gains: [1.0; 8],
-        checked_key: None,
+        checker: Default::default(),
         underruns_seen: (0, None),
         auto_rec: Default::default(),
     };
@@ -5011,18 +5022,6 @@ impl AppState {
             }
         }
     }
-}
-
-/// What the checker reads, hashed (`AppState::sync_checker`).
-fn checker_key(a: &state::Arrangement, target: Target, main_db: f32, filter: bool) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (a.content_key(target), a.automation.content_hash(), target, main_db.to_bits(), filter).hash(&mut h);
-    for l in &a.lanes {
-        (&l.name, l.channel, l.vol_db.to_bits(), l.pan, l.unison.voices, l.unison.detune, l.unison.drift, l.params).hash(&mut h);
-    }
-    a.samples.iter().map(|s| s.is_some()).collect::<Vec<_>>().hash(&mut h);
-    h.finish()
 }
 
 /// The checker's report as status-bar problem lines (T45): nothing while it

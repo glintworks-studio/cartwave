@@ -1,95 +1,140 @@
-//! The adapter from the project model to the checker's [`Song`] (T45): what
-//! the app checks after every edit, and where each finding's note lives.
+//! The one path from the project model to the checker (T45, T62; one since
+//! T67): the app checks with it after every edit, and the export with it
+//! before it writes, so both see the same [`Song`].
 //!
-//! Every track goes in, in order, with the channel it has (`Lane::channel`):
-//! the checker decides what plays on the console. Notes are each clip's
-//! audible notes in arrangement ticks; [`Checked::notes`] maps a finding's
-//! `Place::Note` back to its clip and note ids. Per-instrument facts the
-//! model doesn't hold yet (the instrument macros' reach, N-04) are left at
-//! "not in use": they only ever give Info lines.
+//! What it reads: the target, every track in order with the channel it has
+//! (`Lane::channel`; the checker decides what plays on the console), each
+//! clip's audible notes in arrangement ticks as the engine plays them
+//! (`Arrangement::resolved_clips`), fader, pan, unison, the channel controls
+//! the hardware rules look at and which parameters are automated, the DPCM
+//! samples at the editor's addresses (the built-ins and the imported ones),
+//! Main's gain and the output filter. Not here, because the model has none
+//! yet: MIDI and audio effects (the device chain), and the instrument macros'
+//! reach (N-04: "not in use", so only Info). The exporters add the size and
+//! the CPU measure (`nsf::export`, `rom::export`).
+//!
+//! [`Checked::notes`] maps a finding's `Place::Note` back to its clip and
+//! note ids; [`Checked`] also holds the marks the views draw, worked out once
+//! per check. [`Live`] is the app's per-frame side: it checks when what the
+//! checker reads changed, not while an edit is in progress (a drag), and
+//! hands on a result only when it differs from the last one.
 
-use super::{check, Automated, Main, Note, Place, Report, Song, Track};
+use std::sync::{Arc, OnceLock};
+
+use super::{check, Automated, Main, Note, Place, Report, Sample, Song, Target, Track};
 use crate::automation::AutoOwner;
-use crate::state::{Arrangement, Target};
-use chip::driver::ParamId;
+use crate::file::Project;
+use crate::state::Arrangement;
+use chip::driver::{ParamId, LANE_DMC};
+use chip::samples::{SampleRef, BUILTIN_COUNT, SAMPLE_COUNT};
 use chip::voice::VoiceKind;
 
-/// A checked project: the song the checker saw, its report, and each
-/// track's notes as (clip id, note id), indexed like [`Track::notes`].
-#[derive(Clone, Debug, Default)]
+/// A checked project: its report, each track's notes as (clip id, note id)
+/// indexed like [`Track::notes`], and the marks the views draw.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Checked {
     pub report: Report,
     pub notes: Vec<Vec<(u32, u32)>>,
+    marks: Marks,
 }
 
+/// The marks as the views read them, worked out once per check (T67): a
+/// frame reads them without going through the findings or allocating.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Marks {
+    /// The clips with a marked note, sorted.
+    clips: Vec<u32>,
+    /// Per clip (sorted by clip id), its marked notes' ids, sorted.
+    notes: Vec<(u32, Vec<u32>)>,
+    /// Per track: [`HEADER`], [`DEVICE`], [`STRIP`].
+    tracks: Vec<u8>,
+}
+
+const HEADER: u8 = 1;
+const DEVICE: u8 = 2;
+const STRIP: u8 = 4;
+
 impl Checked {
+    /// The result of checking: the report and its note map, with the marks.
+    pub fn new(report: Report, notes: Vec<Vec<(u32, u32)>>) -> Self {
+        let tracks = notes.len().max(report.findings.iter().filter_map(|f| track_of(f.place)).map(|i| i + 1).max().unwrap_or(0));
+        let mut m = Marks { tracks: vec![0; tracks], ..Default::default() };
+        let mut pairs = Vec::new();
+        for f in report.marks() {
+            if let Some(i) = track_of(f.place) {
+                m.tracks[i] |= HEADER;
+            }
+            match f.place {
+                Place::Note { track, note } => {
+                    if let Some(&p) = notes.get(track).and_then(|v| v.get(note)) {
+                        pairs.push(p);
+                    }
+                }
+                Place::Device { track, .. } => m.tracks[track] |= DEVICE,
+                Place::Track(t) if f.rule == super::Rule::K06 => m.tracks[t] |= DEVICE,
+                Place::Strip(t) => m.tracks[t] |= STRIP,
+                _ => {}
+            }
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        for (clip, note) in pairs {
+            match m.notes.last_mut() {
+                Some((c, v)) if *c == clip => v.push(note),
+                _ => m.notes.push((clip, vec![note])),
+            }
+        }
+        m.clips = m.notes.iter().map(|(c, _)| *c).collect();
+        Self { report, notes, marks: m }
+    }
+
     /// The marks (not Info) on track `i`'s header: the track itself, its
     /// notes, devices and strip.
     pub fn track_marks(&self, i: usize) -> impl Iterator<Item = &super::Finding> {
         self.report.marks().filter(move |f| track_of(f.place) == Some(i))
     }
 
+    /// Whether track `i`'s header carries a mark (any of [`Self::track_marks`]).
+    pub fn track_marked(&self, i: usize) -> bool {
+        self.flags(i) & HEADER != 0
+    }
+
     /// Whether note `note` of clip `clip` carries a mark.
     pub fn note_marked(&self, clip: u32, note: u32) -> bool {
-        self.report.marks().any(|f| match f.place {
-            Place::Note { track, note: n } => self.notes.get(track).and_then(|v| v.get(n)) == Some(&(clip, note)),
-            _ => false,
-        })
+        self.marked_notes(clip).binary_search(&note).is_ok()
     }
-}
 
-impl Checked {
-    /// Ids of the marked notes of clip `clip` (computed once per draw).
-    pub fn marked_notes(&self, clip: u32) -> Vec<u32> {
-        let mut v: Vec<u32> = self
-            .report
-            .marks()
-            .filter_map(|f| match f.place {
-                Place::Note { track, note } => self.notes.get(track).and_then(|v| v.get(note)).copied().filter(|(c, _)| *c == clip).map(|(_, n)| n),
-                _ => None,
-            })
-            .collect();
-        v.sort_unstable();
-        v.dedup();
-        v
+    /// Ids of the marked notes of clip `clip`, sorted.
+    pub fn marked_notes(&self, clip: u32) -> &[u32] {
+        match self.marks.notes.binary_search_by_key(&clip, |(c, _)| *c) {
+            Ok(i) => &self.marks.notes[i].1,
+            Err(_) => &[],
+        }
     }
 
     /// The clips with a marked note, sorted.
-    pub fn marked_clips(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self
-            .report
-            .marks()
-            .filter_map(|f| match f.place {
-                Place::Note { track, note } => self.notes.get(track).and_then(|v| v.get(note)).map(|(c, _)| *c),
-                _ => None,
-            })
-            .collect();
-        v.sort_unstable();
-        v.dedup();
-        v
+    pub fn marked_clips(&self) -> &[u32] {
+        &self.marks.clips
     }
 
     /// Whether clip `clip` has a marked note (its header carries the mark).
     pub fn clip_marked(&self, clip: u32) -> bool {
-        self.report.marks().any(|f| match f.place {
-            Place::Note { track, note } => self.notes.get(track).and_then(|v| v.get(note)).is_some_and(|(c, _)| *c == clip),
-            _ => false,
-        })
+        self.marks.clips.binary_search(&clip).is_ok()
     }
 
     /// Whether track `i` has a mark on one of its devices (a MIDI or audio
     /// effect, or a studio control of its instrument).
     pub fn device_marked(&self, i: usize) -> bool {
-        self.report.marks().any(|f| match f.place {
-            Place::Device { track, .. } => track == i,
-            Place::Track(t) => t == i && f.rule == super::Rule::K06,
-            _ => false,
-        })
+        self.flags(i) & DEVICE != 0
     }
 
     /// Whether track `i`'s mixer strip (fader, pan) carries a mark.
     pub fn strip_marked(&self, i: usize) -> bool {
-        self.report.marks().any(|f| f.place == Place::Strip(i))
+        self.flags(i) & STRIP != 0
+    }
+
+    fn flags(&self, i: usize) -> u8 {
+        self.marks.tracks.get(i).copied().unwrap_or(0)
     }
 }
 
@@ -101,26 +146,49 @@ pub fn track_of(p: Place) -> Option<usize> {
     }
 }
 
+/// The built-in samples' places in the DPCM area (fixed; built once).
+fn builtin_refs() -> &'static [SampleRef; SAMPLE_COUNT] {
+    static REFS: OnceLock<[SampleRef; SAMPLE_COUNT]> = OnceLock::new();
+    REFS.get_or_init(|| {
+        let mut rom = Box::new([0u8; chip::dmc::ROM_SIZE]);
+        chip::samples::build(&mut rom)
+    })
+}
+
 /// The checker's song for `a` under `target` (`main_db`: the Main gain;
-/// `filter`: the output filter is on).
+/// `filter`: the output filter is on), and each track's notes as (clip id,
+/// note id), indexed like the song's.
 pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (Song, Vec<Vec<(u32, u32)>>) {
     let mut song = Song::new(target);
-    let mut refs = Vec::with_capacity(a.lanes.len());
-    for (i, l) in a.lanes.iter().enumerate() {
+    // Where each sample is: the built-ins (always there) and the imported
+    // ones, placed as the export places them.
+    let mut refs = *builtin_refs();
+    let user = crate::dpcm::bank(&a.samples);
+    refs[BUILTIN_COUNT..].copy_from_slice(&user.refs);
+    for (i, r) in refs.iter().enumerate().filter(|(_, r)| r.present) {
+        song.samples.push(Sample { name: chip::samples::NAMES[i].into(), address: super::DPCM_BASE + r.addr_reg as u32 * 64, length: r.len_reg as u32 * 16 + 1 });
+    }
+    let clips = a.resolved_clips();
+    let mut ids = Vec::with_capacity(a.lanes.len());
+    for (ix, l) in a.lanes.iter().enumerate() {
         let mut t = Track::new(&l.name, l.voice, l.channel);
-        let mut ids = Vec::new();
-        let mut clips: Vec<_> = a.clips.iter().filter(|c| c.lane == i).collect();
-        clips.sort_by_key(|c| (c.start_ticks, c.id));
-        for c in clips {
+        let mut refs_of = Vec::new();
+        let fixed = l.params[ParamId::Sample as usize];
+        let mut on: Vec<_> = clips.iter().filter(|c| c.lane == ix).collect();
+        on.sort_by_key(|c| (c.start_ticks, c.id));
+        for c in on {
             for n in c.audible_notes() {
                 let len = n.len.min(c.len_ticks - n.start);
                 let mut note = Note::new(c.start_ticks as u64 + n.start as u64, len as u64, n.pitch);
                 note.volume = n.volume;
-                if l.voice == VoiceKind::Dpcm {
-                    note.sample = sample_of(a, l, n.pitch);
+                if l.voice == VoiceKind::Dpcm || l.channel == Some(LANE_DMC) {
+                    // The track's fixed sample, else the row's; none when
+                    // that slot is empty (N-08).
+                    let s = if fixed >= 0 { fixed as usize } else { chip::samples::sample_for_pitch(n.pitch) };
+                    note.sample = (s < SAMPLE_COUNT && refs[s].present).then_some(s);
                 }
                 t.notes.push(note);
-                ids.push((c.id, n.id));
+                refs_of.push((c.id, n.id));
             }
         }
         t.fader_db = l.vol_db;
@@ -171,31 +239,96 @@ pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (
             _ => {}
         }
         song.tracks.push(t);
-        refs.push(ids);
+        ids.push(refs_of);
     }
     song.main = Main { gain_db: main_db, devices: 0, output_filter: filter };
-    (song, refs)
+    (song, ids)
 }
 
-/// The sample a DPCM note plays (the track's fixed sample, else the row's),
-/// `None` when that slot is empty (N-08).
-fn sample_of(a: &Arrangement, l: &crate::state::Lane, pitch: u8) -> Option<usize> {
-    let fixed = l.params[ParamId::Sample as usize];
-    let slot = if fixed >= 0 { fixed as usize } else { chip::samples::sample_for_pitch(pitch) };
-    let present = slot < chip::samples::BUILTIN_COUNT || a.samples.get(slot - chip::samples::BUILTIN_COUNT).is_some_and(|s| s.is_some());
-    present.then_some(slot)
+/// The export's song: [`song_of`] under the project's own target, Main and
+/// output filter.
+pub fn project_song(p: &Project) -> Song {
+    song_of(&p.arrangement, p.target, p.master_db, p.filter != chip::filter::FilterMode::Off).0
 }
 
-/// Checks `a` under `target`: the report and the note map.
+/// Checks `a` under `target`: the report, the note map and the marks.
 pub fn check_project(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> Checked {
     let (song, notes) = song_of(a, target, main_db, filter);
-    Checked { report: check(&song), notes }
+    Checked::new(check(&song), notes)
+}
+
+/// Changes whenever anything the checker reads changes: the notes, the
+/// tracks' names, channels, faders, pans, unison and controls, automation,
+/// which sample slots are filled, the target, Main.
+pub fn key(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (a.content_key(target), a.automation.content_hash(), target, main_db.to_bits(), filter).hash(&mut h);
+    for l in &a.lanes {
+        (&l.name, l.channel, l.vol_db.to_bits(), l.pan, l.unison.voices, l.unison.detune, l.unison.drift, l.params).hash(&mut h);
+    }
+    a.samples.len().hash(&mut h);
+    for s in &a.samples {
+        s.is_some().hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The app's checker, frame by frame (T67).
+///
+/// - While an edit is in progress (a note or clip drag, a gesture), nothing
+///   is checked and the marks stay as they were: a drag changes the notes
+///   every frame, and the drop (which resolves overlaps) is what the
+///   checker has to judge. The first frame after it checks the result.
+/// - Otherwise it checks when [`key`] changed, and hands on the result only
+///   when it differs from the one before: the views redraw their marks only
+///   when the marks change.
+#[derive(Debug, Default)]
+pub struct Live {
+    key: Option<u64>,
+    checked: Arc<Checked>,
+    checks: u64,
+}
+
+impl Live {
+    /// One frame. `busy`: an edit is in progress. `Some`: a new result.
+    pub fn sync(&mut self, a: &Arrangement, target: Target, main_db: f32, filter: bool, busy: bool) -> Option<Arc<Checked>> {
+        if busy {
+            return None;
+        }
+        let key = key(a, target, main_db, filter);
+        if self.key == Some(key) {
+            return None;
+        }
+        self.key = Some(key);
+        self.checks += 1;
+        let checked = check_project(a, target, main_db, filter);
+        if checked == *self.checked {
+            return None;
+        }
+        self.checked = Arc::new(checked);
+        Some(self.checked.clone())
+    }
+
+    /// The last result.
+    pub fn checked(&self) -> &Arc<Checked> {
+        &self.checked
+    }
+
+    /// How many checks ran (for tests and the bench).
+    pub fn checks(&self) -> u64 {
+        self.checks
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::checker::Rule;
+
+    fn note(id: u32, start: u32, pitch: u8) -> crate::notes::Note {
+        crate::notes::Note { id, start, len: 240, pitch, volume: None, fx: Default::default() }
+    }
 
     /// The legacy eight tracks with a chord on Pulse 1: N-01 on both notes'
     /// later one, mapped back to its clip and note ids.
@@ -204,8 +337,7 @@ mod tests {
         let mut a = Arrangement::empty();
         let id = a.add_clip(0, 0, 960);
         let c = a.clip_mut(id).unwrap();
-        let note = |id, pitch| crate::notes::Note { id, start: 0, len: 240, pitch, volume: None, fx: Default::default() };
-        c.notes = vec![note(1, 60), note(2, 64)];
+        c.notes = vec![note(1, 0, 60), note(2, 0, 64)];
         c.next_note_id = 3;
         let (n1, n2) = (1, 2);
         let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
@@ -278,17 +410,180 @@ mod tests {
         let mut a = Arrangement::empty();
         let id = a.add_clip(0, 0, 960);
         let c = a.clip_mut(id).unwrap();
-        let note = |id, pitch| crate::notes::Note { id, start: 0, len: 240, pitch, volume: None, fx: Default::default() };
-        c.notes = vec![note(1, 60), note(2, 64)];
+        c.notes = vec![note(1, 0, 60), note(2, 0, 64)];
         c.next_note_id = 3;
         a.lanes[0].unison.voices = 3;
         a.lanes[1].vol_db = -3.0;
         let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
         assert_eq!(k.marked_notes(id).len(), 1);
-        assert_eq!(k.marked_clips(), vec![id]);
+        assert_eq!(k.marked_clips(), &[id]);
         assert!(k.clip_marked(id) && !k.clip_marked(id + 1));
         assert!(k.device_marked(0) && !k.device_marked(1), "K-06 on Pulse 1's device");
         assert!(k.strip_marked(1) && !k.strip_marked(0));
         assert!(!k.device_marked(3) && !k.strip_marked(3));
+    }
+
+    /// T67: the cached marks say what the findings say, track by track and
+    /// note by note (the old per-draw queries, written out).
+    #[test]
+    fn the_cached_marks_are_the_findings_marks() {
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 0, 960);
+        let c = a.clip_mut(id).unwrap();
+        c.notes = vec![note(1, 0, 60), note(2, 0, 64), note(3, 480, 1), note(4, 480, 127), note(5, 700, 70)];
+        c.next_note_id = 6;
+        let id2 = a.add_clip(1, 0, 960);
+        a.clip_mut(id2).unwrap().notes = vec![note(1, 0, 60), note(2, 120, 62)];
+        a.lanes[2].pan = 5;
+        a.lanes[4].unison.voices = 2;
+        a.make_studio(6);
+        for t in [Target::Nes2A03, Target::FamicomVrc6, Target::None] {
+            let k = check_project(&a, t, 0.0, false);
+            for i in 0..a.lanes.len() {
+                assert_eq!(k.track_marked(i), k.track_marks(i).next().is_some(), "{t:?} track {i}");
+                let device = k.report.marks().any(|f| match f.place {
+                    Place::Device { track, .. } => track == i,
+                    Place::Track(x) => x == i && f.rule == Rule::K06,
+                    _ => false,
+                });
+                assert_eq!(k.device_marked(i), device, "{t:?} track {i}");
+                assert_eq!(k.strip_marked(i), k.report.marks().any(|f| f.place == Place::Strip(i)), "{t:?} track {i}");
+            }
+            for c in &a.clips {
+                for n in &c.notes {
+                    let want = k.report.marks().any(|f| match f.place {
+                        Place::Note { track, note } => k.notes.get(track).and_then(|v| v.get(note)) == Some(&(c.id, n.id)),
+                        _ => false,
+                    });
+                    assert_eq!(k.note_marked(c.id, n.id), want, "{t:?} clip {} note {}", c.id, n.id);
+                }
+                assert_eq!(k.clip_marked(c.id), !k.marked_notes(c.id).is_empty());
+            }
+        }
+        let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
+        assert!(k.note_marked(id, 2) && k.clip_marked(id), "a chord: {:?}", k.report);
+        assert!(!k.marked_clips().is_empty() && k.track_marked(2) && k.strip_marked(2));
+    }
+
+    /// T67: a drag changes the notes every frame; the checker waits for the
+    /// drop and then judges what the drop left, the same as a full check.
+    /// Until then the marks are the ones from before the drag.
+    #[test]
+    fn a_drag_is_checked_when_it_ends() {
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 0, 1920);
+        let c = a.clip_mut(id).unwrap();
+        c.notes = vec![note(1, 0, 60), note(2, 480, 62), note(3, 960, 64)];
+        c.next_note_id = 4;
+        let mut live = Live::default();
+        let first = live.sync(&a, Target::FamicomVrc6, 0.0, false, false).expect("the first check");
+        assert!(first.marked_notes(id).is_empty());
+        // The drag: note 1 over note 2, frame by frame (piano_roll.rs `on_drag`).
+        a.editing_notes = Some((id, vec![1]));
+        for start in [120, 240, 360, 480] {
+            a.clip_mut(id).unwrap().notes[0].start = start;
+            assert!(live.sync(&a, Target::FamicomVrc6, 0.0, false, true).is_none(), "nothing while it drags");
+        }
+        assert_eq!(live.checks(), 1, "no check during the drag");
+        assert_eq!(**live.checked(), *first, "the marks stay as they were");
+        // The drop: the dragged note wins (`finish_drag`), and the next frame
+        // checks it.
+        a.editing_notes = None;
+        let c = a.clip_mut(id).unwrap();
+        let mut next = c.next_note_id;
+        crate::notes::resolve(true, &mut c.notes, &[1], &mut next);
+        c.next_note_id = next;
+        let _ = live.sync(&a, Target::FamicomVrc6, 0.0, false, false);
+        assert_eq!(live.checks(), 2);
+        assert_eq!(**live.checked(), check_project(&a, Target::FamicomVrc6, 0.0, false), "after the drop: a full check's result");
+        // A fader drag (a gesture) that ends below 0 dB on a console track:
+        // marked once it ends (K-08), not while it moves.
+        for db in [-1.0, -2.0, -3.0] {
+            a.lanes[1].vol_db = db;
+            assert!(live.sync(&a, Target::FamicomVrc6, 0.0, false, true).is_none());
+        }
+        let got = live.sync(&a, Target::FamicomVrc6, 0.0, false, false).expect("new marks");
+        assert_eq!(*got, check_project(&a, Target::FamicomVrc6, 0.0, false));
+        assert!(got.strip_marked(1) && got.track_marked(1), "{:?}", got.report);
+        assert_eq!(live.checks(), 3);
+    }
+
+    /// T67: an edit the checker doesn't see differently hands on nothing (no
+    /// redraw); one it does hands on the new marks.
+    #[test]
+    fn the_marks_are_handed_on_only_when_they_change() {
+        let mut a = Arrangement::empty();
+        let id = a.add_clip(0, 0, 960);
+        a.clip_mut(id).unwrap().notes = vec![note(1, 0, 60)];
+        let mut live = Live::default();
+        assert!(live.sync(&a, Target::FamicomVrc6, 0.0, false, false).is_some());
+        assert!(live.sync(&a, Target::FamicomVrc6, 0.0, false, false).is_none(), "nothing changed");
+        // A new revision of the clip with the same notes: checked, the same.
+        let _ = a.clip_mut(id);
+        assert!(live.sync(&a, Target::FamicomVrc6, 0.0, false, false).is_none());
+        assert_eq!(live.checks(), 2);
+        // A chord: new marks.
+        a.clip_mut(id).unwrap().notes.push(note(2, 0, 64));
+        let k = live.sync(&a, Target::FamicomVrc6, 0.0, false, false).expect("a mark");
+        assert!(k.note_marked(id, 2));
+    }
+
+    // ---- The export's song (T62's tests, on the one adapter) ----
+
+    fn load(rel: &str) -> Project {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        crate::file::load(&root.join(rel)).unwrap()
+    }
+
+    #[test]
+    fn a_corpus_project_maps_track_for_track_and_note_for_note() {
+        let p = load("docs/songs/v6/layout_0.chipdaw");
+        let s = project_song(&p);
+        assert_eq!(s.target, p.target);
+        assert_eq!(s.tracks.len(), p.arrangement.lanes.len());
+        for (ix, (t, l)) in s.tracks.iter().zip(&p.arrangement.lanes).enumerate() {
+            assert_eq!((t.voice, t.channel, t.name.as_str()), (l.voice, l.channel, l.name.as_str()));
+            let want: usize = p.arrangement.clips.iter().filter(|c| c.lane == ix).map(|c| c.audible_notes().count()).sum();
+            assert_eq!(t.notes.len(), want, "{}", l.name);
+        }
+        assert!(s.samples.len() >= BUILTIN_COUNT, "the built-in kit");
+        assert!(s.samples.iter().all(|x| x.address >= 0xC000 && x.address % 64 == 0));
+    }
+
+    #[test]
+    fn a_studio_track_and_a_fader_are_marked_through_the_adapter() {
+        let mut p = load("docs/songs/v6/layout_0.chipdaw");
+        let clean = check(&project_song(&p));
+        assert!(clean.of(Rule::C03).next().is_none() && clean.of(Rule::K08).next().is_none(), "{clean:?}");
+        let i = p.arrangement.lanes.iter().position(|l| l.channel.is_some()).unwrap();
+        p.arrangement.lanes[i].vol_db = -6.0;
+        assert!(check(&project_song(&p)).of(Rule::K08).next().is_some(), "a fader below 0 dB on a console track");
+        p.arrangement.lanes[i].vol_db = 0.0;
+        p.arrangement.lanes[i].channel = None;
+        assert!(check(&project_song(&p)).of(Rule::C03).next().is_some(), "a studio track under a target");
+    }
+
+    #[test]
+    fn a_dpcm_note_on_an_empty_slot_has_no_sample() {
+        let mut p = load("docs/songs/v6/layout_0.chipdaw");
+        p.arrangement.samples.clear();
+        let i = p.arrangement.lanes.iter().position(|l| l.voice == VoiceKind::Dpcm).expect("a DPCM track");
+        p.arrangement.lanes[i].params[ParamId::Sample as usize] = -1;
+        let id = p.arrangement.next_id;
+        p.arrangement.push_clip(crate::state::Clip::new(id, i, 0, 480, "x".into(), vec![crate::notes::Note::new(1, 0, 120, 36 + BUILTIN_COUNT as u8)]));
+        let s = project_song(&p);
+        assert!(s.tracks[i].notes.iter().any(|n| n.sample.is_none()));
+        assert!(check(&s).of(Rule::N08).next().is_some());
+    }
+
+    /// T67: the app and the export read one song.
+    #[test]
+    fn the_app_and_the_export_check_the_same_song() {
+        let p = load("docs/songs/v6/layout_0.chipdaw");
+        let filter = p.filter != chip::filter::FilterMode::Off;
+        let (song, _) = song_of(&p.arrangement, p.target, p.master_db, filter);
+        let k = check_project(&p.arrangement, p.target, p.master_db, filter);
+        assert_eq!(check(&project_song(&p)), check(&song));
+        assert_eq!(check(&song), k.report);
     }
 }

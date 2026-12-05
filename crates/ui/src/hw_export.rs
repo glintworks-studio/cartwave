@@ -2,7 +2,7 @@
 //! NSFe and the NES ROM, next to WAV in one dialog.
 //!
 //! [`check`] runs the chosen target's export in memory against the
-//! checker's view of the project (`checker::project`) and says, in words,
+//! checker's view of the project (`checker::adapter`) and says, in words,
 //! whether the project fits and what the checker found: the dialog shows
 //! [`Check::lines`] and refuses a target the project doesn't fit with
 //! [`Check::refused`]. [`export`] makes the file's bytes the same way. No
@@ -117,7 +117,7 @@ fn run(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Ex
     if !p.arrangement.lanes.iter().any(|l| l.channel.is_some()) {
         return Err(("No track plays on a console channel: a hardware export would be silent.".into(), None));
     }
-    let song = checker::project::song_of(p);
+    let song = checker::adapter::project_song(p);
     let r = match target {
         Target::Wav => return Err(("WAV is not a hardware export.".into(), None)),
         Target::Nsf => nsf::export(p, meta, Format::Nsf, mode(strict), song),
