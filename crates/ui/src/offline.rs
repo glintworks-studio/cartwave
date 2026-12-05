@@ -60,7 +60,7 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
 /// a song the compiler refuses, keep the driver's writes. Returns whether
 /// the engine was installed.
 pub fn console_engine(p: &Project, m: &mut Mixdown, snap: &SongSnapshot, samples: usize, stop_at: Option<usize>) -> bool {
-    if p.chip == crate::target::Target::None {
+    if p.target == crate::target::Target::None {
         return false;
     }
     let rate = m.player.synth.sample_rate();
