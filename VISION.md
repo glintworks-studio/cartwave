@@ -525,6 +525,34 @@ polish, the Metal backend) keeps its place in the queue between phases; the orde
 
 </details>
 
+## Release plan (2026-12-04)
+**1.0 ships complete, on Windows, macOS and Linux, with no public preview before it:** a chiptune DAW with
+Ableton's workflow, where everything this document calls core works and the NES/Famicom route to hardware is
+finished and tested end to end.
+
+**In 1.0:** the DAW core; phase A (target and checker, our 6502 engine, NSF/NSFe and ROM export); phase B
+without the plugin (the effect lane, MIDI keyboard input and recording, engine-data export; *to confirm*);
+the device chain; time signatures and scales; the export polish; the newcomer path; Linux.
+**Not in 1.0:** the plugin, the other Famicom chips and tracker round-trip (phase C); the next consoles (phase D).
+
+The road to 1.0, in batches; each ends when its exit check passes:
+1. **Finish phase A.** Exit: every phase A ticket merged; the exported NSF renders bit for bit like the editor.
+2. **Phase A QA sweep.** Exit: every step passes or has a ticket.
+3. **The device chain:** MIDI effects (Chip Arp, Chord, Scale), then audio effects (Compressor, Limiter, Delay,
+   Reverb), on any track and Main, with checker marks on console tracks. Exit: effects load from the browser,
+   automate, and render identically in export.
+4. **Time signatures and scales.** Exit: meter changes follow the ruler, grid, clock, loop and MIDI; scale input
+   and fold work.
+5. **Phase B without the plugin:** the effect lane, MIDI keyboard input and recording, engine-data export. Exit:
+   recording is sample-accurate and undoable; engine data assembles in a test homebrew project.
+6. **The export polish:** loudness targets, authentic export. Exit: within 0.5 LU and -1 dBTP.
+7. **The newcomer path:** templates per style, a first-run guide, plain-language help. Exit: a scripted check
+   that a new user can finish a template song.
+8. **Linux:** the Wayland window, ALSA/PipeWire, in-window menus, file dialogs, drag and drop, an AppImage, the
+   test harness. Exit: the full test suite passes on Linux.
+9. **Release prep and the final full sweep.** Exit: every release checklist item done; the sweep passes on all
+   three systems.
+
 ## How we work from here
 1. **Every prompt starts with VISION.md.** Claude reads it first.
 2. **New ideas go to IDEAS.md**, not straight into a build.
