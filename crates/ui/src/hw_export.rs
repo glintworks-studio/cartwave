@@ -1,0 +1,264 @@
+//! The export dialog's hardware targets (phase A spec §5; ticket T62): NSF,
+//! NSFe and the NES ROM, next to WAV in one dialog.
+//!
+//! [`check`] runs the chosen target's export in memory against the
+//! checker's view of the project (`checker::adapter`) and says, in words,
+//! whether the project fits and what the checker found: the dialog shows
+//! [`Check::lines`] and refuses a target the project doesn't fit with
+//! [`Check::refused`]. [`export`] makes the file's bytes the same way. No
+//! file is written here; the app saves the bytes where the user chose.
+
+use crate::checker::{self, Rule, Severity};
+use crate::file::Project;
+use crate::nsf::{self, Format, Meta, Mode, Refused};
+
+/// Where the export goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Target {
+    #[default]
+    Wav,
+    Nsf,
+    Nsfe,
+    Rom,
+}
+
+impl Target {
+    pub const ALL: [Target; 4] = [Target::Wav, Target::Nsf, Target::Nsfe, Target::Rom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Target::Wav => "WAV",
+            Target::Nsf => "NSF",
+            Target::Nsfe => "NSFe",
+            Target::Rom => "NES ROM",
+        }
+    }
+
+    /// The key settings.json keeps.
+    pub fn key(self) -> &'static str {
+        match self {
+            Target::Wav => "wav",
+            Target::Nsf => "nsf",
+            Target::Nsfe => "nsfe",
+            Target::Rom => "rom",
+        }
+    }
+
+    pub fn of_key(k: &str) -> Option<Target> {
+        Target::ALL.into_iter().find(|t| t.key() == k)
+    }
+
+    /// The file's extension and the save dialog's filter name.
+    pub fn file(self) -> (&'static str, &'static str) {
+        match self {
+            Target::Wav => ("wav", "WAV audio"),
+            Target::Nsf => ("nsf", "NSF music"),
+            Target::Nsfe => ("nsfe", "NSFe music"),
+            Target::Rom => ("nes", "NES ROM"),
+        }
+    }
+
+    /// A hardware export (it plays the console tracks through our engine).
+    pub fn hardware(self) -> bool {
+        self != Target::Wav
+    }
+}
+
+/// What the dialog shows for a hardware target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Check {
+    /// Why this target can't be exported now (`None`: Export is enabled).
+    pub refused: Option<String>,
+    /// The checker's result in words: fit, CPU, loop, then the marks.
+    pub lines: Vec<String>,
+    /// The marks (a Warn export plays the hardware's version of each).
+    pub marks: usize,
+}
+
+/// The most marks listed one by one (the rest are counted).
+pub const MARKS_LISTED: usize = 4;
+
+fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The file's text fields from the project's name.
+pub fn meta_for(name: &str) -> Meta {
+    Meta { title: name.to_string(), artist: String::new(), copyright: String::new() }
+}
+
+/// Exports `p` to a hardware `target` in memory: the file's bytes, or why not.
+pub fn export(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Exported, String> {
+    run(p, target, strict, meta).map_err(|(why, _)| why)
+}
+
+fn mode(strict: bool) -> Mode {
+    if strict {
+        Mode::Strict
+    } else {
+        Mode::Warn
+    }
+}
+
+/// The export, or the words for its refusal (and the checker's report, when
+/// there is one).
+fn run(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Exported, (String, Option<checker::Report>)> {
+    if p.chip == crate::target::Target::None {
+        return Err(("The project has no hardware target. Choose NES (2A03) or Famicom + VRC6 in File > Project Settings… first.".into(), None));
+    }
+    if !p.arrangement.lanes.iter().any(|l| l.channel.is_some()) {
+        return Err(("No track plays on a console channel: a hardware export would be silent.".into(), None));
+    }
+    let song = checker::adapter::song_of(p);
+    let r = match target {
+        Target::Wav => return Err(("WAV is not a hardware export.".into(), None)),
+        Target::Nsf => nsf::export(p, meta, Format::Nsf, mode(strict), song),
+        Target::Nsfe => nsf::export(p, meta, Format::Nsfe, mode(strict), song),
+        Target::Rom => crate::rom::export(p, mode(strict), song),
+    };
+    r.map_err(|e| {
+        let report = match &e {
+            Refused::TooBig { report, .. } => Some(report.clone()),
+            _ => None,
+        };
+        (refusal(target, &e), report)
+    })
+}
+
+/// Words for a refusal, per target.
+pub fn refusal(target: Target, r: &Refused) -> String {
+    let what = if target == Target::Rom { "The ROM" } else { "The NSF" };
+    match r {
+        Refused::TooBig { over, .. } => format!("Doesn't fit: {what} holds 32 KB; engine, song and samples are {} bytes over.", thousands(*over)),
+        Refused::Unsupported(w) => format!("The console engine can't play this yet: {w}."),
+        Refused::Marks(m) => format!("Strict refuses: {} mark{} remain{}. Fix {} or export with Warn.", m.len(), if m.len() == 1 { "" } else { "s" }, if m.len() == 1 { "s" } else { "" }, if m.len() == 1 { "it" } else { "them" }),
+        Refused::Player(e) => format!("The exported file didn't play on our 6502 core ({e}): a bug, please report it."),
+    }
+}
+
+/// The checker's result for `target`, in words, for the dialog.
+pub fn check(p: &Project, target: Target, strict: bool) -> Check {
+    if !target.hardware() {
+        return Check::default();
+    }
+    let built = nsf::build(p).ok();
+    let (refused, report) = match run(p, target, strict, &meta_for("")) {
+        Ok(x) => (None, Some(x.report)),
+        Err((why, rep)) => {
+            // Strict's refusal: the report is the Warn export's.
+            let rep = rep.or_else(|| if strict { run(p, target, false, &meta_for("")).ok().map(|x| x.report) } else { None });
+            (Some(why), rep)
+        }
+    };
+    let mut lines = Vec::new();
+    if let Some(b) = built.as_ref().filter(|b| b.over == 0) {
+        let img = &b.image;
+        lines.push(format!("Size: engine and song {} bytes, samples {} bytes, of 32,768.", thousands(img.code), thousands(img.sample_bytes())));
+        lines.push(match (b.loop_from, b.loop_refused) {
+            (Some(_), _) => "Loop: plays the song, then the loop again and again.".to_string(),
+            (None, Some(why)) => format!("Loop: can't loop exactly ({why}); the file plays once and stops."),
+            (None, None) => "Loop: off; the file plays once and stops.".to_string(),
+        });
+    }
+    let mut marks = 0;
+    if let Some(r) = &report {
+        if let Some(f) = r.of(Rule::S03).next() {
+            lines.push(format!("CPU: {}", f.message));
+        }
+        let m: Vec<&checker::Finding> = r.marks().filter(|f| f.severity == Severity::Mark).collect();
+        marks = m.len();
+        if m.is_empty() {
+            lines.push("Checker: no marks. What you hear is what the console plays.".into());
+        } else {
+            lines.push(format!("Checker: {} mark{}; Warn exports the hardware's version of each.", m.len(), if m.len() == 1 { "" } else { "s" }));
+            for f in m.iter().take(MARKS_LISTED) {
+                lines.push(format!("{}: {}", f.rule.id(), f.message));
+            }
+            if m.len() > MARKS_LISTED {
+                lines.push(format!("… and {} more.", m.len() - MARKS_LISTED));
+            }
+        }
+    }
+    if target == Target::Rom && p.chip == crate::target::Target::FamicomVrc6 {
+        lines.push("VRC6 audio is heard on a Famicom; an NES needs a modification for it.".into());
+    }
+    Check { refused, lines, marks }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(rel: &str) -> Project {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        crate::file::load(&root.join(rel)).unwrap()
+    }
+
+    #[test]
+    fn warn_exports_a_corpus_project_to_every_hardware_target() {
+        // An NES project with three VRC6 tracks: C-01 marks them (they
+        // aren't in the export); Warn exports, Strict refuses.
+        let p = load("docs/songs/v6/layout_0.chipdaw");
+        for t in [Target::Nsf, Target::Nsfe, Target::Rom] {
+            let c = check(&p, t, false);
+            assert_eq!(c.refused, None, "{t:?}: {:?}", c.lines);
+            assert!(c.lines.iter().any(|l| l.starts_with("Size:")) && c.lines.iter().any(|l| l.starts_with("CPU:")), "{t:?}: {:?}", c.lines);
+            assert!(c.marks > 0 && c.lines.iter().any(|l| l.starts_with("C-01")), "{t:?}: {:?}", c.lines);
+            assert!(check(&p, t, true).refused.is_some(), "{t:?}: Strict refuses the marks");
+            let x = export(&p, t, false, &meta_for("Song")).unwrap();
+            let magic: &[u8] = match t {
+                Target::Nsf => b"NESM\x1A",
+                Target::Nsfe => b"NSFE",
+                _ => b"NES\x1A",
+            };
+            assert_eq!(&x.bytes[..magic.len()], magic);
+        }
+        assert_eq!(check(&p, Target::Wav, false), Check::default());
+    }
+
+    #[test]
+    fn no_target_is_refused_with_the_reason() {
+        let mut p = load("docs/songs/v6/layout_0.chipdaw");
+        p.chip = crate::target::Target::None;
+        let c = check(&p, Target::Nsf, false);
+        assert!(c.refused.as_deref().is_some_and(|r| r.contains("no hardware target")), "{c:?}");
+    }
+
+    #[test]
+    fn strict_refuses_a_mark_that_warn_lists() {
+        let mut p = load("docs/songs/v6/layout_0.chipdaw");
+        let i = p.arrangement.lanes.iter().position(|l| l.channel.is_some()).unwrap();
+        p.arrangement.lanes[i].vol_db = -6.0; // K-08
+        let warn = check(&p, Target::Nsf, false);
+        assert_eq!(warn.refused, None);
+        assert!(warn.marks >= 1 && warn.lines.iter().any(|l| l.starts_with("K-08")), "{warn:?}");
+        let strict = check(&p, Target::Rom, true);
+        assert!(strict.refused.as_deref().is_some_and(|r| r.starts_with("Strict refuses")), "{strict:?}");
+        assert!(strict.lines.iter().any(|l| l.starts_with("K-08")), "Strict still lists the marks");
+    }
+
+    #[test]
+    fn too_big_is_refused_with_the_bytes_over() {
+        let mut p = load("docs/songs/v6/layout_0.chipdaw");
+        let lane = p.arrangement.lanes.iter().position(|l| matches!(l.channel, Some(0..=2))).unwrap();
+        let n: u32 = 3000;
+        let len = crate::state::PPQ / 4;
+        let start = p.loop_end_ticks;
+        let notes = (0..n).map(|i| crate::notes::Note { id: i + 1, start: i * len, len: len / 2, pitch: 48 + (i * 7 % 36) as u8, volume: Some((i % 15 + 1) as u8), fx: Default::default() }).collect();
+        let id = p.arrangement.clips.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        p.arrangement.push_clip(crate::state::Clip::new(id, lane, start, n * len, "long".into(), notes));
+        p.loop_end_ticks = start + n * len;
+        for t in [Target::Nsf, Target::Rom] {
+            let c = check(&p, t, false);
+            assert!(c.refused.as_deref().is_some_and(|r| r.starts_with("Doesn't fit") && r.contains("bytes over")), "{t:?}: {c:?}");
+        }
+    }
+}

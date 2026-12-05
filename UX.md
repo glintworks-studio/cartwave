@@ -58,7 +58,7 @@ Edit (Windows convention), Exit under File.
 | Save As… | Ctrl+Shift+S | ⇧⌘S | Save under a new name | M | ✓ |
 | Import ▸ MIDI File… | — | — | Adds the file's parts as new tracks after the last (F-17; §4f S4, B4B-D17) | M | ✓ · **done** (4b) |
 | Import ▸ Audio as DPCM Sample… | — | — | WAV → DPCM slot | M | ✓ |
-| Export Audio… | Ctrl+Shift+R | ⇧⌘R | Export dialog (R124) | M | ✓ |
+| Export… | Ctrl+Shift+R | ⇧⌘R | Export dialog (R124): WAV, NSF, NSFe, NES ROM (T62) | M | ✓ |
 | Export MIDI Clip… | Ctrl+Shift+E | ⇧⌘E | Selected clip as `.mid` (R125) | L | ✓ |
 | Project Settings… | — | — | Profile, filter (§3) | M | ✓ |
 | Exit (Windows) | Alt+F4 | (App menu: Quit ⌘Q) | Quit (asks to save if dirty) | M | ✓ |
@@ -408,6 +408,7 @@ The rows below keep their numbers; where the new browser changed one, it says so
 | E2 | Esc / Enter | Close / Export | S | ✓ · **done** (B3) |
 | E3 | Disabled option | Says why on hover | S | ✓ · **done** (B3) |
 | E4 | Reopen | Last options remembered | S | ✓ · **done** (B3) |
+| E5 | Target: WAV · NSF · NSFe · NES ROM | One dialog for every export. A hardware target shows Warn / Strict and the checker's result for it in words (size, CPU per frame, loop, marks); a target the project doesn't fit (no hardware target, over 32 KB, Strict with marks) is refused: Export is disabled and says why (E3), and the reason is the first line, in words (phase A spec §5; tests `hw_export::tests`, `export_dialog::tests`) | M | built (T62) |
 
 ## 6. Acceptance tests for every "must"
 
