@@ -155,3 +155,28 @@ fn live_playback_is_the_offline_run_frame_for_frame_and_seeks_as_from_the_top() 
     }
 }
 
+/// The game export (loops, stems: `game_export`) plays the console through
+/// the engine too: every frame tick of the loop export (intro, the first
+/// pass, the second, and a third replayed from the latch) and of the song
+/// export (to the stop and through the release tail), for the mix and each
+/// stem, is the engine's, its writes the driver's frame for frame.
+#[test]
+fn the_game_export_plays_every_frame_through_the_engine() {
+    use ui::game_export::{heard_for_mask, render_heard, Range};
+    for rel in SONGS {
+        let p = load(rel);
+        for mask in [0u8, 0x01, 0x04, 0x08, 0x20] {
+            let heard = heard_for_mask(&p, mask);
+            if !heard.iter().any(|&h| h) {
+                continue;
+            }
+            for (range, passes) in [(Range::Loop, 3), (Range::Song, 1)] {
+                let (out, layout) = render_heard(&p, 48_000, &heard, range, passes, None).expect("renders");
+                let (engine, driver, differed) = layout.engine.unwrap_or_else(|| panic!("{rel} {mask:#x} {range:?}: no engine"));
+                let frames = (out.len() / layout.channels as usize) as f64 / 48_000.0 * chip::tables::FRAME_HZ_NTSC;
+                assert_eq!((driver, differed), (0, 0), "{rel} {mask:#x} {range:?}: {engine} engine frames");
+                assert!(engine as f64 >= frames - 2.0, "{rel} {mask:#x} {range:?}: {engine} engine frames of {frames:.0}");
+            }
+        }
+    }
+}
