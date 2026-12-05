@@ -1,6 +1,6 @@
 //! One end-to-end run, as a user makes a song (T84; QA sweep §1.6).
 //!
-//! The whole app (`build_ui` in a bare vizia context, no window, no audio
+//! The whole app (`build_ui` in the shared headless context, no window, no audio
 //! device, its own data folder) driven through the events its menus, track
 //! headers, report panel and export dialog emit:
 //!
@@ -85,9 +85,8 @@ impl App {
         std::env::set_var("CARTWAVE_AUDIO", "0");
         // The export dialog's test hook works in dev mode only (a release build).
         std::env::set_var("CARTWAVE_DEV", "1");
-        let mut cx = Context::new();
-        cx.windows.insert(Entity::root(), WindowState::default());
-        ui::build_ui(&mut cx);
+        // The app's own setup with vizia's built-in styles (T80).
+        let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         App { cx, ev: EventManager::new(), s, dir }
     }
