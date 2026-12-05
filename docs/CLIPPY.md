@@ -53,7 +53,7 @@
 | `unnested_or_patterns` | 3 | style |
 | `maybe_infinite_iter` | 3 | `(1..).find(..)` for the first free name; ends at the first unused number |
 | `unchecked_time_subtraction` | 2 | fixed (both sites, now 0) |
-| `ignore_without_reason` | 2 | style on `#[ignore]` in tests (not touched: the hub owns skipped tests) |
+| `ignore_without_reason` | 2 | style on the two ignore attributes in tests (not touched: the hub owns skipped tests) |
 | `format_collect` | 2 | style |
 | `implicit_clone` | 2 | style |
 | `bool_to_int_with_if` | 1 | style |
