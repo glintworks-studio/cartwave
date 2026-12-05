@@ -87,6 +87,13 @@ fn macros(kind: VoiceKind) -> Vec<Param> {
     v
 }
 
+/// Whether a track of `kind` has Drift (pitch wander, 0–10 cents): every
+/// pitched voice, not the noise or the DPCM, where it does nothing (the
+/// owner, 2026-12-05). The device and the registry both follow it.
+pub fn has_drift(kind: VoiceKind) -> bool {
+    !matches!(kind, VoiceKind::Noise | VoiceKind::Dpcm)
+}
+
 /// Every automatable parameter of `o`, in display order.
 pub fn registry(o: Owner) -> Vec<Param> {
     match o {
@@ -114,7 +121,9 @@ pub fn registry(o: Owner) -> Vec<Param> {
             // voices at the next tick).
             v.push(Param { id: "voice.unison", name: "Unison", unit: "voices", min: 1.0, max: engine::studio::UNISON_MAX as f32, default: 1.0, stepped: true, rate: Rate::FrameTick });
             v.push(Param { id: "voice.detune", name: "Detune", unit: "cents (spread)", min: 0.0, max: engine::studio::DETUNE_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
-            v.push(Param { id: "voice.drift", name: "Drift", unit: "cents", min: 0.0, max: engine::studio::DRIFT_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
+            if has_drift(kind) {
+                v.push(Param { id: "voice.drift", name: "Drift", unit: "cents", min: 0.0, max: engine::studio::DRIFT_MAX as f32, default: 0.0, stepped: true, rate: Rate::FrameTick });
+            }
             v
         }
     }
@@ -183,15 +192,35 @@ mod tests {
         assert!(t.iter().any(|p| p.id == "macro.gate") && !t.iter().any(|p| p.id == "macro.volume" || p.id == "chip.volume"));
     }
 
-    /// B4B: Unison, Detune and Drift (frame-tick) on every track; on a
-    /// channel track too (T58b: they work there and the checker marks them,
+    /// T73 (the owner, 2026-12-05: Drift is pitch wander): automation offers
+    /// Drift wherever the device shows it (pulses, VRC6 pulses, triangle,
+    /// saw) and never on the noise or the DPCM, where it does nothing.
+    #[test]
+    fn drift_is_not_automatable_on_the_noise_and_the_dpcm() {
+        use VoiceKind as K;
+        for kind in VoiceKind::ALL {
+            let want = !matches!(kind, K::Noise | K::Dpcm);
+            for channel in [false, true] {
+                let r = registry(Owner::Track { kind, channel });
+                assert_eq!(r.iter().any(|p| p.id == "voice.drift"), want, "{kind:?} channel {channel}");
+                assert_eq!(crate::automation::valid_for("voice.drift", kind, channel), want, "{kind:?} channel {channel}: valid_for");
+            }
+        }
+        for kind in [K::Pulse, K::Vrc6Pulse, K::Triangle, K::Saw] {
+            assert!(registry(Owner::Track { kind, channel: false }).iter().any(|p| p.id == "voice.drift"), "{kind:?}");
+        }
+    }
+
+    /// B4B: Unison, Detune and Drift (frame-tick) on every track (Drift not
+    /// on the noise or the DPCM: T73); on a channel track too (T58b: they work there and the checker marks them,
     /// K-06), as its pan does (K-08).
     #[test]
     fn studio_voices_and_pan_are_registered_for_every_track() {
         for kind in VoiceKind::ALL {
             for channel in [false, true] {
                 let r = registry(Owner::Track { kind, channel });
-                for id in ["voice.unison", "voice.detune", "voice.drift"] {
+                let ids: &[&str] = if has_drift(kind) { &["voice.unison", "voice.detune", "voice.drift"] } else { &["voice.unison", "voice.detune"] };
+                for &id in ids {
                     let p = r.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{kind:?} {id}"));
                     assert_eq!(p.rate, Rate::FrameTick);
                 }
