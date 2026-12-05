@@ -13,7 +13,12 @@
 //! `#9A9A9A` / lo `#808080`, inactive indicators `#4A4A4A`, and lime
 //! `#C7D74E` only for on-states (the display's Play indicator: here the play
 //! icon while playing). Each is the nearest NES colour under our own NTSC
-//! model ([`nes_rgb`], a test keeps the choice nearest).
+//! model ([`nes_rgb`], a test keeps the choice nearest). Checked against
+//! Mesen 2's default palette (its `NesConfig.cs`, T51b): the lime `$28` is
+//! `#BCBE00` there (hue 61°, ΔE 15 from VISUAL-SPEC's lime, 41 from its
+//! amber; `$29` `#88D800` is ΔE 31 from the lime), so `$28` stays; the mid
+//! grey's shadow (`$10` on `$2D`) is 3.65:1 there, more than the shadow's
+//! own 2.56:1 on the window, so it reads as a shadow, not a smear.
 
 /// Frame tiles, the divider and the icons.
 pub const T_H: u8 = 1;
@@ -263,25 +268,87 @@ pub fn palette() -> [u8; 16] {
 // The screen
 // ----------------------------------------------------------------------------
 
-/// Text slots: the inside of the frame, 26 tiles.
-pub const WIDTH: usize = 26;
-const LEFT: usize = 3;
-pub const ROW_TITLE: usize = 6;
-pub const ROW_WAVE: usize = 11;
-pub const ROW_AUTHOR: usize = 14;
-pub const ROW_STATUS: usize = 19;
-pub const ROW_HINT: usize = 23;
+/// The frame: tile columns 2 and 29, rows 3 and 26 (its lines run over
+/// columns 3-28).
+const FRAME_L: usize = 2;
+const FRAME_R: usize = 29;
+const FRAME_TOP: usize = 3;
+const FRAME_BOTTOM: usize = 26;
+/// Text slots: 24 tiles, columns 4-27, a tile in from the frame on each
+/// side (11 px from the inner line at full width).
+pub const WIDTH: usize = 24;
+const LEFT: usize = 4;
 pub const STATUS_COL: usize = 11;
 pub const STATUS_LEN: usize = 9;
 /// The words under the title.
 pub const HINT: &str = "A OR START: PLAY / STOP";
+
+/// The rows of the stack, by the title's line count. Two lines: title 6
+/// and 8, divider 11, artist 14, status 19, hint 23. One line: title 7,
+/// divider 10, artist 13, status 18, hint 22. Either way the gaps (ink to
+/// ink) are 18 px inside the identity group, 32 px between the groups and
+/// 24 px between status and hint, and the stack is centred in the frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// The title's two rows (the second blank for a one-line title).
+    pub title: [usize; 2],
+    pub wave: usize,
+    pub author: usize,
+    pub status: usize,
+    pub hint: usize,
+}
+
+/// The layout for `title` (as [`title_lines`] breaks it).
+pub fn layout(title: &str) -> Layout {
+    if title_lines(title)[1].is_empty() {
+        Layout { title: [7, 9], wave: 10, author: 13, status: 18, hint: 22 }
+    } else {
+        Layout { title: [6, 8], wave: 11, author: 14, status: 19, hint: 23 }
+    }
+}
 
 /// The nametable address of tile (`col`, `row`).
 pub fn nt(col: usize, row: usize) -> u16 {
     0x2000 + (row * 32 + col) as u16
 }
 
-/// A character as a tile: upper case; anything the font lacks is '?'.
+/// Characters the font lacks, folded to the ones it has: typographic
+/// quotes, dashes and the ellipsis, the no-break space, and the Latin-1
+/// letters (to their base letters). Lower case is left to [`tile_of`].
+pub fn fold(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        let f = match c {
+            '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' | '\u{2032}' | '`' | '\u{B4}' => "'",
+            '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' | '\u{2033}' | '\u{AB}' | '\u{BB}' => "\"",
+            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{AD}' => "-",
+            '\u{2026}' => "...",
+            '\u{A0}' | '\u{2007}' | '\u{202F}' => " ",
+            '\u{D7}' => "X",
+            'À'..='Å' | 'à'..='å' => "A",
+            'Æ' | 'æ' => "AE",
+            'Ç' | 'ç' => "C",
+            'È'..='Ë' | 'è'..='ë' => "E",
+            'Ì'..='Ï' | 'ì'..='ï' => "I",
+            'Ð' | 'ð' => "D",
+            'Ñ' | 'ñ' => "N",
+            'Ò'..='Ö' | 'Ø' | 'ò'..='ö' | 'ø' => "O",
+            'Ù'..='Ü' | 'ù'..='ü' => "U",
+            'Ý' | 'ý' | 'ÿ' => "Y",
+            'Þ' | 'þ' => "TH",
+            'ß' => "SS",
+            _ => {
+                o.push(c);
+                continue;
+            }
+        };
+        o.push_str(f);
+    }
+    o
+}
+
+/// A character as a tile: upper case; anything the font lacks is '?'
+/// (text goes through [`fold`] first).
 pub fn tile_of(c: char) -> u8 {
     let c = c.to_ascii_uppercase();
     if (' '..='_').contains(&c) {
@@ -291,19 +358,31 @@ pub fn tile_of(c: char) -> u8 {
     }
 }
 
-/// `s` centred in a slot of `WIDTH` tiles (cut at the slot's end).
+/// `s` folded, its whitespace collapsed, and cut to `WIDTH` with "..." when
+/// it runs over (the cut trimmed first, so no space before the dots).
+pub fn fit(s: &str) -> String {
+    let t = fold(s).split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() <= WIDTH {
+        return t;
+    }
+    let head: String = t.chars().take(WIDTH - 3).collect();
+    format!("{}...", head.trim_end())
+}
+
+/// `s` ([`fit`]) centred in a slot of `WIDTH` tiles.
 pub fn centred(s: &str) -> [u8; WIDTH] {
-    let t: Vec<u8> = s.trim().chars().map(tile_of).take(WIDTH).collect();
+    let t: Vec<u8> = fit(s).chars().map(tile_of).collect();
     let mut o = [b' '; WIDTH];
     let at = (WIDTH - t.len()) / 2;
     o[at..at + t.len()].copy_from_slice(&t);
     o
 }
 
-/// The title on up to two lines of `WIDTH`: broken at the last space that
-/// fits (or cut), the second line cut with "..." when it runs over.
+/// The title on up to two lines of `WIDTH` (after [`fold`]): broken at the
+/// last space that fits (or cut), the second line [`fit`] ("..." when it
+/// runs over).
 pub fn title_lines(title: &str) -> [String; 2] {
-    let t: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t: String = fold(title).split_whitespace().collect::<Vec<_>>().join(" ");
     let n = t.chars().count();
     if n <= WIDTH {
         return [t, String::new()];
@@ -311,9 +390,8 @@ pub fn title_lines(title: &str) -> [String; 2] {
     let chars: Vec<char> = t.chars().collect();
     let cut = chars[..=WIDTH].iter().rposition(|&c| c == ' ').filter(|&i| i > 0).unwrap_or(WIDTH);
     let first: String = chars[..cut].iter().collect();
-    let rest: String = chars[cut..].iter().collect::<String>().trim().to_string();
-    let second = if rest.chars().count() > WIDTH { format!("{}...", rest.chars().take(WIDTH - 3).collect::<String>()) } else { rest };
-    [first, second]
+    let rest: String = chars[cut..].iter().collect();
+    [first, fit(&rest)]
 }
 
 /// The status line: icon, space, word; while playing, then while stopped.
@@ -359,29 +437,32 @@ impl Run {
 
 /// The screen as runs over a cleared nametable (tile 0, attributes 0):
 /// the palette, the frame, the title, the divider, the author, the hint,
-/// and the attributes that give the author and the hint palette 1. The
-/// status line is the NMI's.
+/// and the attributes that give the author and the hint palette 1 (on the
+/// text columns only, attribute columns 1-6: the frame keeps palette 0).
+/// The same runs, in number and length, for any title (the shell's size is
+/// fixed). The status line is the NMI's.
 pub fn screen(title: &str, author: &str) -> Vec<Run> {
-    let (l, r, top, bottom) = (LEFT - 1, LEFT + WIDTH, 3, 26);
+    let at = layout(title);
     let mut v = vec![Run::copy(0x3F00, &palette())];
-    for (row, a, b) in [(top, T_TL, T_TR), (bottom, T_BL, T_BR)] {
-        v.push(Run::copy(nt(l, row), &[a]));
-        v.push(Run::fill(nt(LEFT, row), false, T_H, WIDTH));
-        v.push(Run::copy(nt(r, row), &[b]));
+    for (row, a, b) in [(FRAME_TOP, T_TL, T_TR), (FRAME_BOTTOM, T_BL, T_BR)] {
+        v.push(Run::copy(nt(FRAME_L, row), &[a]));
+        v.push(Run::fill(nt(FRAME_L + 1, row), false, T_H, FRAME_R - FRAME_L - 1));
+        v.push(Run::copy(nt(FRAME_R, row), &[b]));
     }
-    for col in [l, r] {
-        v.push(Run::fill(nt(col, top + 1), true, T_V, bottom - top - 1));
+    for col in [FRAME_L, FRAME_R] {
+        v.push(Run::fill(nt(col, FRAME_TOP + 1), true, T_V, FRAME_BOTTOM - FRAME_TOP - 1));
     }
     let [t1, t2] = title_lines(title);
-    v.push(Run::copy(nt(LEFT, ROW_TITLE), &centred(&t1)));
-    v.push(Run::copy(nt(LEFT, ROW_TITLE + 2), &centred(&t2)));
-    v.push(Run::fill(nt(8, ROW_WAVE), false, T_WAVE, 16));
-    v.push(Run::copy(nt(LEFT, ROW_AUTHOR), &centred(author)));
-    v.push(Run::copy(nt(LEFT, ROW_HINT), &centred(HINT)));
-    // Palette 1 for the bottom halves of attribute rows 3 (tile rows 14-15) and 5 (22-23).
-    for row in [ROW_AUTHOR, ROW_HINT] {
-        assert!(row % 4 >= 2, "a bottom half");
-        v.push(Run::fill(0x23C0 + (row / 4 * 8) as u16, false, 0x50, 8));
+    v.push(Run::copy(nt(LEFT, at.title[0]), &centred(&t1)));
+    v.push(Run::copy(nt(LEFT, at.title[1]), &centred(&t2)));
+    v.push(Run::fill(nt(8, at.wave), false, T_WAVE, 16));
+    v.push(Run::copy(nt(LEFT, at.author), &centred(author)));
+    v.push(Run::copy(nt(LEFT, at.hint), &centred(HINT)));
+    // Palette 1 for the quarter of each attribute byte that holds the row:
+    // top half (bits 0-3) for rows 0-1 of the 4, bottom half (bits 4-7) for 2-3.
+    for row in [at.author, at.hint] {
+        let byte = if row % 4 >= 2 { 0x50 } else { 0x05 };
+        v.push(Run::fill(0x23C0 + (row / 4 * 8 + 1) as u16, false, byte, 6));
     }
     v
 }
