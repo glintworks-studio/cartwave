@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::file::Project;
+use crate::tracks::console_mute;
 use crate::offline::{self, Mix, Span, Start, Stop};
 use crate::state::{PPQ, TICKS_PER_BAR};
 
@@ -112,6 +113,10 @@ pub struct Layout {
     /// 1 (mono) or 2 (stereo, interleaved): `tracks::channels`. Every
     /// position above counts frames.
     pub channels: u16,
+    /// T49b: the console's frame ticks played by our 6502 engine and by the
+    /// driver, and the times the engine stopped because its writes differed
+    /// (`None`: no engine: a studio-only project, or the compiler refused).
+    pub engine: Option<(u64, u64, u32)>,
 }
 
 /// Progress (0..=1000) and cancel flag, shared with the UI thread.
@@ -151,6 +156,23 @@ pub fn render(p: &Project, rate: u32, solo: u8, range: Range, passes: usize, ctl
 /// `render` with the tracks heard given one by one (a stem per track).
 pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>) -> Result<(Vec<f32>, Layout), String> {
     let (mut m, snap) = offline::mixdown(p, rate, heard, true);
+    // T49b: a stem of a console project plays the mix's console (our 6502
+    // engine compiled for the mix: its writes land at the mix's cycles, the
+    // pulse phases with them) with the other channels silent at their
+    // gains, so the stems still sum to the mix.
+    if p.target != crate::target::Target::None {
+        let a = &p.arrangement;
+        let mix = console_mute(a, p.target, &crate::tracks::audible(a, &p.mute, &p.solo));
+        let stem = console_mute(a, p.target, heard);
+        m.player.driver.mute = mix & stem;
+        let mut g = a.gains(p.target);
+        for (lane, g) in g.iter_mut().enumerate() {
+            if stem & !mix & (1 << lane) != 0 {
+                *g = 0.0;
+            }
+        }
+        m.player.synth.set_gains(g);
+    }
     // Stereo once a studio track is panned (the mix and every stem alike, so
     // stems still line up with the mix); mono otherwise, exactly as before.
     let channels = crate::tracks::channels(&p.arrangement, p.target);
@@ -176,16 +198,24 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
             let passes = passes.max(2);
             let total = intro + passes * len;
             Start { loop_start: Some(ls as f64), loop_end: Some(le as f64), seek: None }.play(&mut m.player);
+            // T49b: the console through our 6502 engine, compiled over the
+            // intro and two passes (the latch replays the second).
+            offline::console_engine(p, &mut m, &snap, intro + 2 * len, None);
             let mut out = Vec::with_capacity(total * channels as usize);
             run(&mut m, &mut out, intro + len, Stop::Never, 0, total)?;
             // The latch: the whole emulator (console, studio voices, Main) at
             // the start of the second pass.
             let latch = m.clone();
+            // The engine's frame counts: the latch's, then each pass's own.
+            let mut engine = engine_frames(&latch);
             for k in 1..passes {
                 let mut q = latch.clone();
                 run(&mut q, &mut out, len, Stop::Never, intro + k * len, total)?;
+                if let (Some((e, d, x)), Some(l), Some(p)) = (engine, engine_frames(&latch), engine_frames(&q)) {
+                    engine = Some((e + p.0 - l.0, d + p.1 - l.1, x + p.2 - l.2));
+                }
             }
-            Ok((out, Layout { total, loop_: Some((intro + len, intro + 2 * len)), musical_loop_start: intro, channels }))
+            Ok((out, Layout { total, loop_: Some((intro + len, intro + 2 * len)), musical_loop_start: intro, channels, engine }))
         }
         Range::Song | Range::Selection { .. } => {
             let (start, end) = match range {
@@ -196,12 +226,20 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
             let tail = (TAIL_SECONDS * rate as f64) as usize;
             let total = body + tail;
             Start { loop_start: None, loop_end: Some(crate::NO_LOOP_TICKS), seek: Some(start as f64) }.play(&mut m.player);
+            offline::console_engine(p, &mut m, &snap, total, Some(body));
             let mut out = Vec::with_capacity(total * channels as usize);
             // Stop so held notes release and their tails ring out.
             run(&mut m, &mut out, total, Stop::At(body), 0, total)?;
-            Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels }))
+            Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels, engine: engine_frames(&m) }))
         }
     }
+}
+
+/// The engine's frame counts in `m`: frames played by our 6502 engine, by
+/// the driver, and the times the engine stopped because its writes differed.
+fn engine_frames(m: &engine::Mixdown) -> Option<(u64, u64, u32)> {
+    let s = m.player.console.as_ref()?.stats;
+    Some((s.engine_frames, s.driver_frames, s.differed))
 }
 
 // ───────────────────────────── loudness ─────────────────────────────
