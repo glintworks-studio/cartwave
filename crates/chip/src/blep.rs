@@ -133,6 +133,13 @@ impl Blep {
         self.integ = amp as i64 * UNIT as i64;
     }
 
+    /// `preset`, dropping any step queued before: only before the first
+    /// sample is read (the level those steps led to is replaced).
+    pub fn restart(&mut self, amp: i32) {
+        self.buf.fill(0);
+        self.preset(amp);
+    }
+
     #[inline]
     fn pos(&self, cycle: u64) -> u64 {
         self.base_pos + (cycle - self.base_cycle) * self.step

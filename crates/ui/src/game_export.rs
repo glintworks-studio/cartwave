@@ -165,12 +165,21 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
         let mix = console_mute(a, p.target, &crate::tracks::audible(a, &p.mute, &p.solo));
         let stem = console_mute(a, p.target, heard);
         m.player.driver.mute = mix & stem;
+        let silent = stem & !mix;
         let mut g = a.gains(p.target);
-        for (lane, g) in g.iter_mut().enumerate() {
-            if stem & !mix & (1 << lane) != 0 {
-                *g = 0.0;
+        let mut start = [1.0; 8];
+        for (lane, (g, s)) in g.iter_mut().zip(&mut start).enumerate() {
+            if silent & (1 << lane) != 0 {
+                (*g, *s) = (0.0, 0.0);
             }
         }
+        // The stem's own share of the power-up levels (the triangle's 15)
+        // has always been there, as the whole of it has in the mix; then its
+        // track volumes step in at the start exactly as the mix's do. Setting
+        // the zero gains as a step instead dropped the triangle's level in
+        // every stem but its own: a start-up click, and the stems' starts
+        // no longer summed to the mix's.
+        m.player.synth.preset_gains(start);
         m.player.synth.set_gains(g);
     }
     // Stereo once a studio track is panned (the mix and every stem alike, so

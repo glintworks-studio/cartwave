@@ -135,6 +135,22 @@ impl Synth {
         }
     }
 
+    /// Sets the gains as if they had always been in effect: the power-up
+    /// levels (the triangle rests on step 0 = 15) heard through `g` are the
+    /// held level from the start, as `new` holds them at unity. Only before
+    /// anything has played (cycle 0, no sample rendered); a gain step queued
+    /// before is dropped. A stem of a console project (T49b) starts from its
+    /// own share of the power-up level this way, so the stems' starts sum to
+    /// the mix's instead of each stepping away from the whole of it.
+    pub fn preset_gains(&mut self, g: [f32; 8]) {
+        assert_eq!(self.cycle, 0, "preset_gains: only before anything has played");
+        self.gains = if g.iter().all(|&x| x == 1.0) { None } else { Some(g.map(|x| x.max(0.0) as f64)) };
+        let amp = self.mix(&self.outputs);
+        self.blep.restart(Self::fixed(amp));
+        self.filter.settle(Self::quantized(amp));
+        self.naive_amp = amp as f32;
+    }
+
     fn fixed(amp: f64) -> i32 {
         (amp * (1u64 << AMP_BITS) as f64) as i32
     }
