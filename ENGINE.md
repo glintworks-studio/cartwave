@@ -557,6 +557,21 @@ The rule every later prompt inherits (PRESETS_PROMPT.md §2, from BATCH4C.md §2
   √(SE₁² + SE₂² + SE₃²) / 3, under the 2× rule above. Noisy today: **`s64_scroll`** (one commit
   read from −75.8 k to +61.5 k across runs, another 228 k apart, with per-run SEs of 35–53 k).
 
+- **Limits (the QA sweep, 2026-12-05).** Every scene: **UI 180 k cycles per frame, audio 108 k per
+  callback** (the product's budget). A noise study (18 A/A runs of one commit on the Windows test machine)
+  measured what an unchanged build needs, as max(mean, 0) + 1.645 SD:
+  | scene | column | one run | median of 3 |
+  |---|---|---|---|
+  | `s64_scroll` | UI | 170 k | 115 k |
+  | `s64_scroll` | audio | 25 k | 19 k |
+  | `s64_zoom` | UI | 150 k | 100 k |
+  | `s64_zoom` | audio | 25 k | 18 k |
+
+  So the noisy scenes, judged on the median of 3, stay under the budget by measurement, not by guess; a
+  run with fewer than 9 valid pairs is "not reached", and a scene with fewer than 2 complete runs of 3 has
+  no result (a harness failure). The other scenes' A/A noise is their per-run SE (under 35 k in every run
+  so far), far below the budget. The sweep judged phase A (`2c8bb91` against `1719896`) with these limits.
+
 ## 8. Windows audio findings, and what will differ on macOS
 
 ### 8.1 Windows (WASAPI shared mode through cpal 0.18.2; probes in `crates/engine/examples/probe.rs`, `headless.rs`)
