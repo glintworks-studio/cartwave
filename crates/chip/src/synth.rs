@@ -51,6 +51,10 @@ pub struct Synth {
     /// Per-lane track gains (linear); `None` while all are 1.0, so the plain
     /// mix runs and unity renders stay bit-identical.
     gains: Option<mixer::Gains>,
+    /// Channels taken out of the mix (bit = lane index), as a reference
+    /// player's channel mask does: the channel's DAC input reads 0, so a
+    /// solo goes through the non-linear mixer alone. 0 in the editor.
+    mask: u8,
     blep: Blep,
     filter: OutputFilter,
     /// Per-channel peak DAC input since the last `take_peaks`.
@@ -88,6 +92,7 @@ impl Synth {
             outputs: [0; 8],
             vrc6_step: mixer::vrc6_step(),
             gains: None,
+            mask: 0,
             blep: Blep::new(CPU_HZ_NTSC, sample_rate),
             filter: OutputFilter::new(FilterMode::default(), sample_rate),
             peaks: [0; 8],
@@ -113,6 +118,13 @@ impl Synth {
 
     #[inline]
     fn mix(&self, o: &Outputs) -> f64 {
+        let masked;
+        let o = if self.mask == 0 {
+            o
+        } else {
+            masked = core::array::from_fn::<u8, 8, _>(|i| if self.mask & (1 << i) != 0 { 0 } else { o[i] });
+            &masked
+        };
         match &self.gains {
             None => mixer::mix(o, self.vrc6_step),
             Some(g) => mixer::mix_gained(o, self.vrc6_step, g),
@@ -149,6 +161,29 @@ impl Synth {
         self.blep.restart(Self::fixed(amp));
         self.filter.settle(Self::quantized(amp));
         self.naive_amp = amp as f32;
+    }
+
+    /// Takes channels out of the mix (bit = lane index: pulse 1, pulse 2,
+    /// triangle, noise, DMC, VRC6 pulse 1, pulse 2, saw), for measuring one
+    /// channel alone against a reference player's solo (phase A spec §7.2).
+    /// Takes effect at the current cycle (at cycle 0, as the power-up level).
+    pub fn set_mask(&mut self, mask: u8) {
+        if mask == self.mask {
+            return;
+        }
+        self.mask = mask;
+        let amp = self.mix(&self.outputs);
+        if self.cycle == 0 {
+            // Before anything ran: the new level has always been there (as
+            // in `new`), no step at the start.
+            self.blep.preset(Self::fixed(amp));
+            self.filter.settle(Self::quantized(amp));
+            self.naive_amp = amp as f32;
+        } else if self.band_limited {
+            self.blep.set(self.cycle, Self::fixed(amp));
+        } else {
+            self.naive_amp = amp as f32;
+        }
     }
 
     fn fixed(amp: f64) -> i32 {
@@ -661,5 +696,39 @@ mod tests {
         let rms = (out.iter().map(|v| v * v).sum::<f32>() / out.len() as f32).sqrt();
         assert!(rms > 0.01, "{rms}");
         assert!(out.iter().all(|v| v.abs() < 2.0));
+    }
+
+    /// The channel mask (phase A spec §7.2): a channel alone through the
+    /// mixer, whatever the others play. Pulse 1 masked to itself while every
+    /// channel plays renders the same as pulse 1's writes alone; mask 0 is
+    /// the plain mix.
+    #[test]
+    fn mask_leaves_one_channel_alone_in_the_mix() {
+        let render = |all: bool, mask: u8| {
+            let mut s = Box::new(Synth::new(48_000.0));
+            s.set_mask(mask);
+            if all {
+                setup(&mut s);
+            } else {
+                s.write(0x4015, 0x01);
+                s.write(0x4017, 0x00);
+                s.write(0x4000, 0x80 | 0x05);
+                s.write(0x4001, 0x80 | 0x20 | 0x02);
+                s.write(0x4002, 0x40);
+                s.write(0x4003, 0x01 | 0x08);
+            }
+            let mut out = vec![0f32; MAX_FRAMES];
+            s.render(&mut out);
+            out
+        };
+        let solo = render(true, !1);
+        assert_eq!(solo, render(false, !1));
+        assert!(solo.iter().any(|v| v.abs() > 0.01));
+        let mut plain = Box::new(Synth::new(48_000.0));
+        setup(&mut plain);
+        let mut out = vec![0f32; MAX_FRAMES];
+        plain.render(&mut out);
+        assert_eq!(render(true, 0), out);
+        assert_ne!(solo, out);
     }
 }
