@@ -152,9 +152,9 @@ fn meta(title: &str, artist: &str) -> Meta {
     Meta { title: title.into(), artist: artist.into(), copyright: String::new() }
 }
 
-/// Text of nametable row `row`, columns 3-28, as the font's ASCII.
+/// Text of nametable row `row`, columns 4-27 (the text slot), as the font's ASCII.
 fn row_text(p: &Player, row: usize) -> String {
-    (art::nt(3, row) - 0x2000..art::nt(29, row) - 0x2000).map(|a| p.bus.ppu.vram[a as usize] as char).collect()
+    (art::nt(4, row) - 0x2000..art::nt(28, row) - 0x2000).map(|a| p.bus.ppu.vram[a as usize] as char).collect()
 }
 
 #[test]
@@ -175,8 +175,42 @@ fn the_font_has_a_distinct_glyph_for_every_character() {
         seen[*i as usize] = true;
     }
     assert_eq!(art::tile_of('a'), b'A');
-    assert_eq!(art::tile_of('é'), b'?');
+    assert_eq!(art::tile_of('é'), b'?', "unfolded");
     assert_eq!(art::tile_of('{'), b'?');
+}
+
+/// Sam's fix 4: what a Mac or a phone types, folded to the font's tiles
+/// before the lookup; nothing of it becomes '?'.
+#[test]
+fn typographic_marks_and_latin1_letters_fold_to_the_font() {
+    assert_eq!(art::fold("Don\u{2019}t \u{201C}Stop\u{201D} \u{2018}n\u{2019} go"), "Don't \"Stop\" 'n' go");
+    assert_eq!(art::fold("A \u{2013} B \u{2014} C\u{2026}"), "A - B - C...");
+    assert_eq!(art::fold("Café Motörhead Ñandú Ærø straße"), "CafE MotOrhead NandU AErO straSSe");
+    assert_eq!(art::fold("plain ASCII 123 !?"), "plain ASCII 123 !?");
+    let every: String = (0xC0u32..=0xFF).filter(|&c| c != 0xF7).filter_map(char::from_u32).collect();
+    let all = format!("{every} \u{2018}\u{2019}\u{201C}\u{201D}\u{2013}\u{2014}\u{2026}\u{A0}");
+    let tiles: Vec<u8> = art::fold(&all).chars().map(art::tile_of).collect();
+    assert!(!tiles.contains(&b'?'), "{}", String::from_utf8_lossy(&tiles));
+    // On the screen: the folded title's tiles.
+    assert_eq!(art::title_lines("Caf\u{E9} \u{2014} Don\u{2019}t\u{2026}")[0], "CafE - Don't...");
+}
+
+/// Sam's fix 3: "..." never follows a space, and a long artist ends in "..."
+/// like the title's second line.
+#[test]
+fn cuts_end_in_dots_without_a_space_before_them() {
+    // 21 characters kept, the 21st a space: trimmed.
+    let s = format!("{} {}", "a".repeat(20), "b".repeat(20));
+    assert_eq!(art::fit(&s), format!("{}...", "a".repeat(20)));
+    let artist = "The Extremely Long Artist Name Collective";
+    let f = art::fit(artist);
+    assert_eq!(f, "The Extremely Long Ar...");
+    assert_eq!(f.chars().count(), art::WIDTH);
+    assert_eq!(String::from_utf8_lossy(&art::centred(artist)), "THE EXTREMELY LONG AR...");
+    assert_eq!(art::fit("Short"), "Short");
+    // The title's second line: the same rule.
+    let [_, b] = art::title_lines(&format!("{} {} {}", "x".repeat(20), "y".repeat(20), "z".repeat(10)));
+    assert_eq!(b, format!("{}...", "y".repeat(20)));
 }
 
 #[test]
@@ -213,8 +247,12 @@ fn titles_wrap_on_words_and_cut_with_dots() {
     assert!(a.len() <= art::WIDTH && b.len() <= art::WIDTH, "{a} / {b}");
     assert_eq!(format!("{a} {b}"), "A very long song title that needs two lines");
     let [_, b] = art::title_lines(&"word ".repeat(20));
-    assert!(b.ends_with("...") && b.len() == art::WIDTH, "{b}");
-    assert_eq!(&art::centred("ab"), b"            AB            ");
+    assert!(b.ends_with("...") && b.len() <= art::WIDTH && !b.ends_with(" ..."), "{b}");
+    assert_eq!(&art::centred("ab"), b"           AB           ");
+    // Sam's fix 2: 24 tiles a line.
+    assert_eq!(art::WIDTH, 24);
+    assert_eq!(art::title_lines(&"x".repeat(24))[1], "");
+    assert_eq!(art::title_lines(&"x".repeat(25))[0].len(), 24);
 }
 
 #[test]
@@ -226,43 +264,117 @@ fn the_shell_has_the_same_size_for_any_title() {
     }
 }
 
+/// The text slots and the frame (fix 2): text only in columns 4-27, the
+/// frame's sides in columns 2 and 29, and palette 1 only on attribute
+/// columns 1-6 (the frame keeps palette 0's colour 2).
+fn check_columns(p: &Player) {
+    let vram = &p.bus.ppu.vram;
+    for row in 4..26 {
+        for col in [0, 1, 3, 28, 30, 31] {
+            let t = vram[(art::nt(col, row) - 0x2000) as usize];
+            assert!(t == 0 || t == b' ', "row {row} col {col}: tile {t:02X} outside the text slot");
+        }
+        assert_eq!(vram[(art::nt(2, row) - 0x2000) as usize], art::T_V);
+        assert_eq!(vram[(art::nt(29, row) - 0x2000) as usize], art::T_V);
+    }
+    for (k, &b) in vram[0x3C0..0x400].iter().enumerate() {
+        if k % 8 == 0 || k % 8 == 7 {
+            assert_eq!(b, 0, "attribute {:03X}: the frame's columns keep palette 0", 0x3C0 + k);
+        }
+    }
+}
+
+/// The palette (0-3) of tile (`col`, `row`) from the attribute table.
+fn pal_of(p: &Player, col: usize, row: usize) -> u8 {
+    let b = p.bus.ppu.vram[0x3C0 + row / 4 * 8 + col / 4];
+    b >> ((row % 4 / 2) * 4 + (col % 4 / 2) * 2) & 3
+}
+
+/// The ink rows (y) of the title screen's text and divider: the rows with
+/// a pixel of colour `c` inside the frame.
+fn ink_rows(s: &[u8], c: u8) -> Vec<usize> {
+    (32..208).filter(|&y| (24..232).any(|x| s[y * 256 + x] == c)).collect()
+}
+
 #[test]
 fn the_title_screen_shows_title_author_status_and_turns_on_in_vblank() {
-    for vrc6 in [false, true] {
-        let f = write_rom(&stub(vrc6), &meta("Night Drive", "Glintworks")).unwrap();
-        let mut p = Player::load(&f).unwrap();
-        p.run(0).unwrap(); // up to the first NMI's entry
-        assert!(!p.picture_on(), "off until the first NMI has drawn the status line");
-        p.run(2).unwrap(); // a PPU write outside vblank with the picture on would be an error here
-        assert!(p.picture_on());
-        assert_eq!(p.scroll(), [0, 0]);
-        assert_eq!(row_text(&p, art::ROW_TITLE).trim(), "NIGHT DRIVE");
-        assert_eq!(row_text(&p, art::ROW_AUTHOR).trim(), "GLINTWORKS");
-        assert_eq!(row_text(&p, art::ROW_HINT).trim(), art::HINT);
-        let status = |p: &Player| -> Vec<u8> { (0..art::STATUS_LEN).map(|k| p.bus.ppu.vram[(art::nt(art::STATUS_COL + k, art::ROW_STATUS) - 0x2000) as usize]).collect() };
-        assert_eq!(status(&p), art::status()[0], "playing");
-        assert_eq!(&p.bus.ppu.pal[..16], &art::palette());
-        // The picture: the window colour, the frame's corner, a lit pixel of the title.
-        let s = p.screen();
-        assert_eq!(s[0], 0x0F);
-        assert!(s.iter().filter(|&&c| c == art::palette()[1]).count() > 200, "text drawn");
-        // Stop: the status line says so on the next frame.
-        p.set_pad(BUTTON_START);
-        p.run(1).unwrap();
-        p.set_pad(0);
-        p.run(2).unwrap();
-        assert_eq!(status(&p), art::status()[1], "stopped");
-        if std::env::var("CARTWAVE_ROM_SHOT").is_ok() {
-            let mut q = Player::load(&f).unwrap();
-            q.run(3).unwrap();
-            let rgb: Vec<u8> = q.screen().iter().flat_map(|&c| art::nes_rgb(c)).collect();
-            let dir = std::env::var("CARTWAVE_ROM_SHOT").unwrap();
-            let path = format!("{dir}/title_{}.ppm", if vrc6 { "vrc6" } else { "nrom" });
-            let mut ppm = b"P6\n256 240\n255\n".to_vec();
-            ppm.extend(rgb);
-            std::fs::write(&path, ppm).unwrap();
-            std::fs::write(format!("{dir}/title_{}.nes", if vrc6 { "vrc6" } else { "nrom" }), &f).unwrap();
-            println!("wrote {path}");
+    for (title, lines) in [("Night Drive", 1), ("A very long song title that needs two lines", 2)] {
+        for vrc6 in [false, true] {
+            let f = write_rom(&stub(vrc6), &meta(title, "Glintworks")).unwrap();
+            let mut p = Player::load(&f).unwrap();
+            let at = art::layout(title);
+            p.run(0).unwrap(); // up to the first NMI's entry
+            assert!(!p.picture_on(), "off until the first NMI has drawn the status line");
+            p.run(2).unwrap(); // a PPU write outside vblank with the picture on would be an error here
+            assert!(p.picture_on());
+            assert_eq!(p.scroll(), [0, 0]);
+            let [t1, t2] = art::title_lines(title);
+            assert_eq!(row_text(&p, at.title[0]).trim(), t1.to_uppercase());
+            assert_eq!(row_text(&p, at.title[1]).trim(), t2.to_uppercase());
+            assert_eq!(t2.is_empty(), lines == 1);
+            assert_eq!(row_text(&p, at.author).trim(), "GLINTWORKS");
+            assert_eq!(row_text(&p, at.hint).trim(), art::HINT);
+            check_columns(&p);
+            // Palette 1 on the artist and the hint's text columns (an attribute
+            // covers 2 x 2 tiles: their pair of rows), 0 elsewhere.
+            for col in 4..28 {
+                for row in 4..26 {
+                    let want = u8::from(row / 2 == at.author / 2 || row / 2 == at.hint / 2);
+                    assert_eq!(pal_of(&p, col, row), want, "{title}: col {col} row {row}");
+                }
+            }
+            let status = |p: &Player| -> Vec<u8> { (0..art::STATUS_LEN).map(|k| p.bus.ppu.vram[(art::nt(art::STATUS_COL + k, at.status) - 0x2000) as usize]).collect() };
+            assert_eq!(status(&p), art::status()[0], "playing");
+            assert_eq!(&p.bus.ppu.pal[..16], &art::palette());
+            // The picture: the window colour, a lit pixel of the title.
+            let s = p.screen();
+            assert_eq!(s[0], 0x0F);
+            assert!(s.iter().filter(|&&c| c == art::palette()[1]).count() > 200, "text drawn");
+            // Fix 1: the stack's rhythm, ink to ink (the shadow row included):
+            // 18 px between title, divider and artist, 32 to the status, 24 to the hint.
+            let hi = ink_rows(&s, art::palette()[1]);
+            let mid = ink_rows(&s, art::palette()[5]);
+            let groups = |rows: &[usize]| {
+                let mut g: Vec<(usize, usize)> = Vec::new();
+                for &y in rows {
+                    match g.last_mut() {
+                        Some(l) if y <= l.1 + 2 => l.1 = y,
+                        _ => g.push((y, y)),
+                    }
+                }
+                g
+            };
+            let wave = groups(&(32..208).filter(|&y| (64..192).any(|x| s[y * 256 + x] == art::palette()[2])).collect::<Vec<_>>());
+            // Title (one or two groups) and status in white; artist and hint in mid grey.
+            let h = groups(&hi);
+            let m = groups(&mid);
+            let (title_end, st) = (h[h.len() - 2].1 + 2, h[h.len() - 1]);
+            let (artist, hint) = (m[0], m[1]);
+            let w = wave.iter().find(|g| g.0 > title_end && g.1 < artist.0).copied().expect("the divider");
+            let gaps = [w.0 - title_end, artist.0 - (w.1 + 1), st.0 - (artist.1 + 2), hint.0 - (st.1 + 2)];
+            assert_eq!(gaps, [18, 18, 32, 24], "{title}: title-divider, divider-artist, artist-status, status-hint");
+            // Centred in the frame: 26 px above and below a one-line stack, 18 for two lines.
+            let margin = if lines == 1 { 26 } else { 18 };
+            assert_eq!(h[0].0 - 30, margin, "{title}: inner frame line (y 29) to the title");
+            assert_eq!(210 - (hint.1 + 2), margin, "{title}: the hint to the inner frame line (y 210)");
+            // Stop: the status line says so on the next frame.
+            p.set_pad(BUTTON_START);
+            p.run(1).unwrap();
+            p.set_pad(0);
+            p.run(2).unwrap();
+            assert_eq!(status(&p), art::status()[1], "stopped");
+            if let Ok(dir) = std::env::var("CARTWAVE_ROM_SHOT") {
+                let name = format!("title_{}_{lines}line", if vrc6 { "vrc6" } else { "nrom" });
+                let mut q = Player::load(&f).unwrap();
+                q.run(3).unwrap();
+                let mut ppm = b"P6\n256 240\n255\n".to_vec();
+                ppm.extend(q.screen().iter().flat_map(|&c| art::nes_rgb(c)));
+                std::fs::write(format!("{dir}/{name}.ppm"), ppm).unwrap();
+                // The NES colour index per pixel, for measuring under other palettes.
+                std::fs::write(format!("{dir}/{name}.idx"), q.screen()).unwrap();
+                std::fs::write(format!("{dir}/{name}.nes"), &f).unwrap();
+                println!("wrote {dir}/{name}.ppm");
+            }
         }
     }
 }

@@ -337,12 +337,13 @@ pub fn shell(org: u16, init: u16, play: u16, vrc6: bool, meta: &Meta) -> Shell {
 
     // ---- NMI: the status line (in vblank, only when it changed), the pad, PLAY.
     s.bind(nmi);
+    let status_at = art::nt(art::STATUS_COL, art::layout(&meta.title).status);
     s.i(LDA, Abs(DIRTY.into()));
     s.i(BEQ, Rel(shown));
     s.i(BIT, Abs(pstat.into()));
-    s.i(LDA, Imm((art::nt(art::STATUS_COL, art::ROW_STATUS) >> 8) as u8));
+    s.i(LDA, Imm((status_at >> 8) as u8));
     s.i(STA, Abs(paddr.into()));
-    s.i(LDA, Imm(art::nt(art::STATUS_COL, art::ROW_STATUS) as u8));
+    s.i(LDA, Imm(status_at as u8));
     s.i(STA, Abs(paddr.into()));
     s.i(LDY, Imm(0));
     s.i(LDA, Abs(PLAYING.into()));

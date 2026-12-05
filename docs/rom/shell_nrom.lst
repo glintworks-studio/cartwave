@@ -25,192 +25,191 @@ DIRTY = $07F3
 F000                      .byte $3F,$00,$10,$0F,$20,$2D,$28,$0F,$10,$2D,$28,$0F,$20,$2D,$28,$0F
 F010                      .byte $20,$2D,$28,$20,$62,$01,$03,$20,$63,$9A,$01,$20,$7D,$01,$04,$23
 F020                      .byte $42,$01,$05,$23,$43,$9A,$01,$23,$5D,$01,$06,$20,$82,$D6,$02,$20
-F030                      .byte $9D,$D6,$02,$20,$C3,$1A,$20,$20,$20,$20,$20,$20,$20,$20,$53,$4F
-F040                      .byte $4E,$47,$20,$54,$49,$54,$4C,$45,$20,$20,$20,$20,$20,$20,$20,$20
-F050                      .byte $21,$03,$1A,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20
-F060                      .byte $20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$21,$68,$90
-F070                      .byte $07,$21,$C3,$1A,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$41,$52
-F080                      .byte $54,$49,$53,$54,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$22,$E3
-F090                      .byte $1A,$20,$41,$20,$4F,$52,$20,$53,$54,$41,$52,$54,$3A,$20,$50,$4C
-F0A0                      .byte $41,$59,$20,$2F,$20,$53,$54,$4F,$50,$20,$20,$23,$D8,$88,$50,$23
-F0B0                      .byte $E8,$88,$50,$FF
+F030                      .byte $9D,$D6,$02,$20,$E4,$18,$20,$20,$20,$20,$20,$20,$20,$53,$4F,$4E
+F040                      .byte $47,$20,$54,$49,$54,$4C,$45,$20,$20,$20,$20,$20,$20,$20,$21,$24
+F050                      .byte $18,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20,$20
+F060                      .byte $20,$20,$20,$20,$20,$20,$20,$20,$20,$21,$48,$90,$07,$21,$A4,$18
+F070                      .byte $20,$20,$20,$20,$20,$20,$20,$20,$20,$41,$52,$54,$49,$53,$54,$20
+F080                      .byte $20,$20,$20,$20,$20,$20,$20,$20,$22,$C4,$18,$41,$20,$4F,$52,$20
+F090                      .byte $53,$54,$41,$52,$54,$3A,$20,$50,$4C,$41,$59,$20,$2F,$20,$53,$54
+F0A0                      .byte $4F,$50,$20,$23,$D9,$86,$05,$23,$E9,$86,$50,$FF
                       ; the status line while playing, then while stopped
                       status:
-F0B4                      .byte $08,$20,$50,$4C,$41,$59,$49,$4E,$47
-F0BD                      .byte $09,$20,$53,$54,$4F,$50,$50,$45,$44
+F0AC                      .byte $08,$20,$50,$4C,$41,$59,$49,$4E,$47
+F0B5                      .byte $09,$20,$53,$54,$4F,$50,$50,$45,$44
                       reset:
-F0C6  78                  sei
-F0C7  D8                  cld
-F0C8  A2 40               ldx #$40
-F0CA  8E 17 40            stx APU_FRAME
-F0CD  A2 FF               ldx #$FF
-F0CF  9A                  txs
-F0D0  E8                  inx
-F0D1  8E 00 20            stx PPUCTRL
-F0D4  8E 01 20            stx PPUMASK
-F0D7  8E 10 40            stx DMC_FREQ
-F0DA  2C 02 20            bit PPUSTATUS
+F0BE  78                  sei
+F0BF  D8                  cld
+F0C0  A2 40               ldx #$40
+F0C2  8E 17 40            stx APU_FRAME
+F0C5  A2 FF               ldx #$FF
+F0C7  9A                  txs
+F0C8  E8                  inx
+F0C9  8E 00 20            stx PPUCTRL
+F0CC  8E 01 20            stx PPUMASK
+F0CF  8E 10 40            stx DMC_FREQ
+F0D2  2C 02 20            bit PPUSTATUS
                       vblank1:
-F0DD  2C 02 20            bit PPUSTATUS
-F0E0  10 FB               bpl vblank1
+F0D5  2C 02 20            bit PPUSTATUS
+F0D8  10 FB               bpl vblank1
                       ; RAM = 0
-F0E2  8A                  txa
+F0DA  8A                  txa
                       clear:
-F0E3  9D 00 00            sta $0000,x
-F0E6  9D 00 01            sta $0100,x
-F0E9  9D 00 02            sta $0200,x
-F0EC  9D 00 03            sta $0300,x
-F0EF  9D 00 04            sta $0400,x
-F0F2  9D 00 05            sta $0500,x
-F0F5  9D 00 06            sta $0600,x
-F0F8  9D 00 07            sta $0700,x
-F0FB  E8                  inx
-F0FC  D0 E5               bne clear
+F0DB  9D 00 00            sta $0000,x
+F0DE  9D 00 01            sta $0100,x
+F0E1  9D 00 02            sta $0200,x
+F0E4  9D 00 03            sta $0300,x
+F0E7  9D 00 04            sta $0400,x
+F0EA  9D 00 05            sta $0500,x
+F0ED  9D 00 06            sta $0600,x
+F0F0  9D 00 07            sta $0700,x
+F0F3  E8                  inx
+F0F4  D0 E5               bne clear
                       vblank2:
-F0FE  2C 02 20            bit PPUSTATUS
-F101  10 FB               bpl vblank2
+F0F6  2C 02 20            bit PPUSTATUS
+F0F9  10 FB               bpl vblank2
                       ; rendering is off: clear nametable 0 (tile 0, attributes 0), then draw the screen's runs
-F103  A9 20               lda #$20
-F105  8D 06 20            sta PPUADDR
-F108  8A                  txa
-F109  8D 06 20            sta PPUADDR
-F10C  A0 04               ldy #$04
+F0FB  A9 20               lda #$20
+F0FD  8D 06 20            sta PPUADDR
+F100  8A                  txa
+F101  8D 06 20            sta PPUADDR
+F104  A0 04               ldy #$04
                       cls:
-F10E  8D 07 20            sta PPUDATA
-F111  E8                  inx
-F112  D0 FA               bne cls
-F114  88                  dey
-F115  D0 F7               bne cls
-F117  A9 00               lda #<screen
-F119  85 10               sta $10
-F11B  A9 F0               lda #>screen
-F11D  85 11               sta $11
+F106  8D 07 20            sta PPUDATA
+F109  E8                  inx
+F10A  D0 FA               bne cls
+F10C  88                  dey
+F10D  D0 F7               bne cls
+F10F  A9 00               lda #<screen
+F111  85 10               sta $10
+F113  A9 F0               lda #>screen
+F115  85 11               sta $11
                       draw:
-F11F  A0 00               ldy #$00
+F117  A0 00               ldy #$00
+F119  B1 10               lda ($10),y
+F11B  30 42               bmi drawn
+F11D  8D 06 20            sta PPUADDR
+F120  C8                  iny
 F121  B1 10               lda ($10),y
-F123  30 42               bmi drawn
-F125  8D 06 20            sta PPUADDR
-F128  C8                  iny
-F129  B1 10               lda ($10),y
-F12B  8D 06 20            sta PPUADDR
-F12E  C8                  iny
-F12F  B1 10               lda ($10),y
-F131  85 12               sta $12
+F123  8D 06 20            sta PPUADDR
+F126  C8                  iny
+F127  B1 10               lda ($10),y
+F129  85 12               sta $12
                       ; bit 6 (down) to PPUCTRL bit 2 (+32); NMI stays off
-F133  29 40               and #$40
-F135  4A                  lsr
-F136  4A                  lsr
-F137  4A                  lsr
-F138  4A                  lsr
-F139  8D 00 20            sta PPUCTRL
-F13C  A5 12               lda $12
-F13E  29 3F               and #$3F
-F140  AA                  tax
-F141  C8                  iny
-F142  24 12               bit $12
-F144  10 0B               bpl copy
-F146  B1 10               lda ($10),y
-F148  C8                  iny
+F12B  29 40               and #$40
+F12D  4A                  lsr
+F12E  4A                  lsr
+F12F  4A                  lsr
+F130  4A                  lsr
+F131  8D 00 20            sta PPUCTRL
+F134  A5 12               lda $12
+F136  29 3F               and #$3F
+F138  AA                  tax
+F139  C8                  iny
+F13A  24 12               bit $12
+F13C  10 0B               bpl copy
+F13E  B1 10               lda ($10),y
+F140  C8                  iny
                       rep:
-F149  8D 07 20            sta PPUDATA
-F14C  CA                  dex
-F14D  D0 FA               bne rep
-F14F  F0 09               beq next
+F141  8D 07 20            sta PPUDATA
+F144  CA                  dex
+F145  D0 FA               bne rep
+F147  F0 09               beq next
                       copy:
-F151  B1 10               lda ($10),y
-F153  8D 07 20            sta PPUDATA
-F156  C8                  iny
-F157  CA                  dex
-F158  D0 F7               bne copy
+F149  B1 10               lda ($10),y
+F14B  8D 07 20            sta PPUDATA
+F14E  C8                  iny
+F14F  CA                  dex
+F150  D0 F7               bne copy
                       next:
-F15A  98                  tya
-F15B  18                  clc
-F15C  65 10               adc $10
-F15E  85 10               sta $10
-F160  90 BD               bcc draw
-F162  E6 11               inc $11
-F164  4C 1F F1            jmp draw
+F152  98                  tya
+F153  18                  clc
+F154  65 10               adc $10
+F156  85 10               sta $10
+F158  90 BD               bcc draw
+F15A  E6 11               inc $11
+F15C  4C 17 F1            jmp draw
                       drawn:
-F167  A9 0F               lda #$0F
-F169  8D 15 40            sta APU_STATUS
-F16C  A9 00               lda #$00
-F16E  AA                  tax
+F15F  A9 0F               lda #$0F
+F161  8D 15 40            sta APU_STATUS
+F164  A9 00               lda #$00
+F166  AA                  tax
                       ; INIT: song 0 in A, NTSC (0) in X
-F16F  20 00 80            jsr ENGINE_INIT
+F167  20 00 80            jsr ENGINE_INIT
                       ; playing; the first NMI draws the status line and turns the picture on
-F172  A9 01               lda #$01
-F174  8D F0 07            sta PLAYING
-F177  8D F3 07            sta DIRTY
-F17A  A9 80               lda #$80
-F17C  8D 00 20            sta PPUCTRL
+F16A  A9 01               lda #$01
+F16C  8D F0 07            sta PLAYING
+F16F  8D F3 07            sta DIRTY
+F172  A9 80               lda #$80
+F174  8D 00 20            sta PPUCTRL
                       forever:
-F17F  4C 7F F1            jmp forever
+F177  4C 77 F1            jmp forever
                       nmi:
-F182  AD F3 07            lda DIRTY
-F185  F0 35               beq shown
-F187  2C 02 20            bit PPUSTATUS
-F18A  A9 22               lda #$22
-F18C  8D 06 20            sta PPUADDR
-F18F  A9 6B               lda #$6B
-F191  8D 06 20            sta PPUADDR
-F194  A0 00               ldy #$00
-F196  AD F0 07            lda PLAYING
-F199  D0 02               bne same
-F19B  A0 09               ldy #$09
+F17A  AD F3 07            lda DIRTY
+F17D  F0 35               beq shown
+F17F  2C 02 20            bit PPUSTATUS
+F182  A9 22               lda #$22
+F184  8D 06 20            sta PPUADDR
+F187  A9 4B               lda #$4B
+F189  8D 06 20            sta PPUADDR
+F18C  A0 00               ldy #$00
+F18E  AD F0 07            lda PLAYING
+F191  D0 02               bne same
+F193  A0 09               ldy #$09
                       same:
-F19D  A2 09               ldx #$09
+F195  A2 09               ldx #$09
                       line:
-F19F  B9 B4 F0            lda status,y
-F1A2  8D 07 20            sta PPUDATA
-F1A5  C8                  iny
-F1A6  CA                  dex
-F1A7  D0 F6               bne line
-F1A9  8E 05 20            stx PPUSCROLL
-F1AC  8E 05 20            stx PPUSCROLL
-F1AF  8E F3 07            stx DIRTY
-F1B2  A9 80               lda #$80
-F1B4  8D 00 20            sta PPUCTRL
-F1B7  A9 0A               lda #$0A
-F1B9  8D 01 20            sta PPUMASK
+F197  B9 AC F0            lda status,y
+F19A  8D 07 20            sta PPUDATA
+F19D  C8                  iny
+F19E  CA                  dex
+F19F  D0 F6               bne line
+F1A1  8E 05 20            stx PPUSCROLL
+F1A4  8E 05 20            stx PPUSCROLL
+F1A7  8E F3 07            stx DIRTY
+F1AA  A9 80               lda #$80
+F1AC  8D 00 20            sta PPUCTRL
+F1AF  A9 0A               lda #$0A
+F1B1  8D 01 20            sta PPUMASK
                       shown:
                       ; the pad: strobe, then eight reads, A first
-F1BC  A9 01               lda #$01
-F1BE  8D 16 40            sta JOYPAD1
-F1C1  A9 00               lda #$00
-F1C3  8D 16 40            sta JOYPAD1
-F1C6  A2 08               ldx #$08
+F1B4  A9 01               lda #$01
+F1B6  8D 16 40            sta JOYPAD1
+F1B9  A9 00               lda #$00
+F1BB  8D 16 40            sta JOYPAD1
+F1BE  A2 08               ldx #$08
                       pad:
-F1C8  AD 16 40            lda JOYPAD1
-F1CB  4A                  lsr
-F1CC  2E F2 07            rol PAD
-F1CF  CA                  dex
-F1D0  D0 F6               bne pad
+F1C0  AD 16 40            lda JOYPAD1
+F1C3  4A                  lsr
+F1C4  2E F2 07            rol PAD
+F1C7  CA                  dex
+F1C8  D0 F6               bne pad
                       ; a press is a button down now and up last frame
-F1D2  AD F1 07            lda PAD_PREV
-F1D5  49 FF               eor #$FF
-F1D7  2D F2 07            and PAD
-F1DA  AE F2 07            ldx PAD
-F1DD  8E F1 07            stx PAD_PREV
-F1E0  29 90               and #$90
-F1E2  D0 09               bne press
-F1E4  AD F0 07            lda PLAYING
-F1E7  F0 03               beq idle
-F1E9  20 4A 80            jsr ENGINE_PLAY
+F1CA  AD F1 07            lda PAD_PREV
+F1CD  49 FF               eor #$FF
+F1CF  2D F2 07            and PAD
+F1D2  AE F2 07            ldx PAD
+F1D5  8E F1 07            stx PAD_PREV
+F1D8  29 90               and #$90
+F1DA  D0 09               bne press
+F1DC  AD F0 07            lda PLAYING
+F1DF  F0 03               beq idle
+F1E1  20 4A 80            jsr ENGINE_PLAY
                       idle:
-F1EC  40                  rti
+F1E4  40                  rti
                       press:
-F1ED  A9 01               lda #$01
-F1EF  8D F3 07            sta DIRTY
-F1F2  4D F0 07            eor PLAYING
-F1F5  8D F0 07            sta PLAYING
-F1F8  F0 07               beq stop
+F1E5  A9 01               lda #$01
+F1E7  8D F3 07            sta DIRTY
+F1EA  4D F0 07            eor PLAYING
+F1ED  8D F0 07            sta PLAYING
+F1F0  F0 07               beq stop
                       ; play: from the start (INIT sets the engine and the APU as at power-up); PLAY from the next frame
-F1FA  A9 00               lda #$00
-F1FC  AA                  tax
-F1FD  20 00 80            jsr ENGINE_INIT
-F200  40                  rti
+F1F2  A9 00               lda #$00
+F1F4  AA                  tax
+F1F5  20 00 80            jsr ENGINE_INIT
+F1F8  40                  rti
                       stop:
                       ; stop: every channel off (A = 0)
-F201  8D 15 40            sta APU_STATUS
+F1F9  8D 15 40            sta APU_STATUS
                       irq:
-F204  40                  rti
+F1FC  40                  rti
