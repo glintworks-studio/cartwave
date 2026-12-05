@@ -170,7 +170,8 @@ impl App {
 
 /// FNV-1a, 64 bits.
 fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
-    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    // FNV-1a 64: offset basis and prime, in decimal.
+    bytes.into_iter().fold(14_695_981_039_346_656_037_u64, |h, b| (h ^ b as u64).wrapping_mul(1_099_511_628_211))
 }
 
 fn hash_samples(v: &[f32]) -> u64 {
