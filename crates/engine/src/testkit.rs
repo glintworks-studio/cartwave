@@ -521,9 +521,171 @@ impl Loopback {
     }
 }
 
+/// What the headless dropout run (`examples/headless.rs`) measured, read at
+/// the end of its run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropoutRun {
+    /// Wall time of the tick window, in seconds: from
+    /// [`DROPOUT_TICKS_FROM_S`] after `Command::Play` to the run's end.
+    pub secs: f64,
+    /// Frames per callback (the largest seen).
+    pub period_frames: u32,
+    pub sample_rate: u32,
+    /// Driver frame ticks the engine played in the window (60.1 per second
+    /// of rendered audio).
+    pub ticks: u64,
+    /// Callbacks in the whole run.
+    pub callbacks: u64,
+    /// Callbacks that took longer than their buffer period (whole run).
+    pub overrun: u64,
+    /// Callbacks that came later than the device buffer allows: late wakes
+    /// (whole run, after the engine's warm-up).
+    pub late: u64,
+}
+
+/// Limits of the Linux dropout judgement (T74). On Linux/PipeWire the
+/// `starved` detector never fires: the server asks for one period at a time
+/// whether or not the device ran dry, so a callback that can't keep up only
+/// shows as overruns, late wakes and fewer ticks than the wall clock allows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropoutLimits {
+    /// The largest share of callbacks that may overrun.
+    pub overrun_share: f64,
+    /// The largest share of callbacks that may wake late.
+    pub late_share: f64,
+    /// Ticks may fall short of `FRAME_HZ_NTSC * secs` by at most this many
+    /// device buffers' worth of ticks.
+    pub tick_slack_buffers: f64,
+}
+
+/// Where the tick window starts, in seconds after `Command::Play`: past the
+/// stream's start-up (30-60 ms on the hub, no ticks), which counted from Play
+/// cost 1-4 ticks and failed a clean run (runs/r11-T74/aa-v1-from-play).
+pub const DROPOUT_TICKS_FROM_S: f64 = 1.0;
+
+/// Chosen from measurement on the hub (Linux, PipeWire 1.6, 512-frame
+/// buffers at 48 kHz, 20 s runs with an edit every frame; runs/r11-T74):
+/// 25 clean runs, 5 of them with every core busy, overran at most once
+/// (of ~1,870 callbacks), woke late at most 35 times and fell at most 3 ticks
+/// (4.7 buffers) short; a planted 15 ms sleep overruns and wakes late on
+/// nearly every callback and plays ~62% of the ticks.
+/// - overruns: 0.5% (9 of 1,870), 9x the worst clean run;
+/// - late wakes: 8% (149 of 1,870), 4x the worst clean run;
+/// - ticks: 16 buffers short (171 ms, 10 ticks at 512 frames), 3.4x the
+///   worst clean shortfall.
+pub const LINUX_DROPOUT_LIMITS: DropoutLimits = DropoutLimits { overrun_share: 0.005, late_share: 0.08, tick_slack_buffers: 16.0 };
+
+impl DropoutRun {
+    /// Ticks the window should have played: the NTSC frame rate times its length.
+    pub fn expected_ticks(&self) -> f64 {
+        chip::tables::FRAME_HZ_NTSC * self.secs
+    }
+
+    /// The fewest ticks that pass: the expected count less `slack_buffers`
+    /// device buffers' worth.
+    pub fn min_ticks(&self, slack_buffers: f64) -> u64 {
+        let buffer_secs = self.period_frames as f64 / self.sample_rate.max(1) as f64;
+        (self.expected_ticks() - slack_buffers * buffer_secs * chip::tables::FRAME_HZ_NTSC).floor().max(0.0) as u64
+    }
+
+    /// The most overruns and late wakes that pass, for this run's callbacks.
+    pub fn max_counts(&self, limits: &DropoutLimits) -> (u64, u64) {
+        let of = |share: f64| (share * self.callbacks as f64).floor() as u64;
+        (of(limits.overrun_share), of(limits.late_share))
+    }
+
+    /// The reasons this run fails `limits` (empty: it passes).
+    pub fn failures(&self, limits: &DropoutLimits) -> Vec<String> {
+        let mut f = Vec::new();
+        let (max_overrun, max_late) = self.max_counts(limits);
+        if self.callbacks == 0 {
+            f.push("no callbacks".to_string());
+        }
+        if self.overrun > max_overrun {
+            f.push(format!("overrun {} > {max_overrun}", self.overrun));
+        }
+        if self.late > max_late {
+            f.push(format!("late {} > {max_late}", self.late));
+        }
+        let min = self.min_ticks(limits.tick_slack_buffers);
+        if self.ticks < min {
+            f.push(format!("ticks {} < {min}", self.ticks));
+        }
+        f
+    }
+
+    /// One line for the log: the counts, the limits and PASS or FAIL.
+    pub fn verdict(&self, limits: &DropoutLimits) -> String {
+        let f = self.failures(limits);
+        let (max_overrun, max_late) = self.max_counts(limits);
+        format!(
+            "dropout judgement: overrun {} (max {max_overrun}), late {} (max {max_late}) of {} callbacks, ticks {} of {:.0} expected in {:.2} s (min {}): {}",
+            self.overrun,
+            self.late,
+            self.callbacks,
+            self.ticks,
+            self.expected_ticks(),
+            self.secs,
+            self.min_ticks(limits.tick_slack_buffers),
+            if f.is_empty() { "PASS".to_string() } else { format!("FAIL ({})", f.join(", ")) }
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clean 20 s hub run (runs/r11-T74/calib/clean-5.log, the worst one).
+    fn clean() -> DropoutRun {
+        DropoutRun { secs: 19.01, period_frames: 512, sample_rate: 48_000, ticks: 1139, callbacks: 1868, overrun: 0, late: 35 }
+    }
+
+    #[test]
+    fn dropout_judgement_passes_a_clean_run() {
+        assert_eq!(clean().failures(&LINUX_DROPOUT_LIMITS), Vec::<String>::new());
+        assert!(clean().verdict(&LINUX_DROPOUT_LIMITS).ends_with(": PASS"));
+    }
+
+    /// The planted 15 ms sleep of T49b, which `starved` missed
+    /// (runs/r10-T49bc/planted-sleep.log: 750 ticks in 20 s, so ~712 in 19 s).
+    #[test]
+    fn dropout_judgement_catches_a_sleeping_callback() {
+        let r = DropoutRun { ticks: 712, callbacks: 1169, overrun: 1169, late: 1166, ..clean() };
+        let f = r.failures(&LINUX_DROPOUT_LIMITS);
+        assert_eq!(f, ["overrun 1169 > 5", "late 1166 > 93", "ticks 712 < 1132"]);
+        assert!(r.verdict(&LINUX_DROPOUT_LIMITS).contains(": FAIL (overrun 1169 > 5, "));
+    }
+
+    #[test]
+    fn dropout_judgement_checks_each_signal_alone() {
+        let l = LINUX_DROPOUT_LIMITS;
+        let (max_overrun, max_late) = clean().max_counts(&l);
+        assert_eq!((max_overrun, max_late), (9, 149));
+        let min = clean().min_ticks(l.tick_slack_buffers);
+        let over = DropoutRun { overrun: max_overrun + 1, ..clean() };
+        let late = DropoutRun { late: max_late + 1, ..clean() };
+        let slow = DropoutRun { ticks: min - 1, ..clean() };
+        for (r, want) in [(over, "overrun"), (late, "late"), (slow, "ticks")] {
+            let f = r.failures(&l);
+            assert!(f.len() == 1 && f[0].starts_with(want), "{want}: {f:?}");
+        }
+        // At the limits it passes; with no callbacks it fails.
+        let edge = DropoutRun { overrun: max_overrun, late: max_late, ticks: min, ..clean() };
+        assert!(edge.failures(&l).is_empty());
+        let none = DropoutRun { callbacks: 0, overrun: 0, late: 0, ..clean() };
+        assert_eq!(none.failures(&l), ["no callbacks"]);
+    }
+
+    #[test]
+    fn dropout_expected_ticks_follow_length_and_buffer() {
+        let r = clean();
+        assert!((r.expected_ticks() - 1142.48).abs() < 0.01, "{}", r.expected_ticks());
+        // 16 buffers of 512 frames at 48 kHz = 170.7 ms = 10.26 ticks.
+        assert_eq!(r.min_ticks(16.0), 1132);
+        assert_eq!(DropoutRun { period_frames: 1024, ..r }.min_ticks(16.0), 1121);
+        assert_eq!(DropoutRun { secs: 0.1, ..r }.min_ticks(16.0), 0);
+    }
 
     /// A stream like the engine's: music (a held square wave, periodic on
     /// purpose) plus the marker.
