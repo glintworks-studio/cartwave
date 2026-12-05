@@ -132,6 +132,20 @@ fn old_export_channels(p: &Project) -> (Vec<f32>, u16) {
 
 fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize) -> Vec<f32> {
     let (mut m, snap) = tracks::offline_mixdown(p, rate, heard, true);
+    // T49b: a stem of a console project plays the mix's console with the
+    // other channels silent at their gains.
+    if p.target != ui::target::Target::None {
+        let a = &p.arrangement;
+        let (mix, stem) = (tracks::console_mute(a, p.target, &tracks::audible(a, &p.mute, &p.solo)), tracks::console_mute(a, p.target, heard));
+        m.player.driver.mute = mix & stem;
+        let mut g = a.gains(p.target);
+        for (lane, g) in g.iter_mut().enumerate() {
+            if stem & !mix & (1 << lane) != 0 {
+                *g = 0.0;
+            }
+        }
+        m.player.synth.set_gains(g);
+    }
     let channels = tracks::channels(&p.arrangement, p.target);
     let samples = |ticks: f64| (ticks / (p.bpm as f64 / 60.0 * PPQ as f64) * rate as f64).round() as usize;
     let run = |pl: &mut engine::Mixdown, out: &mut Vec<f32>, n: usize| {
@@ -159,6 +173,8 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
             m.player.set_loop_start(ls as f64);
             m.player.set_loop_end(le as f64);
             m.player.play();
+            // T49b: a console project plays through our 6502 engine.
+            ui::offline::console_engine(p, &mut m, &snap, intro + 2 * len, None);
             run(&mut m, &mut out, intro + len);
             let latch = m.clone();
             for _ in 1..passes.max(2) {
@@ -174,7 +190,9 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
             m.player.set_loop_end(1.0e12);
             m.player.seek(start as f64);
             m.player.play();
-            run(&mut m, &mut out, samples((end - start) as f64));
+            let body = samples((end - start) as f64);
+            ui::offline::console_engine(p, &mut m, &snap, body + 2 * rate as usize, Some(body));
+            run(&mut m, &mut out, body);
             m.player.stop();
             run(&mut m, &mut out, (2.0 * rate as f64) as usize);
         }
