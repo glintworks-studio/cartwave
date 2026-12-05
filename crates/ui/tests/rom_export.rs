@@ -156,9 +156,11 @@ fn the_rom_needs_room_for_the_shell_and_the_vectors_beyond_the_nsf() {
     let mut img = b.image.clone();
     img.samples = 0;
     img.first_sample = 0;
+    img.sample_ranges.clear();
     img.code = 0x8000 - 3;
     img.data = vec![0; img.code];
-    assert_eq!(nsf::layout_over(img.code, 0, 0), 0, "the NSF holds it");
+    img.code_end = img.code;
+    assert_eq!(nsf::layout_over(img.code, 0), 0, "the NSF holds it");
     let over = rom::write_rom(&img).unwrap_err();
     assert!(over > 0 && over < 200, "{over}");
 }

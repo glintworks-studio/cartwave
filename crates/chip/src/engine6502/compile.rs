@@ -86,9 +86,60 @@ pub struct Stats {
 struct Out<'o> {
     buf: &'o mut [u8],
     len: usize,
+    /// The data's load address.
+    base: u16,
+    /// Byte ranges (offsets from `base`, sorted, apart) the data must not
+    /// use: the DPCM samples, a ROM's shell and vectors (spec D-03).
+    holes: &'o [(usize, usize)],
 }
 
 impl Out<'_> {
+    /// The first hole that `[from, to)` touches.
+    fn hole_in(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        self.holes.iter().copied().find(|&(s, e)| s < to && from < e)
+    }
+
+    /// Writes a block that must be in one piece (an instrument, a table)
+    /// with `f`, from the current end; if it touched a hole, again after
+    /// it (the block's addresses are computed by `f` from where it is).
+    /// Returns where it went. What a try left in a hole is the caller's
+    /// to overwrite (the samples go there).
+    fn place<F: FnMut(&mut Self) -> Result<(), CompileError>>(&mut self, mut f: F) -> Result<usize, CompileError> {
+        loop {
+            let at = self.len;
+            f(self)?;
+            match self.hole_in(at, self.len) {
+                None => return Ok(at),
+                Some((_, e)) => self.len = e,
+            }
+        }
+    }
+
+    /// Where a stream may start: room for an event and a jump before the
+    /// next hole, else after it.
+    fn stream_start(&mut self) {
+        while let Some((_, e)) = self.hole_in(self.len, self.len + 4) {
+            self.len = e;
+        }
+    }
+
+    /// One stream event, whole: if it and a jump wouldn't fit before the
+    /// next hole, the stream first jumps over the hole (`EV_LOOP` to its
+    /// end: the lane reads on from there in the same frame).
+    fn ev(&mut self, bytes: &[u8]) -> Result<(), CompileError> {
+        while let Some((_, e)) = self.hole_in(self.len, self.len + bytes.len() + 3) {
+            let to = at_addr(self.base, e)?;
+            self.push(EV_LOOP)?;
+            self.push(to as u8)?;
+            self.push((to >> 8) as u8)?;
+            self.len = e;
+        }
+        for &b in bytes {
+            self.push(b)?;
+        }
+        Ok(())
+    }
+
     fn push(&mut self, b: u8) -> Result<(), CompileError> {
         let slot = self.buf.get_mut(self.len).ok_or(CompileError::TooBig)?;
         *slot = b;
@@ -349,6 +400,46 @@ pub fn compile(inp: &Input, ticks: &[FrameTick], base: u16, out: &mut [u8]) -> R
 /// NTSC's 60.0988 Hz), so its later passes fall on frames differently; a
 /// loop is exact only where the caller's claim holds.
 pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, out: &mut [u8]) -> Result<Stats, CompileError> {
+    compile_around(inp, ticks, loop_from, base, &[], out)
+}
+
+/// The most holes [`compile_around`] takes (one per DPCM sample, and a
+/// ROM's shell).
+pub const MAX_HOLES: usize = SAMPLE_COUNT + 1;
+
+/// [`compile_loop`], with the data around `holes` (address ranges
+/// `[start, end)`: the DPCM samples, a ROM's shell and vectors) instead of
+/// stopping at the first (spec D-03: the song may spill around the
+/// samples). Streams jump over a hole (an `EV_LOOP` to its end); a table
+/// or an instrument goes in one piece after it. `Stats::bytes` is the
+/// data's extent from `base`, holes included; what is in the holes is the
+/// caller's (it overwrites them). The header must come before any hole.
+pub fn compile_around(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, holes: &[(u16, u16)], out: &mut [u8]) -> Result<Stats, CompileError> {
+    // Offsets from `base`, sorted, touching ones merged.
+    let mut hs = [(0usize, 0usize); MAX_HOLES];
+    let mut n = 0;
+    for &(a, b) in holes.iter().filter(|h| h.1 > h.0 && h.1 > base) {
+        if n == MAX_HOLES {
+            return Err(CompileError::Unsupported("more holes than samples"));
+        }
+        hs[n] = ((a.max(base) - base) as usize, (b - base) as usize);
+        n += 1;
+    }
+    let hs = &mut hs[..n];
+    hs.sort_unstable();
+    let mut m = 0;
+    for i in 0..hs.len() {
+        if m > 0 && hs[i].0 <= hs[m - 1].1 {
+            hs[m - 1].1 = hs[m - 1].1.max(hs[i].1);
+        } else {
+            hs[m] = hs[i];
+            m += 1;
+        }
+    }
+    compile_in(inp, ticks, loop_from, base, &hs[..m], out)
+}
+
+fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, holes: &[(usize, usize)], out: &mut [u8]) -> Result<Stats, CompileError> {
     if loop_from.is_some_and(|f| f >= ticks.len()) {
         return Err(CompileError::Unsupported("a loop to a frame past the end"));
     }
@@ -362,9 +453,12 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
     let lanes = h.lanes as usize;
     // Nothing past $FFFF: the data must fit the address space from `base`.
     let room = (0x10000 - base as usize).min(out.len());
-    let mut o = Out { buf: &mut out[..room], len: 0 };
+    let mut o = Out { buf: &mut out[..room], len: 0, base, holes };
     for _ in 0..h.len {
         o.push(0)?;
+    }
+    if o.hole_in(0, o.len).is_some() {
+        return Err(CompileError::TooBig);
     }
     let p = inp.params;
     // Channel constants.
@@ -411,6 +505,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
     let mut stats = Stats::default();
     let stream_start = o.len;
     for lane in 0..lanes {
+        o.stream_start();
         let start = o.len;
         let level = p.get(lane, ParamId::Volume) as u8;
         let env = lane_env(inp, lane);
@@ -428,8 +523,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
         let flush = |o: &mut Out, wait: &mut u32| -> Result<(), CompileError> {
             while *wait > 0 {
                 let n = (*wait).min(255);
-                o.push(EV_WAIT)?;
-                o.push(n as u8)?;
+                o.ev(&[EV_WAIT, n as u8])?;
                 *wait -= n;
             }
             Ok(())
@@ -457,9 +551,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                     any = true;
                     if sent_inst != Some(idx) {
                         // The instrument's index until its address is known (`patch_insts`).
-                        o.push(EV_INST)?;
-                        o.push(idx)?;
-                        o.push(0)?;
+                        o.ev(&[EV_INST, idx, 0])?;
                         sent_inst = Some(idx);
                     }
                     let byte = match kind(lane) {
@@ -476,8 +568,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                             };
                             let v = (row * 16) as u8;
                             if sent_vol != Some(v) {
-                                o.push(EV_VOL)?;
-                                o.push(v)?;
+                                o.ev(&[EV_VOL, v])?;
                                 sent_vol = Some(v);
                             }
                             pitch
@@ -487,8 +578,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                             // × 16 where the engine scales it; as is for a hardware decay's speed.
                             let v = if !i.volume.is_empty() || env == 0 { n.volume.map_or(15, |v| v.min(15)) << 4 } else { n.volume.map_or(level, |v| v.min(15)) };
                             if sent_vol != Some(v) {
-                                o.push(EV_VOL)?;
-                                o.push(v)?;
+                                o.ev(&[EV_VOL, v])?;
                                 sent_vol = Some(v);
                             }
                             if kind(lane) == Kind::Noise {
@@ -521,7 +611,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                     if byte > EV_NOTE_MAX {
                         return Err(CompileError::Unsupported("a note above 127"));
                     }
-                    o.push(byte)?;
+                    o.ev(&[byte])?;
                     stats.note_ons += 1;
                     cur = Some((n.start, n.pitch));
                     wanting = true;
@@ -532,7 +622,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                 Some(_) => {
                     if !wanting {
                         flush(&mut o, &mut wait)?;
-                        o.push(EV_HOLD)?;
+                        o.ev(&[EV_HOLD])?;
                         wanting = true;
                     } else {
                         wait += 1;
@@ -543,7 +633,7 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                 None if cur.is_some() => {
                     if wanting {
                         flush(&mut o, &mut wait)?;
-                        o.push(EV_REL)?;
+                        o.ev(&[EV_REL])?;
                         wanting = false;
                     } else {
                         wait += 1;
@@ -574,11 +664,9 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
                     }
                     flush(&mut o, &mut wait)?;
                     let to = at_addr(base, at)?;
-                    o.push(EV_LOOP)?;
-                    o.push(to as u8)?;
-                    o.push((to >> 8) as u8)?;
+                    o.ev(&[EV_LOOP, to as u8, (to >> 8) as u8])?;
                 }
-                None => o.push(EV_END)?,
+                None => o.ev(&[EV_END])?,
             }
             let addr = at_addr(base, start)?;
             o.set(h.spl as usize + lane, addr as u8);
@@ -594,10 +682,9 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
     let mut addrs = [0u16; MAX_INST];
     for k in 0..insts.n {
         let (inst, kd) = insts.keys[k];
-        let at = o.len;
+        let at = o.place(|o| write_inst(o, &song_inst(inp.song, inst), kd, insts.range[k]))?;
         addrs[k] = at_addr(base, at)?;
         blocks[k] = at + I_VIB_BLOCK as usize;
-        write_inst(&mut o, &song_inst(inp.song, inst), kd, insts.range[k])?;
     }
     stats.instruments = insts.n;
     patch_insts(&mut o, &h, base, &addrs);
@@ -607,11 +694,10 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
         let i = song_inst(inp.song, inst);
         let Some(osc) = kind_osc(kd) else { continue };
         let Some(r) = insts.range[k].filter(|_| has_vib(&i) && !env_mode(&i, kd)) else { continue };
-        let at = o.len;
+        let at = o.place(|o| write_vib_block(o, &i, osc, r, base))?;
         o.set16(blocks[k], at_addr(base, at)?);
         let head = blocks[k] - I_VIB_BLOCK as usize;
         o.set(head + I_VIB_BASE as usize, r.lo as u8);
-        write_vib_block(&mut o, &i, osc, r, base)?;
         stats.table_bytes += o.len - at;
     }
 
@@ -624,15 +710,17 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
         if !has_pitch(&i, kd) || env_mode(&i, kd) {
             continue;
         }
-        let at = o.len;
         let head = blocks[k] - I_VIB_BLOCK as usize;
-        o.set16(head + I_PTAB as usize, (base as i32 + at as i32 - 2 * acc.lo) as u16);
         let n = 16 * (r.hi - r.lo) + (acc.hi - acc.lo) + 1;
-        for j in 0..n {
-            let t = pitch::period_for_f(osc, (16 * r.lo + acc.lo + j) as f64 / 16.0);
-            o.push(t.map_or(0, |t| t as u8))?;
-            o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
-        }
+        let at = o.place(|o| {
+            for j in 0..n {
+                let t = pitch::period_for_f(osc, (16 * r.lo + acc.lo + j) as f64 / 16.0);
+                o.push(t.map_or(0, |t| t as u8))?;
+                o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+            }
+            Ok(())
+        })?;
+        o.set16(head + I_PTAB as usize, (base as i32 + at as i32 - 2 * acc.lo) as u16);
         stats.table_bytes += o.len - at;
     }
 
@@ -649,41 +737,44 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
         let (Some(osc), Some(r)) = (kind_osc(kd), insts.range[k]) else { continue };
         let lens = &insts.env[insts.slot[k] as usize];
         let head = blocks[k] - I_VIB_BLOCK as usize;
-        let at = o.len;
-        o.set16(head + I_ETAB as usize, (base as i32 + at as i32 - 2 * r.lo) as u16);
-        for _ in r.lo..=r.hi {
-            o.push(0)?;
-            o.push(0)?;
-        }
         let lp = env_loop(&i);
-        for note in r.lo..=r.hi {
-            let n = lens[note as usize] as usize;
-            if n == 0 {
-                continue;
+        let at = o.place(|o| {
+            let at = o.len;
+            for _ in r.lo..=r.hi {
+                o.push(0)?;
+                o.push(0)?;
             }
-            let entries = at_addr(base, o.len)?;
-            o.set16(at + 2 * (note - r.lo) as usize, entries);
-            let (count, back) = match lp {
-                Some((f0, len)) if n > f0 + len => (f0 + len, Some(f0)),
-                _ => (n, None),
-            };
-            let mut mac = MacroState::note_on(&i);
-            for f in 0..count {
-                if f > 0 {
-                    mac.advance(&i);
+            for note in r.lo..=r.hi {
+                let n = lens[note as usize] as usize;
+                if n == 0 {
+                    continue;
                 }
-                let fr = mac.frame(&i);
-                let t = driver_period(osc, note as u8, fr.arp, fr.fine);
-                o.push(t.map_or(0, |t| t as u8))?;
-                o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+                let entries = at_addr(base, o.len)?;
+                o.set16(at + 2 * (note - r.lo) as usize, entries);
+                let (count, back) = match lp {
+                    Some((f0, len)) if n > f0 + len => (f0 + len, Some(f0)),
+                    _ => (n, None),
+                };
+                let mut mac = MacroState::note_on(&i);
+                for f in 0..count {
+                    if f > 0 {
+                        mac.advance(&i);
+                    }
+                    let fr = mac.frame(&i);
+                    let t = driver_period(osc, note as u8, fr.arp, fr.fine);
+                    o.push(t.map_or(0, |t| t as u8))?;
+                    o.push(t.map_or(0xFF, |t| (t >> 8) as u8))?;
+                }
+                if let Some(f0) = back {
+                    let to = entries.checked_add(2 * f0 as u16).ok_or(CompileError::TooBig)?;
+                    o.push(to as u8)?;
+                    o.push(E_LOOP)?;
+                    o.push((to >> 8) as u8)?;
+                }
             }
-            if let Some(f0) = back {
-                let to = entries.checked_add(2 * f0 as u16).ok_or(CompileError::TooBig)?;
-                o.push(to as u8)?;
-                o.push(E_LOOP)?;
-                o.push((to >> 8) as u8)?;
-            }
-        }
+            Ok(())
+        })?;
+        o.set16(head + I_ETAB as usize, (base as i32 + at as i32 - 2 * r.lo) as u16);
         stats.table_bytes += o.len - at;
     }
 
@@ -697,14 +788,16 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
         if count > 256 {
             return Err(CompileError::Unsupported("an arpeggio range above 256 notes"));
         }
-        let lo_at = o.len;
-        for v in r.lo..=r.hi {
-            o.push(pitch::period_for_f(osc, v as f64).map_or(0, |t| t as u8))?;
-        }
-        let hi_at = o.len;
-        for v in r.lo..=r.hi {
-            o.push(pitch::period_for_f(osc, v as f64).map_or(0xFF, |t| (t >> 8) as u8))?;
-        }
+        let lo_at = o.place(|o| {
+            for v in r.lo..=r.hi {
+                o.push(pitch::period_for_f(osc, v as f64).map_or(0, |t| t as u8))?;
+            }
+            for v in r.lo..=r.hi {
+                o.push(pitch::period_for_f(osc, v as f64).map_or(0xFF, |t| (t >> 8) as u8))?;
+            }
+            Ok(())
+        })?;
+        let hi_at = lo_at + count;
         o.set16(h as usize, at_addr(base, lo_at)?);
         o.set16(h as usize + 2, at_addr(base, hi_at)?);
         o.set(h as usize + 4, r.lo as u8);
@@ -712,12 +805,15 @@ pub fn compile_loop(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, 
     // The saw's rate rows: per base rate b, the rate at each volume macro
     // value v (`Driver::apply`: (b × v + 7) / 15; at 15, b itself).
     if n_rows > 0 {
-        o.set16(h.sawt as usize, at_addr(base, o.len)?);
-        for &b in &saw_rows[..n_rows] {
-            for v in 0..16u32 {
-                o.push(((b as u32 * v + 7) / 15) as u8)?;
+        let at = o.place(|o| {
+            for &b in &saw_rows[..n_rows] {
+                for v in 0..16u32 {
+                    o.push(((b as u32 * v + 7) / 15) as u8)?;
+                }
             }
-        }
+            Ok(())
+        })?;
+        o.set16(h.sawt as usize, at_addr(base, at)?);
     }
     stats.table_bytes = vib_bytes + o.len - tables_at;
     stats.bytes = o.len;
@@ -732,7 +828,8 @@ fn at_addr(base: u16, at: usize) -> Result<u16, CompileError> {
 }
 
 /// Replaces each `EV_INST`'s index with the instrument's address, walking
-/// every lane's stream from the header.
+/// every lane's stream from the header (over a hole: an `EV_LOOP` forward;
+/// the song's loop goes back, and ends the stream).
 fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
     for lane in 0..h.lanes as usize {
         let hi = o.buf[h.sph as usize + lane];
@@ -742,7 +839,14 @@ fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
         let mut at = (u16::from_le_bytes([o.buf[h.spl as usize + lane], hi]) - base) as usize;
         loop {
             match o.buf[at] {
-                EV_END | EV_LOOP => break,
+                EV_LOOP => {
+                    let to = (u16::from_le_bytes([o.buf[at + 1], o.buf[at + 2]]) - base) as usize;
+                    if to <= at {
+                        break;
+                    }
+                    at = to;
+                }
+                EV_END => break,
                 EV_INST => {
                     o.set16(at + 1, addrs[o.buf[at + 1] as usize]);
                     at += 3;

@@ -254,31 +254,52 @@ pub fn reference(vrc6: bool) -> Shell {
 // The layout
 // ----------------------------------------------------------------------------
 
+/// The shell's size in bytes (the same for any addresses).
+pub fn shell_len(vrc6: bool) -> usize {
+    shell(0xF000, 0x8000, 0x8000, vrc6).bytes.len()
+}
+
 /// Where the shell goes, or the bytes over (S-02, D-03). The NSF's image is
-/// engine and song from $8000, samples from $C000 + `first_sample`; the
-/// vectors take the last six bytes. The shell goes at the end of the PRG,
-/// below the vectors, when the samples leave room (the VRC6's must: it
-/// runs from the fixed bank); an NROM shell may also go right after the
-/// song, below the first sample.
+/// engine and song from $8000 (the song data around the samples, up to
+/// `code_end`), the samples at the editor's addresses; the vectors take the
+/// last six bytes. The shell goes in the first gap of its size after the
+/// song data that no sample uses, below the vectors; the VRC6's in the
+/// fixed bank ($E000-$FFFF), because the banks are undefined at power-up.
+/// [`export`] builds the image with the shell's room kept free below the
+/// vectors, so it fits whenever engine, song, samples and shell do.
 pub fn place(img: &Image) -> Result<u16, usize> {
-    let n = shell(0xF000, img.init, img.play, img.vrc6).bytes.len();
-    let base = (nsf::SAMPLE_BASE - nsf::LOAD) as usize;
-    let end_used = if img.samples > 0 { base + img.samples } else { img.code };
-    let into_samples = nsf::layout_over(img.code, img.samples, img.first_sample);
-    let tail = PRG - VECTORS - n;
-    let over_tail = into_samples.max(end_used.saturating_sub(tail));
-    if over_tail == 0 {
-        return Ok(0x8000 + tail as u16);
+    let n = shell_len(img.vrc6) as u32;
+    let vectors = 0x10000 - VECTORS as u32;
+    let least = nsf::layout_over(img.code + n as usize + VECTORS, img.sample_bytes()).max(1);
+    if img.sample_ranges.iter().any(|&(_, b)| b as u32 > vectors) {
+        return Err(least);
     }
-    if img.vrc6 || img.samples == 0 {
-        return Err(over_tail);
+    // The free gaps from the song data's end (the fixed bank's start for
+    // the VRC6) to the vectors, between the samples.
+    let mut lo = 0x8000 + img.code_end.max(img.code) as u32;
+    if img.vrc6 {
+        lo = lo.max(0xE000);
     }
-    // Between the song and the first sample.
-    let over_gap = (img.code + n).saturating_sub(base + img.first_sample).max((base + img.samples + VECTORS).saturating_sub(PRG));
-    if over_gap == 0 {
-        return Ok(0x8000 + img.code as u16);
+    let mut gaps: Vec<(u32, u32)> = Vec::new();
+    for &(a, b) in &img.sample_ranges {
+        if a as u32 > lo {
+            gaps.push((lo, (a as u32).min(vectors)));
+        }
+        lo = lo.max(b as u32);
     }
-    Err(over_tail.min(over_gap))
+    if lo < vectors {
+        gaps.push((lo, vectors));
+    }
+    // The tail first (right below the vectors), else the first gap that holds it.
+    match gaps.last() {
+        Some(&(a, b)) if b == vectors && b - a >= n => return Ok((vectors - n) as u16),
+        _ => {}
+    }
+    if let Some(&(a, _)) = gaps.iter().find(|&&(a, b)| b - a >= n) {
+        return Ok(a as u16);
+    }
+    let widest = gaps.iter().map(|&(a, b)| b.saturating_sub(a)).max().unwrap_or(0);
+    Err(((n - widest) as usize).max(least))
 }
 
 /// The header: NES 2.0, 2 x 16 KB PRG, 1 x 8 KB CHR, NTSC.
@@ -337,15 +358,19 @@ pub fn refusal_message(r: &Refused) -> String {
 /// and the NMI's overhead in the CPU profile (S-03). A song that doesn't fit
 /// 32 KB is refused in both modes (there is no file to write).
 pub fn export(p: &Project, mode: Mode, mut song: checker::Song) -> Result<Exported, Refused> {
-    let built = nsf::build(p)?;
+    // Room for the shell (the larger, the VRC6's) and the vectors.
+    let n = shell_len(true).max(shell_len(false));
+    let built = nsf::build_with(p, n + VECTORS)?;
     let img = &built.image;
-    let placed = place(img);
-    let n = shell(0xF000, img.init, img.play, img.vrc6).bytes.len();
-    let reserved = if img.samples > 0 { img.samples - img.first_sample } else { 0 };
-    song.export = Some(checker::ExportSize { kind: checker::ExportKind::Rom, code: (img.code + n) as u32, samples: reserved as u32 });
-    let over = match placed {
-        Err(o) => o,
-        Ok(_) => 0,
+    let n = shell_len(img.vrc6);
+    song.export = Some(checker::ExportSize { kind: checker::ExportKind::Rom, code: (img.code + n) as u32, samples: img.sample_bytes() as u32 });
+    let over = if built.over > 0 {
+        nsf::layout_over(img.code + n + VECTORS, img.sample_bytes()).max(1)
+    } else {
+        match place(img) {
+            Err(o) => o,
+            Ok(_) => 0,
+        }
     };
     if over > 0 {
         return Err(Refused::TooBig { over, report: checker::check(&song) });
