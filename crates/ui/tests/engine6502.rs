@@ -84,8 +84,8 @@ fn vrc6_corpus_songs_write_the_same_registers_every_frame() {
         let r = check::check(&p, check::frames_of(&p, usize::MAX)).unwrap_or_else(|e| panic!("{rel}: {e:?}"));
         println!("{rel}: {} frames, {} identical, {} writes, {} notes; PLAY avg {} peak {} cycles ({} of DMC stalls); INIT {}; song {} bytes", r.frames, r.matched, r.writes, r.note_ons, r.average(), r.peak, r.stall, r.init, r.song_bytes);
         assert!(r.vrc6, "{rel} is compiled for the VRC6 build");
-        // §6.3, + VRC6: engine ≤ 3,200 bytes, ≤ 200 bytes of RAM.
-        assert!(r.code_bytes <= 3200 && r.ram_bytes <= 200, "{rel}: engine {} bytes, RAM {}", r.code_bytes, r.ram_bytes);
+        // §6.3, + VRC6: engine ≤ 3,600 (owner, 2026-12-04) bytes, ≤ 200 bytes of RAM.
+        assert!(r.code_bytes <= 3600 && r.ram_bytes <= 200, "{rel}: engine {} bytes, RAM {}", r.code_bytes, r.ram_bytes);
         assert!(r.first_bad.is_none(), "{rel}: first differing frame {:x?}", r.first_bad);
         assert_eq!(r.matched, r.frames);
         assert!(r.note_ons > 0 && r.writes > 0, "{rel} plays notes");
@@ -105,7 +105,7 @@ fn the_engine_fits_the_size_and_ram_budget() {
     assert!(engine::build().code().len() <= 3000);
     const { assert!(engine::ZP_BYTES <= 16) };
     const { assert!(engine::RAM_BYTES <= 160) };
-    // + VRC6: ≤ 3,200 bytes, ≤ 16 zero page, ≤ 200 RAM.
-    assert!(engine::build_for(true).code().len() <= 3200);
+    // + VRC6: ≤ 3,600 bytes, ≤ 16 zero page, ≤ 200 RAM.
+    assert!(engine::build_for(true).code().len() <= 3600);
     const { assert!(engine::RAM_BYTES_VRC6 <= 200) };
 }
