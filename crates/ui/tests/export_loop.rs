@@ -162,6 +162,12 @@ fn the_latch_only_matters_after_the_second_pass() {
     pl.set_loop_start(ls as f64);
     pl.set_loop_end(le as f64);
     pl.play();
+    // The console through our 6502 engine, compiled as the export compiles
+    // it (T49b, `offline::console_engine`: the song's plan, over at least
+    // the intro and two passes).
+    let mut plan = ui::nsf::plan(&p, 0);
+    plan.frames = plan.frames.max((b as f64 / rate as f64 * chip::tables::FRAME_HZ_NTSC).ceil() as usize);
+    pl.console = Some(engine::console::build(&pl, &snap.view(), &plan).expect("compiles"));
     let mut free = vec![0f32; latched.len()];
     for c in free.chunks_mut(4096) {
         pl.render(&snap.view(), c);
