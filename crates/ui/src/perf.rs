@@ -244,7 +244,7 @@ impl CpuMeter {
         };
         match self.last {
             Some((t, c)) if now - t >= Self::PERIOD => {
-                let pct = (cpu - c).as_secs_f32() / (now - t).as_secs_f32() * 100.0;
+                let pct = cpu.saturating_sub(c).as_secs_f32() / (now - t).as_secs_f32() * 100.0;
                 self.percent = if self.percent == 0.0 {
                     pct
                 } else {

@@ -869,14 +869,6 @@ impl Arrangement {
         None
     }
 
-    /// In Automation Mode: which automation lane of row `i` lane-space `y`
-    /// is in (`None`: the track's own row, or another row).
-    pub fn auto_lane_at(&self, i: usize, y: f32) -> Option<usize> {
-        let l = self.lanes.get(i)?;
-        let k = ((y - self.lane_top(i)) / l.pitch()).floor();
-        (k >= 1.0 && (k as usize) <= self.auto_lanes(i).len()).then(|| k as usize - 1)
-    }
-
     /// The row at lane-space `y`, clamped to the first and last.
     pub fn lane_at_clamped(&self, y: f32) -> usize {
         if y < 0.0 {
@@ -962,11 +954,6 @@ impl Arrangement {
             Some(c) => self.instruments.id_for(c),
             None => self.instruments.lane_id(lane),
         }
-    }
-
-    /// The instrument a clip plays.
-    pub fn clip_instrument(&self, c: &Clip) -> Option<&LaneInstrument> {
-        self.instruments.get(self.instruments.id_for(c))
     }
 
     /// A new empty clip of `len` ticks on `lane` at `start` (the newest clip:

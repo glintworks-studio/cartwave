@@ -313,7 +313,7 @@ impl MenuState {
             Cmd::Action(Action::Split) => self.can_split,
             Cmd::Action(Action::Consolidate) => self.can_consolidate,
             Cmd::Action(Action::ZoomBack) => self.can_zoom_back,
-            Cmd::Action(Action::ZoomToSelection) => self.range || (self.piano && self.notes_selected) || self.piano,
+            Cmd::Action(Action::ZoomToSelection) => self.range || self.piano,
             Cmd::Action(Action::ZoomToFit | Action::FitSong) => !self.piano,
             Cmd::ClearRecent => !self.recent.is_empty(),
             _ => true,

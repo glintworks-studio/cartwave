@@ -199,10 +199,6 @@ impl TrackSet {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    /// Only ids of tracks that exist.
-    pub fn retain_in(&mut self, a: &Arrangement) {
-        self.0.retain(|id| a.lanes.iter().any(|l| l.id == *id));
-    }
 }
 
 /// Whether each track is heard: any solo wins, else not muted.
