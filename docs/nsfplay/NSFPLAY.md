@@ -58,27 +58,47 @@ nsf2wav -q -s 48000 -c 1 -t 1 -f 0 -l <song ms + 500> \
 ## 3. What it measures
 
 Ours: the NSF's bytes in our NSF player (`ui::nsf::Player`), each frame's writes into
-`chip::synth::Synth` at the frame's first cycle, as the editor's driver does. Then, per NTSC frame
-(analysis windows start a quarter frame before each tick, so the tick's writes land inside):
+`chip::synth::Synth` at the frame's first cycle, as the editor's driver does. NSFPlay's render is
+read through the time map by windowed-sinc interpolation (64 taps, flat to 20 kHz; linear
+interpolation, used first, was a low-pass of up to -10 dB near 20 kHz at half-sample fractions).
+
+The detector is **driven by the registers** (the driver's writes, the same bytes both players run;
+written to `frames/<project>.writes.tsv`) and measures each render **at sample resolution**:
 
 | Check | Tolerance | How |
 |---|---|---|
 | Alignment | — | Cross-correlation of the mixes per 1 s block, a line through the lags (lag + drift); the mix's map for its solos |
 | Global gain | — | NSFPlay's scale against ours: the median of ours − NSFPlay over every pulse 1 solo's loud frames |
-| Level per frame | ±1.0 dB solo, ±1.5 dB mix, frames above −40 dBFS | RMS, the window's mean removed; on pitched solos over whole periods (a partial period's RMS depends on the phase, and free-running phases differ). **Gated on steady frames**: a frame next to a level step > 3 dB is left out (sub-frame write timing: our writes at the tick, NSFPlay's as its 6502 runs PLAY) |
-| Onsets | the same frame | Level up ≥ 6 dB on the frame before, or the pitch moved > 40 cents across the tick. **Gated: `onset_absent`** (no counterpart within ±2 frames). A counterpart on the neighbouring frame counts in `onset_miss`, not gated: hardware envelope and length clocks run on the APU's 240 Hz grid, not the frame tick, so a frame-level detector can't place them to the frame |
-| Pitch per note | ±1 cent | The mean period between rising crossings (with hysteresis) over the note's frames after its first, up to 0.5 s; pulses, triangle, VRC6 |
+| Level per frame | ±1.0 dB solo, ±1.5 dB mix, frames above −40 dBFS | RMS, the window's mean removed, from 0.2 frame after each tick to the next (after both players' writes: NSFPlay's 6502 writes the VRC6 up to ~0.17 frame after the tick); on pitched solos over whole register periods. **Gated on steady frames**: a frame next to a level step > 3 dB is left out |
+| Onsets | the same frame | The frames whose registers start a note: a note-start register ($4003, $4007, $400B, $400F, $4015 starting the DMC, a VRC6 E bit set), the channel turned on, the register volume up ≥ 6 dB, or a new period > 40 cents away and held. The kind is decided once for both renders: a **level** start where their mean rise (RMS over whole periods, before vs after the tick) is ≥ 3 dB, else a **pitch** start for a held move, else nothing to hear (`onset_silent`, not gated: e.g. $400B rewritten inside a slide). Each render's start in samples: a level start where the waveform first departs halfway from its excursion before toward its excursion after (peak at least doubling), or where a trailing peak-to-peak passes halfway; a pitch start at the first rising-crossing interval at the new period. **Gated:** `onset_absent` (a render with no start: under 1 dB of rise, or none found) and `onset_miss` (both start, more than half a frame plus the period apart: a start found from extremes or crossings is only known to the period) |
+| Pitch | ±1 cent | Per stretch of frames with **one register period** (no pulse sweep), one volume and duty, loud in both renders, from a quarter frame after its first tick to a quarter frame before the next change (at most 0.5 s): the lag near the register period where each render best matches itself, refined over up to 256 periods. Ours against NSFPlay's; each also against the register (`notes.tsv`). A stretch is also cut where the volume or duty changes (a changing waveform moves the self-match). Stretches under 600 samples or three periods are counted in `pitch_skipped`, not measured: on a one-frame stretch (a 400-sample window) the estimator's own spread against the exact register period, on our render, is ±1.1 cents (p95), so it can't resolve 1 cent; from two frames ±0.4 |
 | Null residual | reported | Global (the map, one gain) and local (each 0.5 s at its best lag ±32 samples) |
+| Mix vs its solos | reported | `powersum.tsv`: per frame, each mix against the power sum of its solos, in both emulators; where the sums agree and the mixes don't, the channels add with different phases |
 
 Outputs in `<out>`: `results.tsv` (a row per project and view, verdict `pass`/`miss`),
-`notes.tsv` (per note: frame, Hz, cents), `frames/<project>.<view>.tsv` (per frame: ours,
-NSFPlay, difference, steady) and `frames/<project>.<view>.onsets.tsv`.
+`notes.tsv`, `powersum.tsv`, `frames/<project>.<view>.tsv` (per frame: ours, NSFPlay,
+difference, steady), `frames/<project>.<view>.onsets.tsv` (per note start: each render's start
+in samples from the tick, verdict), `frames/<project>.powersum.tsv`.
 
 ## 4. Known differences (not ours to fix)
 
 Bit for bit is impossible by design (spec §7): different APU models, mixers, filters,
-resampling. Free-running phases (the triangle's sequencer, the pulse dividers, the noise LFSR)
-differ, so the null residual is poor even where every frame matches, and a mix's per-frame level
-moves where two channels at related pitches interfere with a different phase. The Batch 4c A/B
-(`docs/ab/AB.md`) found the triangle/noise/DMC group ≈ 1 dB lower against the pulses in NSFPlay;
-this check measures it again on songs.
+resampling. Measured (T53):
+
+- **NSFPlay's output path is a low-pass** on every channel: its rate converter (xgm
+  `RateConverter`) renders at 10 × 48 kHz and decimates through a 21-tap Hamming window
+  (−0.8 dB at 8 kHz, −1.8 at 12, −3.3 at 16, −4.9 at 19.5 kHz). It can't be turned off (the
+  window's length in time is fixed by `QUALITY`'s own scaling). Channels with much
+  high-frequency content lose level: the noise at its fast periods most (−2.6 dB at period 0
+  against −0.4 at period 15).
+- **The triangle/noise/DMC group ≈ 0.35–0.45 dB lower** against the pulses in NSFPlay at low
+  frequencies (Batch 4c A/B finding #1, `docs/ab/AB.md` §3.1): a hardware recording decides it.
+- **Free-running phases** (the triangle's sequencer, the pulse dividers, the noise LFSR, the saw's
+  divider) differ, so the null residual is poor even where every frame matches, and a mix's
+  per-frame level moves where channels interfere with a different phase (`powersum.tsv`).
+- **The VRC6 saw**: NSFPlay applies a period write at once (its up-counter is compared with the
+  new period) and freezes the divider while the saw is disabled, resetting its 14-step count on
+  enable; ours reloads the divider with the new period at its next underflow and keeps it running
+  while disabled. Both hold the register pitch; the saw's phase at a note's start differs.
+- **The noise's level per frame at slow periods** depends on the LFSR's bits in that frame
+  (period 15: about 7 LFSR steps a frame), and the two LFSRs run at different phases.
