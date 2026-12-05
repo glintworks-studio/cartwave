@@ -64,7 +64,7 @@ fn the_export_plays_through_the_engine_to_the_end_of_its_tail() {
 #[test]
 fn studio_only_projects_are_unchanged() {
     let mut p = load("docs/songs/v6/layout_0.chipdaw");
-    p.chip = ui::target::Target::None;
+    p.target = ui::target::Target::None;
     let heard = ui::tracks::audible(&p.arrangement, &p.mute, &p.solo);
     let (mut m, snap) = offline::mixdown(&p, 48_000, &heard, false);
     assert!(!offline::console_engine(&p, &mut m, &snap, 48_000, None));
