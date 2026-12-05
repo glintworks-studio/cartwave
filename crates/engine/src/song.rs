@@ -230,10 +230,6 @@ impl SongSnapshot {
         self.preview_inst = preview_inst;
         self
     }
-
-    pub fn note_count(&self) -> usize {
-        self.lanes.iter().map(|l| l.len()).sum::<usize>() + self.studio.iter().map(|l| l.notes.len()).sum::<usize>()
-    }
 }
 
 #[cfg(test)]

@@ -54,11 +54,6 @@ impl LaneInstrument {
         !self.kit.is_empty()
     }
 
-    /// The kit piece that plays `pitch`.
-    pub fn piece_for(&self, pitch: u8) -> Option<&KitPiece> {
-        self.kit.iter().find(|k| pitch <= k.top)
-    }
-
     /// Name shown in the UI ("Cello*" once edited).
     pub fn label(&self) -> String {
         if self.edited {

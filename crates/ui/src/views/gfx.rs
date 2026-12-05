@@ -470,16 +470,6 @@ pub fn ring_vgrad(canvas: &vg::Canvas, rr: &vg::RRect, width: f32, top: Rgba, bo
     ring(canvas, rr, width, &vgrad(*r, top, bottom));
 }
 
-/// A stroke inside `rr` whose colour runs from `left` to `right`.
-pub fn ring_hgrad(canvas: &vg::Canvas, rr: &vg::RRect, width: f32, left: Rgba, right: Rgba) {
-    let r = rr.rect();
-    let mut p = vg::Paint::default();
-    p.set_anti_alias(true);
-    p.set_dither(dither_on());
-    p.set_shader(linear((r.left, r.top), (r.right, r.top), &[left, right], None));
-    ring(canvas, rr, width, &p);
-}
-
 /// The top-edge sheen of keys and pills: a `width` line along the straight
 /// top edge of `rr`, `peak` in the middle and fading to `edge` towards both
 /// corners. Drawn over the plain stroke.
@@ -503,26 +493,6 @@ pub fn top_sheen(canvas: &vg::Canvas, rr: &vg::RRect, width: f32, edge: Rgba, pe
     );
     ring(canvas, rr, width, &p);
     canvas.restore();
-}
-
-/// Text painted with a vertical gradient between `top` and `bottom`
-/// (spanning the font's cap height above `baseline`).
-pub fn draw_text_vgrad(
-    canvas: &vg::Canvas,
-    s: &str,
-    x: f32,
-    baseline: f32,
-    font: &vg::Font,
-    top: Rgba,
-    bottom: Rgba,
-) {
-    let (_, m) = font.metrics();
-    let cap = if m.cap_height > 0.0 { m.cap_height } else { -m.ascent * 0.7 };
-    let mut p = vg::Paint::default();
-    p.set_anti_alias(true);
-    p.set_dither(dither_on());
-    p.set_shader(linear((x, baseline - cap), (x, baseline), &[top, bottom], None));
-    canvas.draw_str(s, (x, baseline), font, &p);
 }
 
 pub fn draw_text(
