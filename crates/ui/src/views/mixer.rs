@@ -774,6 +774,14 @@ impl Strip {
         None
     }
 
+    /// The console channel this strip's track plays on (None: a studio track, or Main).
+    fn channel(&self) -> Option<usize> {
+        if self.main() {
+            return None;
+        }
+        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel))
+    }
+
     fn set_db(&self, cx: &mut EventContext, db: f32) {
         cx.emit(if self.main() { AppEvent::SetMasterDb(db) } else { AppEvent::SetLaneVolume(self.lane, db) });
     }
@@ -1079,11 +1087,11 @@ impl View for Strip {
             canvas.draw_rect(cr, &g);
             canvas.draw_rrect(gfx::rrect(cr, s), &gfx::fill(Rgba::white(1.0)));
         }
-        // PEAK's readout, VOICES n / ∞ (studio) or the channel (locked).
+        // PEAK's readout, then the channel (a console track) or VOICES n / ∞ (a studio track; VISION "The mixer view").
         let held = self.s.meters.with_untracked(|m| m.held_of(id));
         let pr = vg::Rect::from_xywh(at(STRIP_W - 2.0 * INSET - 12.0 - 64.0, 0.0).0, at(0.0, PEAK_Y).1, 64.0 * s, 20.0 * s);
         readout_text(canvas, &super::main_track::peak_text(held), pr, 10.0, 0.0, s, false);
-        let line = match lock {
+        let line = match self.channel() {
             Some(c) => crate::tracks::channel_name(c).to_uppercase().replacen(' ', " \u{B7} ", 1),
             None => {
                 let n = self.s.meters.with_untracked(|m| m.voices_of(id));
