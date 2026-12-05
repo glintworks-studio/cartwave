@@ -227,7 +227,7 @@ pub static TABLE: &[Shortcut] = &[
     sc!(Open, "file.open", "Open…", "File", &[cmd(Code::KeyO)], &[cmd(Code::KeyO)], APP),
     sc!(Save, "file.save", "Save", "File", &[cmd(Code::KeyS)], &[cmd(Code::KeyS)], APP),
     sc!(SaveAs, "file.save_as", "Save As…", "File", &[cmd_shift(Code::KeyS)], &[cmd_shift(Code::KeyS)], APP),
-    sc!(ExportAudio, "file.export_audio", "Export Audio…", "File", &[cmd_shift(Code::KeyR)], &[cmd_shift(Code::KeyR)], APP),
+    sc!(ExportAudio, "file.export_audio", "Export…", "File", &[cmd_shift(Code::KeyR)], &[cmd_shift(Code::KeyR)], APP),
     Shortcut {
         action: Action::Quit,
         id: "file.quit",

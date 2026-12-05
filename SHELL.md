@@ -158,7 +158,7 @@ and piano-roll hints, and the Help sheet (`sheet`). Its unit tests check:
 - muda 0.22, behind the `menus` feature (on by default; a plugin build can leave it out).
   `menus::spec` is the menu structure as plain data, holding only features this build has.
 - **File:** New, Open…, Open Recent ▸, Save, Save As…, New from MIDI File…, Import ▸ Audio as DPCM
-  Sample…, Export Audio…, Project Settings…, Exit.
+  Sample…, Export… (WAV, NSF, NSFe, NES ROM), Project Settings…, Exit.
 - **Edit:** Undo, Redo, Cut / Copy / Paste (notes), Duplicate, Delete, Select All, Quantize,
   Settings….
 - **Create:** MIDI Clip. **View:** Browser ✓, Follow ✓, Clock Shows Bars ✓. **Help:** Keyboard

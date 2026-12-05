@@ -239,6 +239,11 @@ label {
     text-wrap: true;
 }
 
+/* A refused hardware target: the reason in words, in the brightest text. */
+.export-refused {
+    color: var(--text-hi);
+}
+
 .btn:disabled {
     opacity: 0.4;
 }

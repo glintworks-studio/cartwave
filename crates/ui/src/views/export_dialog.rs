@@ -1,16 +1,24 @@
-//! The export dialog (STABILIZE_PROMPT.md §C3): range, rate, bit depth,
-//! loop files, stems and loudness, with progress and cancel. Functional
-//! styling: stock `.btn` toggles in labelled rows.
+//! The export dialog (STABILIZE_PROMPT.md §C3; T62): one dialog for every
+//! export target. **WAV**: range, rate, bit depth, loop files, stems and
+//! loudness, with progress and cancel. **NSF, NSFe, NES ROM** (phase A spec
+//! §5): Warn or Strict, and the checker's result for the chosen target
+//! (`hw_export::check`): its size, CPU, loop and marks; a target the
+//! project doesn't fit is refused, and Export says why on hover (E3).
+//! Functional styling: stock `.btn` toggles in labelled rows.
 
-use vizia::prelude::*;
 use crate::HelpExt;
+use vizia::prelude::*;
 
 use crate::game_export::{Loudness, Range, Stems};
+use crate::hw_export::{Check, Target};
 use crate::{AppEvent, Signals};
 
 /// One choice in the dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
+    Target(Target),
+    Warn,
+    Strict,
     RangeSong,
     RangeLoop,
     RangeSelection,
@@ -39,6 +47,12 @@ pub struct ExportDialog {
     pub running: Option<u32>,
     /// The last result (files written, or the error).
     pub result: String,
+    /// What to export to.
+    pub target: Target,
+    /// Hardware targets: Strict refuses while a mark remains (else Warn).
+    pub strict: bool,
+    /// Hardware targets: the checker's result for `target` (the app fills it).
+    pub check: Option<Check>,
 }
 
 pub const GROUP_NAMES: [&str; 4] = ["melody", "bass", "drums", "—"];
@@ -55,7 +69,16 @@ impl ExportDialog {
                 }
             }
         }
-        Self { opts: Default::default(), group_of, has_selection, running: None, result: String::new() }
+        Self {
+            opts: Default::default(),
+            group_of,
+            has_selection,
+            running: None,
+            result: String::new(),
+            target: Target::Wav,
+            strict: false,
+            check: None,
+        }
     }
 
     /// The group stems the lane assignment describes.
@@ -72,6 +95,9 @@ impl ExportDialog {
     pub fn picked(&self, p: Pick) -> bool {
         let o = &self.opts;
         match p {
+            Pick::Target(t) => self.target == t,
+            Pick::Warn => !self.strict,
+            Pick::Strict => self.strict,
             Pick::RangeSong => o.range == Range::Song,
             Pick::RangeLoop => o.range == Range::Loop,
             Pick::RangeSelection => matches!(o.range, Range::Selection { .. }),
@@ -91,8 +117,16 @@ impl ExportDialog {
 
     /// Applies a click. `sel` is the current time selection (ticks).
     pub fn pick(&mut self, p: Pick, sel: Option<(u32, u32)>) {
+        if let Pick::Target(_) | Pick::Warn | Pick::Strict = p {
+            // A new target or mode: the checker's result is the app's to redo.
+            self.check = None;
+            self.result.clear();
+        }
         let o = &mut self.opts;
         match p {
+            Pick::Target(t) => self.target = t,
+            Pick::Warn => self.strict = false,
+            Pick::Strict => self.strict = true,
             Pick::RangeSong => o.range = Range::Song,
             Pick::RangeLoop => o.range = Range::Loop,
             Pick::RangeSelection => {
@@ -143,6 +177,8 @@ impl ExportDialog {
             format!("stems:{stems}"),
             format!("loud:{loud}"),
             format!("groups:{}", self.group_of.iter().map(|g| char::from(b'0' + g.min(&3))).collect::<String>()),
+            format!("target:{}", self.target.key()),
+            format!("mode:{}", if self.strict { "strict" } else { "warn" }),
         ]
     }
 
@@ -150,7 +186,9 @@ impl ExportDialog {
     /// (a Selection range needs a selection now).
     pub fn restore(&mut self, keys: &[String], sel: Option<(u32, u32)>) {
         for k in keys {
-            let Some((key, v)) = k.split_once(':') else { continue };
+            let Some((key, v)) = k.split_once(':') else {
+                continue;
+            };
             let pick = match (key, v) {
                 ("range", "song") => Some(Pick::RangeSong),
                 ("range", "loop") => Some(Pick::RangeLoop),
@@ -163,6 +201,9 @@ impl ExportDialog {
                 ("loud", "authentic") => Some(Pick::LoudAuthentic),
                 ("loud", "peak") => Some(Pick::LoudPeak),
                 ("loud", "lufs") => Some(Pick::LoudLufs),
+                ("target", t) => Target::of_key(t).map(Pick::Target),
+                ("mode", "warn") => Some(Pick::Warn),
+                ("mode", "strict") => Some(Pick::Strict),
                 _ => None,
             };
             if let Some(p) = pick {
@@ -183,6 +224,17 @@ impl ExportDialog {
         // At least one loop file kind stays on.
         if !self.opts.single && !self.opts.split {
             self.opts.single = true;
+        }
+    }
+
+    /// Why Export can't run now (`None`: it can).
+    pub fn blocked(&self) -> Option<String> {
+        if !self.target.hardware() {
+            return None;
+        }
+        match &self.check {
+            None => Some("Checking the project…".into()),
+            Some(c) => c.refused.clone(),
         }
     }
 
@@ -250,60 +302,42 @@ pub fn build(cx: &mut Context, s: Signals) {
             let looping = d.opts.range == Range::Loop;
             VStack::new(cx, |cx| {
                 Label::new(cx, "EXPORT").class("section-title");
-                row(cx, "Range", |cx| {
-                    choice(cx, &d, "Song", Pick::RangeSong, !busy);
-                    choice(cx, &d, "Loop region", Pick::RangeLoop, !busy);
-                    choice(cx, &d, "Selection", Pick::RangeSelection, !busy && d.has_selection);
-                });
-                row(cx, "Format", |cx| {
-                    choice(cx, &d, "44.1 kHz", Pick::Rate(44_100), !busy);
-                    choice(cx, &d, "48 kHz", Pick::Rate(48_000), !busy);
-                    choice(cx, &d, "16-bit", Pick::Bits(16), !busy);
-                    choice(cx, &d, "24-bit", Pick::Bits(24), !busy);
-                });
-                row(cx, "Loop files", |cx| {
-                    choice(cx, &d, "One WAV + loop points", Pick::Single, !busy && looping);
-                    choice(cx, &d, "Intro + loop", Pick::Split, !busy && looping);
-                    choice(cx, &d, "JSON", Pick::Json, !busy && looping);
-                });
-                row(cx, "Stems", |cx| {
-                    choice(cx, &d, "Mix only", Pick::StemsNone, !busy);
-                    choice(cx, &d, "8 channels", Pick::StemsChannels, !busy);
-                    choice(cx, &d, "Groups", Pick::StemsGroups, !busy);
-                });
-                if matches!(d.opts.stems, Stems::Groups(_)) {
-                    // Two rows of four, short lane names: eight chips don't fit in one.
-                    for (label, lanes) in [("Groups", 0..4), ("", 4..8)] {
-                        row(cx, label, |cx| {
-                            for lane in lanes {
-                                let t = format!("{} · {}", SHORT_LANE[lane], GROUP_NAMES[d.group_of[lane] as usize]);
-                                Button::new(cx, move |cx| Label::new(cx, t.clone()))
-                                    .class("btn")
-                                    .disabled(busy)
-                                    .on_press(move |cx| cx.emit(AppEvent::ExportGroup(lane)));
-                            }
-                        });
+                row(cx, "Target", |cx| {
+                    for t in Target::ALL {
+                        choice(cx, &d, t.label(), Pick::Target(t), !busy);
                     }
-                }
-                row(cx, "Loudness", |cx| {
-                    choice(cx, &d, "Authentic chip level", Pick::LoudAuthentic, !busy);
-                    choice(cx, &d, "Peak −1 dBFS", Pick::LoudPeak, !busy);
-                    choice(cx, &d, "−16 LUFS (≤ −1 dBTP)", Pick::LoudLufs, !busy);
                 });
+                if d.target.hardware() {
+                    hardware(cx, &d);
+                } else {
+                    wav_rows(cx, &d, busy, looping);
+                }
                 let status = match d.running {
                     Some(pm) => format!("Rendering… {}%", pm / 10),
                     None => d.result.clone(),
                 };
                 Label::new(cx, status).class("export-status");
+                let blocked = d.blocked();
                 HStack::new(cx, |cx| {
                     if busy {
                         Button::new(cx, |cx| Label::new(cx, "Cancel")).class("btn").on_press(|cx| cx.emit(AppEvent::ExportCancel));
                     } else {
-                        Button::new(cx, |cx| Label::new(cx, "Export…"))
-                            .class("btn")
-                            .class("checked")
-                            .on_press(|cx| cx.emit(AppEvent::ExportGo))
-                            .help("Choose where to save, then render (Enter).");
+                        match blocked.clone() {
+                            // On a wrapper: a disabled button is never hovered (E3).
+                            Some(why) => {
+                                crate::tip_wrap(cx, |cx| {
+                                    Button::new(cx, |cx| Label::new(cx, "Export…")).class("btn").class("checked").disabled(true);
+                                })
+                                .help(why);
+                            }
+                            None => {
+                                Button::new(cx, |cx| Label::new(cx, "Export…"))
+                                    .class("btn")
+                                    .class("checked")
+                                    .on_press(|cx| cx.emit(AppEvent::ExportGo))
+                                    .help("Choose where to save, then export (Enter).");
+                            }
+                        }
                         Button::new(cx, |cx| Label::new(cx, "Close"))
                             .class("btn")
                             .on_press(|cx| cx.emit(AppEvent::ExportClose))
@@ -320,4 +354,107 @@ pub fn build(cx: &mut Context, s: Signals) {
             .top(Pixels(crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
         });
     });
+}
+
+/// NSF, NSFe and the ROM: Warn or Strict, then the checker's result.
+fn hardware(cx: &mut Context, d: &ExportDialog) {
+    let busy = d.running.is_some();
+    row(cx, "Mode", |cx| {
+        choice(cx, d, "Warn", Pick::Warn, !busy);
+        choice(cx, d, "Strict", Pick::Strict, !busy);
+    });
+    match &d.check {
+        None => {
+            Label::new(cx, "Checking the project…").class("export-status");
+        }
+        Some(c) => {
+            if let Some(why) = &c.refused {
+                // State in words, not colour alone.
+                Label::new(cx, format!("Can't export: {why}")).class("export-status").class("export-refused");
+            }
+            for l in &c.lines {
+                Label::new(cx, l.clone()).class("export-status");
+            }
+        }
+    }
+}
+
+/// WAV's rows: range, format, loop files, stems and loudness.
+fn wav_rows(cx: &mut Context, d: &ExportDialog, busy: bool, looping: bool) {
+    row(cx, "Range", |cx| {
+        choice(cx, d, "Song", Pick::RangeSong, !busy);
+        choice(cx, d, "Loop region", Pick::RangeLoop, !busy);
+        choice(cx, d, "Selection", Pick::RangeSelection, !busy && d.has_selection);
+    });
+    row(cx, "Format", |cx| {
+        choice(cx, d, "44.1 kHz", Pick::Rate(44_100), !busy);
+        choice(cx, d, "48 kHz", Pick::Rate(48_000), !busy);
+        choice(cx, d, "16-bit", Pick::Bits(16), !busy);
+        choice(cx, d, "24-bit", Pick::Bits(24), !busy);
+    });
+    row(cx, "Loop files", |cx| {
+        choice(cx, d, "One WAV + loop points", Pick::Single, !busy && looping);
+        choice(cx, d, "Intro + loop", Pick::Split, !busy && looping);
+        choice(cx, d, "JSON", Pick::Json, !busy && looping);
+    });
+    row(cx, "Stems", |cx| {
+        choice(cx, d, "Mix only", Pick::StemsNone, !busy);
+        choice(cx, d, "8 channels", Pick::StemsChannels, !busy);
+        choice(cx, d, "Groups", Pick::StemsGroups, !busy);
+    });
+    if matches!(d.opts.stems, Stems::Groups(_)) {
+        // Two rows of four, short lane names: eight chips don't fit in one.
+        for (label, lanes) in [("Groups", 0..4), ("", 4..8)] {
+            row(cx, label, |cx| {
+                for lane in lanes {
+                    let t = format!("{} · {}", SHORT_LANE[lane], GROUP_NAMES[d.group_of[lane] as usize]);
+                    Button::new(cx, move |cx| Label::new(cx, t.clone()))
+                        .class("btn")
+                        .disabled(busy)
+                        .on_press(move |cx| cx.emit(AppEvent::ExportGroup(lane)));
+                }
+            });
+        }
+    }
+    row(cx, "Loudness", |cx| {
+        choice(cx, d, "Authentic chip level", Pick::LoudAuthentic, !busy);
+        choice(cx, d, "Peak −1 dBFS", Pick::LoudPeak, !busy);
+        choice(cx, d, "−16 LUFS (≤ −1 dBTP)", Pick::LoudLufs, !busy);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_and_mode_are_picked_remembered_and_restored() {
+        let mut d = ExportDialog::new(false);
+        assert_eq!((d.target, d.strict), (Target::Wav, false));
+        assert_eq!(d.blocked(), None, "WAV exports as before");
+        d.pick(Pick::Target(Target::Rom), None);
+        d.pick(Pick::Strict, None);
+        assert!(d.picked(Pick::Target(Target::Rom)) && d.picked(Pick::Strict) && !d.picked(Pick::Warn));
+        let mut e = ExportDialog::new(false);
+        e.restore(&d.remembered(), None);
+        assert_eq!((e.target, e.strict), (Target::Rom, true));
+        // Old settings (no target, no mode) open on WAV, Warn.
+        let mut f = ExportDialog::new(false);
+        f.restore(&["range:song".to_string(), "target:mp3".to_string()], None);
+        assert_eq!((f.target, f.strict), (Target::Wav, false));
+    }
+
+    #[test]
+    fn a_hardware_target_waits_for_the_checker_and_says_why_it_refuses() {
+        let mut d = ExportDialog::new(false);
+        d.pick(Pick::Target(Target::Nsf), None);
+        assert_eq!(d.blocked().as_deref(), Some("Checking the project…"));
+        d.check = Some(Check { refused: Some("Doesn't fit: 12 bytes over.".into()), ..Check::default() });
+        assert_eq!(d.blocked().as_deref(), Some("Doesn't fit: 12 bytes over."));
+        d.check = Some(Check::default());
+        assert_eq!(d.blocked(), None);
+        // A new target or mode asks the checker again.
+        d.pick(Pick::Strict, None);
+        assert_eq!(d.check, None);
+    }
 }

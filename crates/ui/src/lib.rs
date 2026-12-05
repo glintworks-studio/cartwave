@@ -16,6 +16,7 @@ pub mod file;
 pub mod dpcm;
 pub mod export;
 pub mod game_export;
+pub mod hw_export;
 pub mod history;
 pub mod identity;
 pub mod ids;
@@ -1189,6 +1190,7 @@ impl Model for AppState {
                     d.opts.rate = rate;
                     d.opts.bits = bits;
                     self.s.export_dlg.set(Some(d));
+                    self.export_check();
                 }
             }
             AppEvent::ExportPick(p) => {
@@ -1198,6 +1200,9 @@ impl Model for AppState {
                         d.pick(*p, sel);
                     }
                 });
+                if let views::export_dialog::Pick::Target(_) | views::export_dialog::Pick::Warn | views::export_dialog::Pick::Strict = p {
+                    self.export_check();
+                }
             }
             AppEvent::ExportGroup(lane) => self.s.export_dlg.update(|d| {
                 if let Some(d) = d {
@@ -3523,6 +3528,63 @@ impl AppState {
 
     /// Asks where to save (the base name of every file), then renders on a
     /// worker thread: never on the UI thread, never on the audio thread.
+    /// The export dialog's hardware target: the checker's result for it
+    /// (T62; on the UI thread: the export runs in memory, well under a
+    /// second for a corpus song in a release build).
+    fn export_check(&mut self) {
+        let Some((target, strict)) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.target, d.strict))) else { return };
+        if !target.hardware() {
+            return;
+        }
+        let c = hw_export::check(&self.project(), target, strict);
+        self.s.export_dlg.update(|d| {
+            if let Some(d) = d.as_mut().filter(|d| d.target == target && d.strict == strict) {
+                d.check = Some(c);
+            }
+        });
+    }
+
+    /// Export… for NSF, NSFe and the ROM: the save dialog, then the file
+    /// made in memory and written (Warn lists the marks in the result).
+    fn export_hardware(&mut self, dlg: &views::export_dialog::ExportDialog, cur: &std::path::Path, stem: &str) {
+        if let Some(why) = dlg.blocked() {
+            self.s.export_dlg.update(|d| {
+                if let Some(d) = d {
+                    d.result = why.clone();
+                }
+            });
+            return;
+        }
+        let (ext, filter) = dlg.target.file();
+        let mut fd = rfd::FileDialog::new().add_filter(filter, &[ext]).set_file_name(format!("{stem}.{ext}"));
+        if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
+            fd = fd.set_directory(dir);
+        }
+        // `CARTWAVE_EXPORT_TO=path` (scripted UI tests): no native dialog.
+        let path = match crate::dev::var_os("CARTWAVE_EXPORT_TO") {
+            Some(p) => std::path::PathBuf::from(p),
+            None => match fd.save_file() {
+                Some(p) => p,
+                None => return,
+            },
+        };
+        let msg = match hw_export::export(&self.project(), dlg.target, dlg.strict, &hw_export::meta_for(stem)) {
+            Ok(x) => match std::fs::write(&path, &x.bytes) {
+                Ok(()) => {
+                    let marks = if x.marks.is_empty() { String::new() } else { format!(" · {} mark(s) play as the hardware does", x.marks.len()) };
+                    format!("Exported {} ({} bytes){marks}.", path.display(), x.bytes.len())
+                }
+                Err(e) => format!("Couldn't write {}: {e}", path.display()),
+            },
+            Err(why) => why,
+        };
+        self.s.export_dlg.update(|d| {
+            if let Some(d) = d {
+                d.result = msg.clone();
+            }
+        });
+    }
+
     fn export_go(&mut self) {
         let Some(dlg) = self.s.export_dlg.get_untracked() else { return };
         if self.export_job.is_some() {
@@ -3532,6 +3594,11 @@ impl AppState {
         self.save_settings();
         let cur = file::with_extension(&self.s.file_path.get_untracked());
         let stem = cur.file_stem().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).unwrap_or("song");
+        if dlg.target.hardware() {
+            let stem = stem.to_string();
+            self.export_hardware(&dlg, &cur, &stem);
+            return;
+        }
         let mut d = rfd::FileDialog::new().add_filter("WAV audio", &["wav"]).set_file_name(format!("{stem}.wav"));
         if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
             d = d.set_directory(dir);
@@ -4114,6 +4181,17 @@ impl AppState {
                 }
                 Err(e) => eprintln!("CARTWAVE_PROJECT: {e}"),
             }
+        }
+        // `CARTWAVE_OPEN_EXPORT=wav|nsf|nsfe|rom` opens the export dialog on
+        // that target (screenshots of the dialog without sending keys).
+        if let Some(t) = crate::dev::var("CARTWAVE_OPEN_EXPORT").and_then(|v| hw_export::Target::of_key(&v)) {
+            self.s.export_dlg.set(None);
+            let mut d = views::export_dialog::ExportDialog::new(false);
+            d.target = t;
+            d.strict = crate::dev::var("CARTWAVE_EXPORT_STRICT").is_some_and(|v| v == "1");
+            self.s.export_dlg.set(Some(d));
+            self.export_check();
+            eprintln!("dev: CARTWAVE_OPEN_EXPORT {}", t.key());
         }
         if let Some(id) = crate::dev::var("CARTWAVE_OPEN_CLIP").and_then(|v| v.parse().ok()) {
             self.open_piano(id);
