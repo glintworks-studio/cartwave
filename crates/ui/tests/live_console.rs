@@ -53,13 +53,13 @@ fn live_core(p: &ui::file::Project, heard: &[bool], snap: &SongSnapshot) -> (Box
     let shared = Arc::new(engine::Shared::default());
     let c = Core::new(48_000, rx, gtx, shared.clone(), Instant::now());
     let a = &p.arrangement;
-    let params = a.console_params();
+    let params = a.console_params(p.target);
     let mut cmds = vec![
-        Command::Vrc6(p.chip.vrc6()),
+        Command::Vrc6(p.target.vrc6()),
         Command::Bpm(p.bpm as f64),
         Command::LoopStart(p.loop_start_ticks as f64),
         Command::LoopEnd(p.loop_end_ticks as f64),
-        Command::Mute(ui::tracks::console_mute(a, heard)),
+        Command::Mute(ui::tracks::console_mute(a, p.target, heard)),
         Command::Solo(0),
     ];
     for lane in 0..engine::LANES {
