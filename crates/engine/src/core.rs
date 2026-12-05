@@ -957,7 +957,7 @@ mod tests {
             tx.push(Command::Play).ok().unwrap();
             c.drain_commands();
             if engine {
-                let con = crate::console::build(&c.mix.player, &c.song.view(), 400, None).expect("compiles");
+                let con = crate::console::build(&c.mix.player, &c.song.view(), &crate::console::Plan { frames: 400, looping: false, stop_at: None, reserve: 0 }).expect("compiles");
                 c.mix.player.console = Some(con);
             }
             let mut out = vec![0f32; 512 * 2];
@@ -992,7 +992,7 @@ mod tests {
     #[allow(clippy::type_complexity)]
     fn offline_frames(tpl: &chip::player::Player, song: &SongSnapshot, frames: usize) -> (Vec<Vec<(u16, u8)>>, Vec<[Option<u8>; chip::engine6502::SOUND_REGS]>) {
         let mut p = Box::new(tpl.clone());
-        p.console = Some(crate::console::build(tpl, &song.view(), frames, None).expect("compiles"));
+        p.console = Some(crate::console::build(tpl, &song.view(), &crate::console::Plan { frames, looping: false, stop_at: None, reserve: 0 }).expect("compiles"));
         let (mut writes, mut regs) = (Vec::new(), Vec::new());
         let mut buf = [0f32; 64];
         regs.push([None; chip::engine6502::SOUND_REGS]);

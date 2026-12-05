@@ -13,11 +13,14 @@
 //! - every tick after it runs PLAY once. When the engine's writes equal the
 //!   driver's (register, value, order: what T47 to T59 prove for every
 //!   corpus song), the engine's are the ones played, each at its cycle;
+//! - past the compiled frames the engine plays on as the exported file does
+//!   (its loop, or its streams ended: nothing more to write), still
+//!   compared with the driver frame by frame (T52b);
 //! - anything else (a tick the song wasn't compiled for: a seek, a stop, an
-//!   edit, a tempo change, a preview, past the compiled frames, an engine
-//!   error) leaves the engine until the next start, and the driver's
-//!   writes play at the tick, as before. Per frame both write the same
-//!   values, so the registers stay the same across that switch.
+//!   edit, a tempo change, a preview, an engine error, writes that differ
+//!   from the driver's) leaves the engine until the next start, and the
+//!   driver's writes play at the tick, as before. Per frame both write the
+//!   same values, so the registers stay the same across that switch.
 //!
 //! Bounded work per frame tick: one PLAY (≤ `MAX_CALL_CYCLES` emulated
 //! cycles, a few thousand in practice: spec §6.3) and a compare of at most
@@ -124,7 +127,8 @@ pub struct Console {
     vrc6: bool,
     /// The tick the song was compiled from.
     first: FrameTick,
-    /// Frames compiled.
+    /// Frames compiled (a seek joins only these; the ticks after them play
+    /// on as the file does).
     frames: usize,
     /// The next frame PLAY runs for; `None`: not running.
     next: Option<usize>,
@@ -143,8 +147,9 @@ pub struct Console {
 }
 
 impl Console {
-    /// `engine` with `song` (compiled by `compile::compile` over `frames`
-    /// ticks, from `first`) loaded.
+    /// `engine` with `song` (compiled by `compile::compile_around` over
+    /// `frames` ticks from the tick `first`: its bytes from `engine.song`)
+    /// loaded.
     pub fn new(engine: &Engine, song: &[u8], first: FrameTick, frames: usize) -> Self {
         Self {
             machine: Machine::new(engine, song),
@@ -283,11 +288,11 @@ impl Console {
             self.next = Some(0);
         }
         let ok = match self.next {
-            Some(k) if k < self.frames => self.run(k) && self.same(driver),
-            _ => false,
+            Some(k) => self.run(k) && self.same(driver),
+            None => false,
         };
         if !ok {
-            if matches!(self.next, Some(k) if k < self.frames) {
+            if self.next.is_some() {
                 self.stats.differed += 1;
             }
             self.next = None;
