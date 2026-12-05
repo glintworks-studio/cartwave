@@ -5,6 +5,10 @@
 //!     --buffer N|default  requested buffer frames (default: device default)
 //!     --ui-stall          busy-wait 250 ms on the sending thread every 2 s
 //!     --edits             send a new song snapshot + param/mute changes every frame
+//!     --console           T49b: play the console through our 6502 engine (a
+//!                         console built on a worker thread and swapped in
+//!                         every second), seeking every 10 frames (each seek
+//!                         joins from a snapshot); no song or control edits
 //!     --inject MS,MS,...  inject audio-thread stalls (every 3 s; fractional ms
 //!                         allowed), to calibrate detectors
 //!     --every S           seconds between injected stalls (default 3)
@@ -207,8 +211,28 @@ fn main() {
     });
     let mut rng = Rng(0x1234_5678_9ABC);
     let mut version = 1;
-    e.send_song(song(&mut rng, version));
+    let first = song(&mut rng, version);
+    let kept = first.clone();
+    e.send_song(first);
     e.send(Command::Bpm(150.0));
+    // T49b: the console for what the engine's player plays (a player set up
+    // the same way, started from the top), built off the audio thread.
+    let console = has("--console");
+    let rate = e.sample_rate() as f64;
+    let mute_all = has("--mute");
+    let build = move |s: SongSnapshot| {
+        std::thread::spawn(move || {
+            let mut tpl = engine::chip::player::Player::new(rate);
+            tpl.set_bpm(150.0);
+            if mute_all {
+                tpl.driver.mute = 0xFF;
+            }
+            tpl.play();
+            engine::console::build_live(&tpl, &s.view(), s.version, engine::console::MAX_FRAMES).expect("compiles")
+        })
+    };
+    let mut job = console.then(|| build(kept.clone()));
+    let (mut consoles, mut seeks) = (0u32, 0u32);
     if let Some(g) = gain {
         e.send(Command::Gain(g));
     }
@@ -251,6 +275,24 @@ fn main() {
                 e.send(Command::Solo(0));
             }
             edits += 1;
+        }
+        if console {
+            if job.as_ref().is_some_and(|j| j.is_finished()) {
+                let t = Instant::now();
+                let live = job.take().unwrap().join().unwrap();
+                if consoles == 0 {
+                    println!("console built: {} frames, {} snapshots, {} bytes ({:.0} ms to join the worker)", live.ticks.len(), live.snaps.len(), live.stats.bytes, t.elapsed().as_secs_f64() * 1e3);
+                }
+                e.send(Command::Console(live));
+                consoles += 1;
+            }
+            if job.is_none() && frames.is_multiple_of(60) {
+                job = Some(build(kept.clone()));
+            }
+            if frames.is_multiple_of(10) {
+                e.send(Command::Seek((rng.next() % (32 * 4 * PPQ)) as f64));
+                seeks += 1;
+            }
         }
         if has("--ui-stall") && now >= next_stall {
             next_stall += 2.0;
@@ -313,6 +355,9 @@ fn main() {
         sh.overloads.load(Ordering::Relaxed),
         sh.device_error.load(Ordering::Relaxed)
     );
+    if console {
+        println!("console: {consoles} consoles sent, {seeks} seeks, {} joins", sh.console_joins.load(Ordering::Relaxed));
+    }
     if !injected.is_empty() {
         let pilot: Vec<f64> = lb.as_ref().map(|l| l.dropouts.lock().unwrap().clone()).unwrap_or_default();
         let jumps: Vec<(f64, i64)> = matcher
