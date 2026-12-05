@@ -7,7 +7,10 @@
 //! to it, and update `EXPECTED` with the hash this test prints.
 
 /// T49 re-based it (the console through our 6502 engine; was 0xaaac_a2df_8157_ca6a).
-const EXPECTED: u64 = 0xc438_975b_8be7_d80a;
+/// T52b re-based it (the engine plays the export's compilation: its loop,
+/// laid out as in the file, moves write times by a few cycles; was
+/// 0xc438_975b_8be7_d80a).
+const EXPECTED: u64 = 0x20c1_1c83_c52d_48c0;
 
 #[test]
 fn scale_test_renders_to_the_golden_hash() {
