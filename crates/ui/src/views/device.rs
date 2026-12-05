@@ -27,7 +27,8 @@
 //! track on a console channel the voice is the channel's and the envelopes
 //! read "4-BIT · PER FRAME"; Unison, Detune and Drift are there on every
 //! track (on a console track the checker marks them, K-06), and nothing is
-//! dimmed for not being hardware (VISION.md).
+//! dimmed for not being hardware (VISION.md). Drift is hidden on the noise
+//! and the triangle, which have no pulse width (Run 10 §0.7, `has_drift`).
 //!
 //! **Performance.** Everything but the meter's lit segments is drawn into
 //! one cached image, rebuilt only when what it shows changes (an edit, a
@@ -227,7 +228,7 @@ fn knobs(d: &Dev) -> Vec<Knob> {
     // OSCILLATOR, second row (small): Drift (studio; the board leaves it
     // out, the prompt lists it), then the channel's other hardware controls.
     let mut row2 = Vec::new();
-    {
+    if has_drift(d.voice) {
         row2.push(Knob { ctl: Ctl::Uni(2), label: "DRIFT", c: (0.0, 0.0), d: SMALL_D, min: 0, max: engine::studio::DRIFT_MAX as i32, def: 0, value: u.drift as i32, inert: None });
     }
     if d.has(ParamId::Sweep) {
@@ -267,6 +268,14 @@ fn knobs(d: &Dev) -> Vec<Knob> {
         v.extend(row);
     }
     v
+}
+
+/// Whether the device shows Drift: not on the noise or the triangle, which
+/// have no pulse width (Run 10 §0.7; VISION.md names it pulse-width drift and
+/// hides controls a voice doesn't have). Hidden, not disabled; Unison and
+/// Detune stay on every Chip Synth.
+fn has_drift(v: VoiceKind) -> bool {
+    !matches!(v, VoiceKind::Noise | VoiceKind::Triangle)
 }
 
 /// Lays a row of knobs out in a section's content box (x, w) at row top y:
@@ -1055,6 +1064,12 @@ fn waveform(d: &Dev, w: f32, h: f32) -> Vec<(f32, f32)> {
     pts
 }
 
+/// The header's badge: the track's channel ("2A03 NOI", VISUAL-SPEC §4b's
+/// abbreviations), or STUDIO off a channel. Never a lock (Run 10 §0.7).
+fn header_badge(d: &Dev) -> &'static str {
+    d.channel.map_or("STUDIO", crate::tracks::channel_badge)
+}
+
 /// Draws the whole device but the meter's lit segments into an image: a GPU surface made from
 /// the window's canvas, as the arrangement's, the Overview's and the piano roll's layers (a CPU
 /// raster of the whole board took 13–35 ms whenever the selected track changed: PB-D21).
@@ -1080,11 +1095,7 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &str, hover: Part, bw: f
     let fb = gfx::font(Face::SemiBold, 10.0 * s);
     let mut bx = 28.0 * s + gfx::text_width(&fname, name) + 12.0 * s;
     let bbase = gfx::baseline_for_center(&fb, HEADER_H * 0.5 * s);
-    let badge = match d.channel {
-        Some(ch) => crate::tracks::channel_badge(ch).to_string(),
-        None => "STUDIO".to_string(),
-    };
-    bx += gfx::draw_text_tracked(c, &badge, bx.round(), bbase.round(), &fb, 0.6 * s, DEVICE_INK_LO) + 8.0 * s;
+    bx += gfx::draw_text_tracked(c, header_badge(d), bx.round(), bbase.round(), &fb, 0.6 * s, DEVICE_INK_LO) + 8.0 * s;
     // T58: the checker's amber mark (an effect or studio control the hardware export won't play).
     if d.marked {
         super::chrome::draw_warn_mark(c, (bx.round(), (HEADER_H * 0.5 * s - 4.0 * s).round()), s);
@@ -1383,6 +1394,49 @@ mod tests {
         assert!(["UNISON", "DETUNE", "DRIFT", "DUTY"].iter().all(|l| on_chan.contains(l)));
         assert!(!macro_used(VoiceKind::Triangle, 3) && macro_used(VoiceKind::Pulse, 3));
         assert!((0..4).all(|m| !macro_used(VoiceKind::Dpcm, m)));
+    }
+
+    /// T68 (Run 10 §0.7): Drift is hidden, not disabled, on the noise and the
+    /// triangle (no pulse width), studio or on their channel; the pulse
+    /// voices and the saw keep it. Unison and Detune stay on every Chip Synth.
+    #[test]
+    fn drift_is_hidden_on_the_noise_and_the_triangle() {
+        let cases = [
+            (VoiceKind::Pulse, None, true),
+            (VoiceKind::Pulse, Some(0), true),
+            (VoiceKind::Pulse, Some(1), true),
+            (VoiceKind::Vrc6Pulse, None, true),
+            (VoiceKind::Vrc6Pulse, Some(5), true),
+            (VoiceKind::Saw, Some(7), true),
+            (VoiceKind::Triangle, None, false),
+            (VoiceKind::Triangle, Some(2), false),
+            (VoiceKind::Noise, None, false),
+            (VoiceKind::Noise, Some(3), false),
+        ];
+        for (v, ch, drift) in cases {
+            let d = dev(v, ch);
+            let k = knobs(&d);
+            assert_eq!(k.iter().any(|k| k.label == "DRIFT"), drift, "{v:?} {ch:?}");
+            assert_eq!(k.iter().any(|k| k.ctl == Ctl::Uni(2)), drift, "{v:?} {ch:?}: the control itself");
+            assert!(k.iter().all(|k| k.inert.is_none() || k.ctl != Ctl::Uni(2)), "hidden, never shown inert");
+            assert!(["UNISON", "DETUNE"].iter().all(|l| k.iter().any(|k| k.label == *l)), "{v:?} {ch:?}: Unison and Detune stay");
+        }
+        // OSCILLATOR's second row: the noise keeps its Period, the triangle has none.
+        let osc_small = |v, ch| knobs(&dev(v, Some(ch))).into_iter().filter(|k| k.d == SMALL_D && k.c.0 < OSC.0 + OSC.1).map(|k| k.label).collect::<Vec<_>>();
+        assert_eq!(osc_small(VoiceKind::Noise, 3), ["PERIOD"]);
+        assert!(osc_small(VoiceKind::Triangle, 2).is_empty());
+        assert_eq!(osc_small(VoiceKind::Pulse, 0), ["DRIFT", "SWEEP", "SWEEP RATE"]);
+    }
+
+    /// T68 (Run 10 §0.7): the header's badge is the track's channel
+    /// ("2A03 NOI"), STUDIO off a channel; never "LOCKED".
+    #[test]
+    fn the_device_badge_is_the_channel() {
+        let want = [(VoiceKind::Pulse, 0, "2A03 P1"), (VoiceKind::Pulse, 1, "2A03 P2"), (VoiceKind::Triangle, 2, "2A03 TRI"), (VoiceKind::Noise, 3, "2A03 NOI"), (VoiceKind::Dpcm, 4, "2A03 DPCM"), (VoiceKind::Vrc6Pulse, 5, "VRC6 P1"), (VoiceKind::Vrc6Pulse, 6, "VRC6 P2"), (VoiceKind::Saw, 7, "VRC6 SAW")];
+        for (v, ch, text) in want {
+            assert_eq!(header_badge(&dev(v, Some(ch))), text);
+            assert_eq!(header_badge(&dev(v, None)), "STUDIO");
+        }
     }
 
     fn header_amber(d: &Dev) -> Option<usize> {
