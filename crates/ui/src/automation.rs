@@ -420,15 +420,17 @@ impl Automation {
     /// is (`Lane::console_by_fields`); the track plays as a studio track,
     /// where the envelope is heard, and the checker marks it.
     pub fn console(&self, lane: &Lane, t: crate::state::Target) -> Option<usize> {
-        lane.console_by_fields(t).filter(|_| self.studio_feature(lane.id).is_none())
+        lane.console_by_fields(t).filter(|_| self.studio_feature(lane.id, lane.voice).is_none())
     }
 
     /// The studio feature track `id`'s automation plays, if any (the engine's
     /// own envelopes: not an overridden one). Between two points an envelope
-    /// never leaves their values, so the points are enough. No allocation.
+    /// never leaves their values, so the points are enough. Drift counts only
+    /// where the track has it (`params::has_drift`: not the noise or the DPCM,
+    /// T81). No allocation.
     #[cold]
     #[inline(never)]
-    pub fn studio_feature(&self, id: u32) -> Option<&'static str> {
+    pub fn studio_feature(&self, id: u32, kind: chip::voice::VoiceKind) -> Option<&'static str> {
         use engine::studio::{DRIFT_MAX, PAN_MAX, UNISON_MAX};
         let owner = AutoOwner::Track(id);
         for ((o, pid), e) in self.envs.range((owner, String::new())..) {
@@ -439,7 +441,7 @@ impl Automation {
             let what = match pid.as_str() {
                 "track.pan" if any(&|v| chip::auto::quantise(v, -(PAN_MAX as i32), PAN_MAX as i32) != 0) => "pan automation",
                 "voice.unison" if any(&|v| chip::auto::quantise(v, 1, UNISON_MAX as i32) > 1) => "Unison automation",
-                "voice.drift" if any(&|v| chip::auto::quantise(v, 0, DRIFT_MAX as i32) > 0) => "Drift automation",
+                "voice.drift" if crate::params::has_drift(kind) && any(&|v| chip::auto::quantise(v, 0, DRIFT_MAX as i32) > 0) => "Drift automation",
                 _ => continue,
             };
             if !self.overridden.iter().any(|(oo, i)| *oo == owner && i == pid) {
@@ -952,7 +954,7 @@ mod tests {
             assert_eq!(a.console(&lane, t), Some(chip::driver::LANE_P1), "{id} at its neutral value: on the console");
             assert!(a.engine_track(&lane, t).0.is_empty(), "{id}: not heard on the console");
             *a.edit(&k) = env(&pts);
-            assert!(a.studio_feature(4).is_some(), "{id}");
+            assert!(a.studio_feature(4, chip::voice::VoiceKind::Pulse).is_some(), "{id}");
             assert_eq!(a.console(&lane, t), None, "{id}: a studio track");
             assert_eq!(a.engine_track(&lane, t).0.len(), 1, "{id}: heard as a studio track");
             assert!(a.override_key(&k));
@@ -967,6 +969,28 @@ mod tests {
         assert_eq!(a.console(&lane, t), Some(chip::driver::LANE_P1));
         lane.pan = 10;
         assert_eq!(a.console(&lane, t), None, "the pan knob alone, as before");
+    }
+
+    /// T81: Drift is not valid on the noise or the DPCM (T73: it does
+    /// nothing there), so a Drift envelope there (kept from a file, or from
+    /// the track's old voice) must not take a console track off its channel.
+    #[test]
+    fn a_drift_envelope_on_the_noise_or_the_dpcm_is_no_studio_feature() {
+        use crate::state::Target;
+        use chip::voice::VoiceKind;
+        let t = Target::FamicomVrc6;
+        for (kind, ch, drift_counts) in [(VoiceKind::Noise, chip::driver::LANE_NOISE, false), (VoiceKind::Dpcm, chip::driver::LANE_DMC, false), (VoiceKind::Pulse, chip::driver::LANE_P1, true)] {
+            let mut lane = crate::state::Lane::studio(4, kind, "L".into(), crate::theme::tokens::Rgba::hex(0x4FA8E0));
+            lane.channel = Some(ch);
+            let mut a = Automation::default();
+            *a.edit(&(AutoOwner::Track(4), "voice.drift".into())) = env(&[(0, 0.0), (960, 3.0)]);
+            assert_eq!(a.studio_feature(4, kind).is_some(), drift_counts, "{kind:?} envelope");
+            assert_eq!(a.console(&lane, t), if drift_counts { None } else { Some(ch) }, "{kind:?}: where it plays");
+            // The track's own field: the same.
+            lane.unison.drift = 3;
+            assert_eq!(lane.studio_feature().is_some(), drift_counts, "{kind:?} field");
+            assert_eq!(Automation::default().console(&lane, t), if drift_counts { None } else { Some(ch) }, "{kind:?}: where it plays by its field");
+        }
     }
 
     #[test]

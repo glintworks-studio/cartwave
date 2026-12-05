@@ -218,7 +218,8 @@ impl Lane {
 
     /// The studio feature the track has, if any (phase A spec §2, the rules
     /// marked S that the model holds): Unison above one voice or Drift
-    /// (K-06), pan off centre (K-08). A track with a channel and a studio
+    /// (K-06; Drift only where the voice has it, `params::has_drift`), pan off
+    /// centre (K-08). A track with a channel and a studio
     /// feature plays as a studio track until the feature is gone.
     ///
     /// Overlapping notes (N-01) are marked but don't move the track: a
@@ -227,7 +228,7 @@ impl Lane {
     pub fn studio_feature(&self) -> Option<&'static str> {
         if self.unison.voices > 1 {
             Some("Unison")
-        } else if self.unison.drift > 0 {
+        } else if self.unison.drift > 0 && crate::params::has_drift(self.voice) {
             Some("Drift")
         } else if self.pan != 0 {
             Some("pan off centre")
