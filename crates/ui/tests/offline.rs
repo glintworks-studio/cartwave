@@ -139,11 +139,14 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
         let (mix, stem) = (tracks::console_mute(a, p.target, &tracks::audible(a, &p.mute, &p.solo)), tracks::console_mute(a, p.target, heard));
         m.player.driver.mute = mix & stem;
         let mut g = a.gains(p.target);
-        for (lane, g) in g.iter_mut().enumerate() {
+        let mut start = [1.0; 8];
+        for (lane, (g, s)) in g.iter_mut().zip(&mut start).enumerate() {
             if stem & !mix & (1 << lane) != 0 {
-                *g = 0.0;
+                (*g, *s) = (0.0, 0.0);
             }
         }
+        // T49b: the stem's own share of the power-up level, then its gains.
+        m.player.synth.preset_gains(start);
         m.player.synth.set_gains(g);
     }
     let channels = tracks::channels(&p.arrangement, p.target);
