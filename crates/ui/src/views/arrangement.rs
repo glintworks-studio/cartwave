@@ -1165,7 +1165,8 @@ impl View for Arrangement {
             anim.retain(|id, _| a.clips.iter().any(|c| c.id == *id));
 
             let px_per_tick = view.px_per_tick as f32 * s;
-            let marked_clips = self.s.checked.with_untracked(|k| k.marked_clips());
+            let checked = self.s.checked.get_untracked();
+            let marked_clips = checked.marked_clips();
             let paints: Vec<(bool, ClipPaint)> = a
                 .clips
                 .iter()

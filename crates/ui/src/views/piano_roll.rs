@@ -1049,7 +1049,8 @@ impl View for PianoRoll {
             let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0));
             let px = |v: f32| v * s;
 
-            let marked = self.s.checked.with_untracked(|k| k.marked_notes(cid));
+            let checked = self.s.checked.get_untracked();
+            let marked = checked.marked_notes(cid);
             let dragged: &[u32] = a.editing_notes.as_ref().filter(|(id, _)| *id == c.id).map_or(&[], |(_, ids)| ids.as_slice());
             // Retained layer: everything but the playhead, hover, marquee and dragged notes.
             let key = {
@@ -1085,7 +1086,7 @@ impl View for PianoRoll {
                     let lc = surface.canvas();
                     lc.clear(vg::Color::TRANSPARENT);
                     let names = notes::dpcm_row_names(&a.samples);
-                    draw_static(lc, s, &m, c, color, &p, &names, dragged, &marked);
+                    draw_static(lc, s, &m, c, color, &p, &names, dragged, marked);
                     layer.image = Some(surface.image_snapshot());
                     layer.key = key;
                 }
@@ -1097,7 +1098,7 @@ impl View for PianoRoll {
             if !dragged.is_empty() {
                 canvas.save();
                 canvas.translate((rect.left, rect.top));
-                draw_notes(canvas, s, &m, c, color, &p, &marked, &|id| dragged.contains(&id));
+                draw_notes(canvas, s, &m, c, color, &p, marked, &|id| dragged.contains(&id));
                 canvas.restore();
             }
 

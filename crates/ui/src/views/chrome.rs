@@ -1609,7 +1609,7 @@ fn badge_rect(l: &HeaderLayout, b: &(&'static str, bool, bool), s: f32) -> vg::R
 /// devices or strip) or its channel is one the target lacks.
 pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
     let target = s.target.get_untracked();
-    let marked = s.checked.with_untracked(|c| c.track_marks(lane).next().is_some());
+    let marked = s.checked.with_untracked(|c| c.track_marked(lane));
     s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
         Some(l) => match l.channel {
             Some(c) => (crate::tracks::channel_badge(c), false, marked || !target.has_channel(c)),

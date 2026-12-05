@@ -20,7 +20,7 @@
 //! project. [`Target`] is the model's (T43, `target.rs`); channels are the
 //! driver's lanes (`chip::driver::LANE_*`).
 //!
-//! The app builds its [`Song`] in `checker::adapter` (T45). No allocation concerns: this runs on the UI
+//! The app and the export build their [`Song`] in `checker::adapter` (one path since T67). No allocation concerns: this runs on the UI
 //! thread, never the audio thread.
 
 use chip::driver::{LANES, LANE_DMC, LANE_NOISE, LANE_P1, LANE_P2, LANE_SAW, LANE_TRI, LANE_V1, LANE_V2};
@@ -29,7 +29,6 @@ use chip::voice::VoiceKind;
 
 pub mod adapter;
 pub mod panel;
-pub mod project;
 #[cfg(test)]
 mod tests;
 
