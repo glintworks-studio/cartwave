@@ -739,12 +739,16 @@ impl Strip {
         self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0.0, |l| l.vol_db))
     }
 
-    /// The console channel this strip's track plays on (None: a studio track, or Main).
+    /// The console channel this strip's track plays on (None: a studio track,
+    /// or Main): by the routing (`Arrangement::console`), so a track whose
+    /// channel the target lacks, or whose pan or unison make it studio, is
+    /// a studio track here too.
     fn channel(&self) -> Option<usize> {
         if self.main() {
             return None;
         }
-        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| l.channel))
+        let t = self.s.target.get_untracked();
+        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| a.console(l, t)))
     }
 
     fn set_db(&self, cx: &mut EventContext, db: f32) {
@@ -1035,15 +1039,8 @@ impl View for Strip {
         let held = self.s.meters.with_untracked(|m| m.held_of(id));
         let pr = vg::Rect::from_xywh(at(STRIP_W - 2.0 * INSET - 12.0 - 64.0, 0.0).0, at(0.0, PEAK_Y).1, 64.0 * s, 20.0 * s);
         readout_text(canvas, &super::main_track::peak_text(held), pr, 10.0, 0.0, s);
-        let line = match self.channel() {
-            Some(c) => crate::tracks::channel_name(c).to_uppercase().replacen(' ', " \u{B7} ", 1),
-            None => {
-                let n = self.s.meters.with_untracked(|m| m.voices_of(id));
-                let cap = if cap == 0 { "\u{221E}".to_string() } else { cap.to_string() };
-                let _ = voice;
-                format!("VOICES {n} / {cap}")
-            }
-        };
+        let _ = voice;
+        let line = strip_line(self.channel(), self.s.meters.with_untracked(|m| m.voices_of(id)), cap);
         let vf = gfx::font(Face::SemiBold, 10.0 * s);
         let vtr = 0.08 * 10.0 * s;
         let vw = gfx::tracked_width(&line, &vf, vtr) - vtr;
@@ -1057,6 +1054,31 @@ impl View for Strip {
             let o = (ro.left + 6.0 * s, (ro.center_y() - 4.0 * s).round());
             super::chrome::draw_warn_mark(canvas, o, s);
         }
+    }
+}
+
+/// The line under PEAK: the channel a console track plays on ("2A03 ·
+/// PULSE 1"), or VOICES n / cap on a studio track (∞ for no cap; VISION
+/// "The mixer view").
+pub fn strip_line(console: Option<usize>, voices: u16, cap: impl Into<u32>) -> String {
+    match console {
+        Some(c) => crate::tracks::channel_name(c).to_uppercase().replacen(' ', " \u{B7} ", 1),
+        None => {
+            let cap: u32 = cap.into();
+            let cap = if cap == 0 { "\u{221E}".to_string() } else { cap.to_string() };
+            format!("VOICES {voices} / {cap}")
+        }
+    }
+}
+
+/// The budget bar's status at the right (no lock wording: VISION "No locks").
+pub fn budget_status(chip: crate::state::Target, over: bool) -> &'static str {
+    if chip == crate::state::Target::None {
+        "Studio tracks only: no channel budget"
+    } else if over {
+        "Over budget: some tracks have no channel"
+    } else {
+        "All tracks within the target's channels"
     }
 }
 
@@ -1119,16 +1141,10 @@ impl View for BudgetBar {
             x += 4.0 * s;
             put(count, &mut x, if *over_part { OVER_INK } else { INK_HI });
         }
-        let status = if chip == crate::state::Target::None {
-            "Studio tracks only: no channel budget".to_string()
-        } else if over {
-            "Over budget: some tracks have no channel".to_string()
-        } else {
-            "All tracks within budget".to_string()
-        };
+        let status = budget_status(chip, over);
         let sf = gfx::font(Face::Medium, 11.0 * s);
-        let sw = gfx::text_width(&sf, &status);
-        gfx::draw_text(canvas, &status, (r.right - 16.0 * s - sw).round(), base, &sf, if over { OVER_INK } else { INK_LO });
+        let sw = gfx::text_width(&sf, status);
+        gfx::draw_text(canvas, status, (r.right - 16.0 * s - sw).round(), base, &sf, if over { OVER_INK } else { INK_LO });
     }
 }
 
@@ -1290,6 +1306,40 @@ impl View for MixerBg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{Arrangement, Target};
+
+    /// T58b: a console strip names its channel, never VOICES; VOICES is on
+    /// studio tracks only (VISION "The mixer view"), including a track
+    /// whose channel the target lacks or whose pan makes it studio.
+    #[test]
+    fn console_strips_show_their_channel_studio_strips_voices() {
+        let mut a = Arrangement::empty();
+        let line = |a: &Arrangement, i: usize, t: Target| strip_line(a.console(&a.lanes[i], t), 2, a.lanes[i].voices);
+        assert_eq!(line(&a, 0, Target::FamicomVrc6), "2A03 \u{B7} PULSE 1");
+        assert_eq!(line(&a, 2, Target::FamicomVrc6), "2A03 \u{B7} TRIANGLE");
+        assert_eq!(line(&a, 7, Target::FamicomVrc6), "VRC6 \u{B7} SAW");
+        for i in 0..8 {
+            assert!(!line(&a, i, Target::FamicomVrc6).contains("VOICES"), "track {i}");
+        }
+        // The 2A03 alone has no VRC6: those tracks play as studio tracks.
+        assert!(line(&a, 5, Target::Nes2A03).starts_with("VOICES 2 / "), "{}", line(&a, 5, Target::Nes2A03));
+        // Off-centre pan moves a channel track to studio (K-08).
+        a.lanes[0].pan = crate::state::PAN_MAX / 2;
+        assert!(line(&a, 0, Target::FamicomVrc6).starts_with("VOICES"));
+        assert_eq!(strip_line(None, 3, 0u16), "VOICES 3 / \u{221E}");
+        assert_eq!(strip_line(None, 3, 4u16), "VOICES 3 / 4");
+    }
+
+    /// T58b: the budget bar's status has no lock wording.
+    #[test]
+    fn budget_status_has_no_lock_wording() {
+        assert_eq!(budget_status(Target::FamicomVrc6, false), "All tracks within the target's channels");
+        for t in [Target::None, Target::Nes2A03, Target::FamicomVrc6] {
+            for over in [false, true] {
+                assert!(!budget_status(t, over).to_lowercase().contains("lock"), "{t:?} {over}");
+            }
+        }
+    }
 
     /// The board's meter: 65 segments, zones warm < 41, amber < 52, orange
     /// < 58 (0 dB), red above; 0 dB lights 58 segments (89 %).

@@ -123,7 +123,7 @@ The TRACKS and OVERVIEW cells sit in the header column (their label 16 px in fro
 browser moves across as a whole, unmirrored, with its 1 px divider on the lanes' side. The width
 boundary is a 4 px grab band inside the column on the lanes' side (ew-resize cursor).
 
-## 4b. Tracks as instruments: badges, the locked state, the Main row (Batch 4a)
+## 4b. Tracks as instruments: badges, the locked state, the Main row (Batch 4a; its locked states replaced by §4c, T45/T58)
 
 Code: `views/chrome.rs` (`badge_of`, `badge_rect`, the locked fader and pan), `views/main_track.rs`,
 `theme/palette.rs` (`main_strip`). The CEO's `B4a-main-track` board was not provided (RUNLOG
@@ -263,7 +263,7 @@ implement them, and each line names where today's build differs. Boards:
 |---|---|---|
 | **Lime** | `#C7D74E` only for **toggle on-states** and **the centre display** (its indicators). Never selection, meters, instrument displays or track identity | **Built.** The header meters are grey (below). New projects' Pulse tracks get `#4FA8E0` (`tokens::NEW_PULSE`); the palette's lime cell became Sage `#B4C08A`; existing files keep their colours bit for bit (B4B-D13). The lime audit finds `#C7D74E` only on toggle on-states and the display |
 | **Instrument displays** | Waveforms and envelopes in **one warm display colour, `#E8DCC0`**. The track colour marks identity only: the strip, the name plate, the device tab | The inspector's macro graphs use the track colour (`graph_bar` / `graph_fill`, §7): to change in the Presets + Browser + device panel batch |
-| **Locked means dimmed** | On a locked track, displays and knobs at about **40 % brightness**; labels kept at **≥ 4.5 : 1** | The header's and the mixer strip's fader, pan and knob at 40 % (the strip's fader drawn whole at 45 %, the knob veiled once); the instrument device: Presets + Browser + device panel batch |
+| **Locked means dimmed** (*retired by T45/T58:* nothing is dimmed for not being hardware, VISION.md; only an inert control, "set by instrument", is drawn at 40 %) | On a locked track, displays and knobs at about **40 % brightness**; labels kept at **≥ 4.5 : 1** | The header's and the mixer strip's fader, pan and knob at 40 % (the strip's fader drawn whole at 45 %, the knob veiled once); the instrument device: Presets + Browser + device panel batch |
 | **Selection** | Neutral: a **white outline and a faint glow**, never lime | **Built.** `SELECT_OUTLINE #E6E6E6` 1 px outside the clip or note, a white 22 % glow (10 px blur); the fill keeps its own colour |
 | **Header meters** | The **pan grey** (`#8A8A8A`, the pan fill of §4), plus a **white clip mark that holds until clicked** | **Built.** `METER_FILL` = the pan fill; the clip mark 2 px tall at the meter's top (a 4 px hit area), lit past 0 dBFS, reset by a click (B4B-D11) |
 | **Mixer meters** | The warm palette, `meter-colours` option 2: segments warm white (`#A09C93 → #E0DCD3 → #A09C93`), amber (`#F5C870` centre, `#B68830` edges), orange (`#FFA757` / `#BF6817`), red above 0 dB (`#FF6C63` / `#BF2C23`); unlit segments their colour at 10 %; the peak mark `#F2F2F2` with a 4 px white glow. Zone boundaries as on the board | **Built** (`views/mixer.rs`; the `mixer` board match: `docs/batch4b/mixer-match/`) |
@@ -287,7 +287,7 @@ reviewed from `docs/screens/batch5/`.
 | Selected breakpoint | white 1.5 px outline + a white glow at 10 % | Neutral, like every selection. |
 | Overridden envelope | `#5A5A5A` (line and dots) | The control was moved by hand: it plays its own value until Re-Enable. |
 | No envelope | the control's value as a dashed line, `#D6D0C4` at 35 % (6 px dashes, 4 px gaps) | Click it to start an envelope. |
-| Locked lanes | the frame-quantised staircase (one sample per frame tick at least, per pixel when zoomed out) | What the chip plays. |
+| Lanes of a track on a channel | the frame-quantised staircase (one sample per frame tick at least, per pixel when zoomed out) | What the chip plays. |
 | Lane band | `#111111`, a step under the rows (`#171717` / `#141414`), with the row hairline `#1A1A1A` | One row height per lane (the header's). |
 | Lane grid lines | the rows' (§5): bars `#262626`, divisions on a beat `#1D1D1D`, the others white 1 %; 1 px, the band's full height, stopping at its hairline. Main's row: its own bar colour, with the other divisions, in Automation Mode | Snap to Grid off: none in the lanes (the track rows keep theirs). |
 | Lane time selection | white at 6 %, edges white at 18 % | As the arrangement's time selection. |

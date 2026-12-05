@@ -43,6 +43,11 @@ impl App {
             std::env::set_var("CARTWAVE_AUDIO", "0");
         });
         let mut cx = Context::new();
+        // Vizia's own layout and theme, as `Application::new` adds them before
+        // the app's stylesheet: without them a ScrollView's two Scrollbars have
+        // no size or `display: none` rule and each covers the whole list, so a
+        // press on a row's button landed on a scroll bar (T58b).
+        cx.add_built_in_styles();
         cx.windows.insert(Entity::root(), WindowState::default());
         ui::build_ui(&mut cx);
         let s = cx.data::<AppState>().s;
@@ -158,7 +163,6 @@ impl App {
 
 /// Go to: the panel closes and the note opens, selected, in the piano roll.
 #[test]
-#[ignore = "T58b: headless, a press on a row button lands on the list's scroll bar (the ScrollView's Scrollbar child), not the button; Fit all, outside the list, works. Not yet checked in the running app."]
 fn go_to_opens_the_marked_note() {
     let mut app = App::new();
     let i = app.chord_row();
@@ -176,7 +180,6 @@ fn go_to_opens_the_marked_note() {
 /// Fit: the row's own fix (the last note wins), one undo step, and the mark
 /// goes; Close closes.
 #[test]
-#[ignore = "T58b: headless, a press on a row button lands on the list's scroll bar (the ScrollView's Scrollbar child), not the button; Fit all, outside the list, works. Not yet checked in the running app."]
 fn fit_fixes_the_row_and_close_closes() {
     let mut app = App::new();
     let i = app.chord_row();
@@ -207,3 +210,4 @@ fn fit_all_fits_every_mark_with_a_fit() {
     app.click(at);
     assert_eq!(app.notes(), vec![(0, 240), (240, 480)]);
 }
+
