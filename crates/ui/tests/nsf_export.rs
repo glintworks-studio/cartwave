@@ -220,3 +220,32 @@ fn strict_exports_a_clear_project() {
     // Info never refuses: K-10 and S-03 info may be listed.
     assert!(!x.report.strict_refuses());
 }
+
+/// S-03 counts the DMC's DMA stalls (D-05): the NSF player's cycles per
+/// PLAY, through the file, are the engine machine's (which halts the CPU
+/// for each sample fetch), frame for frame, and a song with DPCM stalls.
+#[test]
+fn s03_counts_dmc_stalls_through_the_file() {
+    use chip::engine6502::{engine, frame_cycle, Machine};
+    let rel = "docs/songs/v6/layout_0.chipdaw";
+    let b = nsf::build(&load(rel)).unwrap();
+    assert!(b.image.samples > 0, "{rel} plays the DMC");
+    let mut pl = Player::load(&nsf::write_nsf(&b.image, &meta())).unwrap();
+    let eng = engine::build_for(b.image.vrc6);
+    let code_len = (eng.song - nsf::LOAD) as usize;
+    let mut m = Box::new(Machine::new(&eng, &b.image.data[code_len..b.image.code]));
+    assert_eq!(pl.init().unwrap(), m.call(eng.init, 0, 0).unwrap().cycles, "INIT");
+    let mut stall = 0u64;
+    for k in 0..b.frames {
+        m.wait_until(frame_cycle(k));
+        let want = m.call(eng.play, 0, 0).unwrap();
+        let got = pl.play().unwrap();
+        assert_eq!((got, pl.stall()), (want.cycles, want.stall), "frame {k}");
+        stall += want.stall as u64;
+    }
+    println!("{rel}: {stall} DMC stall cycles inside PLAY over {} frames", b.frames);
+    assert!(stall > 0);
+    // And the export's S-03 profile is that measure.
+    let x = nsf::export(&load(rel), &meta(), Format::Nsf, Mode::Warn, checker::Song::new(Target::Nes2A03)).unwrap();
+    assert!(x.report.infos().any(|f| f.rule == Rule::S03));
+}

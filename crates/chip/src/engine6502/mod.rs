@@ -45,9 +45,10 @@ const MAX_CALL_CYCLES: u64 = 200_000;
 /// The DMC's memory reader, for the DMA it asks of the CPU (NESdev "APU
 /// DMC"): its output unit takes a byte from the buffer every 8 timer
 /// clocks, and an empty buffer with bytes left is a fetch. Only the timing
-/// is modelled (the sample's bits don't matter to the CPU).
+/// is modelled (the sample's bits don't matter to the CPU). Public for
+/// the NSF player (`ui::nsf::Player`), which counts the same stalls (S-03).
 #[derive(Clone, Copy, Default)]
-struct DmcReader {
+pub struct DmcReader {
     rate: u8,
     looping: bool,
     start: u16,
@@ -61,6 +62,11 @@ struct DmcReader {
 }
 
 impl DmcReader {
+    /// At power-up: silent, its bit counter at the start of an output byte.
+    pub fn new() -> Self {
+        Self { bits: 8, ..Self::default() }
+    }
+
     /// The output unit up to `cycle`.
     fn run_to(&mut self, cycle: u64) {
         while self.next <= cycle {
@@ -72,7 +78,8 @@ impl DmcReader {
         }
     }
 
-    fn write(&mut self, addr: u16, v: u8, cycle: u64) {
+    /// A write to $4010-$4013 or $4015 at `cycle` (others are ignored).
+    pub fn write(&mut self, addr: u16, v: u8, cycle: u64) {
         self.run_to(cycle);
         match addr {
             0x4010 => {
@@ -91,13 +98,13 @@ impl DmcReader {
     }
 
     /// The address to fetch at `cycle`, if the reader wants a byte.
-    fn wants(&mut self, cycle: u64) -> Option<u16> {
+    pub fn wants(&mut self, cycle: u64) -> Option<u16> {
         self.run_to(cycle);
         (!self.full && self.left > 0).then_some(self.addr)
     }
 
     /// From `from` to `to` with nobody to halt: each byte fetched when wanted.
-    fn idle(&mut self, from: u64, to: u64) {
+    pub fn idle(&mut self, from: u64, to: u64) {
         let mut c = from;
         loop {
             if self.wants(c).is_some() {
@@ -110,7 +117,8 @@ impl DmcReader {
         }
     }
 
-    fn fetched(&mut self) {
+    /// The byte it wanted was read.
+    pub fn fetched(&mut self) {
         self.full = true;
         self.addr = if self.addr == 0xFFFF { 0x8000 } else { self.addr + 1 };
         self.left -= 1;
@@ -281,7 +289,7 @@ impl Machine {
         cpu.s = 0xFD;
         Self {
             cpu,
-            mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None, dmc: DmcReader { bits: 8, ..DmcReader::default() }, regs: [None; SOUND_REGS] },
+            mem: Mem { ram: [0; 0x800], rom, shell: [0; 6], log: [(0, 0, 0); MAX_WRITES], n: 0, start: 0, stray: None, dmc: DmcReader::new(), regs: [None; SOUND_REGS] },
         }
     }
 

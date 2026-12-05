@@ -29,7 +29,7 @@
 
 use chip::cpu6502::{Bus, Cpu};
 use chip::engine6502::compile::{compile, uses_vrc6, CompileError, FrameTick, Input};
-use chip::engine6502::{engine, is_sound_reg, trace_player};
+use chip::engine6502::{engine, frame_cycle, is_sound_reg, trace_player, DmcReader};
 
 use crate::checker;
 use crate::file::Project;
@@ -387,6 +387,8 @@ struct Console {
     /// A write the file must never make: ROM (other than the VRC6's
     /// registers in a VRC6 file), or anywhere unmapped.
     stray: Option<(u16, u8)>,
+    /// The DMC's sample reader: its fetches halt the CPU (D-05, S-03).
+    dmc: DmcReader,
 }
 
 impl Bus for Console {
@@ -400,11 +402,16 @@ impl Bus for Console {
         }
     }
 
-    fn write(&mut self, addr: u16, v: u8, _cycle: u64) {
+    fn write(&mut self, addr: u16, v: u8, cycle: u64) {
         match addr {
             0x0000..=0x1FFF => self.ram[addr as usize & 0x7FF] = v,
             0x6000..=0x7FFF => self.wram[addr as usize - 0x6000] = v,
-            0x4000..=0x4017 => self.log.push((addr, v)),
+            0x4000..=0x4017 => {
+                if matches!(addr, 0x4010..=0x4013 | 0x4015) {
+                    self.dmc.write(addr, v, cycle);
+                }
+                self.log.push((addr, v));
+            }
             0x9000..=0x9003 | 0xA000..=0xA002 | 0xB000..=0xB002 if self.vrc6 => self.log.push((addr, v)),
             _ => {
                 if self.stray.is_none() {
@@ -412,6 +419,14 @@ impl Bus for Console {
                 }
             }
         }
+    }
+
+    fn dmc_dma(&mut self, cycle: u64) -> Option<u16> {
+        self.dmc.wants(cycle)
+    }
+
+    fn dmc_dma_fill(&mut self, _v: u8, _cycle: u64) {
+        self.dmc.fetched();
     }
 }
 
@@ -422,6 +437,10 @@ pub struct Player {
     pub init_addr: u16,
     pub play_addr: u16,
     pub speed: u16,
+    /// The next PLAY's frame: it starts at that frame's cycle.
+    frame: usize,
+    /// The last call's DMC stall cycles.
+    stall: u32,
 }
 
 impl Player {
@@ -446,10 +465,10 @@ impl Player {
         }
         let mut rom = Box::new([0u8; 0x8000]);
         rom[at..at + data.len()].copy_from_slice(data);
-        let bus = Console { ram: [0; 0x800], wram: Box::new([0; 0x2000]), rom, stub: [0; 6], vrc6: file[0x7B] & EXP_VRC6 != 0, log: Vec::new(), stray: None };
+        let bus = Console { ram: [0; 0x800], wram: Box::new([0; 0x2000]), rom, stub: [0; 6], vrc6: file[0x7B] & EXP_VRC6 != 0, log: Vec::new(), stray: None, dmc: DmcReader::new() };
         let mut cpu = Cpu::new();
         cpu.s = 0xFD;
-        Ok(Self { cpu, bus, init_addr: init, play_addr: play, speed: w(0x6E) })
+        Ok(Self { cpu, bus, init_addr: init, play_addr: play, speed: w(0x6E), frame: 0, stall: 0 })
     }
 
     fn call(&mut self, addr: u16, a: u8, x: u8) -> Result<u32, String> {
@@ -461,8 +480,10 @@ impl Player {
         self.cpu.x = x;
         self.cpu.y = 0;
         let start = self.cpu.cycle;
+        let dma = self.cpu.dma_cycles;
         loop {
             self.cpu.step(&mut self.bus).map_err(|e| format!("{e:?}"))?;
+            self.stall = (self.cpu.dma_cycles - dma) as u32;
             if let Some((a, v)) = self.bus.stray {
                 return Err(format!("wrote ${v:02X} to ${a:04X}"));
             }
@@ -484,10 +505,24 @@ impl Player {
         self.call(init, 0, 0)
     }
 
-    /// One frame's PLAY: its cycles; its writes are in [`Player::writes`].
+    /// One frame's PLAY, at its frame's cycle (the CPU idles until then,
+    /// while the DMC fetches what it needs: those halts aren't PLAY's): its
+    /// cycles, DMC stalls included (D-05); its writes are in
+    /// [`Player::writes`], its stalls in [`Player::stall`].
     pub fn play(&mut self) -> Result<u32, String> {
+        let at = frame_cycle(self.frame);
+        if at > self.cpu.cycle {
+            self.bus.dmc.idle(self.cpu.cycle, at);
+            self.cpu.cycle = at;
+        }
+        self.frame += 1;
         let play = self.play_addr;
         self.call(play, 0, 0)
+    }
+
+    /// Of the last call's cycles, those the DMC's fetches halted the CPU.
+    pub fn stall(&self) -> u32 {
+        self.stall
     }
 
     /// The last call's APU (and VRC6) writes, in order.
