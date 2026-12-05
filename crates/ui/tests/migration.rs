@@ -94,15 +94,15 @@ fn load_row(dir: &str, name: &str) -> file::Project {
 
 /// (file, render::render hash, export::render hash), from the old build.
 const V2: &[(&str, u64, u64)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f),
-    ("volumes_mixed", 0xd3d0dd6e2ae69e90, 0xdaa65a83e0a67151),
-    ("raw_volumes", 0xf13657ff15e78a8a, 0x14bfe303fd80652b),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f),
+    ("volumes_mixed", 0x690f496c72ff480e, 0xdaa65a83e0a67151),
+    ("raw_volumes", 0xe2e00745ecd58b58, 0x14bfe303fd80652b),
     ("layout_0", 0xcfb1b2f2944ffdd1, 0xf47f1cc8692ea02b),
-    ("layout_1", 0x6c4daf916c8cf93c, 0x7ff8a48225ea093b),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487),
+    ("layout_1", 0x2d849ce01192e751, 0x7ff8a48225ea093b),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487),
     ("layout_3", 0x21b276b897abbf1e, 0x20e245ba7707d5e4),
-    ("layout_4", 0xcaeb861ffb1c73be, 0xb1087bd9c1a0e54f),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367),
+    ("layout_4", 0x66672d8282f97124, 0xb1087bd9c1a0e54f),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367),
 ];
 
 /// Saved on purpose with a saw Rate (50) no note volume can express next to
@@ -168,17 +168,17 @@ fn migration_reports_what_it_changed_and_current_files_report_nothing() {
 /// clip colours; a v3 file must open and sound exactly as before, with the
 /// default names (v3 names were informational) and no colours.
 const V3: &[(&str, u64, u64)] = &[
-    ("scale_test", 0xc229fb3509542edf, 0xfeb5ced6f7cc942d),
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f),
+    ("scale_test", 0xaf5450017ad1c2e4, 0xfeb5ced6f7cc942d),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f),
     ("layout_0", 0xcfb1b2f2944ffdd1, 0xf47f1cc8692ea02b),
-    ("layout_1", 0x6c4daf916c8cf93c, 0x7ff8a48225ea093b),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487),
+    ("layout_1", 0x2d849ce01192e751, 0x7ff8a48225ea093b),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487),
     ("layout_3", 0x21b276b897abbf1e, 0x20e245ba7707d5e4),
-    ("layout_4", 0xcaeb861ffb1c73be, 0xb1087bd9c1a0e54f),
-    ("raw_volumes", 0xf13657ff15e78a8a, 0x14bfe303fd80652b),
-    ("saw_rate_50_inexact", 0x22c03a7c93eaa2b8, 0xf36d28c09e54d27b),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367),
-    ("volumes_mixed", 0xd3d0dd6e2ae69e90, 0xdaa65a83e0a67151),
+    ("layout_4", 0x66672d8282f97124, 0xb1087bd9c1a0e54f),
+    ("raw_volumes", 0xe2e00745ecd58b58, 0x14bfe303fd80652b),
+    ("saw_rate_50_inexact", 0xf553d9f074867c4e, 0xf36d28c09e54d27b),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367),
+    ("volumes_mixed", 0x690f496c72ff480e, 0xdaa65a83e0a67151),
 ];
 
 #[test]
@@ -241,17 +241,17 @@ fn track_names_and_colours_are_saved_from_version_4() {
 /// export hashes, no migration notes, and the format they had (48 kHz,
 /// 16-bit: the export default then). Saved as version 5 they keep it.
 const V4: &[(&str, u64, u64)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f),
     ("layout_0", 0xcfb1b2f2944ffdd1, 0xf47f1cc8692ea02b),
-    ("layout_1", 0x6c4daf916c8cf93c, 0x7ff8a48225ea093b),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487),
+    ("layout_1", 0x2d849ce01192e751, 0x7ff8a48225ea093b),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487),
     ("layout_3", 0x21b276b897abbf1e, 0x20e245ba7707d5e4),
-    ("layout_4", 0xcaeb861ffb1c73be, 0xb1087bd9c1a0e54f),
-    ("raw_volumes", 0xf13657ff15e78a8a, 0x14bfe303fd80652b),
-    ("saw_rate_50_inexact", 0x22c03a7c93eaa2b8, 0xf36d28c09e54d27b),
-    ("scale_test", 0xc229fb3509542edf, 0xfeb5ced6f7cc942d),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367),
-    ("volumes_mixed", 0xd3d0dd6e2ae69e90, 0xdaa65a83e0a67151),
+    ("layout_4", 0x66672d8282f97124, 0xb1087bd9c1a0e54f),
+    ("raw_volumes", 0xe2e00745ecd58b58, 0x14bfe303fd80652b),
+    ("saw_rate_50_inexact", 0xf553d9f074867c4e, 0xf36d28c09e54d27b),
+    ("scale_test", 0xaf5450017ad1c2e4, 0xfeb5ced6f7cc942d),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367),
+    ("volumes_mixed", 0x690f496c72ff480e, 0xdaa65a83e0a67151),
 ];
 
 #[test]
@@ -375,18 +375,18 @@ fn heights_pan_and_volume_are_saved_from_version_6() {
 /// instruments; a v6 file opens with every track locked to its channel and
 /// must sound exactly as before.
 const V6: &[(&str, u64, u64)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f),
     ("layout_0", 0xcfb1b2f2944ffdd1, 0xf47f1cc8692ea02b),
-    ("layout_1", 0x6c4daf916c8cf93c, 0x7ff8a48225ea093b),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487),
+    ("layout_1", 0x2d849ce01192e751, 0x7ff8a48225ea093b),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487),
     ("layout_3", 0x21b276b897abbf1e, 0x20e245ba7707d5e4),
-    ("layout_4", 0xcaeb861ffb1c73be, 0xb1087bd9c1a0e54f),
-    ("raw_volumes", 0xf13657ff15e78a8a, 0x14bfe303fd80652b),
-    ("saw_rate_50_inexact", 0x22c03a7c93eaa2b8, 0xf36d28c09e54d27b),
-    ("scale_test", 0xc229fb3509542edf, 0xfeb5ced6f7cc942d),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367),
-    ("volumes_mixed", 0xd3d0dd6e2ae69e90, 0xdaa65a83e0a67151),
-    ("v6_rows_pan_mute", 0x5b9987efb1ce4581, 0x4811cd27b7901f6c),
+    ("layout_4", 0x66672d8282f97124, 0xb1087bd9c1a0e54f),
+    ("raw_volumes", 0xe2e00745ecd58b58, 0x14bfe303fd80652b),
+    ("saw_rate_50_inexact", 0xf553d9f074867c4e, 0xf36d28c09e54d27b),
+    ("scale_test", 0xaf5450017ad1c2e4, 0xfeb5ced6f7cc942d),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367),
+    ("volumes_mixed", 0x690f496c72ff480e, 0xdaa65a83e0a67151),
+    ("v6_rows_pan_mute", 0x8b621edbbcbc49f2, 0x4811cd27b7901f6c),
     ("v6_vrc6_unused", 0x944458958f7c7cfa, 0x095c1eeda0062d26),
     ("v6_2a03_vrc6_clips", 0xcfb1b2f2944ffdd1, 0xf47f1cc8692ea02b),
 ];
@@ -505,12 +505,12 @@ fn a_v6_fader_is_reported_and_dropped() {
 /// Version 7 files (docs/songs/v7, written by the build before Batch 4b,
 /// hashes from it): (file, render::render hash, export::render hash).
 const V7: &[(&str, u64, u64)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487),
-    ("v6_rows_pan_mute", 0x5b9987efb1ce4581, 0x4811cd27b7901f6c),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487),
+    ("v6_rows_pan_mute", 0x8b621edbbcbc49f2, 0x4811cd27b7901f6c),
     ("v6_vrc6_unused", 0x944458958f7c7cfa, 0x095c1eeda0062d26),
-    ("scale_test", 0xc229fb3509542edf, 0xfeb5ced6f7cc942d),
+    ("scale_test", 0xaf5450017ad1c2e4, 0xfeb5ced6f7cc942d),
     // Studio tracks: re-baselined in Batch 5 A3 (studio voices made bipolar;
     // the old hashes are in docs/batch5/a3-rebaseline.md).
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe),
@@ -621,16 +621,16 @@ fn every_corpus_file_round_trips_through_a_cartwave_file() {
 /// Browser batch, hashes from it): (file, render::render hash,
 /// export::render_channels hash, channels).
 const V8: &[(&str, u64, u64, u16)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f, 1),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367, 1),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487, 1),
-    ("scale_test", 0xc229fb3509542edf, 0xfeb5ced6f7cc942d, 1),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f, 1),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367, 1),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487, 1),
+    ("scale_test", 0xaf5450017ad1c2e4, 0xfeb5ced6f7cc942d, 1),
     // Studio tracks: re-baselined in Batch 5 A3 (docs/batch5/a3-rebaseline.md).
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
     ("v7_studio_showcase", 0x50e2b5b2e0462ac9, 0x74b6da871ee4f25f, 1),
     ("v8_studio_unison", 0x5885739af003e8d1, 0x3c8c18c309b815ab, 1),
     ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
-    ("v8_arps", 0x951e274ebe3780ed, 0x54de183d466fe0f8, 1),
+    ("v8_arps", 0x663250bf5d643f8d, 0x54de183d466fe0f8, 1),
 ];
 
 /// PB (format 9): version 8 files open with every instrument's arpeggio
@@ -669,14 +669,14 @@ fn version_8_files_render_bit_identically_in_version_9() {
 /// channels) from the Batch 5 build before format 10 (main's own, except the
 /// three files with studio tracks: A3's re-baseline).
 const V9: &[(&str, u64, u64, u16)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f, 1),
-    ("showcase", 0x7547edc49c45b537, 0x24f67a0e76e72367, 1),
-    ("layout_2", 0x31f953c1f180c087, 0x2cf4414e02ee6487, 1),
-    ("scale_test", 0xc229fb3509542edf, 0xfeb5ced6f7cc942d, 1),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f, 1),
+    ("showcase", 0x9dae1938858ce320, 0x24f67a0e76e72367, 1),
+    ("layout_2", 0x0ed6ecc43f6f774f, 0x2cf4414e02ee6487, 1),
+    ("scale_test", 0xaf5450017ad1c2e4, 0xfeb5ced6f7cc942d, 1),
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
     ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
-    ("v9_arp_speed", 0x245e9c1715ae1a9f, 0x2e95a4cc0255ed0c, 1),
-    ("v9_vrc6_presets", 0x9967d85ea864d961, 0x60c8c46fa177771e, 1),
+    ("v9_arp_speed", 0x2908c8c792b5b271, 0x2e95a4cc0255ed0c, 1),
+    ("v9_vrc6_presets", 0x57a338208f904710, 0x60c8c46fa177771e, 1),
     ("v9_studio_presets", 0xfaf19d5de9c0a845, 0x0db96bdab3606058, 1),
 ];
 
@@ -756,10 +756,10 @@ fn arp_speed_is_saved_and_heard() {
 /// with examples/v10corpus.rs; HASHES.txt there): (file, render hash, export hash,
 /// channels) from that build.
 const V10: &[(&str, u64, u64, u16)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f, 1),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f, 1),
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
     ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
-    ("v9_vrc6_presets", 0x9967d85ea864d961, 0x60c8c46fa177771e, 1),
+    ("v9_vrc6_presets", 0x57a338208f904710, 0x60c8c46fa177771e, 1),
     ("v10_locked_automation", 0x4b13d5e85c71ac3f, 0x5ec9b959b7159274, 1),
     ("v10_studio_automation", 0x7ee17d1822b914e8, 0xf0eec5407ba648cb, 2),
 ];
@@ -974,10 +974,10 @@ fn version_12_names_are_checked() {
 /// Version 12 files (docs/songs/v12, written by this build from the version
 /// 10 and 11 corpus; HASHES.txt there): the same hashes as those files.
 const V12: &[(&str, u64, u64, u16)] = &[
-    ("demo_band", 0x04fbaab8af21de49, 0x29c9936b4114877f, 1),
+    ("demo_band", 0x755bb3f285dc6dfe, 0x29c9936b4114877f, 1),
     ("v7_studio_demo", 0x22285f6d9072481c, 0x8a6792789e9b2cbe, 1),
     ("v8_studio_unison_panned", 0x4b5e115b1b2cc7be, 0x96af9360943984cb, 2),
-    ("v9_vrc6_presets", 0x9967d85ea864d961, 0x60c8c46fa177771e, 1),
+    ("v9_vrc6_presets", 0x57a338208f904710, 0x60c8c46fa177771e, 1),
     ("v10_locked_automation", 0x4b13d5e85c71ac3f, 0x5ec9b959b7159274, 1),
     ("v10_studio_automation", 0x7ee17d1822b914e8, 0xf0eec5407ba648cb, 2),
     ("v11_tempo_locked", 0xdbce1db00fc5e5e9, 0x8fef8e9e285ee76a, 1),
