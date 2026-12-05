@@ -22,29 +22,39 @@
 //!   through `Synth::set_mask` (the other channels' DAC inputs read 0 in both).
 //!
 //! The renders are aligned by cross-correlation (the mix's time map: a lag
-//! and a drift, as NSFPlay runs PLAY at the header's 16,639 us and we at
-//! 29,780.5 cycles; used for its solos too) and compared per NTSC frame:
-//! - onsets: the frames where a note starts (level up >= 6 dB on the frame
-//!   before, or pitch moved > 40 cents across the tick), on each solo: an
-//!   onset with no counterpart within +-2 frames in the other render is
-//!   `onset_absent` (gated); one the other render puts on a neighbouring
-//!   frame counts in `onset_miss` only (the detector's frame boundary: APU
-//!   envelope and length clocks run on the APU's own 240 Hz grid, not the
-//!   frame tick, so a frame-level detector can't place them to the frame);
-//! - pitch per note (pulses, triangle, VRC6) within +-1 cent: the mean
-//!   period between rising crossings over the note's frames after its first;
-//! - level per frame (RMS, the frame's mean removed) within +-1.0 dB per solo
-//!   and +-1.5 dB on the mix, on frames above -40 dBFS, after one global
-//!   gain (NSFPlay's output scale against ours: the median least-squares gain
-//!   over every pulse 1 solo); "steady" frames leave out a frame on either
-//!   side of a level step > 3 dB (sub-frame write timing differs: our player
-//!   writes at the frame's start, NSFPlay's 6502 writes as PLAY runs);
+//! and a drift, used for its solos too; NSFPlay's render read through it by
+//! windowed-sinc interpolation) and compared per NTSC frame. The detector is
+//! driven by the registers (the driver's writes, the same bytes both players
+//! run), measured at sample resolution in both renders:
+//! - onsets: the frames whose registers start a note (a note-start register,
+//!   the channel turned on, the register volume up >= 6 dB, or a held new
+//!   period > 40 cents away); each render's start in samples (a level rise
+//!   passing halfway in dB, or the first interval at the new period). Gated:
+//!   `onset_absent` (one render starts, the other doesn't) and `onset_miss`
+//!   (both start, more than half a frame apart; after a pitch change plus
+//!   the longer period, as crossings place a start only to the period);
+//! - pitch (pulses, triangle, VRC6) within +-1 cent: over each stretch of
+//!   frames with one register period (no sweep), loud in both, the period
+//!   near the register's where each render best matches itself, refined over
+//!   up to 256 periods; ours against NSFPlay's, each also against the register;
+//! - level per frame (RMS, the frame's mean removed; on pitched solos over
+//!   whole register periods) within +-1.0 dB per solo and +-1.5 dB on the
+//!   mix, on frames above -40 dBFS, after one global gain (NSFPlay's output
+//!   scale against ours: the median over every pulse 1 solo); "steady" frames
+//!   leave out a frame on either side of a level step > 3 dB (sub-frame write
+//!   timing differs: our player writes at the frame's start, NSFPlay's 6502
+//!   writes as PLAY runs);
 //! - the null residual (both DC-blocked, aligned, least-squares gain),
-//!   reported, not gated.
+//!   reported, not gated;
+//! - each mix against the power sum of its solos, both emulators (T69):
+//!   `powersum.tsv`, reported, not gated.
 //!
 //! Output: `<out>/results.tsv` (one row per project and view), `<out>/notes.tsv`
-//! (per note: frame, cents), `<out>/frames/<project>.<view>.tsv` (per frame:
-//! ours dB, NSFPlay dB, difference) and the renders as WAVs for analysis.
+//! (per stretch of one register period: Hz, cents), `<out>/powersum.tsv`,
+//! `<out>/frames/<project>.<view>.tsv` (per frame: ours dB, NSFPlay dB,
+//! difference), `.onsets.tsv` (per note start: each render's start in
+//! samples from the tick), `<project>.writes.tsv` (the driver's writes),
+//! `<project>.powersum.tsv`, and with `NSFPLAY_KEEP_WAVS` the renders.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -61,6 +71,12 @@ const LOUD_DB: f64 = -40.0;
 const TOL_SOLO_DB: f64 = 1.0;
 const TOL_MIX_DB: f64 = 1.5;
 const TOL_CENTS: f64 = 1.0;
+/// The shortest stretch measured for pitch: on a one-frame stretch (a
+/// 0.5-frame window, 400 samples) the estimator's own spread against the
+/// exact register period, on our render, is +-1.1 cents (p95 of 8,250); from
+/// two frames (1,000 samples) +-0.4. Shorter stretches can't resolve 1 cent
+/// and are counted in `pitch_skipped`.
+const MIN_PITCH_SAMPLES: usize = 600;
 
 /// The export corpus (crates/ui/tests/engine6502.rs: SONGS, VRC6_SONGS).
 const CORPUS: [&str; 14] = [
@@ -282,44 +298,64 @@ fn align(a: &[f64], b: &[f64]) -> (f64, f64, f64, usize) {
     (my - slope * mx, slope, sign, pts.len())
 }
 
-/// `b` read through the time map (linear interpolation), `len` samples.
+/// `b` read through the time map, `len` samples, by windowed-sinc
+/// interpolation (64 taps, Blackman window, cut off at 22 kHz; 1024 phases).
+/// Linear interpolation, as first written, is itself a low-pass where the
+/// map's fraction is near a half sample (-3 dB at 12 kHz, -10 dB near
+/// 20 kHz at a half sample): it took level off NSFPlay's high-frequency
+/// content, the noise most (T70).
 fn warped(b: &[f64], lag: f64, drift: f64, sign: f64, len: usize) -> Vec<f64> {
+    const HALF: isize = 32;
+    const PHASES: usize = 1024;
+    let fc = 22_000.0 / SR;
+    let taps = (2 * HALF) as usize;
+    let mut table = vec![0.0f64; (PHASES + 1) * taps];
+    for ph in 0..=PHASES {
+        let f = ph as f64 / PHASES as f64;
+        let row = &mut table[ph * taps..(ph + 1) * taps];
+        let mut sum = 0.0;
+        for (i, v) in row.iter_mut().enumerate() {
+            // Tap i is sample j - HALF + 1 + i; its distance from t.
+            let x = (i as isize - HALF + 1) as f64 - f;
+            let sinc = if x.abs() < 1e-12 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x) };
+            let u = (x + HALF as f64) / (2.0 * HALF as f64);
+            let w = if (0.0..=1.0).contains(&u) { 0.42 - 0.5 * (2.0 * std::f64::consts::PI * u).cos() + 0.08 * (4.0 * std::f64::consts::PI * u).cos() } else { 0.0 };
+            *v = sinc * w;
+            sum += *v;
+        }
+        row.iter_mut().for_each(|v| *v /= sum);
+    }
     (0..len)
         .map(|i| {
             let t = i as f64 * (1.0 + drift) + lag;
             let j = t.floor();
-            let f = t - j;
+            let ph = ((t - j) * PHASES as f64).round() as usize;
             let j = j as isize;
-            if j >= 0 && ((j + 1) as usize) < b.len() {
-                sign * (b[j as usize] * (1.0 - f) + b[j as usize + 1] * f)
-            } else {
-                0.0
+            let first = j - HALF + 1;
+            if first < 0 || first + taps as isize > b.len() as isize {
+                return 0.0;
             }
+            let row = &table[ph * taps..(ph + 1) * taps];
+            sign * row.iter().zip(&b[first as usize..first as usize + taps]).map(|(w, x)| w * x).sum::<f64>()
         })
         .collect()
 }
 
-/// Frame `k`'s analysis window: from a quarter frame before its tick, so a
-/// write at the tick (ours) or a little after it (NSFPlay's 6502 runs PLAY
-/// for up to a few thousand cycles) lands inside the same window.
-fn window(k: usize, len: usize) -> (usize, usize) {
-    let l = frame_len();
-    let a = ((k as f64 - 0.25) * l).max(0.0) as usize;
-    let b = (((k as f64 + 0.75) * l) as usize).min(len);
-    (a.min(b), b)
-}
-
-/// Per frame: RMS with the window's mean removed, in dBFS. Where `per`
-/// knows the frame's period, over whole periods from the window's start
-/// (one period if longer than a frame): a partial period's RMS depends on
+/// Per frame: RMS with the window's mean removed, in dBFS, from a fifth of a
+/// frame after the tick to the next tick: after both players' writes (ours
+/// at the tick, NSFPlay's as its 6502 runs PLAY, up to ~0.17 frame later on
+/// the VRC6 songs), so a frame's level is the frame's registers' level in
+/// both. Where `per` knows the frame's period, over whole periods from the
+/// window's start (one period if longer): a partial period's RMS depends on
 /// the phase, and free-running phases differ between emulators.
 fn frame_db(x: &[f64], frames: usize, per: &[Option<f64>]) -> Vec<f64> {
     let l = frame_len();
     (0..frames)
         .map(|k| {
-            let (a, mut b) = window(k, x.len());
+            let a = (((k as f64 + 0.2) * l) as usize).min(x.len());
+            let mut b = (((k as f64 + 1.0) * l) as usize).min(x.len());
             if let Some(p) = per.get(k).copied().flatten() {
-                let n = if p > l { p } else { (l / p).floor() * p };
+                let n = if p > 0.8 * l { p } else { (0.8 * l / p).floor() * p };
                 b = (a + n.round() as usize).min(x.len());
             }
             if b <= a {
@@ -333,21 +369,144 @@ fn frame_db(x: &[f64], frames: usize, per: &[Option<f64>]) -> Vec<f64> {
         .collect()
 }
 
-/// The period (samples) of `x` from its rising crossings of its mean
-/// (interpolated, with hysteresis): the mean of the intervals within 3 % of
-/// their median.
-/// Robust for pulses, the triangle and the saw (one rising crossing a
-/// period), and exact over many periods; `None` under `min` intervals.
-fn period(x: &[f64], min: usize) -> Option<f64> {
-    if x.len() < 16 {
+/// One channel's registers per frame, from the driver's writes (the same
+/// bytes both players run): what the detector expects to hear.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Reg {
+    /// The timer period in output samples (pitched channels), 0 if none.
+    period: f64,
+    /// The channel is enabled and its period sounds (pitched: t >= 8 on a
+    /// 2A03 pulse, t >= 2 on the triangle, the E bit on a VRC6 channel).
+    on: bool,
+    /// A 2A03 pulse's sweep unit moves the period without writes.
+    sweep: bool,
+    /// A note-start register was written this frame ($4003/$4007/$400B/
+    /// $400F, $4015 starting the DMC, a VRC6 channel's E bit set).
+    start: bool,
+    /// The register volume (constant-volume pulse/noise, VRC6), or 15.
+    vol: u8,
+    /// The waveform's other register bits (a pulse's duty, a VRC6 pulse's
+    /// duty and mode): a stretch measured for pitch keeps one waveform.
+    shape: u8,
+}
+
+/// Per frame, the register state of channel `c` after frame `k`'s writes.
+fn reg_states(driver: &[Vec<(u16, u8)>], c: usize) -> Vec<Reg> {
+    let mut r = [0u8; 0x40];
+    let idx = |a: u16| -> Option<usize> {
+        match a {
+            0x4000..=0x4017 => Some((a - 0x4000) as usize),
+            0x9000..=0x9002 => Some(0x18 + (a - 0x9000) as usize),
+            0xA000..=0xA002 => Some(0x1C + (a - 0xA000) as usize),
+            0xB000..=0xB002 => Some(0x20 + (a - 0xB000) as usize),
+            _ => None,
+        }
+    };
+    let mut prev_on = false;
+    driver
+        .iter()
+        .map(|w| {
+            let mut start = false;
+            for &(a, v) in w {
+                let Some(i) = idx(a) else { continue };
+                r[i] = v;
+                start |= match c {
+                    0 => a == 0x4003,
+                    1 => a == 0x4007,
+                    2 => a == 0x400B,
+                    3 => a == 0x400F,
+                    4 => a == 0x4015 && v & 0x10 != 0,
+                    5 => a == 0x9002 && v & 0x80 != 0 && !prev_on,
+                    6 => a == 0xA002 && v & 0x80 != 0 && !prev_on,
+                    7 => a == 0xB002 && v & 0x80 != 0 && !prev_on,
+                    _ => false,
+                };
+            }
+            let cyc = |mult: f64, t: u16| mult * (t as f64 + 1.0) * SR / CPU_HZ_NTSC;
+            let s = match c {
+                0 | 1 => {
+                    let b = c * 4;
+                    let t = r[b + 2] as u16 | ((r[b + 3] as u16 & 7) << 8);
+                    let sw = r[b + 1];
+                    let vol = if r[b] & 0x10 != 0 { r[b] & 15 } else { 15 };
+                    Reg { period: cyc(16.0, t), on: t >= 8, sweep: sw & 0x80 != 0 && sw & 7 != 0, start, vol, shape: r[b] >> 6 }
+                }
+                2 => {
+                    let t = r[0x0A] as u16 | ((r[0x0B] as u16 & 7) << 8);
+                    Reg { period: cyc(32.0, t), on: t >= 2, sweep: false, start, vol: 15, shape: 0 }
+                }
+                3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: 0 },
+                4 => Reg { period: 0.0, on: true, sweep: false, start, vol: 15, shape: 0 },
+                _ => {
+                    let b = 0x18 + (c - 5) * 4;
+                    let t = r[b + 1] as u16 | ((r[b + 2] as u16 & 15) << 8);
+                    let on = r[b + 2] & 0x80 != 0;
+                    let vol = if c == 7 { (r[b] & 0x3F).min(15) } else { r[b] & 15 };
+                    Reg { period: cyc(if c == 7 { 14.0 } else { 16.0 }, t), on, sweep: false, start, vol, shape: if c == 7 { 0 } else { r[b] >> 4 } }
+                }
+            };
+            prev_on = match c {
+                5..=7 => s.on,
+                _ => false,
+            };
+            s
+        })
+        .collect()
+}
+
+/// The lag near `c` (within `span`) where `x` best matches itself over `w`
+/// samples (least squares, each copy's mean removed), refined by a
+/// parabola through the neighbouring lags; `None` at the search's edge.
+fn self_match(x: &[f64], c: f64, span: usize, w: usize) -> Option<f64> {
+    let c = c.round() as usize;
+    if c <= span + 1 || c + span + w >= x.len() || w < 8 {
         return None;
     }
+    let ma = x[..w].iter().sum::<f64>() / w as f64;
+    let score = |l: usize| -> f64 {
+        let mb = x[l..l + w].iter().sum::<f64>() / w as f64;
+        -x[..w].iter().zip(&x[l..l + w]).map(|(a, b)| (a - ma - (b - mb)).powi(2)).sum::<f64>()
+    };
+    let lags: Vec<usize> = (c - span..=c + span).collect();
+    let v: Vec<f64> = lags.iter().map(|&l| score(l)).collect();
+    let i = (0..v.len()).max_by(|&a, &b| v[a].partial_cmp(&v[b]).unwrap())?;
+    if i == 0 || i + 1 == v.len() {
+        return None;
+    }
+    let den = v[i - 1] - 2.0 * v[i] + v[i + 1];
+    let d = if den != 0.0 { 0.5 * (v[i - 1] - v[i + 1]) / den } else { 0.0 };
+    Some(lags[i] as f64 + d)
+}
+
+/// The period of `x` near `p` samples (the register's), at sample
+/// resolution: one period's lag within 5 % of `p`, then refined over 4, 16,
+/// 64 and 256 periods as far as half the stretch allows (each within 3
+/// samples of the last estimate's multiple). `None` under three periods.
+fn period_near(x: &[f64], p: f64) -> Option<f64> {
+    let n = x.len() as f64;
+    if p < 2.0 || n < 3.0 * p {
+        return None;
+    }
+    let w1 = (n - 1.1 * p - 4.0).min(4.0 * p) as usize;
+    let mut q = self_match(x, p, ((0.05 * p).ceil() as usize).max(3), w1)?;
+    for m in [4.0, 16.0, 64.0, 256.0] {
+        if 2.0 * m * q > n {
+            break;
+        }
+        q = self_match(x, m * q, 3, (n - m * q - 8.0) as usize)? / m;
+    }
+    Some(q)
+}
+
+/// Rising crossings of `x`'s mean (interpolated), with hysteresis: a
+/// crossing counts once the signal has been a quarter of its RMS below.
+fn rising(x: &[f64]) -> Vec<f64> {
+    if x.len() < 4 {
+        return Vec::new();
+    }
     let m = x.iter().sum::<f64>() / x.len() as f64;
-    // Hysteresis: a crossing counts once the signal has been a quarter of
-    // its RMS below the mean (a staircase's ringing crosses many times).
     let h = 0.25 * (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len() as f64).sqrt();
-    let mut up = Vec::new();
-    let mut armed = false;
+    let (mut up, mut armed) = (Vec::new(), false);
     for i in 1..x.len() {
         let (a, b) = (x[i - 1] - m, x[i] - m);
         if b < -h {
@@ -358,79 +517,112 @@ fn period(x: &[f64], min: usize) -> Option<f64> {
             armed = false;
         }
     }
-    if up.len() < min + 1 {
-        return None;
-    }
-    let mut d: Vec<f64> = up.windows(2).map(|w| w[1] - w[0]).collect();
-    let mut s = d.clone();
-    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let med = s[s.len() / 2];
-    d.retain(|v| (v / med - 1.0).abs() < 0.03);
-    if d.len() < min || med < 4.0 {
-        return None;
-    }
-    Some(d.iter().sum::<f64>() / d.len() as f64)
+    up
 }
 
-/// Per frame of one render, on pitched channels: the period over a window
-/// of two frames from the frame's window start (low notes need the length).
-fn periods(x: &[f64], db: &[f64]) -> Vec<Option<f64>> {
+fn median(mut v: Vec<f64>) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
+}
+
+fn rms(x: &[f64]) -> f64 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    let m = x.iter().sum::<f64>() / x.len() as f64;
+    (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+fn db(v: f64) -> f64 {
+    20.0 * v.max(1e-10).log10()
+}
+
+/// The RMS before frame `k`'s tick (to 0.25 frame before, over 0.55 frame:
+/// after the previous frame's writes, NSFPlay's included) and after it (from
+/// 0.25 after, over a frame), each over whole register periods where there
+/// are (`from` before, `now` after).
+fn pre_post(x: &[f64], k: usize, from: f64, now: f64) -> (f64, f64) {
     let l = frame_len();
-    (0..db.len())
-        .map(|k| {
-            if db[k] <= LOUD_DB {
-                return None;
-            }
-            let (a, _) = window(k, x.len());
-            let b = (a + (2.0 * l) as usize).min(x.len());
-            period(&x[a..b], 1)
-        })
-        .collect()
+    let tick = k as f64 * l;
+    let at = |f: f64| ((tick + f * l).max(0.0) as usize).min(x.len());
+    let whole = |p: f64, min: f64| if p > 0.0 { (min / p).ceil() * p / l } else { min / l };
+    (rms(&x[at(-0.25 - whole(from, 0.55 * l))..at(-0.25)]), rms(&x[at(0.25)..at(0.25 + whole(now, l))]))
 }
 
-/// Onset strength per frame: the level's rise on the frame before / 6 dB,
-/// or the pitch's move across the tick / 40 cents, whichever is larger;
-/// >= 1 can be a note start.
-fn strength(db: &[f64], per: &[Option<f64>]) -> Vec<f64> {
-    (0..db.len())
-        .map(|k| {
-            if k == 0 || db[k] <= LOUD_DB {
-                return 0.0;
+/// Where the note starting at frame `k` (the registers say so) starts in
+/// one render, in samples from the frame's tick; `None`: not found.
+/// - `level` (the two renders' mean rise, `pre_post`, is >= 3 dB): the first
+///   sample from a quarter frame before the tick that departs from the
+///   stretch before (see the code), or else where the RMS of a trailing
+///   stretch (the longer period, at least 1 ms, at most half a frame) passes
+///   halfway in dB, less half that stretch.
+/// - Else, a pitch move (`to`, the new period in samples; `from`, the old):
+///   the first rising-crossing interval from a quarter frame before the tick
+///   within 2 % of the new period, and within 40 % of the way to the old one.
+fn onset_at(x: &[f64], k: usize, level: bool, to: Option<f64>, from: f64, now: f64) -> Option<f64> {
+    let l = frame_len();
+    let tick = k as f64 * l;
+    let at = |f: f64| ((tick + f * l).max(0.0) as usize).min(x.len());
+    if level {
+        {
+            // First departure: the first sample further from the line
+            // through the stretch before (the DC blocker's decay) than
+            // halfway between that stretch's largest excursion and the
+            // largest after the tick, where the peak at least doubles.
+            let (p0, p1) = (at(-0.8), at(-0.25));
+            if p1 > p0 + 8 {
+                let n = (p1 - p0) as f64;
+                let (mx, my) = ((n - 1.0) / 2.0, x[p0..p1].iter().sum::<f64>() / n);
+                let sxy: f64 = x[p0..p1].iter().enumerate().map(|(i, v)| (i as f64 - mx) * (v - my)).sum();
+                let sxx: f64 = (0..p1 - p0).map(|i| (i as f64 - mx).powi(2)).sum();
+                let slope = sxy / sxx;
+                let line = |i: usize| my + slope * (i as f64 - p0 as f64 - mx);
+                let dev_pre = (p0..p1).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
+                let dev_post = (at(0.25)..at(1.25)).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
+                let th = 0.5 * (dev_pre + dev_post);
+                // Only on a clear rise (the peak doubles): on a small one the
+                // new peaks sit near the halfway mark and the first to pass
+                // it is a matter of the DC's drift.
+                let first = if dev_post > 2.0 * dev_pre { (p1..at(1.25)).find(|&i| (x[i] - line(i)).abs() > th) } else { None };
+                if let Some(i) = first {
+                    return Some(i as f64 - tick);
+                }
             }
-            let up = (db[k] - db[k - 1].max(-120.0)) / 6.0;
-            // The window before the tick (two frames, ending where frame k's
-            // starts) is frame k - 2's.
-            let moved = match (if k >= 2 { per[k - 2] } else { None }, per[k]) {
-                (Some(a), Some(b)) => (1200.0 * (a / b).log2()).abs() / 40.0,
-                _ => 0.0,
-            };
-            up.max(moved)
-        })
-        .collect()
-}
-
-/// Note starts: frames at or over the threshold that are their
-/// neighbourhood's peak (+-1 frame).
-fn onsets(s: &[f64]) -> Vec<usize> {
-    (0..s.len()).filter(|&k| s[k] >= 1.0 && (k == 0 || s[k] >= s[k - 1]) && (k + 1 >= s.len() || s[k] > s[k + 1])).collect()
-}
-
-/// The onsets of `a` the other render doesn't have on the same frame: its
-/// strongest frame within +-2 isn't this one, or is under half the
-/// threshold. Each with the other's nearest strong frame's offset.
-fn unmatched(oa: &[usize], sb: &[f64]) -> Vec<(usize, i32)> {
-    oa.iter()
-        .filter_map(|&k| {
-            let lo = k.saturating_sub(2);
-            let hi = (k + 2).min(sb.len() - 1);
-            let m = (lo..=hi).max_by(|&i, &j| sb[i].partial_cmp(&sb[j]).unwrap()).unwrap();
-            if m == k && sb[k] >= 0.5 {
-                None
-            } else {
-                Some((k, if sb[m] >= 0.5 { m as i32 - k as i32 } else { 99 }))
+            // Else (a smaller rise): the peak-to-peak of a trailing stretch
+            // of the new period (at least 1 ms, at most half a frame; a DC
+            // drift doesn't move it) passing halfway between before's and
+            // after's. A start is placed this way only to the period.
+            let w = now.max(SR / 1000.0).min(l / 2.0) as usize;
+            let p2p = |s: &[f64]| s.iter().fold(f64::MIN, |m, &v| m.max(v)) - s.iter().fold(f64::MAX, |m, &v| m.min(v));
+            let (q0, q1) = (at(-0.25 - (0.55 * l).max(now) / l), at(-0.25));
+            let (r0, r1) = (at(0.25), at(0.25 + (l.max(now)) / l));
+            if q1 > q0 + w && r1 > r0 + w && at(-0.25) >= w {
+                let before = median((q0 + w..=q1).step_by((w / 4).max(1)).map(|i| p2p(&x[i - w..i])).collect());
+                let after = median((r0 + w..=r1).step_by((w / 4).max(1)).map(|i| p2p(&x[i - w..i])).collect());
+                if after > before {
+                    let th = 0.5 * (before + after);
+                    if let Some(i) = (at(-0.25)..at(1.25)).find(|&i| p2p(&x[i + 1 - w..=i]) > th) {
+                        return Some(i as f64 - tick);
+                    }
+                }
             }
-        })
-        .collect()
+        }
+    }
+    if let (false, Some(p)) = (level, to) {
+        let (a, b) = (at(-0.25), at(2.0) + (2.0 * p) as usize);
+        let b = b.min(x.len());
+        let tol = if from > 0.0 { (0.4 * (p / from - 1.0).abs()).min(0.02) } else { 0.02 };
+        let up = rising(&x[a..b]);
+        for w in up.windows(2) {
+            if ((w[1] - w[0]) / p - 1.0).abs() < tol {
+                return Some(a as f64 + w[0] - tick);
+            }
+        }
+    }
+    None
 }
 
 /// Least-squares gain of `t` onto `o`.
@@ -494,7 +686,12 @@ struct Row {
     onsets_theirs: usize,
     onset_miss: usize,
     onset_absent: usize,
+    /// Note starts neither render sounds (a start at an unchanged level and pitch).
+    onset_silent: usize,
     notes: usize,
+    /// Stretches of one period too short to measure (under 600 samples or
+    /// three periods).
+    pitch_skipped: usize,
     cents_max: f64,
     cents_over: usize,
     null_db: f64,
@@ -507,65 +704,132 @@ struct Measured {
     row: Row,
     dbo: Vec<f64>,
     dbt: Vec<f64>,
+    /// Per frame over the plain window (the mix's power sum, T69).
+    dbo0: Vec<f64>,
+    dbt0: Vec<f64>,
     tol: f64,
 }
 
-/// `renders`: ours, NSFPlay's (aligned); `kind`: pitched, level tolerance.
-fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, kind: (bool, f64), out: &Path, notes: &mut String) -> Measured {
-    let ((o, t), (pitched, tol)) = (renders, kind);
+/// `renders`: ours, NSFPlay's (aligned); `regs`: a solo's channel
+/// registers per frame and whether it is pitched (`None`: the mix); `tol`:
+/// the level tolerance.
+#[allow(clippy::too_many_arguments)]
+fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, regs: Option<(&[Reg], bool)>, tol: f64, out: &Path, notes: &mut String) -> Measured {
+    let (o, t) = renders;
+    let l = frame_len();
     let none = vec![None; frames];
     let (dbo0, dbt0) = (frame_db(o, frames, &none), frame_db(t, frames, &none));
-    let po = if pitched { periods(o, &dbo0) } else { none.clone() };
-    let pt = if pitched { periods(t, &dbt0) } else { none.clone() };
-    // Levels over whole periods of ours' period, the same window for both.
-    let (dbo, dbt) = (frame_db(o, frames, &po), frame_db(t, frames, &po));
+    // Levels over whole periods of the frame's register period (a partial
+    // period's RMS depends on the phase; on a slide the period moves a
+    // little inside the window, still far nearer whole periods).
+    let per: Vec<Option<f64>> = match regs {
+        Some((r, true)) => (0..frames).map(|k| (r[k].on && r[k].period > 0.0).then_some(r[k].period)).collect(),
+        _ => none.clone(),
+    };
+    let (dbo, dbt) = (frame_db(o, frames, &per), frame_db(t, frames, &per));
     let mut row = Row { project: name.into(), view: view.into(), frames, ..Default::default() };
     (row.null_db, row.null_local_db) = null(o, t);
-    if view != "mix" {
-        let (so, st) = (strength(&dbo, &po), strength(&dbt, &pt));
-        let (oo, ot) = (onsets(&so), onsets(&st));
-        let (uo, ut) = (unmatched(&oo, &st), unmatched(&ot, &so));
-        row.onsets_ours = oo.len();
-        row.onsets_theirs = ot.len();
-        let mut miss: Vec<usize> = uo.iter().map(|m| m.0).chain(ut.iter().map(|m| m.0)).collect();
-        miss.sort_unstable();
-        miss.dedup();
-        row.onset_miss = uo.len() + ut.len();
-        row.onset_absent = uo.iter().chain(&ut).filter(|m| m.1 == 99).count();
-        let _ = std::fs::write(out.join("frames").join(format!("{name}.{view}.onsets.tsv")), format!("ours\t{oo:?}\nnsfplay\t{ot:?}\nours_unmatched (frame, nsfplay's nearest offset; 99 = none)\t{uo:?}\nnsfplay_unmatched\t{ut:?}\n"));
+    if let Some((r, pitched)) = regs {
+        // Onsets: the frames whose registers start a note (a note-start
+        // register, the channel turned on, the register volume up >= 6 dB,
+        // or a held new period > 40 cents away); each render's start found
+        // at sample resolution (`onset_at`). On the same frame: the two
+        // starts less than half a frame apart, plus the period (a start
+        // found from a waveform's extremes or crossings is only known to the
+        // period: the new one after a level rise, the longer after a pitch
+        // move).
+        let mut ot = String::from("frame\tkind\tours_samples\tnsfplay_samples\tverdict\n");
+        for k in 1..frames.saturating_sub(2) {
+            let (p, c) = (r[k - 1], r[k]);
+            let moved = pitched && c.on && p.on && !c.sweep && c.period > 0.0 && p.period > 0.0 && (1200.0 * (c.period / p.period).log2()).abs() > 40.0 && r[k + 1].period == c.period;
+            let rise = c.start || (c.on && !p.on) || (c.vol > 0 && c.vol as u32 >= 2 * p.vol.max(1) as u32 && p.vol < c.vol) || (p.vol == 0 && c.vol > 0);
+            if !(moved || rise) || !c.on || c.vol == 0 {
+                continue;
+            }
+            // The pitch path only for a held move: a note-start register
+            // written inside a slide (a period's high byte) starts nothing.
+            let to = moved.then_some(c.period);
+            // The kind is decided once for both renders: a level rise where
+            // their mean rise is >= 3 dB (a render rising under 1 dB has no
+            // start there), else a pitch move, else nothing to hear.
+            let rise = |x: &[f64]| {
+                let (a, b) = pre_post(x, k, p.period, c.period);
+                db(b) - db(a)
+            };
+            let (ro, rt) = (rise(o), rise(t));
+            let level = (ro + rt) / 2.0 >= 3.0;
+            if !level && to.is_none() {
+                row.onset_silent += 1;
+                continue;
+            }
+            let find = |x: &[f64], r: f64| if level && r < 1.0 { None } else { onset_at(x, k, level, to, p.period, c.period) };
+            let (a, b) = (find(o, ro), find(t, rt));
+            let kind = if level { "level" } else { "pitch" };
+            let slack = if level { c.period } else { p.period.max(c.period) };
+            let verdict = match (a, b) {
+                (None, None) => {
+                    row.onset_silent += 1;
+                    "neither"
+                }
+                (Some(x), Some(y)) => {
+                    row.onsets_ours += 1;
+                    row.onsets_theirs += 1;
+                    if (x - y).abs() < 0.5 * l + slack {
+                        "same"
+                    } else {
+                        row.onset_miss += 1;
+                        "frame"
+                    }
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    row.onsets_ours += a.is_some() as usize;
+                    row.onsets_theirs += b.is_some() as usize;
+                    row.onset_absent += 1;
+                    "absent"
+                }
+            };
+            let f = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.1}"));
+            let _ = writeln!(ot, "{k}\t{kind}\t{}\t{}\t{verdict}", f(a), f(b));
+        }
+        let _ = std::fs::write(out.join("frames").join(format!("{name}.{view}.onsets.tsv")), ot);
         if pitched {
-            // Per note (between our onsets): the period over its loud
-            // frames after the first (the write lands inside it), up to 0.5 s.
-            let l = frame_len();
-            let mut ends = oo.clone();
-            ends.push(frames);
-            for w in ends.windows(2) {
-                let (a, mut b) = (w[0], w[1]);
-                while b > a && dbo[b - 1] <= LOUD_DB {
-                    b -= 1;
-                }
-                if b < a + 2 {
+            // Pitch per stretch of frames with one register period (no sweep),
+            // one volume and duty (a waveform that changes inside the stretch
+            // moves the best self-match), loud in both renders: from a quarter frame after the first tick
+            // (NSFPlay's 6502 writes during PLAY) to a quarter frame before
+            // the tick that changes it, at most 0.5 s.
+            let mut k = 0;
+            while k < frames {
+                let c = r[k];
+                let ok = |i: usize| r[i].on && !r[i].sweep && r[i].period > 0.0 && r[i].period == c.period && r[i].vol == c.vol && r[i].shape == c.shape && r[i].vol > 0 && dbo0[i] > LOUD_DB && dbt0[i] > LOUD_DB;
+                if !ok(k) {
+                    k += 1;
                     continue;
                 }
-                let s0 = ((a as f64 + 0.75) * l) as usize;
-                let s1 = (((b as f64 - 0.25) * l) as usize).min(s0 + SR as usize / 2).min(o.len());
-                if s1 <= s0 {
-                    continue;
+                let mut e = k + 1;
+                while e < frames && ok(e) {
+                    e += 1;
                 }
-                let (Some(p_o), Some(p_t)) = (period(&o[s0..s1], 2), period(&t[s0..s1], 2)) else { continue };
-                let c = 1200.0 * (p_o / p_t).log2();
-                row.notes += 1;
-                if c.abs() > row.cents_max.abs() {
-                    row.cents_max = c;
+                let s0 = ((k as f64 + 0.25) * l) as usize;
+                let s1 = (((e as f64 - 0.25) * l) as usize).min(s0 + SR as usize / 2).min(o.len());
+                match (s1 >= s0 + MIN_PITCH_SAMPLES).then(|| (period_near(&o[s0..s1], c.period), period_near(&t[s0..s1], c.period))) {
+                    Some((Some(po), Some(pt))) => {
+                        let cents = 1200.0 * (po / pt).log2();
+                        row.notes += 1;
+                        if cents.abs() > row.cents_max.abs() {
+                            row.cents_max = cents;
+                        }
+                        row.cents_over += (cents.abs() > TOL_CENTS) as usize;
+                        let vs = |p: f64| 1200.0 * (p / c.period).log2();
+                        let _ = writeln!(notes, "{name}\t{view}\t{k}\t{}\t{:.3}\t{:.3}\t{:.3}\t{cents:.3}\t{:.3}\t{:.3}", e - k, SR / c.period, SR / po, SR / pt, vs(po), vs(pt));
+                    }
+                    _ => row.pitch_skipped += 1,
                 }
-                if c.abs() > TOL_CENTS {
-                    row.cents_over += 1;
-                }
-                let _ = writeln!(notes, "{name}\t{view}\t{a}\t{}\t{:.3}\t{:.3}\t{c:.3}", b - a, SR / p_o, SR / p_t);
+                k = e;
             }
         }
     }
-    Measured { row, dbo, dbt, tol }
+    Measured { row, dbo, dbt, dbo0, dbt0, tol }
 }
 
 fn main() {
@@ -592,7 +856,8 @@ fn main() {
     std::fs::create_dir_all(out.join("wav")).expect("out dir");
 
     let mut all: Vec<Measured> = Vec::new();
-    let mut notes = String::from("project\tview\tframe\tloud_frames\tours_hz\tnsfplay_hz\tcents\n");
+    let mut projects_views: Vec<(String, usize, usize)> = Vec::new();
+    let mut notes = String::from("project\tview\tframe\tframes\tregister_hz\tours_hz\tnsfplay_hz\tcents\tours_vs_register\tnsfplay_vs_register\n");
     for path in &projects {
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let p = ui::file::load(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -606,31 +871,44 @@ fn main() {
             .filter(|&c| b.driver.iter().flatten().any(|&(a, _)| CHANNELS[c].1.iter().any(|&(lo, hi)| (lo..=hi).contains(&a))))
             .filter(|&c| c != 4 || b.image.samples > 0 || b.driver.iter().flatten().any(|&(a, v)| a == 0x4011 && v != 0))
             .collect();
+        let mut regs = String::from("frame\taddr\tvalue\n");
+        for (k, w) in b.driver.iter().enumerate() {
+            for &(a, v) in w {
+                let _ = writeln!(regs, "{k}\t{a:04X}\t{v:02X}");
+            }
+        }
+        std::fs::write(out.join("frames").join(format!("{name}.writes.tsv")), regs).expect("write writes");
         let mix_o = dc_block(&ours(&file, frames, 0));
         let wav = |v: &str| out.join("wav").join(format!("{name}.{v}.nsfplay.wav"));
         let mix_t = dc_block(&nsfplay(&bin, &nsf, &wav("mix"), frames, 0).unwrap_or_else(|e| panic!("{name}: {e}")));
         let (lag, drift, sign, blocks) = align(&mix_o, &mix_t);
         let len = mix_o.len();
-        println!("{name}: {frames} frames; NSFPlay = ours at {lag:.1} samples + {:.3} samples/s ({blocks} blocks), polarity {sign}; channels {}", drift * SR, used.iter().map(|&c| CHANNELS[c].0).collect::<Vec<_>>().join(","));
+        println!(
+            "{name}: {frames} frames; NSFPlay = ours at {lag:.1} samples + {:.3} samples/s ({blocks} blocks), polarity {sign}; channels {}",
+            drift * SR,
+            used.iter().map(|&c| CHANNELS[c].0).collect::<Vec<_>>().join(",")
+        );
         let mut views: Vec<(&str, usize)> = vec![("mix", usize::MAX)];
         views.extend(used.iter().map(|&c| (CHANNELS[c].0, c)));
+        let first = all.len();
         for (vn, c) in views {
-            let (o, t, pitched, tol) = if c == usize::MAX {
-                (mix_o.clone(), warped(&mix_t, lag, drift, sign, len), false, TOL_MIX_DB)
+            let (o, t, regs, tol) = if c == usize::MAX {
+                (mix_o.clone(), warped(&mix_t, lag, drift, sign, len), None, TOL_MIX_DB)
             } else {
                 let (_, _, bit, pitched) = CHANNELS[c];
                 let o = dc_block(&ours(&file, frames, !(1u8 << c)));
                 let t = dc_block(&nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit)).unwrap_or_else(|e| panic!("{name} {vn}: {e}")));
-                (o, warped(&t, lag, drift, sign, len), pitched, TOL_SOLO_DB)
+                (o, warped(&t, lag, drift, sign, len), Some((reg_states(&b.driver, c), pitched)), TOL_SOLO_DB)
             };
             if keep_wavs {
                 write_wav_f32(&out.join("wav").join(format!("{name}.{vn}.ours.wav")), &o.iter().map(|&x| x as f32).collect::<Vec<_>>());
                 write_wav_f32(&out.join("wav").join(format!("{name}.{vn}.nsfplay_aligned.wav")), &t.iter().map(|&x| x as f32).collect::<Vec<_>>());
             }
-            let mut m = measure(&name, vn, (&o, &t), frames, (pitched, tol), &out, &mut notes);
+            let mut m = measure(&name, vn, (&o, &t), frames, regs.as_ref().map(|(r, p)| (r.as_slice(), *p)), tol, &out, &mut notes);
             (m.row.lag, m.row.drift) = (lag, drift * SR);
             all.push(m);
         }
+        projects_views.push((name.clone(), first, all.len()));
     }
 
     // The global gain: NSFPlay's output scale against ours, one number for
@@ -644,7 +922,7 @@ fn main() {
     let gdb = diffs[diffs.len() / 2];
     println!("global gain (NSFPlay -> ours): {gdb:+.3} dB, the median of {} pulse 1 frames", diffs.len());
 
-    let mut t = String::from("project\tview\tframes\tlag_samples\tdrift_samples_per_s\tloud_frames\tlevel_over\tlevel_max_db\tlevel_mean_db\tsteady_frames\tsteady_over\tsteady_max_db\tonsets_ours\tonsets_nsfplay\tonset_miss\tonset_absent\tnotes\tcents_max\tcents_over\tnull_db\tnull_local_db\tgain_db\tverdict\n");
+    let mut t = String::from("project\tview\tframes\tlag_samples\tdrift_samples_per_s\tloud_frames\tlevel_over\tlevel_max_db\tlevel_mean_db\tsteady_frames\tsteady_over\tsteady_max_db\tonsets_ours\tonsets_nsfplay\tonset_miss\tonset_absent\tonset_silent\tnotes\tpitch_skipped\tcents_max\tcents_over\tnull_db\tnull_local_db\tgain_db\tverdict\n");
     for m in &mut all {
         let (dbo, dbt, r) = (&m.dbo, &m.dbt, &mut m.row);
         r.gain = gdb;
@@ -674,17 +952,119 @@ fn main() {
         }
         r.mean_db = if r.loud > 0 { sum / r.loud as f64 } else { 0.0 };
         std::fs::write(out.join("frames").join(format!("{}.{}.tsv", r.project, r.view)), ft).expect("write frames");
-        // The gate: steady frames' levels, onsets the other render lacks
-        // altogether (a +-1 frame disagreement of the detector is counted in
-        // onset_miss, not gated: see the doc), pitch per note.
-        let ok = r.steady_over == 0 && r.onset_absent == 0 && r.cents_over == 0;
+        // The gate (spec §7.2 as stated): steady frames' levels, every note
+        // start in both renders on the same frame (none absent, none on
+        // another frame), pitch per stretch of one register period.
+        let ok = r.steady_over == 0 && r.onset_absent == 0 && r.onset_miss == 0 && r.cents_over == 0;
         let _ = writeln!(
             t,
-            "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}",
-            r.project, r.view, r.frames, r.lag, r.drift, r.loud, r.over, r.max_db, r.mean_db, r.steady, r.steady_over, r.max_steady_db, r.onsets_ours, r.onsets_theirs, r.onset_miss, r.onset_absent, r.notes, r.cents_max, r.cents_over, r.null_db, r.null_local_db, r.gain, if ok { "pass" } else { "miss" }
+            "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}",
+            r.project,
+            r.view,
+            r.frames,
+            r.lag,
+            r.drift,
+            r.loud,
+            r.over,
+            r.max_db,
+            r.mean_db,
+            r.steady,
+            r.steady_over,
+            r.max_steady_db,
+            r.onsets_ours,
+            r.onsets_theirs,
+            r.onset_miss,
+            r.onset_absent,
+            r.onset_silent,
+            r.notes,
+            r.pitch_skipped,
+            r.cents_max,
+            r.cents_over,
+            r.null_db,
+            r.null_local_db,
+            r.gain,
+            if ok { "pass" } else { "miss" }
         );
     }
     std::fs::write(out.join("results.tsv"), &t).expect("write results");
+    power_sums(&all, &projects_views, gdb, &out);
     std::fs::write(out.join("notes.tsv"), &notes).expect("write notes");
     print!("{t}");
+}
+
+/// T69: each mix against the power sum of its solos, per frame, in both
+/// emulators (plain windows, NSFPlay's at the global gain). Where the
+/// channels' sum agrees between the emulators but the mixes don't, the mix's
+/// difference is in how the channels add (their phases), not their levels.
+/// Writes `<out>/frames/<project>.powersum.tsv` and `<out>/powersum.tsv`.
+fn power_sums(all: &[Measured], projects: &[(String, usize, usize)], gdb: f64, out: &Path) {
+    let p = |d: f64| 10f64.powf(d / 10.0);
+    let q = |v: &mut Vec<f64>, f: f64| -> f64 {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[((v.len() - 1) as f64 * f).round() as usize]
+    };
+    let mut sum = String::from("project\tframes\tmix_over\tmix_over_sum_within_1db\tmix_diff_p10\tmix_diff_p50\tmix_diff_p90\tsum_diff_p10\tsum_diff_p50\tsum_diff_p90\tours_mix_minus_sum_p10\tours_mix_minus_sum_p90\tnsfplay_mix_minus_sum_p10\tnsfplay_mix_minus_sum_p90\tcorr_mix_diff_vs_interference_diff\n");
+    for (name, a, b) in projects {
+        let mix = &all[*a];
+        let solos = &all[a + 1..*b];
+        let frames = mix.row.frames;
+        let mut ft = String::from("frame\tours_mix_db\tours_sum_db\tnsfplay_mix_db\tnsfplay_sum_db\tmix_diff_db\tsum_diff_db\tsteady\n");
+        let (mut md, mut sd, mut om, mut tm, mut x, mut y) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let mut over = (0usize, 0usize);
+        for k in 0..frames {
+            let so: f64 = solos.iter().map(|s| p(s.dbo0[k])).sum();
+            let st: f64 = solos.iter().map(|s| p(s.dbt0[k] + gdb)).sum();
+            let (mo, mt) = (mix.dbo0[k], mix.dbt0[k] + gdb);
+            let (so, st) = (10.0 * so.max(1e-20).log10(), 10.0 * st.max(1e-20).log10());
+            let step = |i: usize, j: usize| (mix.dbo[i] - mix.dbo[j]).abs() > 3.0;
+            let steady = (k == 0 || !step(k, k - 1)) && (k + 1 >= frames || !step(k, k + 1));
+            let _ = writeln!(ft, "{k}\t{mo:.3}\t{so:.3}\t{mt:.3}\t{st:.3}\t{:.3}\t{:.3}\t{}", mt - mo, st - so, steady as u8);
+            if mix.dbo[k] <= LOUD_DB || !steady {
+                continue;
+            }
+            md.push(mt - mo);
+            sd.push(st - so);
+            om.push(mo - so);
+            tm.push(mt - st);
+            x.push(mt - mo);
+            y.push((mt - st) - (mo - so));
+            if (mix.dbt[k] + gdb - mix.dbo[k]).abs() > TOL_MIX_DB {
+                over.0 += 1;
+                over.1 += ((st - so).abs() <= TOL_SOLO_DB) as usize;
+            }
+        }
+        let n = x.len() as f64;
+        let corr = if n > 2.0 {
+            let (mx, my) = (x.iter().sum::<f64>() / n, y.iter().sum::<f64>() / n);
+            let sxy: f64 = x.iter().zip(&y).map(|(a, b)| (a - mx) * (b - my)).sum();
+            let sxx: f64 = x.iter().map(|a| (a - mx).powi(2)).sum();
+            let syy: f64 = y.iter().map(|b| (b - my).powi(2)).sum();
+            sxy / (sxx * syy).sqrt()
+        } else {
+            f64::NAN
+        };
+        let nf = md.len();
+        let _ = writeln!(
+            sum,
+            "{name}\t{nf}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{corr:.3}",
+            over.0,
+            over.1,
+            q(&mut md, 0.1),
+            q(&mut md, 0.5),
+            q(&mut md, 0.9),
+            q(&mut sd, 0.1),
+            q(&mut sd, 0.5),
+            q(&mut sd, 0.9),
+            q(&mut om, 0.1),
+            q(&mut om, 0.9),
+            q(&mut tm, 0.1),
+            q(&mut tm, 0.9)
+        );
+        std::fs::write(out.join("frames").join(format!("{name}.powersum.tsv")), ft).expect("write power sums");
+    }
+    std::fs::write(out.join("powersum.tsv"), &sum).expect("write power sums");
+    print!("{sum}");
 }
