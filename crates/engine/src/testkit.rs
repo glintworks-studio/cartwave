@@ -559,12 +559,12 @@ pub struct DropoutLimits {
 }
 
 /// Where the tick window starts, in seconds after `Command::Play`: past the
-/// stream's start-up (30-60 ms on the hub, no ticks), which counted from Play
-/// cost 1-4 ticks and failed a clean run (runs/r11-T74/aa-v1-from-play).
+/// stream's start-up (30-60 ms on PipeWire, no ticks), which counted from
+/// Play cost 1-4 ticks and failed one clean run in ten (T74).
 pub const DROPOUT_TICKS_FROM_S: f64 = 1.0;
 
-/// Chosen from measurement on the hub (Linux, PipeWire 1.6, 512-frame
-/// buffers at 48 kHz, 20 s runs with an edit every frame; runs/r11-T74):
+/// Chosen from measurement on a Linux machine (PipeWire 1.6, 512-frame
+/// buffers at 48 kHz, 20 s runs with an edit every frame; T74):
 /// 25 clean runs, 5 of them with every core busy, overran at most once
 /// (of ~1,870 callbacks), woke late at most 35 times and fell at most 3 ticks
 /// (4.7 buffers) short; a planted 15 ms sleep overruns and wakes late on
@@ -636,7 +636,7 @@ impl DropoutRun {
 mod tests {
     use super::*;
 
-    /// A clean 20 s hub run (runs/r11-T74/calib/clean-5.log, the worst one).
+    /// The worst of the clean 20 s runs T74 measured on Linux/PipeWire.
     fn clean() -> DropoutRun {
         DropoutRun { secs: 19.01, period_frames: 512, sample_rate: 48_000, ticks: 1139, callbacks: 1868, overrun: 0, late: 35 }
     }
@@ -648,7 +648,7 @@ mod tests {
     }
 
     /// The planted 15 ms sleep of T49b, which `starved` missed
-    /// (runs/r10-T49bc/planted-sleep.log: 750 ticks in 20 s, so ~712 in 19 s).
+    /// (750 ticks in 20 s, so ~712 in the 19 s window).
     #[test]
     fn dropout_judgement_catches_a_sleeping_callback() {
         let r = DropoutRun { ticks: 712, callbacks: 1169, overrun: 1169, late: 1166, ..clean() };
