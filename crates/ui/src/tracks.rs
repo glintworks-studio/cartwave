@@ -62,7 +62,7 @@ pub fn short_for(l: &Lane) -> &'static str {
     }
 }
 
-/// A locked badge's channel ("2A03 P1", "VRC6 SAW"), drawn after the lock glyph.
+/// The badge of a track on a channel: the channel ("2A03 P1", "VRC6 SAW"), no lock.
 pub fn channel_badge(c: usize) -> &'static str {
     ["2A03 P1", "2A03 P2", "2A03 TRI", "2A03 NOI", "2A03 DPCM", "VRC6 P1", "VRC6 P2", "VRC6 SAW"][c.min(7)]
 }
@@ -691,6 +691,18 @@ pub use crate::offline::mixdown as offline_mixdown;
 mod tests {
     use super::*;
     use crate::theme::tokens::Rgba;
+
+    /// T68 (Run 10 §0.7): the badge names the channel (VISUAL-SPEC §4b), a
+    /// studio track's its type; no badge says "LOCKED" or has a lock.
+    #[test]
+    fn the_badge_names_the_channel_never_a_lock() {
+        let chans: Vec<&str> = (0..8).map(channel_badge).collect();
+        assert_eq!(chans, ["2A03 P1", "2A03 P2", "2A03 TRI", "2A03 NOI", "2A03 DPCM", "VRC6 P1", "VRC6 P2", "VRC6 SAW"]);
+        let kinds: Vec<&str> = VoiceKind::ALL.iter().map(|&k| kind_badge(k)).collect();
+        for t in chans.iter().chain(&kinds) {
+            assert!(!t.to_uppercase().contains("LOCK") && !t.contains('\u{1F512}'), "{t}");
+        }
+    }
 
     fn studio_project() -> Arrangement {
         let mut a = Arrangement::empty();
