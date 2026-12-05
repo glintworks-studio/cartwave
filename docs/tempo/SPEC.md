@@ -1,7 +1,7 @@
 # Tempo automation: spec (T5)
 
 **Status: built (T5).** VISION.md "Automation" puts tempo automation in the first build. This page
-says how it affects the clock, locked tracks, export and MIDI. *Owner, 2026-11-30:* file format 11
+says how it affects the clock, tracks on a channel (then "locked tracks"), export and MIDI. *Owner, 2026-11-30:* file format 11
 for projects with a tempo envelope, and the manual decides where Song Tempo is found and how its
 lane is shown.
 
@@ -39,7 +39,7 @@ started at, which breaks seamless loops.
 
 **No envelope: the old clock code runs, unchanged** (the same arithmetic, bit for bit).
 
-## Locked tracks
+## Tracks on a channel ("locked tracks" before T45)
 
 The frame tick stays at 60.0988 Hz. The tempo changes which tick a note falls on, never the tick:
 notes, macros and register writes stay frame-quantised (≤ 16.6 ms late, ENGINE.md §4). Profiles

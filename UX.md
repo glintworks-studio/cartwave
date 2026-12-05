@@ -85,7 +85,7 @@ Edit (Windows convention), Exit under File.
 |---|---|---|---|---|---|
 | Insert Track | Ctrl+Shift+T | ⇧⌘T | A studio track of the current track's type below it (R84) | M (model) | ✓ · **done** (4a) |
 | Insert Track ▸ Pulse / Triangle / Noise / DPCM / VRC6 Pulse / Saw | — | — | A studio track of that type below the current one, named "Pulse 2"…, coloured by `next_track_color` (§4a C5) | M (model) | ✓ · **done** (4a) |
-| Duplicate Track | (Ctrl+D with a track selected) | (⌘D) | Copies below, with copies of its clips; a copy of a locked track is a studio track (R87 unverified) | M (model) | ✓ · **done** (4a) |
+| Duplicate Track | (Ctrl+D with a track selected) | (⌘D) | Copies below, with copies of its clips; a copy of a track on a channel is a studio track (R87 unverified) | M (model) | ✓ · **done** (4a) |
 | Delete Track | (Del with a track selected) | (⌫) | The track and its clips (R86); the last track stays | M (model) | ✓ · **done** (4a) |
 | MIDI Clip | Ctrl+Shift+M | ⇧⌘M | In the time selection (R93) | M | ✓ |
 | Time Signature Change | — | — | At the insert marker (R117) | L | ✓ |
@@ -244,7 +244,7 @@ P2-R39). We copy the behaviour, not the look.
 | N7 | The Overview (32 px above the ruler) | The whole arrangement, one row per track (several per row past 14), the visible part outlined (P2-R1, P2-R2); drag sideways scrolls, up/down zooms where grabbed (P2-R3); a click outside the outline jumps there (ours: P2-R5 unverified); double-click as the ruler (P2-R4) | S | done |
 | N8 | View ▸ Show Overview, Ctrl+Alt+O (⌥⌘O) | Shows / hides it (P2-R6); on by default, saved per user; hidden, its 32 px go back to the lanes | S | done |
 
-## 4e. Tracks, profiles, locks and Main (Batch 4a)
+## 4e. Tracks, profiles, channels and Main (Batch 4a; its locks retired by T45 and T58)
 
 VISION.md "The core model". Code: `tracks.rs` (model), `track_ui.rs` (commands, warnings),
 `engine::studio` / `engine::mixdown` (voices), `views/main_track.rs`. Decisions: RUNLOG B4A-D6…D16.
@@ -260,7 +260,7 @@ VISION.md "The core model". Code: `tracks.rs` (model), `track_ui.rs` (commands, 
 | M7 | *Retired by T45:* no ask-first dialogs for a chord, a range, a DPCM row or a target switch: the checker marks the note or track and the status bar's problem list is its report (rule, message, then the Info lines). Layout and preset questions about another chip setup stay (M8, W2) | M | retired (T45) |
 | M8 | **Authentic presets** are the channel layouts: loading one puts the project under its target and puts the tracks it fills on their channels (B4A-D14; T58b wording). *Presets batch: 42 authentic presets in the browser's Hardware folder (by profile and channel), the layouts there as Bands (§4g W2)* | L | done |
 | M9 | **The Main track**: pinned at the bottom of the track list (Live 12 manual, ch. 18 Mixing, §18.4: "the bottom end of the Arrangement View"; never scrolling is ours), a black strip, "Main", OUT and the output device, PEAK (held; a click resets), the master fader (−inf … +6 dB) applied after the whole mix, saved in the project and the export JSON. It follows the header layouts. Its lane: the grid and the playhead (Batch 5: master automation) | M | done |
-| M10 | **Migration**: older projects open with every track locked to its channel; rendered audio is bit-identical (golden render and v2…v6 hashes) | M | done |
+| M10 | **Migration**: older projects open with every track on its channel; rendered audio is bit-identical (golden render and v2…v6 hashes) | M | done |
 
 ### 4e-2. The checker's marks and report panel (phase A: T45, T58, T58b)
 
@@ -285,11 +285,11 @@ B4B-D4…D27; the rundown: BATCH4B.md.
 
 | # | Behaviour | Pri | Status |
 |---|---|---|---|
-| S1 | **Pan is heard** on studio tracks: equal power (−3 dB per side at centre, so a centred track is unchanged), −50 … +50. Locked tracks and the console stay centred. A project with nothing panned renders bit-identical to 4a (golden and v2…v7 hashes) | M | done |
+| S1 | **Pan is heard** on studio tracks: equal power (−3 dB per side at centre, so a centred track is unchanged), −50 … +50. The console stays centred: a track on a channel plays there only while its pan is centred; off centre it is a studio track and the pan is heard (K-08, T58b). A project with nothing panned renders bit-identical to 4a (golden and v2…v7 hashes) | M | done |
 | S2 | **Exports follow the mix**: mono until a studio track is panned, then a stereo mix and stereo stems (the stems sum to the mix); the game export's JSON says `"channels"` | M | done |
 | S3 | **Unison / Detune / Drift** (studio tracks; the inspector's VOICES row): 1–4 voices per note, spread ±Detune cents (0–50), Drift (0–10 cents) a slow per-voice wander. Saved (format 8). Gain staging: one note at the console's level, unison trimmed 1/√n, a −1 dBFS safety limiter on the studio bus (bit-transparent below it) | M | done |
 | S4 | **MIDI import as tracks**: File ▸ Import ▸ MIDI File… adds the parts as new tracks after the last; a `.mid` dragged over the window shows its parts as ghost clips that follow the cursor (onto a track at the cursor's bar, or new tracks under the last), with the conflicts it would cause named in the status bar while dragging; Esc or leaving the window changes nothing | M | done |
-| S5 | **The import dialog only on conflict** (a chord or overlap on a locked track, a part outside its channel): Studio tracks / Fit (with "chords as arpeggios") / Cancel / Don't ask again. No profile, or nothing conflicting: no dialog | M | done |
+| S5 | **The import dialog only on conflict** (a chord or overlap on a track on a channel, a part outside its channel): Studio tracks / Fit (with "chords as arpeggios") / Cancel / Don't ask again. No profile, or nothing conflicting: no dialog | M | done |
 | S6 | **The mixer view** (Tab, View ▸ Mixer; the two view keys show which is up): a 152 px strip per track (the Main strip 176 px, pinned right), scrolling sideways; per strip the colour bar, the two-digit number and name, the pan knob (machined), M / S, the plastic fader cap on its scale, stereo LED meters (warm palette) with PEAK (held; a click resets), VOICES in use / the cap, the dB readout (double-click to type). The channel-budget bar across the top. **One model with the headers**: a change in either shows in both and is one undo step | M | done |
 | S7 | *Retired by T45:* no locked strips; every strip's fader and pan work | M | retired (T45) |
 | S8 | **Header meters** in the pan grey with a white **clip mark** that lights past 0 dBFS and holds until clicked (VISUAL-SPEC §13) | M | done |
@@ -305,17 +305,17 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 | # | Behaviour | Pri | Status |
 |---|---|---|---|
 | D1 | **The Detail View** (Live 12 manual §42.1, R78): the bottom pane shows the **Clip view** (the piano roll) or the **Device view** (the CLIP section and the selected track's instrument). **Shift+Tab** switches; a click on a track header shows its Device view; opening a clip its Clip view (PB-12) | M | done |
-| D2 | **Chip Synth** (Pulse, Triangle, Noise, VRC6 Pulse, VRC6 Saw): header (colour tab, name, STUDIO / 🔒 LOCKED, the centred preset field between ◀ ▶), OSCILLATOR (the Voice selector, the voice's real waveform in `#E8DCC0`, Duty / Mode / Rate, Unison, Detune, then Drift and the channel's other hardware controls), ENVELOPES (VOLUME / ARPEGGIO / PITCH / DUTY tabs over one editor; Vib Depth, Vib Rate, Arp Speed, then Vib Delay), OUTPUT (the chip's Volume, large; the hardware Envelope; a level meter). Controls a voice doesn't have are hidden (`views::device` tests) | M | done |
-| D3 | **The Voice selector** (studio tracks): switches the voice, one undo step (PB-01, PB-B2); a locked track shows its channel with the lock | M | done |
-| D4 | **Locked**: only the channel's controls (no Unison, Detune, Drift), the envelopes "4-BIT · PER FRAME", displays and knobs at 40 %, labels ≥ 4.5 : 1, the header at full brightness (PB-02) | M | done |
+| D2 | **Chip Synth** (Pulse, Triangle, Noise, VRC6 Pulse, VRC6 Saw): header (colour tab, name, STUDIO or the track's channel ("2A03 P1"; no lock, T58b), the centred preset field between ◀ ▶), OSCILLATOR (the Voice selector, the voice's real waveform in `#E8DCC0`, Duty / Mode / Rate, Unison, Detune, then Drift and the channel's other hardware controls), ENVELOPES (VOLUME / ARPEGGIO / PITCH / DUTY tabs over one editor; Vib Depth, Vib Rate, Arp Speed, then Vib Delay), OUTPUT (the chip's Volume, large; the hardware Envelope; a level meter). Controls a voice doesn't have are hidden (`views::device` tests) | M | done |
+| D3 | **The Voice selector** (studio tracks): switches the voice, one undo step (PB-01, PB-B2); a track on a channel shows its channel (no lock, T58b) | M | done |
+| D4 | *Changed by T45/T58:* **A track on a channel**: the channel's voice, the envelopes "4-BIT · PER FRAME"; Unison, Detune and Drift are there (the checker marks them, K-06) and nothing is dimmed for not being hardware (VISION.md); only an inert control ("set by instrument") is drawn at 40 % (PB-02) | M | done |
 | D5 | **DPCM Sampler**: SAMPLE (the note picks, the built-in and user slots, Import), PLAYBACK (Rate, Loop), OUTPUT; no envelopes (the DMC ignores them) | M | done |
-| D6 | **Arp Speed**: frames per arpeggio step (1–8), saved (format 9), allowed on locked tracks | M | done |
-| P1 | **The preset picker**: the field opens the browser's folders (a locked track's authentic presets first), **Show in Browser**, **Save Preset As…** (PB-13) | M | done |
-| P2 | **◀ ▶** step through the preset's folder and load at once, even while playing; a run of steps is one undo step; a locked track skips presets it can't play (PB-10, PB-B4) | M | done |
-| P3 | **A studio-only preset on a locked track** (Unison / Detune / Drift, or another voice) asks: Unlock track · Cancel (PB-11) | M | done |
+| D6 | **Arp Speed**: frames per arpeggio step (1–8), saved (format 9), allowed on tracks on a channel | M | done |
+| P1 | **The preset picker**: the field opens the browser's folders (a channel track's authentic presets first), **Show in Browser**, **Save Preset As…** (PB-13) | M | done |
+| P2 | **◀ ▶** step through the preset's folder and load at once, even while playing; a run of steps is one undo step; a track on a channel skips presets it can't play (PB-10, PB-B4) | M | done |
+| P3 | **A studio-only preset on a track on a channel** (Unison / Detune / Drift, or another voice) asks: Make studio track · Cancel (PB-11) | M | done |
 | P4 | **A preset remembers its voice**: on a studio track it switches the track's voice (PB-B3) | M | done |
 | W1 | **The browser** (Live 12 manual ch. 4): COLLECTIONS / LIBRARY (Sounds by role, Drums, Instruments by voice, Hardware by target, Clips, Samples) / PLACES (User Library, Current Project); folders open and close (PB-03); search across everything with tags (PB-04); select to preview (PB-05); double-click or drag to load (PB-06, PB-07); drag onto empty space for a new track (PB-08); collections from an item's context menu | M | done |
-| W2 | **Loading from Hardware** locks the track and sets the profile; another chip setup asks, no free channel asks (PB-09) | M | done |
+| W2 | **Loading from Hardware** puts the track on a channel and sets the profile; another chip setup asks, no free channel asks (PB-09) | M | done |
 | W3 | **Nothing pretends**: Audio Effects, MIDI Effects and Imported Projects aren't shown; no device-chain slots | M | done |
 
 ## 5. Behaviour tables
@@ -351,7 +351,7 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 |---|---|---|---|---|
 | T1 | Click | Select the track (Shift/Ctrl add) | S | ✓ · **done** (B3) |
 | T2 | Cmd+R / double-click name | Rename (Tab → next track, R9) | M | ✓ · **done** (B3) |
-| T3 | Right-click | Rename, Colour ▸, Insert Track ▸, Duplicate Track, Delete Track, Lock ▸, Voices ▸ | M | ✓ · **done** (4a) |
+| T3 | Right-click | Rename, Colour ▸, Insert Track ▸, Duplicate Track, Delete Track, Channel ▸, Voices ▸ (*T58b:* "Lock ▸" became "Channel ▸") | M | ✓ · **done** (4a) |
 | T4 | Drag header | Reorder (R88: drag a track by its title bar, Live 12 §6.1 item 11, §18.2); a 2 px line shows where it lands; clips move with their track; one undo step | M (model) | ✓ · **done** (4a) |
 | T5 | M / S | Mute / solo (today); Cmd-click solo adds (R143) | S | ✓ · **done** (B3) |
 | T6 | Del with a track selected | Delete track (R86) | M (model) | ✓ · **done** (4a) |
@@ -410,7 +410,7 @@ The rows below keep their numbers; where the new browser changed one, it says so
 | L3 | Drag breakpoint / Alt-drag segment | Move / curve (R107, R109) | L | ✓ |
 | L4 | Click a breakpoint | **Deletes it** (R108; decision 2) | L | ✓ |
 | L5 | Touch an automated control | Override; Re-Enable Automation lights (R111) | L | ✓ |
-| L6 | Locked track | Values quantised to register steps, applied on the frame tick (VISION) | L | ✓ |
+| L6 | Track on a channel | Values quantised to register steps, applied on the frame tick (VISION) | L | ✓ |
 | L7 | Cmd+4 (Snap to Grid) | On: the lanes show the rows' grid lines, times snap and Draw Mode draws steps. Off: no lines in the lanes, no snapping, Draw Mode draws freehand. Alt (Cmd on macOS) held inverts it (R7, R49, R58). A view setting | L | built, not marked |
 | L8 | Drag a handle of a lane's time selection | Top / bottom: stretch vertically (Shift: fine). Left / right: stretch horizontally, snapped (Alt, Cmd on macOS, bypasses). Corners: skew. Alt (Option) mirrors the opposite handle. Points passed go, at the drop; one undo step. A handle goes before a breakpoint under it. On a handle, the outline shows what earlier drags did (manual 26.7.2; tests in `lane_warp.rs`, `tests/lane_handles.rs`) | L | built, not marked |
 | L9 | Right-click a lane ▸ Insert Shape | Sine, triangle, sawtooth, inverse sawtooth, square; two sets of ramps through the top or bottom of the range; ADSR. Both ends of the ramps and the ADSR join the values on either side (the waveforms are as they are). Into the time selection (the lane's, else the clips'), else one grid step at the insert marker, over the parameter's range; a discrete parameter takes only the square. It is added to the place's own menu (A19's items stay, Simplify Envelope too). One undo step (R19; `lane_shapes.rs`) | L | built, not marked |
@@ -487,11 +487,11 @@ saved file or screenshot), or as `crates/ui/tests` unit tests where marked [unit
 | [unit] (Batch 4a) | `engine::mixdown::tests` (bit-identity without studio tracks, 8-voice chords, quietest-voice stealing, the Voices cap, pool growth, Main gain), `core::studio_rack_plays_and_grows_without_allocating`, `chip::voice::tests` (one implementation; a lone voice = the console within 0.1 dB), `tracks::tests` (names, insert/delete/move/duplicate, lock/unlock, budget, mute/solo), `params::tests`, `palette::black_is_reserved_for_main`, `warn::tests`, `edit::colour_preview_tests`, `selection_tests`, `tests/glyphs.rs`, `tests/migration.rs` (v6 → v7 hashes, the profile rules, the −3 dB report) |
 | B4B-M1 (AT-17, S4) | File ▸ Import ▸ MIDI File… on an existing song adds its parts as new tracks; the old clips are unchanged in the saved file |
 | B4B-M2 (S4) | A real OS drag of a `.mid` over empty space, no profile: the ghost clips follow the cursor; the drop adds studio tracks with no dialog |
-| B4B-M3 (S5) | A drop onto track 2 at bar 3 that conflicts with its lock: the dialog; Fit with "chords as arpeggios" puts the parts there, no overlaps |
+| B4B-M3 (S5) | A drop onto track 2 at bar 3 that conflicts with its channel: the dialog; Fit with "chords as arpeggios" puts the parts there, no overlaps |
 | B4B-M4 (S4) | A drag that ends with Esc changes nothing and asks nothing |
 | B4B-X1 (S6) | Tab shows the mixer; its fader, pan, M / S and a typed value change the same track as the headers, one undo step each; Tab returns |
 | B4B-X2 (S7, T45) | Every strip's fader moves; on a console track the checker marks it (K-08). Test: `tracks::tests::a_channel_resets_nothing_and_studio_keeps_the_mix` |
-| B4B-U1 (S3) | Unison 4 and Detune 15 set in the inspector on a studio track are saved; a locked track shows no VOICES row |
+| B4B-U1 (S3) | Unison 4 and Detune 15 set in the inspector on a studio track are saved; a track on a channel shows no VOICES row |
 | B4B-C1 (S8) | A track driven past 0 dBFS lights its clip mark white; it holds; a click resets it |
 | [unit] (Batch 4b) | `engine::mixdown::tests::b4b_*` (pan law, the mono path bit-identical, a panned track, unison, drift, gain staging, idle voices), `tests/batch4b.rs` (the stereo golden hash, stereo exports and stems, unison determinism), `tests/migration.rs` (v7 corpus hashes, a v7 panned track heard), `midi_tracks::tests`, `header_layout::number_column_follows_the_largest_number`, `topbar::overhang_*`, `mixer::tests` |
 

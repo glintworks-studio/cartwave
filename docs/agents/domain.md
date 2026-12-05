@@ -15,7 +15,7 @@ a technical decision they don't record.
 
 ## Use the project's vocabulary
 
-Studio track, hardware-locked track, hardware profile, channel budget, Main track, voice, macro,
+Studio track, track on a channel ("hardware-locked track" before T45: no locks since), hardware target, channel budget, Main track, voice, macro,
 frame tick, register log, game export: use these as VISION.md and ENGINE.md do. Names of products
 that are only references (the workflow reference) never enter the product or the code.
 
