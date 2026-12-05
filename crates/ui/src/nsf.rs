@@ -531,6 +531,8 @@ struct Console {
     stub: [u8; 6],
     vrc6: bool,
     log: Vec<(u16, u8)>,
+    /// Each logged write's CPU cycle.
+    at: Vec<u64>,
     /// A write the file must never make: ROM (other than the VRC6's
     /// registers in a VRC6 file), or anywhere unmapped.
     stray: Option<(u16, u8)>,
@@ -558,8 +560,12 @@ impl Bus for Console {
                     self.dmc.write(addr, v, cycle);
                 }
                 self.log.push((addr, v));
+                self.at.push(cycle);
             }
-            0x9000..=0x9003 | 0xA000..=0xA002 | 0xB000..=0xB002 if self.vrc6 => self.log.push((addr, v)),
+            0x9000..=0x9003 | 0xA000..=0xA002 | 0xB000..=0xB002 if self.vrc6 => {
+                self.log.push((addr, v));
+                self.at.push(cycle);
+            }
             _ => {
                 if self.stray.is_none() {
                     self.stray = Some((addr, v));
@@ -612,7 +618,7 @@ impl Player {
         }
         let mut rom = Box::new([0u8; 0x8000]);
         rom[at..at + data.len()].copy_from_slice(data);
-        let bus = Console { ram: [0; 0x800], wram: Box::new([0; 0x2000]), rom, stub: [0; 6], vrc6: file[0x7B] & EXP_VRC6 != 0, log: Vec::new(), stray: None, dmc: DmcReader::new() };
+        let bus = Console { ram: [0; 0x800], wram: Box::new([0; 0x2000]), rom, stub: [0; 6], vrc6: file[0x7B] & EXP_VRC6 != 0, log: Vec::new(), at: Vec::new(), stray: None, dmc: DmcReader::new() };
         let mut cpu = Cpu::new();
         cpu.s = 0xFD;
         Ok(Self { cpu, bus, init_addr: init, play_addr: play, speed: w(0x6E), frame: 0, stall: 0 })
@@ -622,6 +628,7 @@ impl Player {
         // JSR addr; JMP * (the return lands on the JMP).
         self.bus.stub = [0x20, addr as u8, (addr >> 8) as u8, 0x4C, 0x03, (STUB >> 8) as u8];
         self.bus.log.clear();
+        self.bus.at.clear();
         self.cpu.pc = STUB;
         self.cpu.a = a;
         self.cpu.x = x;
@@ -677,10 +684,87 @@ impl Player {
         &self.bus.log
     }
 
+    /// The CPU cycle of each of [`Player::writes`] (frame `k`'s PLAY starts
+    /// at `frame_cycle(k)`, INIT at 0).
+    pub fn write_cycles(&self) -> &[u64] {
+        &self.bus.at
+    }
+
+    /// Whether the file says it plays the VRC6 (its expansion flags).
+    pub fn vrc6(&self) -> bool {
+        self.bus.vrc6
+    }
+
     /// A byte as the CPU sees it (for the sample checks).
     pub fn peek(&mut self, addr: u16) -> u8 {
         self.bus.read(addr, 0)
     }
+}
+
+/// Plays `queue`'s writes made before CPU cycle `end`, each at its cycle.
+fn play_queued(synth: &mut chip::synth::Synth, queue: &mut std::collections::VecDeque<(u64, u16, u8)>, end: u64) {
+    while let Some(&(at, a, v)) = queue.front() {
+        if at >= end {
+            break;
+        }
+        synth.run_until(at);
+        synth.write(a, v);
+        queue.pop_front();
+    }
+}
+
+/// What [`render`] heard: the samples, and each frame's writes as (CPU
+/// cycles after the frame tick, register, value), INIT's in frame 0.
+pub struct Rendered {
+    pub samples: Vec<f32>,
+    pub frames: Vec<Vec<(u32, u16, u8)>>,
+}
+
+/// The file played on our console (phase A spec §7, part 1): the NSF's
+/// bytes loaded by [`Player`], INIT and then PLAY at every frame tick
+/// (frame `k`'s at CPU cycle `frame_cycle(k)`, the editor's tick times),
+/// each register write handed to `synth` at the cycle the 6502 makes it,
+/// as the editor's player plays its engine's writes (`chip::player`), and
+/// `samples` samples rendered in blocks of `block`. `synth` is the console
+/// as the listener sets it up (sample rate, output filter); the file sets
+/// the rest: the VRC6 from its expansion flags, and the DMC's sample window
+/// ($C000-$FFFF) from its data.
+pub fn render(file: &[u8], synth: &mut chip::synth::Synth, samples: usize, block: usize) -> Result<Rendered, String> {
+    let mut pl = Player::load(file)?;
+    synth.set_vrc6(pl.vrc6());
+    for (i, b) in synth.rom.iter_mut().enumerate() {
+        *b = pl.peek(SAMPLE_BASE + i as u16);
+    }
+    let mut out = vec![0f32; samples];
+    let mut frames: Vec<Vec<(u32, u16, u8)>> = Vec::new();
+    // Writes not yet played: (cycle, register, value), in order.
+    let mut queue: std::collections::VecDeque<(u64, u16, u8)> = Default::default();
+    for blk in out.chunks_mut(block.max(1)) {
+        for chunk in blk.chunks_mut(chip::blep::MAX_FRAMES) {
+            let end = synth.cycle_for_samples(chunk.len());
+            loop {
+                let k = frames.len();
+                let t = frame_cycle(k);
+                if t >= end {
+                    break;
+                }
+                play_queued(synth, &mut queue, t);
+                synth.run_until(t);
+                let mut w = Vec::new();
+                if k == 0 {
+                    pl.init()?;
+                    w.extend(pl.write_cycles().iter().zip(pl.writes()).map(|(&c, &(a, v))| (c, a, v)));
+                }
+                pl.play()?;
+                w.extend(pl.write_cycles().iter().zip(pl.writes()).map(|(&c, &(a, v))| (c, a, v)));
+                frames.push(w.iter().map(|&(c, a, v)| ((c - t) as u32, a, v)).collect());
+                queue.extend(w);
+            }
+            play_queued(synth, &mut queue, end);
+            synth.render(chunk);
+        }
+    }
+    Ok(Rendered { samples: out, frames })
 }
 
 #[cfg(test)]
