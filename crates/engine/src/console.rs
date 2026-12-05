@@ -11,7 +11,7 @@ use chip::player::{Player, TickHook};
 /// Our engine with `song` compiled over the next `frames` frame ticks
 /// `player` will make (set up and started as it will play: its tempo, loop,
 /// channel controls, mute and solo), the transport stopped after
-/// `stop_at` output samples (a multiple of 64) if given. The player plays
+/// `stop_at` output samples if given. The player plays
 /// through it from its next tick when given it (`Player::console`). Refused
 /// for a song with no console notes.
 pub fn build(player: &Player, song: &Song, frames: usize, stop_at: Option<usize>) -> Result<Console, CompileError> {
@@ -51,8 +51,10 @@ fn trace_stopping(p: &mut Player, song: &Song, frames: usize, stop_at: usize, ti
         if done == stop_at {
             p.stop();
         }
-        p.render_with(song, &mut buf, &mut Hook(ticks));
-        done += buf.len();
+        // Up to the stop exactly (T49b: the game export stops on any sample).
+        let n = if done < stop_at { (stop_at - done).min(buf.len()) } else { buf.len() };
+        p.render_with(song, &mut buf[..n], &mut Hook(ticks));
+        done += n;
     }
     ticks.truncate(frames);
 }
