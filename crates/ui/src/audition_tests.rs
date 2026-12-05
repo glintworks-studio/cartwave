@@ -35,10 +35,7 @@ fn model_in_its_own_process() {
     if std::env::var_os(CHILD).is_none() {
         return;
     }
-    let mut cx = Context::new();
-    // The window's state, which a window backend would put there.
-    cx.windows.entry(Entity::root()).or_default();
-    crate::build_ui(&mut cx);
+    let mut cx = crate::headless::app();
     let mut em = EventManager::new();
     // One event, delivered before the next is sent. No `Tick`: what is
     // pending afterwards is what the next tick starts.

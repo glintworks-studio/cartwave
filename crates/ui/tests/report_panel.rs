@@ -42,14 +42,7 @@ impl App {
             std::env::set_var("CARTWAVE_DATA_DIR", &dir);
             std::env::set_var("CARTWAVE_AUDIO", "0");
         });
-        let mut cx = Context::new();
-        // Vizia's own layout and theme, as `Application::new` adds them before
-        // the app's stylesheet: without them a ScrollView's two Scrollbars have
-        // no size or `display: none` rule and each covers the whole list, so a
-        // press on a row's button landed on a scroll bar (T58b).
-        cx.add_built_in_styles();
-        cx.windows.insert(Entity::root(), WindowState::default());
-        ui::build_ui(&mut cx);
+        let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         let mut cx = BackendContext::new(cx);
         cx.add_main_window(Entity::root(), &WindowDescription::new().with_inner_size(W as u32, H as u32), 1.0);

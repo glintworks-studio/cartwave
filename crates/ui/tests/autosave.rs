@@ -18,9 +18,7 @@ use ui::state::MenuAction;
 use ui::views::modal::FilterPick;
 use ui::AppEvent;
 use vizia::backend::BackendContext;
-use vizia::context::WindowState;
 use vizia::events::EventManager;
-use vizia::prelude::{Context, Entity, GenerationalId};
 
 /// The autosave interval the test sets (ms).
 const INTERVAL_MS: u64 = 1;
@@ -39,10 +37,7 @@ struct App {
 
 impl App {
     fn new(dir: &Path) -> Self {
-        let mut cx = Context::new();
-        // The root window's bookkeeping (a windowing backend adds it).
-        cx.windows.insert(Entity::root(), WindowState::default());
-        ui::build_ui(&mut cx);
+        let cx = ui::headless::app();
         let recovery = file::Recovery::new().expect("a data folder").file();
         assert!(recovery.starts_with(dir), "the test's own data folder");
         Self { cx: BackendContext::new(cx), events: EventManager::new(), recovery, slowest: Duration::ZERO }

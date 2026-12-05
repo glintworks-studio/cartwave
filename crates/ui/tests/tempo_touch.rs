@@ -19,9 +19,7 @@ impl App {
         let dir = std::env::temp_dir().join(format!("cartwave-tempo-{}", std::process::id()));
         std::env::set_var("CARTWAVE_DATA_DIR", &dir);
         std::env::set_var("CARTWAVE_AUDIO", "0");
-        let mut cx = Context::new();
-        cx.windows.insert(Entity::root(), WindowState::default());
-        ui::build_ui(&mut cx);
+        let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         let mut app = App { cx, ev: EventManager::new(), s };
         app.send(AppEvent::SetBpm(150.0));

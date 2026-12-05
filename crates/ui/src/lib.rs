@@ -8,6 +8,7 @@ pub mod bank;
 pub mod checker;
 pub mod collections;
 pub mod dev;
+pub mod headless;
 pub mod hover;
 pub mod preset_ui;
 pub mod draw_hold;

@@ -67,10 +67,7 @@ const IDS: [&str; 13] = [
 
 impl App {
     fn new() -> App {
-        let mut cx = Context::new();
-        // The window's state, which a window backend would put there.
-        cx.windows.entry(Entity::root()).or_default();
-        crate::build_ui(&mut cx);
+        let cx = crate::headless::app();
         App { cx: BackendContext::new(cx), ev: EventManager::new() }
     }
 
