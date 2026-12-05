@@ -327,7 +327,7 @@ and 2,499 bytes for the 2A03 build):**
 
 | | 2A03 song | + VRC6 |
 |---|---|---|
-| Engine code with every feature | ≤ 3,000 bytes | ≤ 3,200 bytes |
+| Engine code with every feature | ≤ 3,000 bytes | ≤ 3,600 bytes (2026-12-04; was 3,200) |
 | RAM | ≤ 16 zero page, ≤ 160 other | ≤ 16, ≤ 200 |
 | CPU per frame, average | ≤ 1,500 cycles | ≤ 3,000 |
 | CPU per frame, peak | ≤ 3,000 cycles | ≤ 6,000 |

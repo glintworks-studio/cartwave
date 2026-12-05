@@ -641,9 +641,9 @@ fn vrc6_power_up_tails_mute_and_a_missing_chip() {
 #[test]
 fn the_vrc6_engine_fits_its_budgets() {
     let e = engine::build_for(true);
-    // Spec §6.3, + VRC6: engine code ≤ 3,200 bytes, ≤ 16 zero page, ≤ 200 RAM.
+    // Spec §6.3, + VRC6: engine code ≤ 3,600 bytes (the owner, 2026-12-04), ≤ 16 zero page, ≤ 200 RAM.
     std::println!("VRC6 build: {} bytes of code, {} of RAM", e.code().len(), e.ram_bytes());
-    assert!(e.code().len() <= 3200, "{} bytes", e.code().len());
+    assert!(e.code().len() <= 3600, "{} bytes", e.code().len());
     assert!(e.ram_bytes() <= 200);
     const { assert!(engine::RAM_BYTES_VRC6 <= 200) };
     // All eight lanes busy with macros every frame: the per-frame cost.
