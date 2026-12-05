@@ -195,7 +195,7 @@ pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (
         t.pan = l.pan;
         t.unison = l.unison.voices;
         t.detune = l.unison.detune;
-        t.drift = l.unison.drift;
+        t.drift = if crate::params::has_drift(l.voice) { l.unison.drift } else { 0 }; // T81: no Drift on the noise or the DPCM, so no K-06 for it
         let owner = AutoOwner::Track(l.id);
         for id in a.automation.automated(owner) {
             // T58b: only what the track plays. A channel track has no fader
