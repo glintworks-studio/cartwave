@@ -354,7 +354,7 @@ pub fn build(cx: &mut Context, s: Signals) {
             .position_type(PositionType::Absolute)
             .left(Stretch(1.0))
             .right(Stretch(1.0))
-            .top(Pixels(crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
+            .top(Pixels(crate::menubar::height() + crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
             super::dialog::frame(panel);
         });
     });
