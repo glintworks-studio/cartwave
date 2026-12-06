@@ -737,9 +737,16 @@ impl PianoRoll {
                                 .map(|n| n.id)
                         })
                     });
-                    if let Some(id) = under.filter(|id| !targets.contains(id)) {
-                        targets.push(id);
+                    // Painting (BA2, PR-54): each note keeps the value the
+                    // pointer had when it crossed it; only the note under the
+                    // pointer follows it now (was: every note passed over).
+                    if let Some(id) = under {
+                        if !targets.contains(&id) {
+                            targets.push(id);
+                        }
+                        self.edit(cid, |c| notes::set_volume(&mut c.notes, &[id], Some(v)));
                     }
+                    return;
                 }
                 let targets = targets.clone();
                 self.edit(cid, |c| notes::set_volume(&mut c.notes, &targets, Some(v)));
