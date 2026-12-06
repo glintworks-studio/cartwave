@@ -641,8 +641,8 @@ pub enum AppEvent {
     RenameSubmit(edit::RenameTarget, String),
     RenameCancel,
     OpenRename(edit::RenameTarget),
-    /// A track header was clicked (T1; `true`: Shift / Ctrl adds).
-    SelectTrack(usize, bool),
+    /// A track header was clicked (T1): Shift ranges, Ctrl / Cmd adds.
+    SelectTrack(usize, edit::TrackPick),
     /// A header dragged to another place (T4): from, to.
     MoveTrack(usize, usize),
     /// The Main track's fader (dB).
@@ -1065,7 +1065,7 @@ impl Model for AppState {
             }
             AppEvent::RenameCancel => self.s.rename.set(None),
             AppEvent::OpenRename(t) => self.open_rename(*t),
-            AppEvent::SelectTrack(l, add) => self.select_track(*l, *add),
+            AppEvent::SelectTrack(l, pick) => self.select_track(*l, *pick),
             AppEvent::MoveTrack(from, to) => self.move_track(*from, *to),
             AppEvent::SetMasterDb(db) => {
                 let db = if *db == f32::NEG_INFINITY { *db } else { db.clamp(state::VOL_DB_MIN_TYPED, state::VOL_DB_MAX) };

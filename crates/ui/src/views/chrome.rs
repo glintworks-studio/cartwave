@@ -1346,7 +1346,7 @@ impl View for TrackRow {
                 WindowEvent::MouseDown(MouseButton::Left) => {
                     let m = *cx.modifiers();
                     cx.emit(AppEvent::EditorFocus(crate::shortcuts::Ctx::Arrangement));
-                    cx.emit(AppEvent::SelectTrack(self.lane, m.shift() || crate::input::command(&m)));
+                    cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::from_mods(m.shift(), crate::input::command(&m))));
                     // A click on a track header shows its Device view (PB §3.1).
                     cx.emit(AppEvent::ShowDevice);
                     // Keys (Delete, Ctrl+D, Ctrl+R) now act on the track: take the
@@ -1375,7 +1375,7 @@ impl View for TrackRow {
                         let b = cx.bounds();
                         let l = self.s.header.get_untracked();
                         let br = badge_rect(&l, &badge_of(&self.s, self.lane), 1.0);
-                        cx.emit(AppEvent::SelectTrack(self.lane, false));
+                        cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
                         cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::Badge(self.lane), b.x / sc + br.left, b.y / sc + br.bottom + 2.0));
                     }
                     meta.consume();
@@ -1404,7 +1404,7 @@ impl View for TrackRow {
                         meta.consume();
                         return;
                     }
-                    cx.emit(AppEvent::SelectTrack(self.lane, false));
+                    cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
                     let s = cx.scale_factor();
                     cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::Track(self.lane), cx.mouse().cursor_x / s, cx.mouse().cursor_y / s));
                     meta.consume();

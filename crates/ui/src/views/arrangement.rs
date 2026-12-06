@@ -696,7 +696,9 @@ impl Arrangement {
         self.hover = hit;
         let icon = match hit {
             Some((_, Zone::LeftEdge | Zone::RightEdge)) => CursorIcon::EwResize,
-            _ => CursorIcon::Default,
+            // A hand over the body, as over a note in the piano roll: it moves.
+            Some((_, Zone::Body)) => CursorIcon::Grab,
+            None => CursorIcon::Default,
         };
         self.set_cursor(cx, icon);
     }

@@ -45,7 +45,7 @@ impl App {
                 *a.automation.edit(&(app.owner, id.to_string())) = Envelope::new(vec![Pt::new(0, 1.0), Pt::new(3840, 2.0)]);
             }
         });
-        app.send(AppEvent::SelectTrack(app.lane, false));
+        app.send(AppEvent::SelectTrack(app.lane, ui::edit::TrackPick::Only));
         app.send(AppEvent::Commit);
         assert_eq!(app.overridden(), Vec::<String>::new(), "nothing touched yet");
         app
@@ -461,7 +461,7 @@ fn measured_a_shared_instrument_overrides_the_selected_track_only() {
             *a.automation.edit(&(owner, "macro.vibrato".into())) = Envelope::new(vec![Pt::new(0, 40.0), Pt::new(3840, 80.0)]);
         }
     });
-    app.send(AppEvent::SelectTrack(a0, false));
+    app.send(AppEvent::SelectTrack(a0, ui::edit::TrackPick::Only));
     app.send(AppEvent::Commit);
     let (a_was, b_was) = (app.bits(a0), app.bits(b));
     app.send(AppEvent::EditMacro { inst: app.inst(), which: 0, step: 0, value: 2 });

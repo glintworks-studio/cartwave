@@ -839,7 +839,7 @@ impl View for Strip {
                 let p = local(cx);
                 let p = (p.0 - INSET, p.1 - INSET);
                 if !self.main() {
-                    cx.emit(AppEvent::SelectTrack(self.lane, false));
+                    cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
                 }
                 match self.part_at(p) {
                     Part::Knob => {

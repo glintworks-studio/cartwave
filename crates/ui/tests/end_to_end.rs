@@ -262,7 +262,7 @@ fn end_to_end(target: Target, name: &str) -> Hashes {
     }
     for k in more {
         let last = app.lanes().len() - 1;
-        app.send(AppEvent::SelectTrack(last, false));
+        app.send(AppEvent::SelectTrack(last, ui::edit::TrackPick::Only));
         let ki = VoiceKind::ALL.iter().position(|x| *x == k).unwrap() as u8;
         app.send(AppEvent::MenuCmd(Cmd::InsertTrackKind(ki)));
     }

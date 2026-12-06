@@ -342,7 +342,7 @@ impl AppState {
         if j.lane >= self.s.arrangement.with_untracked(|a| a.lanes.len()) {
             return;
         }
-        self.select_track(j.lane, false);
+        self.select_track(j.lane, crate::edit::TrackPick::Only);
         if j.strip {
             cx.emit(crate::AppEvent::ShowMixer(true));
             return;

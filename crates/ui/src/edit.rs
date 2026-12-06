@@ -580,21 +580,14 @@ impl AppState {
         if !(0..n).contains(&l) {
             return;
         }
-        self.select_track(l as usize, false);
+        self.select_track(l as usize, TrackPick::Only);
     }
 
-    /// T1: a click on a track header (Shift / Ctrl adds or removes it).
-    pub(crate) fn select_track(&mut self, lane: usize, add: bool) {
+    /// T1: a click on a track header. Shift selects the range from the
+    /// first selected track to this one (Live); Ctrl / Cmd adds or removes it.
+    pub(crate) fn select_track(&mut self, lane: usize, pick: TrackPick) {
         self.s.arrangement.update(|a| {
-            if add {
-                if let Some(i) = a.track_sel.iter().position(|l| *l == lane) {
-                    a.track_sel.remove(i);
-                } else {
-                    a.track_sel.push(lane);
-                }
-            } else {
-                a.track_sel = vec![lane];
-            }
+            a.track_sel = pick_tracks(&a.track_sel, lane, pick);
             a.selection.clear();
             a.insert.1 = lane;
         });
@@ -656,7 +649,7 @@ impl AppState {
                     }
                 });
                 if what == Field::Name {
-                    self.select_track(lane, false);
+                    self.select_track(lane, TrackPick::Only);
                 }
                 let fw = if what == Field::Name { w } else { RENAME_VALUE_W.max(w) };
                 RenameSpec { target, x: x + (w - fw) * 0.5, y: y + (h - RENAME_H) * 0.5, w: fw, text }
@@ -665,7 +658,7 @@ impl AppState {
                 let Some(row) = crate::views::browser::lane_row(lane) else { return };
                 let s = self.scale;
                 let name = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| l.name.clone())).unwrap_or_default();
-                self.select_track(lane, false);
+                self.select_track(lane, TrackPick::Only);
                 // Over the number and name (its column moves with the layout).
                 let l = self.s.header.get_untracked();
                 let x = if l.mirrored() { l.name_x() - RENAME_INSET } else { l.number_x() - (crate::views::header_layout::NUMBER_X - RENAME_TRACK_X) };
@@ -1316,6 +1309,84 @@ impl AppState {
             let shown = self.s.arrangement.with_untracked(|a| a.auto_lanes(lane));
             eprintln!("dev: automation lanes track {lane} {shown:?}");
         }
+    }
+}
+
+/// How a click on a track header changes the track selection (T1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackPick {
+    /// A plain click: this track alone.
+    Only,
+    /// Ctrl / Cmd: adds it, or takes it out.
+    Toggle,
+    /// Shift: the tracks from the anchor (the first selected) to this one.
+    Range,
+}
+
+impl TrackPick {
+    pub(crate) fn from_mods(shift: bool, command: bool) -> Self {
+        if shift {
+            TrackPick::Range
+        } else if command {
+            TrackPick::Toggle
+        } else {
+            TrackPick::Only
+        }
+    }
+}
+
+/// The track selection after a header click on `lane`. The anchor (the
+/// first entry) stays first, so a second Shift-click re-ranges from it.
+pub(crate) fn pick_tracks(sel: &[usize], lane: usize, pick: TrackPick) -> Vec<usize> {
+    match pick {
+        TrackPick::Only => vec![lane],
+        TrackPick::Toggle => {
+            let mut v = sel.to_vec();
+            if let Some(i) = v.iter().position(|l| *l == lane) {
+                v.remove(i);
+            } else {
+                v.push(lane);
+            }
+            v
+        }
+        TrackPick::Range => {
+            let Some(&anchor) = sel.first() else { return vec![lane] };
+            let mut v = vec![anchor];
+            if lane > anchor {
+                v.extend(anchor + 1..=lane);
+            } else {
+                v.extend((lane..anchor).rev());
+            }
+            v
+        }
+    }
+}
+
+#[cfg(test)]
+mod track_pick_tests {
+    use super::*;
+
+    #[test]
+    fn shift_click_selects_the_range_between() {
+        assert_eq!(pick_tracks(&[0], 2, TrackPick::Range), vec![0, 1, 2]);
+        assert_eq!(pick_tracks(&[3], 1, TrackPick::Range), vec![3, 2, 1]);
+        // A second Shift-click re-ranges from the same anchor.
+        assert_eq!(pick_tracks(&[3, 2, 1], 4, TrackPick::Range), vec![3, 4]);
+        assert_eq!(pick_tracks(&[], 2, TrackPick::Range), vec![2]);
+    }
+
+    #[test]
+    fn ctrl_click_adds_or_removes_one() {
+        assert_eq!(pick_tracks(&[0, 1, 2], 4, TrackPick::Toggle), vec![0, 1, 2, 4]);
+        assert_eq!(pick_tracks(&[0, 1, 2], 1, TrackPick::Toggle), vec![0, 2]);
+        assert_eq!(pick_tracks(&[0, 1], 5, TrackPick::Only), vec![5]);
+    }
+
+    #[test]
+    fn shift_wins_over_ctrl() {
+        assert_eq!(TrackPick::from_mods(true, true), TrackPick::Range);
+        assert_eq!(TrackPick::from_mods(false, true), TrackPick::Toggle);
+        assert_eq!(TrackPick::from_mods(false, false), TrackPick::Only);
     }
 }
 

@@ -56,7 +56,7 @@ impl App {
                 i.inst.duty = Seq::default();
             }
         });
-        app.send(AppEvent::SelectTrack(app.lane, false));
+        app.send(AppEvent::SelectTrack(app.lane, ui::edit::TrackPick::Only));
         app.s.dial_state.set(Default::default());
         app.send(AppEvent::Commit);
         app
