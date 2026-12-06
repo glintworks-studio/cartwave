@@ -1291,10 +1291,12 @@ impl PianoRoll {
                 let dir: i64 = if action == Action::NudgeRight { 1 } else { -1 };
                 self.edit(cid, |c| {
                     let mut next = c.next_note_id;
-                    let max = c.notes.iter().filter(|n| sel.contains(&n.id)).map(|n| n.start).max().unwrap_or(0) as i64;
+                    // The selection's end (BA2, PR-50: was its last start, so
+                    // → pushed the last note's tail past the clip's end).
+                    let max = c.notes.iter().filter(|n| sel.contains(&n.id)).map(|n| n.end()).max().unwrap_or(0) as i64;
                     let dt = dir * p.grid.ticks() as i64;
-                    // Don't push notes past the clip end (they'd vanish).
-                    if max + dt < clip_len as i64 {
+                    // Don't push notes past the clip end (they'd be cut or vanish).
+                    if dir < 0 || max + dt <= clip_len as i64 {
                         notes::nudge(&mut c.notes, &sel, dt, &mut next);
                     }
                     c.next_note_id = next;
