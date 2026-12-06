@@ -214,6 +214,7 @@ impl View for Overview {
                         let mut v = d.view(dy, d.anchor_x);
                         v.scroll_ticks = (d.anchor_tick + dx_ticks - d.anchor_x as f64 / v.px_per_tick).max(0.0);
                         self.s.arrangement.update(|a| a.view = v);
+                        self.s.follow_paused.set_if_changed(true);
                         cx.emit(WindowEvent::SetCursor(CursorIcon::AllScroll));
                     }
                 } else {
@@ -233,6 +234,13 @@ impl View for Overview {
             }
             WindowEvent::MouseDoubleClick(MouseButton::Left) => {
                 cx.emit(AppEvent::Run(crate::shortcuts::Action::ZoomToFit));
+                meta.consume();
+            }
+            // AR-13: the wheel scrolls (and Ctrl / Cmd zooms, around the
+            // view's centre) as over the lanes.
+            WindowEvent::MouseScroll(sx, sy) => {
+                let x = self.s.arrangement.with_untracked(|a| a.view_w as f64 * 0.5);
+                super::arrangement::wheel(cx, &self.s, x, (*sx, *sy), false);
                 meta.consume();
             }
             WindowEvent::MouseLeave if self.drag.is_none() => {

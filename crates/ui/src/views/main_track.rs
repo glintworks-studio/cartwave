@@ -387,6 +387,12 @@ impl View for MainLane {
                 cx.needs_redraw();
                 meta.consume();
             }
+            // AR-13: the wheel scrolls (and Ctrl / Cmd zooms) as over the lanes.
+            WindowEvent::MouseScroll(sx, sy) => {
+                let (x, _) = Self::local(cx);
+                super::arrangement::wheel(cx, &s, x as f64, (*sx, *sy), true);
+                meta.consume();
+            }
             WindowEvent::MouseDoubleClick(MouseButton::Left) => {
                 let lanes = self.lanes();
                 let (x, y) = Self::local(cx);

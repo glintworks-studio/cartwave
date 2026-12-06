@@ -134,10 +134,10 @@ pub const RULER_HELP: &str = "Ruler: click to place the playhead · drag up or d
 
 /// Picks a bar-label step so labels never collide.
 pub fn label_step(px_per_bar: f64) -> u32 {
-    [1u32, 2, 4, 8, 16]
+    [1u32, 2, 4, 8, 16, 32, 64]
         .into_iter()
         .find(|n| px_per_bar * *n as f64 >= 44.0)
-        .unwrap_or(32)
+        .unwrap_or(128)
 }
 
 impl View for Ruler {
@@ -199,10 +199,18 @@ impl View for Ruler {
                     // it sideways; up and down zoom around it.
                     let v = d.view(win.1 - d.press.1, win.0 - b.x / s);
                     self.s.arrangement.update(|a| a.view = v);
+                    self.s.follow_paused.set_if_changed(true);
                     cx.emit(WindowEvent::SetCursor(CursorIcon::ZoomIn));
                 }
             }
             WindowEvent::MouseMove(_, _) if self.brace.is_some() => self.drag_brace(cx),
+            // AR-13: the wheel scrolls (and Ctrl / Cmd zooms) as over the lanes.
+            WindowEvent::MouseScroll(sx, sy) => {
+                let b = cx.bounds();
+                let x = (cx.mouse().cursor_x - b.x) / cx.scale_factor();
+                super::arrangement::wheel(cx, &self.s, x as f64, (*sx, *sy), false);
+                meta.consume();
+            }
             WindowEvent::MouseMove(_, _) => {
                 let (icon, help) = match self.brace_at(cx) {
                     Some(BracePart::Start | BracePart::End) => (CursorIcon::EwResize, "Loop brace: drag an end to resize · double-click to switch the loop"),
@@ -340,7 +348,11 @@ fn draw_static(
     let minor_ink = gfx::fill(RULER_TICK_MINOR);
     let ticks_bottom = rect.bottom - hl;
     let six_px = ppb as f32 / 16.0;
+    let bar_step = super::lane_grid::bar_step(ppb) as i64;
     for bar in first_bar.max(0)..first_bar + bars_visible {
+        if bar % bar_step != 0 {
+            continue;
+        }
         let x = (rect.left + view.tick_to_x((bar as u32 * TICKS_PER_BAR) as f64) as f32 * s).round();
         let major = (bar as u32).is_multiple_of(step);
         if major {

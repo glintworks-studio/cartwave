@@ -129,6 +129,9 @@ pub enum Action {
     ZoomToFit,
     /// W (P2-R: Optimize Arrangement Width): the whole song in view; again goes back.
     FitSong,
+    /// H (AR-24, Live's Optimize Arrangement Height): the tracks share the
+    /// height, never under the smallest row; again goes back.
+    FitTracks,
     /// Piano roll, W and H (BA2; Live's Fit Content to View Width / Height):
     /// all the notes across the width; their pitch range down the height.
     FitWidth,
@@ -297,6 +300,8 @@ pub static TABLE: &[Shortcut] = &[
     sc!(ZoomToFit, "view.zoom_fit", "Zoom to Fit", "View", &[], &[], ARR),
     // Polish 2 §7.2: W fits the whole song (the manual's Optimize Arrangement Width).
     sc!(FitSong, "view.fit_song", "Fit the Whole Song", "View", &[k(Code::KeyW)], &[k(Code::KeyW)], ARR),
+    // AR-24: H fits the tracks to the height (Optimize Arrangement Height).
+    sc!(FitTracks, "view.fit_tracks", "Fit the Tracks to the Height", "View", &[k(Code::KeyH)], &[k(Code::KeyH)], ARR),
     // BA2: the piano roll's fit and scroll keys (Live's MIDI Note Editor keys).
     sc!(FitWidth, "view.fit_width", "Fit the Notes to the Width", "View", &[k(Code::KeyW)], &[k(Code::KeyW)], PIANO),
     sc!(FitHeight, "view.fit_height", "Fit the Notes to the Height", "View", &[k(Code::KeyH)], &[k(Code::KeyH)], PIANO),

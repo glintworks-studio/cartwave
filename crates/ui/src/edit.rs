@@ -251,6 +251,7 @@ impl AppState {
             Action::Consolidate => self.consolidate(),
             Action::Rename => self.rename_selected(),
             Action::ZoomIn | Action::ZoomOut | Action::ZoomToSelection | Action::ZoomBack | Action::ZoomToFit | Action::FitSong => self.zoom(a),
+            Action::FitTracks => self.fit_tracks(),
             Action::GridNarrow | Action::GridWiden | Action::GridTriplet | Action::GridSnap | Action::GridAdaptive => self.grid_cmd(a),
             Action::DrawMode => {
                 self.draw_hold = Default::default();
@@ -527,6 +528,36 @@ impl AppState {
                 }
             }
         }
+    }
+
+    /// H (AR-24, Live's Optimize Arrangement Height): every track the same
+    /// height, as tall as lets them all fit the lanes' height (between the
+    /// smallest and the tallest row); pressed again (nothing changed since),
+    /// the heights before.
+    fn fit_tracks(&mut self) {
+        let now: Vec<f32> = self.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.height).collect());
+        if now.is_empty() {
+            return;
+        }
+        let back = self.rows_back.take().filter(|(fitted, _)| *fitted == now).map(|(_, before)| before);
+        let going_back = back.is_some();
+        let to = back.unwrap_or_else(|| {
+            let extra = self.s.arrangement.with_untracked(|a| a.lanes_height()) - now.iter().sum::<f32>();
+            vec![state::fit_row_h(self.lane_viewport_h() - extra, now.len()); now.len()]
+        });
+        if to == now {
+            return;
+        }
+        self.s.arrangement.update(|a| {
+            for (l, h) in a.lanes.iter_mut().zip(&to) {
+                l.height = *h;
+            }
+        });
+        if !going_back {
+            self.rows_back = Some((to, now));
+        }
+        self.clamp_lane_scroll();
+        self.commit();
     }
 
     /// The end of "the whole song": the last clip or the loop end, at least four bars.

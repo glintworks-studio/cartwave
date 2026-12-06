@@ -849,6 +849,9 @@ impl Arrangement {
         let pos = if d.axis == Axis::H { x } else { y };
         let v = (d.start + (pos - d.press) as f64 * d.units_per_px).max(0.0);
         self.set_scroll(cx, d.axis, v);
+        if d.axis == Axis::H {
+            self.s.follow_paused.set_if_changed(true);
+        }
     }
 
     /// Hover over a scrollbar; returns true while the mouse is on one.
@@ -1041,30 +1044,7 @@ impl View for Arrangement {
             }
             WindowEvent::MouseScroll(sx, sy) => {
                 let (mx, _) = self.local_mouse(cx);
-                let zoom = crate::input::zoom_wheel(cx.modifiers());
-                let (sx, sy) = (*sx, *sy);
-                // Lanes overflowing (piano roll open): the wheel scrolls them
-                // vertically; Shift-wheel scrolls in time.
-                let overflow = self.s.lane_scroll_max.get_untracked() > 0.0;
-                if overflow && !zoom && !cx.modifiers().shift() && sy != 0.0 {
-                    cx.emit(crate::AppEvent::ScrollLanes(-sy * LANE_SCROLL_PER_NOTCH));
-                    meta.consume();
-                    return;
-                }
-                self.s.arrangement.update(|a| {
-                    if zoom {
-                        a.view.zoom_at(mx as f64, 1.15f64.powf(sy as f64));
-                    } else {
-                        // Vertical wheel scrolls horizontally: all lanes fit on screen.
-                        // A sideways wheel or swipe arrives with winit's sign
-                        // (positive: left), the same as the piano roll's (BA1), so
-                        // both deltas are negated: right / down moves later.
-                        const SCROLL_PX_PER_NOTCH: f64 = 60.0;
-                        let px = -(sx as f64 + sy as f64) * SCROLL_PX_PER_NOTCH;
-                        a.view.scroll_ticks =
-                            (a.view.scroll_ticks + a.view.px_to_ticks(px)).max(0.0);
-                    }
-                });
+                wheel(cx, &self.s, mx as f64, (*sx, *sy), true);
                 meta.consume();
             }
             WindowEvent::KeyDown(..) if self.s.dialog_open() => {}
@@ -1587,6 +1567,42 @@ const GUIDE_TEXT_PX: f32 = 13.0;
 
 /// Lane scroll per wheel notch (logical px).
 pub const LANE_SCROLL_PER_NOTCH: f32 = 60.0;
+
+/// Time scroll per wheel notch over the arrangement (logical px).
+const SCROLL_PX_PER_NOTCH: f64 = 60.0;
+
+/// The wheel over the arrangement: the lanes, and as over them (AR-13) the
+/// ruler, the Overview and the Main row. Ctrl / Cmd + wheel zooms around `x`
+/// (the pointer, in lane px); otherwise the wheel scrolls in time, or the
+/// tracks when `rows` and they overflow (Shift: in time anyway). A scroll by
+/// hand pauses Follow until playback starts or stops (AR-65, as Live does).
+pub fn wheel(cx: &mut EventContext, s: &Signals, x: f64, (sx, sy): (f32, f32), rows: bool) {
+    let zoom = crate::input::zoom_wheel(cx.modifiers());
+    let overflow = s.lane_scroll_max.get_untracked() > 0.0;
+    if rows && overflow && !zoom && !cx.modifiers().shift() && sy != 0.0 {
+        cx.emit(crate::AppEvent::ScrollLanes(-sy * LANE_SCROLL_PER_NOTCH));
+        return;
+    }
+    if sx == 0.0 && sy == 0.0 {
+        return;
+    }
+    s.arrangement.update(|a| scroll_view(&mut a.view, x, (sx, sy), zoom));
+    s.follow_paused.set_if_changed(true);
+}
+
+/// What one wheel event does to the arrangement's view (see `wheel`).
+pub fn scroll_view(view: &mut state::Viewport, x: f64, (sx, sy): (f32, f32), zoom: bool) {
+    if zoom {
+        view.zoom_at(x, 1.15f64.powf(sy as f64));
+    } else {
+        // Vertical wheel scrolls horizontally: all lanes fit on screen.
+        // A sideways wheel or swipe arrives with winit's sign (positive:
+        // left), the same as the piano roll's (BA1), so both deltas are
+        // negated: right / down moves later.
+        let px = -(sx as f64 + sy as f64) * SCROLL_PX_PER_NOTCH;
+        view.scroll_ticks = (view.scroll_ticks + view.px_to_ticks(px)).max(0.0);
+    }
+}
 
 // ───────────────────────────── Track headers ─────────────────────────────
 

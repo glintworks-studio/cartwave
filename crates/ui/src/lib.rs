@@ -56,6 +56,8 @@ pub mod target;
 pub mod tempo;
 pub mod testing;
 #[cfg(test)]
+mod arr_view_tests;
+#[cfg(test)]
 mod audition_tests;
 #[cfg(test)]
 mod barfit_tests;
@@ -154,6 +156,10 @@ pub struct Signals {
     /// lanes fit).
     pub lane_scroll: Signal<f32>,
     pub lane_scroll_max: Signal<f32>,
+    /// A hand scroll of the arrangement paused Follow (AR-65): the view
+    /// stays where it was put until playback starts or stops, or Follow is
+    /// switched (as Live does).
+    pub follow_paused: Signal<bool>,
     /// Arrangement time selection (drag across empty lane space).
     pub time_sel: Signal<Option<TimeSel>>,
     /// The open context menu, if any.
@@ -281,6 +287,8 @@ pub struct AppState {
     pane_before_full: Option<f32>,
     /// `frame_count` of the presented frame the model was last advanced after.
     last_frame_advanced: u64,
+    /// Whether the transport was playing at the last frame (AR-65).
+    was_playing: bool,
     /// The animation pump and whether it currently runs at the fast rate.
     pump: Timer,
     pump_fast: bool,
@@ -400,6 +408,8 @@ pub struct AppState {
     clip_board: Option<state::ClipBoard>,
     /// Earlier arrangement zooms, for X (R31).
     zoom_back: Vec<Viewport>,
+    /// H (AR-24): the row heights it set, and those before, for H again.
+    rows_back: Option<(Vec<f32>, Vec<f32>)>,
     /// Where playback last stopped (Shift+Space continues there, R137).
     stop_point: f64,
     /// The rename field's text as typed.
@@ -1149,7 +1159,10 @@ impl Model for AppState {
             AppEvent::OpenPiano(id) => self.open_piano(*id),
             AppEvent::ClosePiano => self.close_piano(),
             AppEvent::CyclePianoGrid => self.s.piano.update(|p| p.grid = p.grid.next()),
-            AppEvent::TogglePianoFollow => self.s.piano.update(|p| p.follow = !p.follow),
+            AppEvent::TogglePianoFollow => {
+                self.s.piano.update(|p| p.follow = !p.follow);
+                self.s.follow_paused.set_if_changed(false);
+            }
             AppEvent::ToggleLoopClip => {
                 self.s.piano.update(|p| p.loop_clip = !p.loop_clip);
                 self.sync_loop();
@@ -1489,6 +1502,11 @@ impl AppState {
         self.last_frame_advanced = ft.frame_count;
 
         let mut tr = self.s.transport.get_untracked();
+        // Playback starting or stopping ends a Follow paused by hand (AR-65).
+        if tr.playing != self.was_playing {
+            self.was_playing = tr.playing;
+            self.s.follow_paused.set_if_changed(false);
+        }
         if tr.playing {
             // The audio clock is the master: show what will be heard when this
             // frame reaches the screen (the next vblank after the last
@@ -2727,6 +2745,7 @@ pub fn build_ui(cx: &mut Context) {
         piano_pane_h: Signal::new(PIANO_PANE_DEFAULT),
         lane_scroll: Signal::new(0.0),
         lane_scroll_max: Signal::new(0.0),
+        follow_paused: Signal::new(false),
         time_sel: Signal::new(None),
         menu: Signal::new(None),
         menubar: Signal::new(menubar::Nav::default()),
@@ -2785,6 +2804,7 @@ pub fn build_ui(cx: &mut Context) {
         last_tick: None,
         pane_before_full: None,
         last_frame_advanced: 0,
+        was_playing: false,
         pump: timer,
         pump_fast: true,
         last_activity: Instant::now(),
@@ -2865,6 +2885,7 @@ pub fn build_ui(cx: &mut Context) {
         audio_switch: None,
         clip_board: None,
         zoom_back: Vec::new(),
+        rows_back: None,
         stop_point: 0.0,
         rename_text: String::new(),
         preset_rename_at: (0.0, 0.0),
@@ -4239,8 +4260,9 @@ impl AppState {
     /// Pages the piano roll along with the playhead while playing.
     fn follow_playhead(&mut self, playhead: f64) {
         let p = self.s.piano.get_untracked();
-        // The arrangement pages along too (F-32: one Follow for both editors).
-        if p.follow {
+        // The arrangement pages along too (F-32: one Follow for both editors),
+        // unless a hand scroll paused it (AR-65).
+        if p.follow && !self.s.follow_paused.get_untracked() {
             let (v, w) = self.s.arrangement.with_untracked(|a| (a.view, a.view_w as f64));
             let x = v.tick_to_x(playhead);
             if x < 0.0 || x > w * 0.95 {
@@ -4704,6 +4726,7 @@ impl AppState {
             Set::Follow(f) => {
                 st.follow_playhead = f;
                 self.s.piano.update(|p| p.follow = f);
+                self.s.follow_paused.set_if_changed(false);
             }
             Set::AutoTrackColours(b) => st.auto_track_colours = b,
             Set::ReducedAutoColours(b) => st.reduced_auto_colours = b,
@@ -4922,6 +4945,7 @@ impl AppState {
             | Action::ZoomBack
             | Action::ZoomToFit
             | Action::FitSong
+            | Action::FitTracks
             | Action::DrawMode
             | Action::GridNarrow
             | Action::GridWiden

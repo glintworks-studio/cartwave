@@ -268,6 +268,13 @@ pub fn clamp_row_h(h: f32) -> f32 {
     ((h / ROW_H_STEP).round() * ROW_H_STEP).clamp(ROW_H_MIN, ROW_H_MAX)
 }
 
+/// The row height (a whole step) that lets `n` rows, each with its hairline,
+/// fit `space` logical px; never under `ROW_H_MIN` nor over `ROW_H_MAX`.
+pub fn fit_row_h(space: f32, n: usize) -> f32 {
+    let h = space / n.max(1) as f32 - ROW_HAIRLINE;
+    ((h / ROW_H_STEP).floor() * ROW_H_STEP).clamp(ROW_H_MIN, ROW_H_MAX)
+}
+
 /// The volume fader's scale (polish 2 §3): position `(dB + 48) / 54`,
 /// −inf at the bottom, +6 dB of headroom at the top.
 pub const VOL_DB_MAX: f32 = 6.0;
@@ -532,7 +539,9 @@ impl Default for Viewport {
 }
 
 impl Viewport {
-    pub const MIN_PX_PER_BAR: f64 = 24.0;
+    /// Far enough out for a long song to fit a narrow window (AR-20, AR-23:
+    /// 500 bars in 1000 px); the grid and the ruler thin their bars there.
+    pub const MIN_PX_PER_BAR: f64 = 2.0;
     pub const MAX_PX_PER_BAR: f64 = 640.0;
 
     pub fn tick_to_x(&self, ticks: f64) -> f64 {
@@ -2773,5 +2782,34 @@ mod piano_time_tests {
         assert_eq!(PianoState::max_scroll_for(1000, vis), 0.0);
         assert_eq!(PianoState::max_scroll_for(1001, vis), 251.0);
         assert_eq!(PianoState::max_scroll_for(4000, vis), 3250.0);
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    /// AR-20 / AR-23: a 32-bar song fits a 640 px view from its first bar
+    /// (the old floor of 24 px a bar showed bars 3.7 .. 30.3).
+    #[test]
+    fn a_song_fits_a_narrow_view() {
+        let end = 32 * TICKS_PER_BAR;
+        let v = view_for(0, end, 640.0);
+        assert_eq!(v.scroll_ticks, 0.0);
+        assert!(v.x_to_tick(640.0) >= end as f64, "{}", v.x_to_tick(640.0) / TICKS_PER_BAR as f64);
+        // 500 bars in 1000 px at the floor.
+        let v = view_for(0, 480 * TICKS_PER_BAR, 1000.0);
+        assert!(v.x_to_tick(1000.0) >= (480 * TICKS_PER_BAR) as f64);
+    }
+
+    /// AR-24: H's height lets the rows fit, in whole steps, inside the
+    /// smallest and the tallest row.
+    #[test]
+    fn rows_fit_the_space() {
+        let h = fit_row_h(700.0, 8);
+        assert!(h % ROW_H_STEP == 0.0 && 8.0 * (h + ROW_HAIRLINE) <= 700.0 && 8.0 * (h + ROW_H_STEP + ROW_HAIRLINE) > 700.0, "{h}");
+        assert_eq!(fit_row_h(300.0, 20), ROW_H_MIN, "never under the smallest row");
+        assert_eq!(fit_row_h(5000.0, 2), ROW_H_MAX, "never over the tallest");
+        assert_eq!(fit_row_h(700.0, 0), ROW_H_MAX, "no tracks: no division by zero");
     }
 }

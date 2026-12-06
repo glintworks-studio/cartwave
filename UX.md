@@ -102,6 +102,7 @@ Edit (Windows convention), Exit under File.
 | Zoom Back | X | X | (R31) | M | ✓ · **done** (B3) |
 | Zoom to Fit | (double-click the ruler) | same | Whole song (R32) | M | ✓ · **done** (B3) |
 | Fit the Whole Song | W | W | The whole song in view; pressed again, back (the manual's Optimize Arrangement Width, P2-R13) | M | polish 2 · **done** |
+| Fit the Tracks to the Height | H | H | Every track the same height, as tall as lets them all fit (never under the smallest row); pressed again, back (the manual's Optimize Arrangement Height, AR-24) | M | BA13 · **done** (rows under 72 px wait for a compact row design) |
 | Show Overview | Ctrl+Alt+O | ⌥⌘O | The Overview strip above the ruler, with a checkmark; on by default, saved per user (P2-R6) | S | polish 2 · **done** |
 | Draw Mode | B | B | Toggle (R5) | M | ✓ · **done** (B3) |
 | Clock: Bars / Time | — | — | Replaces the click-on-clock toggle (F-38); Home rewinds | S | ✓ · **retired** (design pass): the display shows TIME and POSITION together |

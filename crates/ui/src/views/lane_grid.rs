@@ -47,6 +47,20 @@ pub fn spacing(view: &Viewport, ticks: u32) -> u32 {
     step
 }
 
+/// The narrowest gap between bar lines (logical px): zoomed out further,
+/// only every 2nd, 4th, … bar has its line.
+pub const MIN_BAR_GAP: f64 = 8.0;
+
+/// Every how many bars a bar line is drawn at `px_per_bar` (a power of two;
+/// 1 down to `MIN_BAR_GAP` px per bar).
+pub fn bar_step(px_per_bar: f64) -> u32 {
+    let mut n = 1u32;
+    while px_per_bar * (n as f64) < MIN_BAR_GAP && n < 1 << 16 {
+        n *= 2;
+    }
+    n
+}
+
 /// Calls `f` with every line's left edge (px, whole) over `left .. left + w`,
 /// in drawing order: a bar's inner lines, then its own. The lines are the
 /// divisions of the grid in effect (`ticks`, `Arrangement::grid`), counted from
@@ -58,10 +72,15 @@ pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, mut f: 
     let nbars = (w / s / ppb).ceil() as i64 + 2;
     let six_px = ppb / 16.0;
     let step = spacing(view, ticks);
+    let bars = bar_step(ppb as f64) as i64;
     for bar in first_bar.max(0)..first_bar + nbars {
+        if bar % bars != 0 {
+            continue;
+        }
         let bar0 = bar as u32 * TICKS_PER_BAR;
         let bx = left + view.tick_to_x(bar0 as f64) as f32 * s;
-        let mut t = bar0.next_multiple_of(step);
+        // Bars thinned out: no lines inside them either.
+        let mut t = if bars > 1 { bar0 + TICKS_PER_BAR } else { bar0.next_multiple_of(step) };
         while t < bar0 + TICKS_PER_BAR {
             if t != bar0 {
                 // In sixteenths from the bar: whole for a straight grid.
@@ -480,5 +499,23 @@ mod tests {
         let odd = (top..bottom).filter(|y| px.get_color((92, *y)).r() != 0x26).count();
         assert!(odd <= 3, "{odd} of {} rows aren't the line", bottom - top);
         assert_eq!(px.get_color((92, bottom)).r(), 0x1A, "the row hairline");
+    }
+
+    /// AR-20: zoomed out past 8 px a bar, only every 2nd, 4th, ... bar has
+    /// its line, so the lines stay at least `MIN_BAR_GAP` apart.
+    #[test]
+    fn bars_thin_out_when_zoomed_far_out() {
+        assert_eq!(bar_step(24.0), 1);
+        assert_eq!(bar_step(8.0), 1);
+        assert_eq!(bar_step(4.0), 2);
+        assert_eq!(bar_step(Viewport::MIN_PX_PER_BAR), 4);
+        for ppb in [Viewport::MIN_PX_PER_BAR, 3.0, 5.0, 7.9] {
+            let a = song(true, ppb, 0.0);
+            let mut xs = grid_lines(&a, 1440.0, 1.0);
+            xs.sort_by(f32::total_cmp);
+            assert!(xs.windows(2).all(|w| w[1] - w[0] >= MIN_BAR_GAP as f32 - 1.0), "{ppb}: {xs:?}");
+            // The ruler labels only bars that have a line.
+            assert_eq!(crate::views::ruler::label_step(ppb) % bar_step(ppb), 0, "{ppb}");
+        }
     }
 }
