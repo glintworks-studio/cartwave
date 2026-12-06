@@ -382,7 +382,7 @@ fn song(n: &str, input: &str, asked: u32, out: &str, tag: &str, chan: usize, con
     let first_cb = loop {
         if let Some(p) = e.shared().position() {
             let cbs = e.shared().callbacks.load(Relaxed);
-            let at = Instant::now() - Duration::from_nanos(e.now_ns().saturating_sub(p.callback_ns));
+            let at = Instant::now().checked_sub(Duration::from_nanos(e.now_ns().saturating_sub(p.callback_ns))).unwrap_or(t_start);
             break Some((at, p.latency_ns, cbs, e.shared().frames.load(Relaxed)));
         }
         if t_start.elapsed() > Duration::from_secs(5) {
