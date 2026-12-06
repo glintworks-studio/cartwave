@@ -264,6 +264,44 @@ label {
     border-color: #9A9A9A;
 }
 
+/* The default button (owner's answer 2026-12-06; BASICS DG-01, DG-09): one
+   per dialog, white with dark text; Enter presses it. Lime stays for lit
+   switches; this is the neutral light grey (--text-hi) the theme already uses
+   for its brightest text, so the one action a dialog expects stands out from
+   its choices (grey hairlines) and from a checked choice (a brighter
+   hairline). Contrast of the label: 15.9:1. */
+.btn.default {
+    background-color: #E6E6E6;
+    border-color: #E6E6E6;
+}
+
+.btn.default:hover {
+    background-color: #F2F2F2;
+    border-color: #F2F2F2;
+}
+
+.btn.default:active {
+    background-color: #CFCFCF;
+}
+
+.btn.default label {
+    color: #0A0A0A;
+}
+
+/* Keyboard focus (Tab, DG-04 / DG-11): a bright ring inside the button, so a
+   neighbour 4 px away never covers it; it shows only once the keyboard moved
+   the focus (:focus-visible), never after a click. On the white default
+   button the ring is dark. */
+.btn:focus-visible {
+    border-color: #E6E6E6;
+    shadow: 0px 0px 0px 1px rgba(230, 230, 230, 0.9) inset;
+}
+
+.btn.default:focus-visible {
+    border-color: #E6E6E6;
+    shadow: 0px 0px 0px 2px rgba(10, 10, 10, 0.9) inset;
+}
+
 /* ───────────── Inset text fields ─────────────
    Textbox draws its shadows *before* its background in vizia 0.4, which hides
    inset shadows. So the inset well is a `.field` container, and the textbox

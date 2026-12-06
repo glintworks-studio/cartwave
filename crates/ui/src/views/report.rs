@@ -11,6 +11,7 @@ use crate::{AppEvent, HelpExt, Signals};
 pub fn build(cx: &mut Context, s: Signals) {
     Binding::new(cx, s.report_open, move |cx| {
         if !s.report_open.get() {
+            super::dialog::closed();
             return;
         }
         super::modal::Backdrop::new(cx, AppEvent::ReportClose)
@@ -22,7 +23,9 @@ pub fn build(cx: &mut Context, s: Signals) {
             let list: Vec<Row> = s.arrangement.with_untracked(|a| s.checked.with_untracked(|c| rows(a, c)));
             let marks = list.iter().filter(|r| r.mark).count();
             let any_fit = list.iter().any(|r| r.fit.is_some());
-            VStack::new(cx, |cx| {
+            super::dialog::begin();
+            let panel = VStack::new(cx, |cx| {
+                super::dialog::Keys.build(cx);
                 let head = if marks == 0 { "CHECKER · nothing to fix: the export plays what you hear".to_string() } else { format!("CHECKER · {marks} mark(s): the export won't play these as you hear them") };
                 Label::new(cx, head).class("section-title");
                 ScrollView::new(cx, |cx| {
@@ -36,14 +39,16 @@ pub fn build(cx: &mut Context, s: Signals) {
                 })
                 .height(Pixels(360.0));
                 HStack::new(cx, |cx| {
+                    // Close is the panel's one white default button (Enter); Fit all
+                    // changes the song, so it is a plain button, never the default.
                     if any_fit {
-                        Button::new(cx, |cx| Label::new(cx, "Fit all to hardware"))
+                        let b = Button::new(cx, |cx| Label::new(cx, "Fit all to hardware"))
                             .class("btn")
-                            .class("checked")
                             .on_press(|cx| cx.emit(AppEvent::ReportFit(None)))
                             .help("Fit every note that has a Fit: the last note wins (N-01), out-of-range notes move by octaves (N-02), notes with no sample go (N-08). One undo step.");
+                        super::dialog::place(b);
                     }
-                    Button::new(cx, |cx| Label::new(cx, "Close")).class("btn").on_press(|cx| cx.emit(AppEvent::ReportClose)).help("Close (Esc).");
+                    super::dialog::default_button(cx, "Close", Some(|cx| cx.emit(AppEvent::ReportClose))).help("Close (Esc or Enter).");
                 })
                 .gap(Pixels(8.0))
                 .height(Auto);
@@ -54,6 +59,7 @@ pub fn build(cx: &mut Context, s: Signals) {
             .left(Stretch(1.0))
             .right(Stretch(1.0))
             .top(Pixels(crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
+            super::dialog::frame(panel);
         });
     });
 }
@@ -69,10 +75,11 @@ fn row(cx: &mut Context, r: Row) {
         .width(Stretch(1.0))
         .height(Auto);
         if r.can_jump {
-            Button::new(cx, |cx| Label::new(cx, "Go to"))
+            let b = Button::new(cx, |cx| Label::new(cx, "Go to"))
                 .class("btn")
                 .on_press(move |cx| cx.emit(AppEvent::ReportJump(index)))
                 .help("Select it: a note opens in the piano roll, a device or strip selects its track.");
+            super::dialog::place(b);
         }
         if let Some(fit) = r.fit {
             let (text, why) = match fit {
@@ -80,7 +87,8 @@ fn row(cx: &mut Context, r: Row) {
                 crate::checker::Fit::FoldOctaves => ("Fit", "Move this note by octaves into the channel's range."),
                 crate::checker::Fit::RemoveNote => ("Fit", "Remove this note (it has no sample)."),
             };
-            Button::new(cx, move |cx| Label::new(cx, text)).class("btn").on_press(move |cx| cx.emit(AppEvent::ReportFit(Some(index)))).help(why);
+            let b = Button::new(cx, move |cx| Label::new(cx, text)).class("btn").on_press(move |cx| cx.emit(AppEvent::ReportFit(Some(index)))).help(why);
+            super::dialog::place(b);
         }
     })
     .class("report-row")
