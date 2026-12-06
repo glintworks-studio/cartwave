@@ -3,7 +3,7 @@
 *Signed off by the CEO · 2026-11-25, updated 2026-11-26 (the meeting) and 2026-12-03 (the new
 direction: the hardware target and the checker, hardware export, phases A–D; signed off by the CEO
 on 2026-12-03) and 2026-12-05 (the meeting on Run 11: rule #1, the Studio | console switch, parts
-named by role, fixes that keep the original, MIDI in and out; *awaiting the CEO's sign-off*) · Owners: Product (Marcus) and Design (Sam) · Sound design: Mika Torres*
+named by role, fixes that keep the original, MIDI in and out; *awaiting the CEO's sign-off*) · Owners: Product (Leo Brandt) and Design (Nadia Okoro) · Sound design: Mika Torres*
 
 **Every prompt, spec and review starts from this page.** If a change conflicts with it,
 the change is wrong, or this page needs updating first, with the CEO's sign-off.
