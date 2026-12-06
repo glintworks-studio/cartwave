@@ -22,8 +22,9 @@ fn panned_showcase() -> file::Project {
 /// arithmetic: the pan law and drift use `chip::math`, no platform libm), so
 /// this value is the same on every machine. Recorded by this build;
 /// re-baselined in Batch 5 A3 (studio voices made bipolar, was
-/// 0x3e54_3873_23b0_f321: docs/batch5/a3-rebaseline.md).
-const STEREO_GOLDEN: u64 = 0x9c28_b4d7_8851_947a;
+/// 0x3e54_3873_23b0_f321: docs/batch5/a3-rebaseline.md); re-based for the
+/// VRC6 saw fix (T53, d-2026-12-06-14; was 0x9c28_b4d7_8851_947a).
+const STEREO_GOLDEN: u64 = 0x2a5d_5967_cedf_44e9;
 
 #[test]
 fn b4b_stereo_golden_render() {

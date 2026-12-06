@@ -10,7 +10,9 @@
 /// T52b re-based it (the engine plays the export's compilation: its loop,
 /// laid out as in the file, moves write times by a few cycles; was
 /// 0xc438_975b_8be7_d80a).
-const EXPECTED: u64 = 0x20c1_1c83_c52d_48c0;
+/// T53 re-based it (the VRC6 saw restarts its step sequence when E is
+/// cleared, d-2026-12-06-14; was 0x20c1_1c83_c52d_48c0).
+const EXPECTED: u64 = 0x2f20_0f56_7b85_8b29;
 
 #[test]
 fn scale_test_renders_to_the_golden_hash() {
