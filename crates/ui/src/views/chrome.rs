@@ -1786,6 +1786,7 @@ impl VolumeFader {
         let y = local_mouse(cx).1 - row::FADER_TOP;
         let pos = 1.0 - y / self.len();
         cx.emit(self.set_event(crate::state::pos_to_db(pos)));
+        cx.emit(AppEvent::SayValue(self.lane, false));
     }
 }
 
@@ -1836,6 +1837,7 @@ impl View for VolumeFader {
                     let db = self.db();
                     let base = if db == f32::NEG_INFINITY { crate::state::VOL_DB_FLOOR } else { db };
                     cx.emit(self.set_event((base + steps as f32 * Self::WHEEL_DB).min(crate::state::VOL_DB_MAX)));
+                    cx.emit(AppEvent::SayValue(self.lane, false));
                     cx.emit(AppEvent::Commit);
                 }
                 meta.consume();
@@ -1927,6 +1929,7 @@ impl PanSlider {
         let x = local_mouse(cx).0 - Self::PAD - COL_A_W * 0.5;
         let v = (x / (COL_A_W * 0.5) * crate::state::PAN_MAX as f32).round();
         cx.emit(AppEvent::SetLanePan(self.lane, v.clamp(-50.0, 50.0) as i8));
+        cx.emit(AppEvent::SayValue(self.lane, true));
     }
 }
 
@@ -1958,6 +1961,7 @@ impl View for PanSlider {
                 if steps != 0 {
                     let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan)) as i32;
                     cx.emit(AppEvent::SetLanePan(self.lane, (pan + steps).clamp(-50, 50) as i8));
+                    cx.emit(AppEvent::SayValue(self.lane, true));
                     cx.emit(AppEvent::Commit);
                 }
                 meta.consume();

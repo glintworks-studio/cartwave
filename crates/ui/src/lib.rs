@@ -666,6 +666,15 @@ pub enum AppEvent {
     CloseGuide,
     /// A short message in the notice capsule.
     Status(String),
+    /// Say a track's volume (`false`) or pan (`true`) on the status bar,
+    /// after the wheel or a drag changed it (AR-05). Sent after the set
+    /// event, so it says the value as applied (clamped). The lane
+    /// `views::chrome::MAIN` is the Main track.
+    SayValue(usize, bool),
+    /// The keyboard goes to the window (PR-61). An event, not a direct
+    /// call: the toolkit has already queued the focused button's own
+    /// key-press handling, which takes the focus back; this runs after it.
+    FocusWindow,
 }
 
 /// An edit command for the piano roll view, broadcast from the root (the
@@ -1104,6 +1113,19 @@ impl Model for AppState {
             }
             AppEvent::CloseGuide => self.s.guide.set(false),
             AppEvent::Status(m) => self.set_status(m.clone()),
+            AppEvent::FocusWindow => cx.focus_with_visibility(false),
+            AppEvent::SayValue(lane, pan) => {
+                let said = if *lane == views::chrome::MAIN {
+                    Some(help_words::volume_now("Main", self.s.master_db.get_untracked()))
+                } else {
+                    self.s.arrangement.with_untracked(|a| {
+                        a.lanes.get(*lane).map(|l| if *pan { help_words::pan_now(&l.name, l.pan) } else { help_words::volume_now(&l.name, l.vol_db) })
+                    })
+                };
+                if let Some(m) = said {
+                    self.set_status(m);
+                }
+            }
             AppEvent::ScrollLanes(dy) => {
                 let v = self.s.lane_scroll.get_untracked() + dy;
                 self.s.lane_scroll.set_if_changed(v);
@@ -1410,6 +1432,13 @@ impl Model for AppState {
                 } else {
                     Ctx::Arrangement
                 };
+                // PR-61: Space plays and stops, as in Live, and never presses
+                // the button a click left focused (the toolkit presses the
+                // focused button on Space's key-up): the keyboard goes back
+                // to the window. Enter still presses it (keyboard use).
+                if *code == Code::Space && matches!(ctx, Ctx::Arrangement | Ctx::PianoRoll) && cx.get_entities_by_class("btn").contains(&cx.focused()) {
+                    cx.emit(AppEvent::FocusWindow);
+                }
                 if self.draw_key(we, ctx, &mods) {
                     meta.consume();
                 } else if let Some(a) = shortcuts::lookup(*code, &mods, ctx) {
@@ -3390,19 +3419,22 @@ fn piano_panel(cx: &mut Context, s: Signals) {
                 .id("piano-grid")
                 .class("btn")
                 .width(Pixels(60.0))
-                .on_press(|cx| cx.emit(AppEvent::CyclePianoGrid));
+                .on_press(|cx| cx.emit(AppEvent::CyclePianoGrid))
+                .help(help_words::PIANO_GRID);
             let follow = s.piano.map(|p| p.follow);
             Button::new(cx, |cx| Label::new(cx, "Follow"))
                 .id("piano-follow")
                 .class("btn")
                 .toggle_class("checked", follow)
-                .on_press(|cx| cx.emit(AppEvent::TogglePianoFollow));
+                .on_press(|cx| cx.emit(AppEvent::TogglePianoFollow))
+                .help(help_words::piano_follow());
             let looping = s.piano.map(|p| p.loop_clip);
             Button::new(cx, |cx| Label::new(cx, "Loop clip"))
                 .id("piano-loop")
                 .class("btn")
                 .toggle_class("checked", looping)
-                .on_press(|cx| cx.emit(AppEvent::ToggleLoopClip));
+                .on_press(|cx| cx.emit(AppEvent::ToggleLoopClip))
+                .help(help_words::PIANO_LOOP);
             // The row read-out and the key hint share what the buttons leave
             // and give way, never the buttons (R13): the read-out shows up to
             // 280 px of its text, and the hint takes the rest, truncated with
@@ -3414,7 +3446,8 @@ fn piano_panel(cx: &mut Context, s: Signals) {
             Button::new(cx, |cx| Label::new(cx, "Close"))
                 .id("piano-close")
                 .class("btn")
-                .on_press(|cx| cx.emit(AppEvent::ClosePiano));
+                .on_press(|cx| cx.emit(AppEvent::ClosePiano))
+                .help(help_words::piano_close());
         })
         .class("piano-header");
         PianoRoll::new(cx, s).id("piano-roll");

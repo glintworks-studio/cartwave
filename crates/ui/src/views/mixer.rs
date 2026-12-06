@@ -753,6 +753,7 @@ impl Strip {
 
     fn set_db(&self, cx: &mut EventContext, db: f32) {
         cx.emit(if self.main() { AppEvent::SetMasterDb(db) } else { AppEvent::SetLaneVolume(self.lane, db) });
+        cx.emit(AppEvent::SayValue(self.lane, false));
     }
 
     fn help(&self, part: Part) -> String {
@@ -805,6 +806,7 @@ impl View for Strip {
                         let fine = if cx.modifiers().shift() { 0.25 } else { 1.0 };
                         let v = (pan0 as f32 + (y0 - p.1) * 100.0 / 150.0 * fine).round().clamp(-50.0, 50.0);
                         cx.emit(AppEvent::SetLanePan(self.lane, v as i8));
+                        cx.emit(AppEvent::SayValue(self.lane, true));
                     }
                     Some(Drag::Fader(y0, c0)) => {
                         let y = (c0 + p.1 - y0 - METER_TOP).clamp(0.0, METER_LEN);
@@ -901,6 +903,7 @@ impl View for Strip {
                         if matches!(part, Part::Knob | Part::PanValue) {
                             let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan)) as i32;
                             cx.emit(AppEvent::SetLanePan(self.lane, (pan + steps).clamp(-50, 50) as i8));
+                            cx.emit(AppEvent::SayValue(self.lane, true));
                         } else {
                             let db = self.db();
                             let base = if db == f32::NEG_INFINITY { crate::state::VOL_DB_FLOOR } else { db };

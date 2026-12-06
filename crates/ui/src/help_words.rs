@@ -43,10 +43,38 @@ pub const PAN: &str = "Pan: where the track sits between the left and right spea
 pub const CLIP_MARK: &str = "Too-loud light: turns white when this track goes over 0 dB, the most a sound file can hold, and stays lit · click to reset";
 pub const PEAK: &str = "PEAK: the loudest this track has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
 
+/// What the status bar says after the wheel or a drag changes a track's
+/// volume (AR-05): the track and the new value, as the row shows it.
+pub fn volume_now(track: &str, db: f32) -> String {
+    format!("{track} volume: {}", crate::state::format_db(db))
+}
+
+/// The same for the pan, with where that is in plain words.
+pub fn pan_now(track: &str, pan: i8) -> String {
+    let v = crate::state::format_pan(pan);
+    match pan {
+        0 => format!("{track} pan: {v}, the centre"),
+        p if p < 0 => format!("{track} pan: {v}, towards the left speaker"),
+        _ => format!("{track} pan: {v}, towards the right speaker"),
+    }
+}
+
 /// A console track's fader: it works while you edit; the hardware export
 /// plays the channel at 0 dB (phase A spec §2, §9 answer 2; the checker's K-08).
 pub fn channel_volume(c: usize) -> String {
-    format!("Volume in dB (decibels): heard while you work, but the hardware export plays the {} at 0 dB (unchanged) · the checker flags other levels", tracks::channel_name(c))
+    format!("Volume in dB (decibels), lower is quieter \u{B7} drag or scroll \u{B7} the hardware export plays the {} at 0 dB (unchanged); the checker flags other levels", tracks::channel_name(c))
+}
+
+// The piano roll's header (PR-65).
+pub const PIANO_GRID: &str = "Grid: the step notes snap to, and the length a new note gets (1/16 is a sixteenth note) \u{B7} click for the next size";
+pub const PIANO_LOOP: &str = "Loop clip: playback repeats this clip while it's open, so you hear each edit \u{B7} click to turn it on or off";
+
+pub fn piano_follow() -> String {
+    format!("Follow: while playing, the view moves along with the playhead \u{B7} click or press {} to turn it on or off", shortcuts::label(Action::Follow))
+}
+
+pub fn piano_close() -> String {
+    format!("Close: hides the piano roll and shows the whole song again \u{B7} or press {}", shortcuts::label(Action::Escape))
 }
 
 // The Main track.
@@ -109,6 +137,7 @@ mod tests {
         .to_vec();
         v.push(tap());
         v.push(solo().into());
+        v.extend([PIANO_GRID.into(), PIANO_LOOP.into(), piano_follow(), piano_close()]);
         v.extend((0..8).map(channel_volume));
         v.extend((0..8).map(|c| badge(Some(c), VoiceKind::Pulse)));
         v.extend(VoiceKind::ALL.iter().map(|&k| badge(None, k)));
@@ -121,6 +150,30 @@ mod tests {
         let h = VolumeFader::HELP;
         assert!(h.contains("decibels") && h.contains("0 dB") && h.contains("scroll"), "{h}");
         assert!(VolumeFader::MAIN_HELP.contains("decibels") && VolumeFader::MAIN_HELP.contains("scroll"));
+        // AR-64: a console track's fader too.
+        let c = channel_volume(0);
+        assert!(c.contains("decibels") && c.contains("quieter") && c.contains("scroll") && c.contains("0 dB"), "{c}");
+    }
+
+    /// PR-65: every piano-roll header control says what it is and how to use it.
+    #[test]
+    fn the_piano_header_explains_each_control() {
+        assert!(PIANO_GRID.starts_with("Grid:") && PIANO_GRID.contains("click"));
+        assert!(PIANO_LOOP.starts_with("Loop clip:") && PIANO_LOOP.contains("click"));
+        let f = piano_follow();
+        assert!(f.starts_with("Follow:") && f.contains("playhead") && f.contains(&shortcuts::label(Action::Follow)), "{f}");
+        let c = piano_close();
+        assert!(c.starts_with("Close:") && c.contains("Esc"), "{c}");
+    }
+
+    /// AR-05: a wheel or drag says the track and its new value.
+    #[test]
+    fn a_changed_value_names_the_track_and_the_value() {
+        assert_eq!(volume_now("Lead", -1.0), "Lead volume: \u{2212}1.0 dB");
+        assert_eq!(volume_now("Main", 0.0), "Main volume: 0.0 dB");
+        assert_eq!(pan_now("Bass", 0), "Bass pan: C, the centre");
+        assert!(pan_now("Bass", -5).contains("5L") && pan_now("Bass", -5).contains("left"));
+        assert!(pan_now("Bass", 12).contains("12R") && pan_now("Bass", 12).contains("right"));
     }
 
     #[test]
