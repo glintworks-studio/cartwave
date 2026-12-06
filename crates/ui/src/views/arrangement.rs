@@ -1560,7 +1560,7 @@ const GHOST_INK: Rgba = Rgba::hex(0xE6E6E6);
 fn draw_midi_ghosts(canvas: &Canvas, a: &crate::state::Arrangement, d: &crate::midi_drop::DragView, rect: vg::Rect, lanes_top: f32, s: f32) {
     use crate::midi_tracks::Target;
     let (target, at) = crate::midi_drop::target_at(a, d.pos);
-    let row = crate::state::ROW_H_MIN + crate::state::ROW_HAIRLINE;
+    let row = crate::state::ROW_H_DEFAULT + crate::state::ROW_HAIRLINE;
     // The ghost rows (logical y from the first row's top, height).
     let rows: Vec<(f32, f32)> = (0..d.ghosts.len())
         .map(|k| match target {
@@ -1910,7 +1910,7 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
                     Binding::new(cx, count, move |cx| {
                         let (n, auto_mode) = count.get();
                         for i in 0..n {
-                            TrackRow::new(cx, s, i).height(Memo::new(move |_| s.arrangement.with(|a| a.lanes.get(i).map_or(state::ROW_H_MIN + state::ROW_HAIRLINE, |l| l.pitch()))).map(|h| Pixels(*h)));
+                            TrackRow::new(cx, s, i).height(Memo::new(move |_| s.arrangement.with(|a| a.lanes.get(i).map_or(state::ROW_H_DEFAULT + state::ROW_HAIRLINE, |l| l.pitch()))).map(|h| Pixels(*h)));
                             if auto_mode {
                                 super::autolanes::AutoLaneHeaders::new(cx, s, i)
                                     .height(Memo::new(move |_| s.arrangement.with(|a| a.row_pitch(i) - a.lanes.get(i).map_or(0.0, |l| l.pitch()))).map(|h| Pixels(*h)));

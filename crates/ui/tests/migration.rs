@@ -369,6 +369,24 @@ fn heights_pan_and_volume_are_saved_from_version_6() {
     assert_eq!(file::from_str(&odd).unwrap().arrangement.lanes[0].height, 300.0);
 }
 
+/// BA16: a compact row (under the old 72 px floor) saves its height and
+/// opens at it; a row at the default height is still left out, so a file
+/// without compact rows saves byte for byte as before.
+#[test]
+fn compact_heights_round_trip_and_the_default_is_left_out() {
+    let text = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs/v5/showcase.chipdaw")).unwrap();
+    let mut p = file::from_str(&text).unwrap();
+    let plain = file::to_string(&p);
+    assert!(!plain.contains("\"height\""), "the default height is left out");
+    p.arrangement.lanes[0].height = 24.0;
+    p.arrangement.lanes[1].height = 40.0;
+    let saved = file::to_string(&p);
+    assert!(saved.contains("\"height\": 24.0") && saved.contains("\"height\": 40.0"), "{saved}");
+    assert_eq!(file::from_str(&saved).unwrap().arrangement.lanes, p.arrangement.lanes);
+    let low = saved.replacen("\"height\": 24.0", "\"height\": 3.0", 1);
+    assert_eq!(file::from_str(&low).unwrap().arrangement.lanes[0].height, 24.0, "clamped to the smallest row");
+}
+
 /// Format v6 files written by the last version 6 build (main 0e669ac, with
 /// docs/songs/v6/v6corpus.rs.txt), and their hashes from that build
 /// (docs/songs/v6/HASHES.txt). Version 7 (Batch 4a §4.2): tracks are

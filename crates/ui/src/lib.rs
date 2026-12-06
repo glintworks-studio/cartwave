@@ -289,6 +289,8 @@ pub struct AppState {
     last_frame_advanced: u64,
     /// Whether the transport was playing at the last frame (AR-65).
     was_playing: bool,
+    /// The status line said Follow is paused (BA16): once per pause.
+    follow_pause_told: bool,
     /// The animation pump and whether it currently runs at the fast rate.
     pump: Timer,
     pump_fast: bool,
@@ -1182,7 +1184,12 @@ impl Model for AppState {
             AppEvent::ClosePiano => self.close_piano(),
             AppEvent::CyclePianoGrid => self.s.piano.update(|p| p.grid = p.grid.next()),
             AppEvent::TogglePianoFollow => {
-                self.s.piano.update(|p| p.follow = !p.follow);
+                // Paused by a hand scroll, the switch takes Follow back up
+                // (BA16, as Live's greyed Follow switch does); else it flips.
+                let paused = self.s.follow_paused.get_untracked() && self.s.piano.with_untracked(|p| p.follow);
+                if !paused {
+                    self.s.piano.update(|p| p.follow = !p.follow);
+                }
                 self.s.follow_paused.set_if_changed(false);
             }
             AppEvent::ToggleLoopClip => {
@@ -1535,6 +1542,15 @@ impl AppState {
         if tr.playing != self.was_playing {
             self.was_playing = tr.playing;
             self.s.follow_paused.set_if_changed(false);
+        }
+        // A hand scroll paused Follow (AR-65): say so once, in plain words
+        // (BA16; the Follow switch greys too, where it shows).
+        let paused = self.s.follow_paused.get_untracked() && self.s.piano.with_untracked(|p| p.follow);
+        if paused != self.follow_pause_told {
+            self.follow_pause_told = paused;
+            if paused {
+                self.set_status(follow_paused_words());
+            }
         }
         if tr.playing {
             // The audio clock is the master: show what will be heard when this
@@ -2834,6 +2850,7 @@ pub fn build_ui(cx: &mut Context) {
         pane_before_full: None,
         last_frame_advanced: 0,
         was_playing: false,
+        follow_pause_told: false,
         pump: timer,
         pump_fast: true,
         last_activity: Instant::now(),
@@ -3391,6 +3408,23 @@ fn piano_hint() -> String {
     )
 }
 
+/// What a hand scroll that paused Follow means, in the status bar (BA16).
+fn follow_paused_words() -> String {
+    format!("Follow paused: you scrolled, so the view stays where you put it. It follows the playhead again when playback stops or starts, or press {}.", shortcuts::label(Action::Follow))
+}
+
+/// The Follow switch's hover line: on, off, or paused by a hand scroll (BA16).
+fn follow_help(on: bool, paused: bool) -> String {
+    let key = shortcuts::label(Action::Follow);
+    if on && paused {
+        format!("Follow is paused: you scrolled by hand. Click (or {key}) to follow the playhead again; it also comes back when playback stops or starts.")
+    } else if on {
+        format!("Follow ({key}): the view pages along with the playhead while playing. Click to stop following.")
+    } else {
+        format!("Follow ({key}): off, the view stays put while playing. Click to page along with the playhead.")
+    }
+}
+
 /// The bottom panel while a clip is open: a header row and the piano roll.
 fn piano_panel(cx: &mut Context, s: Signals) {
     VStack::new(cx, |cx| {
@@ -3422,12 +3456,15 @@ fn piano_panel(cx: &mut Context, s: Signals) {
                 .on_press(|cx| cx.emit(AppEvent::CyclePianoGrid))
                 .help(help_words::PIANO_GRID);
             let follow = s.piano.map(|p| p.follow);
+            // Paused by a hand scroll: greyed, as Live greys its switch (BA16).
+            let paused = Memo::new(move |_| s.follow_paused.get() && s.piano.with(|p| p.follow));
             Button::new(cx, |cx| Label::new(cx, "Follow"))
                 .id("piano-follow")
                 .class("btn")
                 .toggle_class("checked", follow)
+                .toggle_class("paused", paused)
                 .on_press(|cx| cx.emit(AppEvent::TogglePianoFollow))
-                .help(help_words::piano_follow());
+                .help_fn(move || follow_help(s.piano.with_untracked(|p| p.follow), s.follow_paused.get_untracked()));
             let looping = s.piano.map(|p| p.loop_clip);
             Button::new(cx, |cx| Label::new(cx, "Loop clip"))
                 .id("piano-loop")

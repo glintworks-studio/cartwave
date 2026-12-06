@@ -264,6 +264,18 @@ label {
     border-color: #9A9A9A;
 }
 
+/* Checked but paused (BA16: a hand scroll paused Follow, as Live greys its
+   Follow switch): the label drops back to the unchecked grey and the
+   hairline to the hover grey; the wash stays, so it reads "on, but not now".
+   Label #9A9A9A on #202020: 5.2:1. */
+.btn.checked.paused {
+    border-color: #4A4A4A;
+}
+
+.btn.checked.paused label {
+    color: var(--text-mid);
+}
+
 /* The default button (owner's answer 2026-12-06; BASICS DG-01, DG-09): one
    per dialog, white with dark text; Enter presses it. Lime stays for lit
    switches; this is the neutral light grey (--text-hi) the theme already uses

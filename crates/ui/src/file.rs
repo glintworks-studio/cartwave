@@ -605,7 +605,7 @@ pub fn to_string(p: &Project) -> String {
             mute: p.mute.contains(l.id),
             solo: p.solo.contains(l.id),
             params: ParamId::for_lane(l.chan()).iter().map(|&id| (param_key(id).to_string(), l.params[id as usize] as i32)).collect(),
-            height: Some(l.height).filter(|h| *h != crate::state::ROW_H_MIN),
+            height: Some(l.height).filter(|h| *h != crate::state::ROW_H_DEFAULT),
             pan: Some(l.pan).filter(|v| *v != 0),
             volume_db: DbValue::of(l.vol_db),
             inst: a.instruments.lane_id(i),

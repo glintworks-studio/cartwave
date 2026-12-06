@@ -181,3 +181,44 @@ fn fit_in_its_own_process() {
     app.send(AppEvent::Run(Action::FitTracks));
     assert_eq!(heights(&mut app), tall, "H again: back");
 }
+
+#[test]
+fn h_fits_many_tracks_as_compact_rows_and_follow_shows_its_pause() {
+    in_child("arr_view_tests::compact_in_its_own_process");
+}
+
+#[test]
+fn compact_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    // BA16 / AR-24: more tracks than fit at 72 px; H shrinks them under the
+    // old 72 px floor until every one fits, as Live's Optimize Arrangement
+    // Height does, and a new track still comes at 72 px.
+    let mut app = App::open(1000.0, 1200.0);
+    for _ in 0..12 {
+        app.send(AppEvent::Run(Action::InsertTrack));
+    }
+    let n = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes.len()));
+    assert!(n >= 20, "{n} tracks");
+    let last = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes.last().map(|l| l.height)));
+    assert_eq!(last, Some(state::ROW_H_DEFAULT), "a new track is 72 px");
+    app.lay_out();
+    app.send(AppEvent::Tick);
+    assert!(app.state(|s| s.s.lane_scroll_max.get_untracked()) > 0.0, "setup: the tracks overflow");
+    app.send(AppEvent::Run(Action::FitTracks));
+    let h = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes[0].height));
+    assert!((state::ROW_H_MIN..state::ROW_H_DEFAULT).contains(&h) && h % state::ROW_H_STEP == 0.0, "compact: {h}");
+    let (sum, space) = app.state(|s| (s.s.arrangement.with_untracked(|a| a.lanes_height()), s.lane_viewport_h()));
+    assert_eq!(app.state(|s| s.s.lane_scroll_max.get_untracked()), 0.0, "every track fits: {n} x {h}: {sum} of {space}");
+
+    // Follow paused by a hand scroll: the switch takes it back up rather
+    // than turning it off (Live's greyed Follow switch).
+    app.state(|s| s.s.piano.update(|p| p.follow = true));
+    app.state(|s| s.s.follow_paused.set(true));
+    assert!(crate::follow_help(true, true).starts_with("Follow is paused"), "the hover line says so");
+    app.send(AppEvent::TogglePianoFollow);
+    assert!(!app.paused() && app.state(|s| s.s.piano.with_untracked(|p| p.follow)), "un-paused, still on");
+    app.send(AppEvent::TogglePianoFollow);
+    assert!(!app.state(|s| s.s.piano.with_untracked(|p| p.follow)), "not paused: the switch turns it off");
+}

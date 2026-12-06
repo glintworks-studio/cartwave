@@ -121,7 +121,8 @@ pub struct Lane {
     /// The track's colour (T3 Colour ▸; saved from format v4).
     pub color: Rgba,
     /// The row's height in logical px without its 1 px hairline:
-    /// `ROW_H_MIN`..=`ROW_H_MAX` in `ROW_H_STEP`s (polish 2 §4; format v6).
+    /// `ROW_H_MIN`..=`ROW_H_MAX` in `ROW_H_STEP`s, `ROW_H_DEFAULT` when new
+    /// (polish 2 §4; format v6).
     pub height: f32,
     /// Pan, −`PAN_MAX` (left) … 0 (centre) … +`PAN_MAX` (right). Saved and
     /// editable (format v6); heard on studio tracks (Batch 4b, the pan law).
@@ -174,7 +175,7 @@ impl Lane {
             name: name.into(),
             short,
             color,
-            height: ROW_H_MIN,
+            height: ROW_H_DEFAULT,
             pan: 0,
             vol_db: 0.0,
             unison: Unison::default(),
@@ -192,7 +193,7 @@ impl Lane {
             name,
             short: crate::tracks::kind_short(voice),
             color,
-            height: ROW_H_MIN,
+            height: ROW_H_DEFAULT,
             pan: 0,
             vol_db: 0.0,
             unison: Unison::default(),
@@ -255,9 +256,13 @@ impl Lane {
     }
 }
 
-/// Row heights (logical px, without the hairline): 72 is the minimum and
-/// today's height, 300 the maximum, in 4 px steps (polish 2 §4).
-pub const ROW_H_MIN: f32 = 72.0;
+/// Row heights (logical px, without the hairline), in 4 px steps (polish 2
+/// §4): 72 is a new track's height and the one a file leaves out; rows
+/// shrink to 24, a name strip (BA16: H fits every track, as Live's Optimize
+/// Arrangement Height does; the header hides what doesn't fit,
+/// `header_layout::row::parts`), and grow to 300.
+pub const ROW_H_DEFAULT: f32 = 72.0;
+pub const ROW_H_MIN: f32 = 24.0;
 pub const ROW_H_MAX: f32 = 300.0;
 pub const ROW_H_STEP: f32 = 4.0;
 /// The hairline under each row.
@@ -2734,7 +2739,8 @@ mod fader_tests {
         for v in [-50i8, -13, 0, 15, 50] {
             assert_eq!(parse_pan(&format_pan(v)), Some(v));
         }
-        assert_eq!(clamp_row_h(10.0), 72.0);
+        assert_eq!(clamp_row_h(10.0), ROW_H_MIN);
+        assert_eq!((ROW_H_MIN, ROW_H_DEFAULT), (24.0, 72.0), "BA16: a name strip; new tracks stay 72");
         assert_eq!(clamp_row_h(145.0), 144.0);
         assert_eq!(clamp_row_h(999.0), 300.0);
     }

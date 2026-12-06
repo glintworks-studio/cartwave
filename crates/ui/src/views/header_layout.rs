@@ -164,10 +164,39 @@ pub fn clamp_width(w: f32) -> f32 {
 
 /// Positions inside a row (logical px from its top), from E1-header /
 /// E1-row-heights. The number, name block and column A keep a 72 px band at
-/// the top; only the fader stretches.
+/// the top; only the fader stretches. A row shorter than the band (BA16,
+/// AR-24: H shrinks rows to fit, as Live's Optimize Arrangement Height does)
+/// shows only the parts that fit it whole (`parts`): nothing moves, a part
+/// that doesn't fit hides.
 pub mod row {
-    /// The fixed band at the top of every row.
+    /// The fixed band at the top of a full row (the default height).
     pub const BAND: f32 = 72.0;
+    /// The compact rows (BA16): the smallest height each part needs, its
+    /// bottom plus at least 4 px, on the 4 px grid. Below 72 the pan and the
+    /// fader (column A's lower half and column B; the pan thumb ends at 66)
+    /// hide; below 64 the badge and the preset (they end at 58); below 56 the
+    /// number (its ink ends near 51); below 40 the M / S keys (they end at
+    /// 34). The strip and the name always show: at the smallest height a row
+    /// is a name strip.
+    pub const H_CONTROLS: f32 = BAND;
+    pub const H_BADGE: f32 = 64.0;
+    pub const H_NUMBER: f32 = 56.0;
+    pub const H_KEYS: f32 = 40.0;
+
+    /// What a row `h` px tall (without its hairline) shows besides its strip
+    /// and name.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Parts {
+        pub keys: bool,
+        pub number: bool,
+        pub badge: bool,
+        /// The pan (slider and value) and the fader (meter, clip mark, dB value).
+        pub controls: bool,
+    }
+
+    pub fn parts(h: f32) -> Parts {
+        Parts { keys: h >= H_KEYS, number: h >= H_NUMBER, badge: h >= H_BADGE, controls: h >= H_CONTROLS }
+    }
     /// M / S keys: 24 × 24, 8 apart, at y 10 (column A centred in the band).
     pub const KEYS_Y: f32 = 10.0;
     pub const KEY_GAP: f32 = 8.0;
@@ -197,7 +226,7 @@ pub mod row {
 
     /// The fader's well length for a row `h` px tall (without its hairline).
     pub fn fader_len(h: f32) -> f32 {
-        h - FADER_SHORTER
+        (h - FADER_SHORTER).max(0.0)
     }
 
     /// The dB value's top.
@@ -260,5 +289,24 @@ mod tests {
         // The board (`fixups`): 48 px numbers, the name at 88.
         let b = HeaderLayout::default().with_tracks(12);
         assert_eq!((b.number_x(), b.name_x()), (28.0, 88.0));
+    }
+
+    /// BA16: a compact row hides its parts from the bottom up, each only
+    /// where it no longer fits whole; the default height shows them all.
+    #[test]
+    fn compact_rows_hide_what_does_not_fit() {
+        use row::*;
+        let all = Parts { keys: true, number: true, badge: true, controls: true };
+        assert_eq!(parts(crate::state::ROW_H_DEFAULT), all);
+        assert_eq!(parts(crate::state::ROW_H_MAX), all);
+        assert_eq!(parts(68.0), Parts { controls: false, ..all });
+        assert_eq!(parts(60.0), Parts { keys: true, number: true, badge: false, controls: false });
+        assert_eq!(parts(52.0), Parts { keys: true, number: false, badge: false, controls: false });
+        assert_eq!(parts(crate::state::ROW_H_MIN), Parts { keys: false, number: false, badge: false, controls: false });
+        // Each threshold is on the grid and leaves the part 4 px under it.
+        for (h, bottom) in [(H_KEYS, KEYS_Y + 24.0), (H_BADGE, 58.0), (H_CONTROLS, PAN_WELL_Y + PAN_WELL_H * 0.5 + HTHUMB_H * 0.5)] {
+            assert!(h % 4.0 == 0.0 && h - bottom >= 4.0, "{h} {bottom}");
+        }
+        assert_eq!(fader_len(crate::state::ROW_H_MIN), 0.0, "never a negative well");
     }
 }

@@ -919,6 +919,15 @@ const NUMBER_TRACKING: f32 = -0.02;
 /// Name: Inter 600 14, its line box (normal line height) from y 14.5.
 const NAME_PX: f32 = 14.0;
 const NAME_TOP: f32 = 14.5;
+/// From the name's line-box top to the middle of its capitals (BA16).
+const NAME_INK_MID: f32 = 8.5;
+
+/// The name's line-box top in a row `h` px tall: 14.5 (the band) where it
+/// fits, else its capitals centred in the row (a compact row, BA16). It
+/// depends on the height alone, never on which parts show.
+pub fn name_top(h: f32) -> f32 {
+    NAME_TOP.min(h * 0.5 - NAME_INK_MID)
+}
 /// The channel badge: 16 px inside a 1 px border (18 px), radius 4, the
 /// channel or voice type, after the checker's mark when it has one (Inter 600 11, #A8A8A8) with 4 px padding and gap.
 const BADGE_Y: f32 = 40.0;
@@ -988,18 +997,23 @@ fn inside(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
 /// covers its child views too (the fader's clip mark at its top).
 pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32, channel: Option<usize>) -> String {
     use crate::help_words as w;
+    let p = row::parts(h);
+    let keys = p.keys && (row::KEYS_Y..row::KEYS_Y + KEY_SIZE).contains(&y);
     if y >= h + 1.0 - ROW_EDGE_GRAB {
         "Track height: drag the row's bottom edge · Alt+wheel over a track".into()
-    } else if x >= l.col_b() && x < l.col_b() + COL_B_W && y < CLIP_HIT_H {
+    } else if p.controls && x >= l.col_b() && x < l.col_b() + COL_B_W && y < CLIP_HIT_H {
         VolumeFader::CLIP_HELP.into()
-    } else if inside(db_value_rect(l, h), x, y) || (x >= l.col_b() && x < l.col_b() + COL_B_W) {
+    } else if p.controls && (inside(db_value_rect(l, h), x, y) || (x >= l.col_b() && x < l.col_b() + COL_B_W)) {
         channel.map_or_else(|| VolumeFader::HELP.into(), w::channel_volume)
-    } else if inside(pan_value_rect(l), x, y) || (x >= l.col_a() - PanSlider::PAD && x < l.col_a() + COL_A_W + PanSlider::PAD && (row::PAN_WELL_Y - 6.0..row::PAN_WELL_Y + 10.0).contains(&y)) {
+    } else if p.controls && (inside(pan_value_rect(l), x, y) || (x >= l.col_a() - PanSlider::PAD && x < l.col_a() + COL_A_W + PanSlider::PAD && (row::PAN_WELL_Y - 6.0..row::PAN_WELL_Y + 10.0).contains(&y))) {
         PanSlider::HELP.into()
-    } else if (row::KEYS_Y..row::KEYS_Y + KEY_SIZE).contains(&y) && x >= l.col_a() && x < l.col_a() + KEY_SIZE {
+    } else if keys && x >= l.col_a() && x < l.col_a() + KEY_SIZE {
         w::MUTE.into()
-    } else if (row::KEYS_Y..row::KEYS_Y + KEY_SIZE).contains(&y) && x >= l.col_a() + KEY_SIZE + row::KEY_GAP && x < l.col_a() + 2.0 * KEY_SIZE + row::KEY_GAP {
+    } else if keys && x >= l.col_a() + KEY_SIZE + row::KEY_GAP && x < l.col_a() + 2.0 * KEY_SIZE + row::KEY_GAP {
         w::solo().into()
+    } else if !p.controls {
+        // A compact row (BA16) hides its pan and fader: say where they went.
+        "Track: click to select · double-click the name to rename · right-click for its menu · a taller row shows its volume and pan (drag its bottom edge)".into()
     } else {
         "Track: click to select · double-click the name to rename · right-click for its menu".into()
     }
@@ -1060,31 +1074,49 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
     let canvas = surface.canvas();
     canvas.clear(vg::Color::TRANSPARENT);
     let r = vg::Rect::from_xywh(0.0, 0.0, k.w as f32, k.h as f32);
-    let hl = gfx::hairline(s);
     let at = |x: f32, y: f32| (r.left + x * s, r.top + y * s);
     let selected = k.selected;
+    // A compact row shows only what fits (BA16).
+    let parts = row::parts(row_h);
 
     // The channel number.
-    let nf = gfx::font(Face::HeavyItalic, NUMBER_PX * s);
-    let num = format!("{}", lane + 1);
-    let ntr = NUMBER_TRACKING * NUMBER_PX * s;
-    let nw = gfx::tracked_width(&num, &nf, ntr);
-    let (nx, ny) = at(l.number_x() + l.num_w * 0.5, NUMBER_TOP);
-    let nb = gfx::css_baseline(&nf, ny, NUMBER_PX * s).round();
-    gfx::draw_text_tracked(canvas, &num, (nx - nw * 0.5).round(), nb, &nf, ntr, NUMBER_INK.lighten(if selected { 0.04 } else { 0.0 }));
+    if parts.number {
+        let nf = gfx::font(Face::HeavyItalic, NUMBER_PX * s);
+        let num = format!("{}", lane + 1);
+        let ntr = NUMBER_TRACKING * NUMBER_PX * s;
+        let nw = gfx::tracked_width(&num, &nf, ntr);
+        let (nx, ny) = at(l.number_x() + l.num_w * 0.5, NUMBER_TOP);
+        let nb = gfx::css_baseline(&nf, ny, NUMBER_PX * s).round();
+        gfx::draw_text_tracked(canvas, &num, (nx - nw * 0.5).round(), nb, &nf, ntr, NUMBER_INK.lighten(if selected { 0.04 } else { 0.0 }));
+    }
 
     // Name (left-aligned in its column, "…" where it doesn't fit).
     let name_x = l.name_x();
-    let name_right = name_x + l.name_w();
     let f = gfx::font(Face::SemiBold, NAME_PX * s);
-    let (x, y) = at(name_x, NAME_TOP);
+    let (x, y) = at(name_x, name_top(row_h));
     let (_, m) = f.metrics();
     // Skia's hinting puts the ink a pixel higher than the browser's.
     let base = (y - m.ascent).round() + s.round();
     gfx::draw_text_clipped(canvas, &k.name, x.round(), base, l.name_w() * s, &f, TEXT_HI);
 
     // The badge (Batch 4a §5.3) and the preset.
-    let _ = lane;
+    if parts.badge {
+        draw_badge(canvas, k, l, r, s);
+    }
+
+    // The pan and dB values, centred in their columns.
+    if parts.controls {
+        draw_values(canvas, k, l, r, row_h, s);
+    }
+
+    Some(surface.image_snapshot())
+}
+
+/// A row's badge and preset name (`render_row_text`).
+fn draw_badge(canvas: &Canvas, k: &RowTextKey, l: &HeaderLayout, r: vg::Rect, s: f32) {
+    let hl = gfx::hairline(s);
+    let selected = k.selected;
+    let name_right = l.name_x() + l.name_w();
     let badge = badge_rect(l, &k.badge, s);
     let badge = vg::Rect::from_xywh(r.left + badge.left, r.top + badge.top, badge.width(), badge.height());
     gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(if k.badge.2 { WARN_INK } else { STROKE }));
@@ -1101,8 +1133,12 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
         let ix = badge.right + PRESET_GAP * s;
         gfx::draw_text_clipped(canvas, text, ix.round(), bb, r.left + name_right * s - ix, &fi, if selected { TEXT_MID } else { TEXT_LO });
     }
+}
 
-    // The pan and dB values, centred in their columns.
+/// A row's pan and dB values and the fader's dB scale (`render_row_text`).
+fn draw_values(canvas: &Canvas, k: &RowTextKey, l: &HeaderLayout, r: vg::Rect, row_h: f32, s: f32) {
+    let hl = gfx::hairline(s);
+    let at = |x: f32, y: f32| (r.left + x * s, r.top + y * s);
     let vf = gfx::font(Face::SemiBold, VALUE_PX * s);
     let vtr = VALUE_TRACKING * VALUE_PX * s;
     let value = |text: &str, rect: (f32, f32, f32, f32)| {
@@ -1130,8 +1166,6 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
             }
         }
     }
-
-    Some(surface.image_snapshot())
 }
 
 impl TrackRow {
@@ -1156,20 +1190,28 @@ impl TrackRow {
             wheel: Default::default(),
         }
             .build(cx, move |cx| {
+                // A compact row hides the keys, the pan and the fader (BA16):
+                // a memo, so only a height change re-applies it.
+                let parts = Memo::new(move |_| row::parts(s.arrangement.with(|a| a.lanes.get(lane).map_or(crate::state::ROW_H_DEFAULT, |l| l.height))));
+                let shown = |on: bool| if on { Display::Flex } else { Display::None };
                 Key::new(cx, s, "M", KeyAction::Mute(lane))
+                    .display(parts.map(move |p| shown(p.keys)))
                     .position_type(PositionType::Absolute)
                     .left(s.header.map(|l| Pixels(l.col_a())))
                     .top(Pixels(row::KEYS_Y));
                 Key::new(cx, s, "S", KeyAction::Solo(lane))
+                    .display(parts.map(move |p| shown(p.keys)))
                     .position_type(PositionType::Absolute)
                     .left(s.header.map(|l| Pixels(l.col_a() + KEY_SIZE + row::KEY_GAP)))
                     .top(Pixels(row::KEYS_Y));
                 PanSlider::new(cx, s, lane)
+                    .display(parts.map(move |p| shown(p.controls)))
                     .position_type(PositionType::Absolute)
                     .left(s.header.map(|l| Pixels(l.col_a() - PanSlider::PAD)))
                     .top(Pixels(row::PAN_WELL_Y + row::PAN_WELL_H * 0.5 - row::HTHUMB_H * 0.5));
 
                 VolumeFader::new(cx, s, lane)
+                    .display(parts.map(move |p| shown(p.controls)))
                     .position_type(PositionType::Absolute)
                     .left(s.header.map(|l| Pixels(l.col_b())))
                     .top(Pixels(0.0));
@@ -1231,11 +1273,14 @@ impl TrackRow {
     }
 
     fn row_h(&self) -> f32 {
-        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(crate::state::ROW_H_MIN, |l| l.height))
+        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(crate::state::ROW_H_DEFAULT, |l| l.height))
     }
 
     /// Whether the press point is on the badge (it opens the lock menu).
     fn on_badge(&self, cx: &EventContext) -> bool {
+        if !row::parts(self.row_h()).badge {
+            return false;
+        }
         let (x, y) = local_mouse(cx);
         let l = self.s.header.get_untracked();
         let b = badge_rect(&l, &badge_of(&self.s, self.lane), 1.0);
@@ -1391,9 +1436,10 @@ impl View for TrackRow {
                 WindowEvent::MouseDoubleClick(MouseButton::Left) => {
                     let (x, y) = local_mouse(cx);
                     let l = self.s.header.get_untracked();
-                    let target = if inside(db_value_rect(&l, self.row_h()), x, y) {
+                    let controls = row::parts(self.row_h()).controls;
+                    let target = if controls && inside(db_value_rect(&l, self.row_h()), x, y) {
                         crate::edit::RenameTarget::Volume(self.lane)
-                    } else if inside(pan_value_rect(&l), x, y) {
+                    } else if controls && inside(pan_value_rect(&l), x, y) {
                         crate::edit::RenameTarget::Pan(self.lane)
                     } else {
                         crate::edit::RenameTarget::Track(self.lane)
@@ -1406,7 +1452,8 @@ impl View for TrackRow {
                     // On a value: its parameter's own menu, while overridden.
                     let (x, y) = local_mouse(cx);
                     let l = self.s.header.get_untracked();
-                    let value = [(db_value_rect(&l, self.row_h()), "track.gain"), (pan_value_rect(&l), "track.pan")].into_iter().find(|(r, _)| inside(*r, x, y));
+                    let controls = row::parts(self.row_h()).controls;
+                    let value = [(db_value_rect(&l, self.row_h()), "track.gain"), (pan_value_rect(&l), "track.pan")].into_iter().find(|(r, _)| controls && inside(*r, x, y));
                     if value.is_some_and(|(_, id)| crate::reenable::press(cx, &self.s, crate::reenable::owner_of(&self.s, self.lane), id)) {
                         meta.consume();
                         return;
@@ -1530,7 +1577,7 @@ impl View for TrackRow {
         }
         // The pan slider, where its (hit-only) view sits: drawn here so a
         // row repaint is one view, not two.
-        {
+        if row::parts(row_h).controls {
             draw_pan(canvas, (r.left + lay.col_a() * s).round(), (r.top + row::PAN_WELL_Y * s).round(), pan, s);
             // Batch 5: automated pan: the dot at the well's right end.
             if let Some(over) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| crate::automation::mark(a, crate::automation::AutoOwner::Track(l.id), "track.pan"))) {
@@ -1708,7 +1755,7 @@ impl VolumeFader {
             // A memo: only a height change re-applies it (a scroll or zoom updates
             // the arrangement every frame; re-applying would relayout and redraw
             // eight faders as eight separate damage rects).
-            .height(Memo::new(move |_| s.arrangement.with(|a| row::db_value_y(a.lanes.get(lane).map_or(crate::state::ROW_H_MIN, |l| l.height)))).map(|h| Pixels(*h)))
+            .height(Memo::new(move |_| s.arrangement.with(|a| row::db_value_y(a.lanes.get(lane).map_or(crate::state::ROW_H_DEFAULT, |l| l.height)))).map(|h| Pixels(*h)))
             .bind(s.master_db, move |mut h| {
                 if lane == MAIN {
                     h.needs_redraw();
@@ -1749,11 +1796,11 @@ impl VolumeFader {
     fn state_parts(s: &Signals, lane: usize) -> (u16, u16) {
         if lane == MAIN {
             let db = s.master_db.get_untracked();
-            let len = row::fader_len(crate::state::ROW_H_MIN);
+            let len = row::fader_len(crate::state::ROW_H_DEFAULT);
             let fill = crate::state::meter_fill(s.meters.with_untracked(|m| m.main), db, len);
             return ((fill * 4.0).round() as u16, (crate::state::fader_y(db, len) * 4.0).round() as u16);
         }
-        let (db, h) = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or((0.0, crate::state::ROW_H_MIN), |l| (l.vol_db, l.height)));
+        let (db, h) = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or((0.0, crate::state::ROW_H_DEFAULT), |l| (l.vol_db, l.height)));
         let len = row::fader_len(h);
         let muted = s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| s.mute.with_untracked(|m| m.contains(l.id))));
         let level = if muted { 0.0 } else { s.meters.with_untracked(|m| m.level_of(lane)) };
@@ -1778,7 +1825,7 @@ impl VolumeFader {
     }
 
     fn len(&self) -> f32 {
-        self.s.arrangement.with_untracked(|a| row::fader_len(a.lanes.get(self.lane).map_or(crate::state::ROW_H_MIN, |l| l.height)))
+        self.s.arrangement.with_untracked(|a| row::fader_len(a.lanes.get(self.lane).map_or(crate::state::ROW_H_DEFAULT, |l| l.height)))
     }
 
     /// The press point sets the value (the slider gesture the build had).
@@ -1992,4 +2039,38 @@ fn draw_pan(canvas: &Canvas, x: f32, y: f32, pan: i8, s: f32) {
     }
     let th = vg::Rect::from_xywh((cx + (off - row::HTHUMB_W * 0.5) * s).round(), (y + (row::PAN_WELL_H - row::HTHUMB_H) * 0.5 * s).round(), row::HTHUMB_W * s, row::HTHUMB_H * s);
     slider_thumb(canvas, th, s, 0.0);
+}
+
+#[cfg(test)]
+mod compact_row_tests {
+    use super::*;
+
+    /// BA16: the name keeps its band position where it fits, else centres
+    /// in the row; it never depends on the badge.
+    #[test]
+    fn the_name_sits_in_the_band_or_centres() {
+        assert_eq!(name_top(crate::state::ROW_H_DEFAULT), NAME_TOP);
+        assert_eq!(name_top(64.0), NAME_TOP, "the badge hiding doesn't move it");
+        let h = crate::state::ROW_H_MIN;
+        assert_eq!(name_top(h) + NAME_INK_MID, h * 0.5, "a name strip: centred");
+        assert!(name_top(h) >= 0.0);
+    }
+
+    /// A compact row's hover line never names a control it hides.
+    #[test]
+    fn compact_rows_explain_only_what_shows() {
+        let l = HeaderLayout::default();
+        let fader = (l.col_b() + 20.0, 20.0);
+        let pan = (l.col_a() + 20.0, row::PAN_WELL_Y);
+        assert_eq!(row_help(&l, 72.0, fader.0, fader.1, None), VolumeFader::HELP);
+        assert_eq!(row_help(&l, 72.0, pan.0, pan.1, None), PanSlider::HELP);
+        for h in [24.0, 48.0, 68.0] {
+            for (x, y) in [fader, pan] {
+                let t = row_help(&l, h, x, y.min(h - 6.0), None);
+                assert!(t.starts_with("Track:") && t.contains("taller row"), "{h}: {t}");
+            }
+        }
+        assert_eq!(row_help(&l, 48.0, l.col_a() + 4.0, row::KEYS_Y + 4.0, None), crate::help_words::MUTE, "the keys still show at 48");
+        assert!(row_help(&l, 36.0, l.col_a() + 4.0, 20.0, None).starts_with("Track:"), "but not at 36");
+    }
 }
