@@ -6,6 +6,8 @@
 //! | Duplicate while dragging (clips, notes)  | Ctrl                 | Option               |
 //! | Bypass snap while dragging / drawing     | Alt                  | Cmd                  |
 //! | Zoom with the wheel                      | Ctrl or Cmd          | Cmd or Ctrl          |
+//! | Pan the arrangement (drag in the lanes)  | Ctrl+Alt             | Cmd+Option           |
+//! | Track height (wheel over a track)        | Alt                  | Option               |
 //! | Marquee in the piano roll                | Shift-drag           | Shift-drag           |
 //! | Redo                                     | Ctrl+Shift+Z, Ctrl+Y | Cmd+Shift+Z, Cmd+Y   |
 //!
@@ -45,6 +47,17 @@ pub fn bypass_snap(m: &Modifiers) -> bool {
     }
 }
 
+/// Dragging in the arrangement's lanes with these held pans the view (Live's
+/// Ctrl+Alt drag; Cmd+Option on macOS).
+pub fn pan_drag(m: &Modifiers) -> bool {
+    m.alt() && command(m)
+}
+
+/// Wheel with this held over a track (header or lane) changes its height.
+pub fn height_wheel(m: &Modifiers) -> bool {
+    m.alt()
+}
+
 /// Wheel with this held zooms the arrangement (either key, on every platform).
 pub fn zoom_wheel(m: &Modifiers) -> bool {
     m.ctrl() || m.logo()
@@ -71,5 +84,29 @@ impl WheelSteps {
         let n = self.acc.trunc();
         self.acc -= n;
         n as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Live's pan gesture: Ctrl+Alt (Cmd+Option on macOS); either key alone
+    /// keeps its own meaning (Alt bypasses the grid, Ctrl adds to a selection).
+    #[test]
+    fn pan_drag_needs_both_keys() {
+        let cmd = if MACOS { Modifiers::SUPER } else { Modifiers::CTRL };
+        assert!(pan_drag(&(cmd | Modifiers::ALT)));
+        assert!(pan_drag(&(cmd | Modifiers::ALT | Modifiers::SHIFT)));
+        assert!(!pan_drag(&cmd));
+        assert!(!pan_drag(&Modifiers::ALT));
+        assert!(!pan_drag(&Modifiers::empty()));
+    }
+
+    #[test]
+    fn height_wheel_is_alt() {
+        assert!(height_wheel(&Modifiers::ALT));
+        assert!(!height_wheel(&Modifiers::empty()));
+        assert!(!height_wheel(&Modifiers::SHIFT));
     }
 }

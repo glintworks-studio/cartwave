@@ -155,6 +155,12 @@ pub struct Arrangement {
     sb_hover: Option<Axis>,
     /// A time-selection drag in empty lane space.
     time_drag: Option<TimeDrag>,
+    /// Ctrl+Alt (Cmd+Option) drag in the lanes pans the view: the last
+    /// pointer position, in logical px on screen.
+    pan: Option<(f32, f32)>,
+    /// Alt/Option + wheel over a lane: whole height steps from trackpad deltas.
+    #[cfg(target_os = "macos")]
+    wheel: crate::input::WheelSteps,
     /// Batch 5: the automation lanes' editor (Automation Mode).
     auto: super::autolanes::Editor,
 }
@@ -273,6 +279,9 @@ impl Arrangement {
             sb_drag: None,
             sb_hover: None,
             time_drag: None,
+            pan: None,
+            #[cfg(target_os = "macos")]
+            wheel: Default::default(),
             auto: Default::default(),
         }
         .build(cx, |_| {})
@@ -302,6 +311,31 @@ impl Arrangement {
     /// Logical mouse position in lane space: relative to the view, plus the
     /// vertical lane scroll (lanes scroll when the piano roll leaves too little
     /// room for all of them).
+    /// The pointer in logical px, without the lanes' vertical scroll (a pan
+    /// changes that scroll, so it measures its moves on screen).
+    fn screen_mouse(&self, cx: &EventContext) -> (f32, f32) {
+        let s = cx.scale_factor();
+        (cx.mouse().cursor_x / s, cx.mouse().cursor_y / s)
+    }
+
+    /// One step of a pan: the view follows the pointer, in time and (while
+    /// the lanes overflow) up and down.
+    fn on_pan(&mut self, cx: &mut EventContext) {
+        let Some((x0, y0)) = self.pan else { return };
+        let (x, y) = self.screen_mouse(cx);
+        let (dx, dy) = (x - x0, y - y0);
+        if dx != 0.0 {
+            self.s.arrangement.update(|a| {
+                a.view.scroll_ticks = pan_scroll(a.view.scroll_ticks, a.view.px_to_ticks(dx as f64));
+            });
+        }
+        if dy != 0.0 && self.s.lane_scroll_max.get_untracked() > 0.0 {
+            cx.emit(crate::AppEvent::ScrollLanes(-dy));
+        }
+        self.pan = Some((x, y));
+        cx.needs_redraw();
+    }
+
     fn local_mouse(&self, cx: &EventContext) -> (f32, f32) {
         let b = cx.bounds();
         let s = cx.scale_factor();
@@ -376,6 +410,15 @@ impl Arrangement {
         let (mx, my) = self.local_mouse(cx);
         let mods = *cx.modifiers();
         let arr = self.s.arrangement;
+        // Live's pan (Navigation and Zooming): Ctrl+Alt / Cmd+Option drag
+        // anywhere in the lanes moves the view with the pointer.
+        if crate::input::pan_drag(&mods) {
+            self.pan = Some(self.screen_mouse(cx));
+            self.set_cursor(cx, CursorIcon::Grabbing);
+            cx.capture();
+            cx.focus();
+            return;
+        }
         // Batch 5: a press in an automation lane edits its envelope.
         let lanes = arr.with_untracked(super::autolanes::lanes);
         if !lanes.is_empty() {
@@ -650,6 +693,11 @@ impl Arrangement {
     }
 
     fn on_release(&mut self, cx: &mut EventContext) {
+        if self.pan.take().is_some() {
+            cx.release();
+            self.set_cursor(cx, CursorIcon::Default);
+            return;
+        }
         if let Some(td) = self.time_drag.take() {
             cx.release();
             // A click (no drag) moves the insert marker; while stopped the
@@ -989,7 +1037,9 @@ impl View for Arrangement {
                     cx.needs_redraw();
                     return;
                 }
-                if self.sb_drag.is_some() {
+                if self.pan.is_some() {
+                    self.on_pan(cx);
+                } else if self.sb_drag.is_some() {
                     self.bar_drag(cx);
                 } else if self.time_drag.is_some() {
                     self.on_time_drag(cx);
@@ -1044,7 +1094,26 @@ impl View for Arrangement {
             }
             WindowEvent::MouseScroll(sx, sy) => {
                 let (mx, _) = self.local_mouse(cx);
-                wheel(cx, &self.s, mx as f64, (*sx, *sy), true);
+                let (sx, sy) = (*sx, *sy);
+                // Alt/Option + wheel over a track's lane: that track gets one
+                // step taller or shorter, as over its header (Live).
+                if !crate::input::zoom_wheel(cx.modifiers()) && crate::input::height_wheel(cx.modifiers()) && sy != 0.0 {
+                    let (_, my) = self.local_mouse(cx);
+                    #[cfg(target_os = "macos")]
+                    let steps = self.wheel.steps(sy) as f32;
+                    #[cfg(not(target_os = "macos"))]
+                    let steps = sy.signum();
+                    let lane = self.s.arrangement.with_untracked(|a| a.lane_at(my).map(|l| (l, a.lanes[l].height)));
+                    if let Some((lane, h)) = lane {
+                        if steps != 0.0 {
+                            cx.emit(crate::AppEvent::SetLaneHeight(lane, h + steps * super::chrome::ROW_WHEEL_STEP));
+                            cx.emit(crate::AppEvent::Commit);
+                        }
+                    }
+                    meta.consume();
+                    return;
+                }
+                wheel(cx, &self.s, mx as f64, (sx, sy), true);
                 meta.consume();
             }
             WindowEvent::KeyDown(..) if self.s.dialog_open() => {}
@@ -2145,5 +2214,26 @@ mod selection_tests {
         assert!(!r.contains(&far) && !r.contains(&below));
         assert_eq!(clip_range(&a, None, c2), vec![c2], "no anchor: just the clip");
         assert_eq!(clip_range(&a, Some(c3), c1)[0], c3, "the anchor stays first");
+    }
+}
+
+/// The view's new start after a pan by `dticks` (the pointer's move, in
+/// ticks): dragging left shows later, never before the start.
+fn pan_scroll(scroll: f64, dticks: f64) -> f64 {
+    (scroll - dticks).max(0.0)
+}
+
+#[cfg(test)]
+mod pan_tests {
+    use super::pan_scroll;
+
+    /// BA14 (Live's Ctrl+Alt drag): the content follows the pointer, so a drag
+    /// to the left shows later time and a drag to the right earlier, never
+    /// before the song's start.
+    #[test]
+    fn pan_follows_the_pointer() {
+        assert_eq!(pan_scroll(1000.0, -240.0), 1240.0);
+        assert_eq!(pan_scroll(1000.0, 240.0), 760.0);
+        assert_eq!(pan_scroll(100.0, 240.0), 0.0);
     }
 }

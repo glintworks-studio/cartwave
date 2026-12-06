@@ -1332,6 +1332,13 @@ impl View for TrackRow {
                     self.resize = None;
                     cx.release();
                     cx.emit(AppEvent::GestureEnd);
+                    // The rows moved under a still pointer: the view it found on
+                    // its last move is out of date (the row below, while this
+                    // one grew past it). One move where it is finds the view
+                    // under it again, so a press right there reaches this edge
+                    // (BA14: a second drag of the same edge, then with Alt).
+                    let (x, y) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+                    cx.emit_custom(Event::new(WindowEvent::MouseMove(x, y)).origin(Entity::root()).direct(Entity::root()));
                     meta.consume();
                 }
                 // The badge (§5.2): its lock menu opens on release (a menu
