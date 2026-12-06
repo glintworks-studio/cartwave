@@ -270,6 +270,9 @@ pub struct AppState {
     rng: Rng,
     /// When the model was last advanced.
     last_tick: Option<Instant>,
+    /// Ctrl+Alt+E / Cmd+Option+E (BA2): the arrangement's height before the
+    /// Clip view went full size, to go back to.
+    pane_before_full: Option<f32>,
     /// `frame_count` of the presented frame the model was last advanced after.
     last_frame_advanced: u64,
     /// The animation pump and whether it currently runs at the fast rate.
@@ -2761,6 +2764,7 @@ pub fn build_ui(cx: &mut Context) {
         s,
         rng: Rng::new(7),
         last_tick: None,
+        pane_before_full: None,
         last_frame_advanced: 0,
         pump: timer,
         pump_fast: true,
@@ -3922,7 +3926,8 @@ impl AppState {
         }) else {
             return;
         };
-        let (kind, mid) = notes_mid;
+        let (_, mid) = notes_mid;
+        let clip_len = self.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.len_ticks));
         self.s.arrangement.update(|a| a.selection = vec![id]);
         let lane_volume = self.track_params(TrackIx(lane)).map_or(15, |(Chan(chan), p)| p.get(chan, ParamId::Volume) as u8);
         self.s.piano.update(|p| {
@@ -3932,9 +3937,13 @@ impl AppState {
             }
             p.clip = Some(id);
             p.lane_volume = lane_volume;
-            // Centre the notes (or middle C) vertically; the view clamps.
-            const ROWS_SHOWN_GUESS: f32 = 22.0;
-            p.top = ((kind.rows() - 1 - mid) as f32 - ROWS_SHOWN_GUESS / 2.0).max(0.0);
+            // Centre the notes (or middle C) vertically, exactly, on the
+            // next draw (BA2, PR-17); the view clamps.
+            p.top = 0.0;
+            p.centre_row = Some(mid);
+            if let Some(len) = clip_len {
+                p.settle_time(len);
+            }
         });
         self.s.piano_open.set(true);
         self.editor = Ctx::PianoRoll;
@@ -4200,7 +4209,11 @@ impl AppState {
         let visible = p.width_px as f64 / p.px_per_tick;
         if rel < p.scroll_ticks || rel > p.scroll_ticks + visible * 0.95 {
             let to = (rel - visible * 0.05).max(0.0);
-            self.s.piano.update(|p| p.scroll_ticks = to);
+            self.s.piano.update(|p| {
+                p.scroll_ticks = to;
+                // Never past the clip's end room (BA2, PR-13).
+                p.scroll_ticks = p.scroll_ticks.min(p.max_scroll(len));
+            });
         }
     }
 
@@ -4746,6 +4759,24 @@ impl AppState {
                 self.clamp_lane_scroll();
             }
             Action::Follow => cx.emit(AppEvent::TogglePianoFollow),
+            // BA2, PR-69 (Live's Toggle Full-Size Clip View): the piano roll
+            // takes all the height but one track; again, back.
+            Action::FullClipView => {
+                if !self.s.piano_open.get_untracked() {
+                    self.set_status("Open a clip first: the full-size view is for the piano roll.".into());
+                } else {
+                    let h = self.s.piano_pane_h.get_untracked();
+                    let to = match self.pane_before_full.take() {
+                        Some(before) if h <= PIANO_PANE_MIN => before,
+                        _ if h > PIANO_PANE_MIN => {
+                            self.pane_before_full = Some(h);
+                            PIANO_PANE_MIN
+                        }
+                        _ => PIANO_PANE_DEFAULT,
+                    };
+                    cx.emit(AppEvent::SetPianoPaneHeight(to));
+                }
+            }
             Action::Escape => {
                 if self.s.menu.with_untracked(|m| m.is_some()) {
                     // As closing the menu any other way: a previewed colour goes back (MC-D15).
@@ -4820,6 +4851,14 @@ impl AppState {
             | Action::ZoomBack
             | Action::ZoomToFit
             | Action::FitSong
+            | Action::FitWidth
+            | Action::FitHeight
+            | Action::PageOctaveUp
+            | Action::PageOctaveDown
+            | Action::PageRowUp
+            | Action::PageRowDown
+            | Action::PageTimeLeft
+            | Action::PageTimeRight
             | Action::DrawMode
             | Action::GridNarrow
             | Action::GridWiden

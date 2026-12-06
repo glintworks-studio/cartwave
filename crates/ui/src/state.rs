@@ -2470,10 +2470,16 @@ pub struct PianoState {
     pub px_per_tick: f64,
     /// Tick (relative to the clip start) at the grid's left edge.
     pub scroll_ticks: f64,
-    /// Row height, logical px.
+    /// Piano-row height, logical px: 8 … 32 in 4 px steps (Alt / Option +
+    /// wheel; H fits). The view never draws rows shorter than what fills the
+    /// grid (`piano_roll::Map`).
     pub row_h: f32,
-    /// Rows scrolled down from the top row.
+    /// Rows scrolled down from the highest row shown (the channel's highest
+    /// playable note, or a higher note of the clip).
     pub top: f32,
+    /// Centre this row (0 = bottom) on the next draw, until the view is
+    /// scrolled: opening a clip centres its notes (BA2, PR-17).
+    pub centre_row: Option<u32>,
     /// Grid width in logical px (written by the view; used to follow).
     pub width_px: f32,
     /// Hover read-out: the row's note, period and tuning error.
@@ -2496,10 +2502,11 @@ impl Default for PianoState {
             loop_clip: false,
             sel: Vec::new(),
             // One bar = 256 logical px.
-            px_per_tick: 256.0 / TICKS_PER_BAR as f64,
+            px_per_tick: Self::DEFAULT_PX_PER_BAR / TICKS_PER_BAR as f64,
             scroll_ticks: 0.0,
             row_h: 12.0,
             top: 0.0,
+            centre_row: None,
             width_px: 800.0,
             hover: String::new(),
             lane_volume: 12,
@@ -2512,6 +2519,45 @@ impl Default for PianoState {
 impl PianoState {
     pub const MIN_PX_PER_BAR: f64 = 32.0;
     pub const MAX_PX_PER_BAR: f64 = 4096.0;
+    /// The zoom a clip opens at (one bar = 256 logical px).
+    pub const DEFAULT_PX_PER_BAR: f64 = 256.0;
+    /// Piano-row heights (BA2): 8 … 32 logical px, in 4 px steps.
+    pub const ROW_H_MIN: f32 = 8.0;
+    pub const ROW_H_MAX: f32 = 32.0;
+    pub const ROW_H_STEP: f32 = 4.0;
+    /// How far past the clip's end the view may scroll: the end never moves
+    /// left of three quarters of the width (BA2, PR-13).
+    pub const END_ROOM: f64 = 0.25;
+
+    /// Visible ticks across the grid.
+    pub fn visible_ticks(&self) -> f64 {
+        self.width_px.max(64.0) as f64 / self.px_per_tick
+    }
+
+    /// The time zoom's range, px per tick: out until the whole clip fits
+    /// (with the zoom-to-fit margin; a short clip: to the zoom it opens at),
+    /// in to `MAX_PX_PER_BAR`.
+    pub fn ppt_range(&self, clip_len: u32) -> (f64, f64) {
+        let tpb = TICKS_PER_BAR as f64;
+        let hi = Self::MAX_PX_PER_BAR / tpb;
+        let fit = self.width_px.max(64.0) as f64 / (clip_len.max(1) as f64 * 1.08);
+        (fit.min(Self::DEFAULT_PX_PER_BAR / tpb).min(hi), hi)
+    }
+
+    /// The largest time scroll for a clip of `clip_len` ticks.
+    pub fn max_scroll(&self, clip_len: u32) -> f64 {
+        let vis = self.visible_ticks();
+        (clip_len as f64 + vis * Self::END_ROOM - vis).max(0.0)
+    }
+
+    /// Keeps the time zoom and scroll inside their limits (every user
+    /// change goes through this, so the stored values never overshoot and
+    /// the way back has no dead notches).
+    pub fn settle_time(&mut self, clip_len: u32) {
+        let (lo, hi) = self.ppt_range(clip_len);
+        self.px_per_tick = self.px_per_tick.clamp(lo, hi);
+        self.scroll_ticks = self.scroll_ticks.clamp(0.0, self.max_scroll(clip_len));
+    }
 }
 
 /// Lane height in the arrangement: normal, and compact while the piano roll
