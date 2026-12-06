@@ -334,7 +334,7 @@ pub fn resolve_poly(notes: &mut Vec<Note>, winners: &[u32], next_id: &mut u32) {
     *notes = out;
 }
 
-/// `resolve_poly` with no winners: a loaded studio clip's invariant.
+/// `resolve_poly` with no winners: a loaded clip's invariant (every track, T88).
 pub fn sort_poly(notes: &mut Vec<Note>) {
     let mut next = notes.iter().map(|n| n.id.saturating_add(1)).max().unwrap_or(1);
     resolve_poly(notes, &[], &mut next);
