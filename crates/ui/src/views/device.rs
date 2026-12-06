@@ -320,29 +320,70 @@ fn value_text(d: &Dev, ctl: Ctl, v: i32) -> String {
 }
 
 fn ctl_help(d: &Dev, k: &Knob) -> String {
-    let what = match k.ctl {
-        Ctl::Param(ParamId::Volume) => "Volume: the chip's Volume register, the instrument's own level (the track fader is the mixer's)",
-        Ctl::Param(ParamId::Duty) => "Duty: the pulse width",
-        Ctl::Param(ParamId::NoiseMode) => "Mode: long (hiss) or short (metallic) noise",
-        Ctl::Param(ParamId::NoisePeriod) => "Period: the noise pitch (note: the note picks it)",
-        Ctl::Param(ParamId::Rate) if d.voice == VoiceKind::Saw => "Rate: the saw's accumulator rate, its level and edge (over 42 it wraps and distorts)",
-        Ctl::Param(ParamId::Rate) => "Rate: the sample's playback rate (its pitch)",
-        Ctl::Param(ParamId::Envelope) => "Envelope: the chip's own volume envelope (constant, decay, looping decay)",
-        Ctl::Param(ParamId::Sweep) => "Sweep: the pulse channel's hardware pitch sweep",
-        Ctl::Param(ParamId::SweepRate) => "Sweep rate: how fast the hardware sweep moves",
-        Ctl::Param(_) => "A channel control",
-        Ctl::Uni(0) => "Unison: voices per note (1–4), from the track's pool (studio only)",
-        Ctl::Uni(1) => "Detune: spreads the unison voices over 0–50 cents (studio only)",
-        Ctl::Uni(_) => "Drift: a slow pitch wander per voice, 0–10 cents (studio only)",
-        Ctl::Vib(0) => "Vibrato depth",
-        Ctl::Vib(1) => "Vibrato rate",
-        Ctl::Vib(_) => "Vibrato delay: it starts after this long and fades in",
-        Ctl::ArpSpeed => "Arp speed: frames per arpeggio step (1: every frame, the classic fast arpeggio)",
-    };
+    let what = knob_words(k.ctl, d.voice == VoiceKind::Saw);
     let v = value_text(d, k.ctl, k.value);
     match k.inert {
-        Some(why) => format!("{what}: {v} · inert, {why}: clear that envelope to use it"),
-        None => format!("{what}: {v} · drag or wheel (Shift: finer) · double-click: default"),
+        Some(why) => format!("{what}: {v} · no effect now ({why}): clear that envelope to use it"),
+        None => format!("{what}: {v} · {KNOB_HOW}"),
+    }
+}
+
+/// How to change a knob, after its words.
+const KNOB_HOW: &str = "drag up or down, or scroll (Shift: finer) · double-click to reset";
+
+/// Plain words for a newcomer (VISION rule #1; Run 13, BA6): what the knob
+/// does to the sound. Each full line fits the narrowest status bar (test below).
+fn knob_words(ctl: Ctl, saw: bool) -> &'static str {
+    match ctl {
+        Ctl::Param(ParamId::Volume) => "Volume: this instrument's own loudness (the track's fader is separate)",
+        Ctl::Param(ParamId::Duty) => "Duty: the square wave's shape, which sets its tone: narrow is thin, 50% is hollow",
+        Ctl::Param(ParamId::NoiseMode) => "Mode: long noise hisses, short noise buzzes like metal",
+        Ctl::Param(ParamId::NoisePeriod) => "Period: how high the noise sounds (the note you play picks it)",
+        Ctl::Param(ParamId::Rate) if saw => "Rate: the saw's loudness and brightness (over 42 it distorts)",
+        Ctl::Param(ParamId::Rate) => "Rate: how fast the sample plays, which sets its pitch",
+        Ctl::Param(ParamId::Envelope) => "Envelope: the chip's built-in fade: none, once, or repeating",
+        Ctl::Param(ParamId::Sweep) => "Sweep: the chip slides the pitch up or down by itself",
+        Ctl::Param(ParamId::SweepRate) => "Sweep rate: how fast that pitch slide moves",
+        Ctl::Param(_) => "A sound chip control",
+        Ctl::Uni(0) => "Unison: copies of each note, 1–4, for a thicker sound (Studio tracks only)",
+        Ctl::Uni(1) => "Detune: puts those copies slightly out of tune, for a wider sound (Studio tracks only)",
+        Ctl::Uni(_) => "Drift: each copy's pitch wanders slowly, like an old synth (Studio tracks only)",
+        Ctl::Vib(0) => "Vibrato depth: how far the pitch wobbles",
+        Ctl::Vib(1) => "Vibrato rate: how fast the pitch wobbles",
+        Ctl::Vib(_) => "Vibrato delay: how long a note stays steady before it starts to wobble",
+        Ctl::ArpSpeed => "Arp speed: how fast a chord's notes take turns (1 is the fastest, the classic chip sound)",
+    }
+}
+
+#[cfg(test)]
+mod knob_words_tests {
+    use super::*;
+
+    /// BA6: every knob's whole line (words, a long value, how to change it)
+    /// fits the narrowest status bar, and says no "inert" or register jargon.
+    #[test]
+    fn every_knob_line_fits_and_is_plain() {
+        use crate::views::gfx::{self, Face};
+        let room = crate::views::statusbar::help_room(crate::MIN_WINDOW_SIZE.0 as f32);
+        let f = gfx::font(Face::Medium, crate::views::statusbar::TEXT_PX);
+        let params = [ParamId::Volume, ParamId::Duty, ParamId::NoiseMode, ParamId::NoisePeriod, ParamId::Rate,
+                      ParamId::Envelope, ParamId::Sweep, ParamId::SweepRate];
+        let mut ctls: Vec<Ctl> = params.iter().map(|p| Ctl::Param(*p)).collect();
+        ctls.extend([Ctl::Uni(0), Ctl::Uni(1), Ctl::Uni(2), Ctl::Vib(0), Ctl::Vib(1), Ctl::Vib(2), Ctl::ArpSpeed]);
+        for c in ctls {
+            for saw in [false, true] {
+                let what = knob_words(c, saw);
+                for line in [format!("{what}: looping decay · {KNOB_HOW}"),
+                             format!("{what}: looping decay · no effect now (set by instrument): clear that envelope to use it")] {
+                    let w = gfx::text_width(&f, &line);
+                    assert!(w <= room, "{w:.0} > {room:.0}: {line}");
+                    let l = line.to_lowercase();
+                    for jargon in ["inert", "register", "accumulator", "frames per"] {
+                        assert!(!l.contains(jargon), "{jargon}: {line}");
+                    }
+                }
+            }
+        }
     }
 }
 
