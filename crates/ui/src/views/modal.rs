@@ -121,9 +121,9 @@ fn choice(cx: &mut Context, text: impl Into<String>, on: bool, enabled: bool, ev
     dialog::place(b);
 }
 
-/// A Settings tab's place in the panel's focus order: after Close (0).
+/// A Settings tab's place in the panel (Close, the default, has its own).
 pub fn tab_place(t: SettingsTab) -> u32 {
-    1 + SettingsTab::ALL.iter().position(|&x| x == t).unwrap_or(0) as u32
+    SettingsTab::ALL.iter().position(|&x| x == t).unwrap_or(0) as u32
 }
 
 fn note(cx: &mut Context, text: impl Into<String>) {
@@ -568,8 +568,8 @@ mod tests {
         assert_eq!(SettingsTab::Audio.step(true), SettingsTab::Display);
         assert_eq!(SettingsTab::Warnings.step(true), SettingsTab::Audio);
         assert_eq!(SettingsTab::Audio.step(false), SettingsTab::Warnings);
-        // Close is place 0; the tabs follow it in reading order.
-        assert_eq!(tab_place(SettingsTab::Audio), 1);
-        assert_eq!(tab_place(SettingsTab::Warnings), 6);
+        // The tabs are the panel's first places, in reading order.
+        assert_eq!(tab_place(SettingsTab::Audio), 0);
+        assert_eq!(tab_place(SettingsTab::Warnings), 5);
     }
 }

@@ -36,6 +36,9 @@ thread_local! {
 /// rows), so its places never collide with the head's.
 pub const ROWS: u32 = 100;
 
+/// The default button's place, whatever comes before it.
+const DEFAULT_PLACE: u32 = u32::MAX;
+
 /// No dialog is open: the next one starts on its default button.
 pub fn closed() {
     FOCUS.set(None);
@@ -109,7 +112,9 @@ pub fn place<'a, V: View>(h: Handle<'a, V>) -> Handle<'a, V> {
 /// The dialog's one white default button (Enter presses it). `None` for
 /// `action`: shown but not pressable (it says why on its wrapper).
 pub fn default_button<'a>(cx: &'a mut Context, text: &'static str, action: Option<fn(&mut EventContext)>) -> Handle<'a, Button> {
-    let at = take_place();
+    // Its own place, outside build order: rows that come and go above it
+    // (the checker's report) never hand its focus to another button.
+    let at = DEFAULT_PLACE;
     let b = Button::new(cx, move |cx| Label::new(cx, text)).class("btn").class("default");
     let b = match action {
         Some(f) => b.on_press(f),
@@ -183,6 +188,9 @@ mod tests {
         // Rebuilt after a choice: the button that had the focus takes it back, not the default.
         assert!(takes_focus(5, Some(5), false, true));
         assert!(!takes_focus(3, Some(5), true, true));
+        // The default keeps its own place, so rows added above it never take its focus.
+        assert!(takes_focus(DEFAULT_PLACE, Some(DEFAULT_PLACE), true, true));
+        assert!(!takes_focus(0, Some(DEFAULT_PLACE), false, true));
     }
 
     #[test]
