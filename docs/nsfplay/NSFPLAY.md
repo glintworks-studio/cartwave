@@ -113,7 +113,8 @@ resampling. Measured (T53):
   measurements of the triangle). 20·log10(0.95) = −0.446 dB, the triangle's and the DMC's
   measured −0.42 to −0.45 dB. So against the published formula ours is the one that agrees and
   the difference is NSFPlay's deliberate choice; which one hardware matches stays open (no
-  hardware recording is planned, the owner's 2026-12-06).
+  hardware recording is planned, the owner's 2026-12-06). `NSFPLAY_TND_DB=0.446` undoes the 0.95 on
+  NSFPlay's triangle, noise and DMC solos as a diagnostic (not the gate).
 - **Free-running phases** (the triangle's sequencer, the pulse dividers, the noise LFSR, the saw's
   divider) differ, so the null residual is poor even where every frame matches, and a mix's
   per-frame level moves where channels interfere with a different phase (`powersum.tsv`).
