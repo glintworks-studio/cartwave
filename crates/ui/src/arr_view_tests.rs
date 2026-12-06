@@ -115,6 +115,11 @@ impl App {
 }
 
 #[test]
+fn compact_rows_keep_the_number_pan_and_volume_as_controls() {
+    in_child("arr_view_tests::compact_controls_in_its_own_process");
+}
+
+#[test]
 fn wheel_in_its_own_process() {
     if !is_child() {
         return;
@@ -221,4 +226,107 @@ fn compact_in_its_own_process() {
     assert!(!app.paused() && app.state(|s| s.s.piano.with_untracked(|p| p.follow)), "un-paused, still on");
     app.send(AppEvent::TogglePianoFollow);
     assert!(!app.state(|s| s.s.piano.with_untracked(|p| p.follow)), "not paused: the switch turns it off");
+}
+
+#[test]
+fn compact_controls_in_its_own_process() {
+    use crate::views::chrome::{BoxKind, ValueBox};
+    if !is_child() {
+        return;
+    }
+    // BA17: the owner's call on BA16's name strip: a compact row keeps the
+    // number, pan and volume, the pan and volume as value boxes that take
+    // the full row's gestures.
+    let mut app = App::open(1000.0, 1200.0);
+    let boxes = |app: &mut App, kind: BoxKind, lane: usize| {
+        let c = app.cx.context();
+        let all: Vec<Entity> = (&c.tree).into_iter().collect();
+        let ecx = EventContext::new(c);
+        let e = all.into_iter().find(|e| ecx.get_view_with::<ValueBox>(*e).is_some_and(|v| v.what() == (kind, lane))).expect("built");
+        app.cx.cache().get_bounds(e)
+    };
+    let at = |app: &mut App, lane: usize| app.state(|s| s.s.arrangement.with_untracked(|a| (a.lanes[lane].pan, a.lanes[lane].vol_db, a.lanes[lane].height)));
+    let mid = |b: BoundingBox| (b.x + b.w * 0.5, b.y + b.h * 0.5);
+    for _ in 0..12 {
+        app.send(AppEvent::Run(Action::InsertTrack));
+    }
+    app.lay_out();
+    app.send(AppEvent::Tick);
+    app.send(AppEvent::Run(Action::FitTracks));
+    app.lay_out();
+    // A studio track (a console track's values can't be typed, §5.3).
+    let lane = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes.iter().position(|l| !l.locked()))).expect("a studio track");
+    let (pan0, db0, h) = at(&mut app, lane);
+    assert!(h < state::ROW_H_DEFAULT, "compact: {h}");
+    assert_eq!((pan0, db0), (0, 0.0), "a new track");
+
+    // The boxes sit on the row's line, their own size.
+    let (pb, vb) = (boxes(&mut app, BoxKind::Pan, lane), boxes(&mut app, BoxKind::Volume, lane));
+    assert_eq!((pb.w, pb.h, vb.w, vb.h), (28.0, 16.0, 40.0, 16.0), "{pb:?} {vb:?}");
+    assert_eq!(vb.x - (pb.x + pb.w), 4.0);
+    assert_eq!(pb.y, vb.y);
+
+    // The hover line says what the box is, in plain words.
+    app.window(WindowEvent::MouseMove(mid(pb).0, mid(pb).1));
+    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), crate::help_words::PAN_BOX);
+
+    // A press alone changes nothing; a drag right pans right, 1 step a px;
+    // one undo step takes it back.
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    assert_eq!(at(&mut app, lane).0, 0, "a click doesn't move it");
+    app.window(WindowEvent::MouseMove(mid(pb).0 + 1.0, mid(pb).1));
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseMove(mid(pb).0 + 11.0, mid(pb).1 + 3.0));
+    app.window(WindowEvent::MouseMove(mid(pb).0 + 13.0, mid(pb).1 - 3.0));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    assert_eq!(at(&mut app, lane).0, 12, "sideways only");
+    assert!(app.state(|s| s.s.status.get_untracked()).contains("pan: 12R"), "the status bar says the value");
+    app.send(AppEvent::Undo);
+    assert_eq!(at(&mut app, lane).0, 0, "one undo step");
+
+    // The volume: up is louder (0.5 dB a px); the wheel steps 1 dB.
+    app.window(WindowEvent::MouseMove(mid(vb).0, mid(vb).1));
+    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), crate::help_words::VOLUME_BOX);
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseMove(mid(vb).0 + 30.0, mid(vb).1 + 10.0));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    let db = at(&mut app, lane).1;
+    assert!((db - -5.0).abs() < 0.01, "10 px down: {db}");
+    app.wheel_at(mid(vb), 1.0);
+    let db = at(&mut app, lane).1;
+    assert!((db - -4.0).abs() < 0.01, "a notch up: {db}");
+
+    // Where the full row's fader stood, the compact row has no fader.
+    // (A taller compact row: 56 px, line 2 under the line.)
+    app.send(AppEvent::SetLaneHeight(lane, 56.0));
+    app.lay_out();
+    let vb = boxes(&mut app, BoxKind::Volume, lane);
+    let (x, y) = (vb.x + 20.0, vb.y + vb.h + 16.0);
+    {
+        app.window(WindowEvent::MouseMove(x, y));
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        assert!((at(&mut app, lane).1 - -4.0).abs() < 0.01, "no hidden fader took the press");
+    }
+
+    // A double-click types the value, over its box.
+    let rb = {
+        let c = app.cx.context();
+        let all: Vec<Entity> = (&c.tree).into_iter().collect();
+        let ecx = EventContext::new(c);
+        let e = all.into_iter().find(|e| ecx.get_view_with::<crate::views::chrome::TrackRow>(*e).is_some_and(|r| r.lane() == lane)).expect("a row");
+        app.cx.cache().get_bounds(e)
+    };
+    crate::views::browser::register_lane_row(lane, rb);
+    app.window(WindowEvent::MouseMove(mid(vb).0, mid(vb).1));
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    app.flush();
+    let spec = app.state(|s| s.s.rename.get_untracked()).expect("the value field opened");
+    assert_eq!(spec.target, crate::edit::RenameTarget::Volume(lane));
+    assert!(spec.y <= vb.y + 2.0 && spec.y + 20.0 >= vb.y + vb.h - 2.0, "over the box: {} vs {vb:?}", spec.y);
+    assert!((-4.0..=-3.9).contains(&at(&mut app, lane).1), "a double-click doesn't move it");
 }

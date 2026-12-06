@@ -708,10 +708,13 @@ impl AppState {
                     let t = &a.lanes[lane];
                     (t.height, if matches!(target, RenameTarget::Volume(_)) { crate::state::format_db(t.vol_db) } else { crate::state::format_pan(t.pan) })
                 });
-                let (x, y, w, lh) = if matches!(target, RenameTarget::Volume(_)) {
-                    crate::views::chrome::db_value_rect(&l, h)
-                } else {
-                    crate::views::chrome::pan_value_rect(&l)
+                // A compact row (BA17): over its value box.
+                let full = crate::views::header_layout::row::parts(h).full;
+                let (x, y, w, lh) = match (matches!(target, RenameTarget::Volume(_)), full) {
+                    (true, true) => crate::views::chrome::db_value_rect(&l, h),
+                    (false, true) => crate::views::chrome::pan_value_rect(&l),
+                    (true, false) => crate::views::chrome::vol_box_rect(&l),
+                    (false, false) => crate::views::chrome::pan_box_rect(&l),
                 };
                 let fw = RENAME_VALUE_W.max(w);
                 RenameSpec { target, x: row.x / s + x + (w - fw) * 0.5, y: row.y / s + y + (lh - RENAME_H) * 0.5, w: fw, text }

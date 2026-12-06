@@ -166,36 +166,59 @@ pub fn clamp_width(w: f32) -> f32 {
 /// E1-row-heights. The number, name block and column A keep a 72 px band at
 /// the top; only the fader stretches. A row shorter than the band (BA16,
 /// AR-24: H shrinks rows to fit, as Live's Optimize Arrangement Height does)
-/// shows only the parts that fit it whole (`parts`): nothing moves, a part
-/// that doesn't fit hides.
+/// is a compact row (BA17): one line with the number, name, M, S and the pan
+/// and volume as value boxes, and a second line for the badge and preset
+/// where it fits (`parts`).
 pub mod row {
     /// The fixed band at the top of a full row (the default height).
     pub const BAND: f32 = 72.0;
-    /// The compact rows (BA16): the smallest height each part needs, its
-    /// bottom plus at least 4 px, on the 4 px grid. Below 72 the pan and the
-    /// fader (column A's lower half and column B; the pan thumb ends at 66)
-    /// hide; below 64 the badge and the preset (they end at 58); below 56 the
-    /// number (its ink ends near 51); below 40 the M / S keys (they end at
-    /// 34). The strip and the name always show: at the smallest height a row
-    /// is a name strip.
-    pub const H_CONTROLS: f32 = BAND;
-    pub const H_BADGE: f32 = 64.0;
-    pub const H_NUMBER: f32 = 56.0;
-    pub const H_KEYS: f32 = 40.0;
+    /// The heights (BA17): from 72 the full layout (the big number, the
+    /// 24 px keys, the pan slider and the fader); under it a compact row,
+    /// whose first line (24 px, at the top, so nothing on it moves as the
+    /// row grows) always shows and whose second line (the badge and preset)
+    /// shows from 48 px, where it fits whole with 4 px under it.
+    pub const H_FULL: f32 = BAND;
+    pub const H_LINE2: f32 = 48.0;
 
-    /// What a row `h` px tall (without its hairline) shows besides its strip
-    /// and name.
+    /// Which layout a row `h` px tall (without its hairline) gets.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Parts {
-        pub keys: bool,
-        pub number: bool,
+        /// The full layout; else the compact line.
+        pub full: bool,
+        /// The badge and preset (on the band, or on a compact row's line 2).
         pub badge: bool,
-        /// The pan (slider and value) and the fader (meter, clip mark, dB value).
-        pub controls: bool,
     }
 
     pub fn parts(h: f32) -> Parts {
-        Parts { keys: h >= H_KEYS, number: h >= H_NUMBER, badge: h >= H_BADGE, controls: h >= H_CONTROLS }
+        Parts { full: h >= H_FULL, badge: h >= H_LINE2 }
+    }
+
+    /// The compact line (BA17): 24 px tall at the row's top; its controls
+    /// are 16 px tall, 4 px from its top, so everything on it centres on
+    /// y 12. Line 2 (the badge) starts at 24: the badge's band position
+    /// (40) moved up 16.
+    pub const LINE_H: f32 = 24.0;
+    pub const LINE_MID: f32 = 12.0;
+    pub const C_TOP: f32 = 4.0;
+    pub const C_H: f32 = 16.0;
+    /// The compact M / S keys (16 × 16, 4 apart) and the value boxes, as
+    /// offsets from column A: M at 0, S at 20, the pan box at 40 (28 wide),
+    /// the volume box at column B (40 wide, the fader's column), 4 px
+    /// after the pan box.
+    pub const C_KEY: f32 = 16.0;
+    pub const C_SOLO_X: f32 = 20.0;
+    pub const C_PAN_X: f32 = 40.0;
+    pub const C_PAN_W: f32 = 28.0;
+    pub const C_VOL_W: f32 = 40.0;
+    pub const C_BADGE_UP: f32 = 16.0;
+
+    /// How far the badge and preset sit above their band position.
+    pub fn badge_up(h: f32) -> f32 {
+        if parts(h).full {
+            0.0
+        } else {
+            C_BADGE_UP
+        }
     }
     /// M / S keys: 24 × 24, 8 apart, at y 10 (column A centred in the band).
     pub const KEYS_Y: f32 = 10.0;
@@ -291,22 +314,38 @@ mod tests {
         assert_eq!((b.number_x(), b.name_x()), (28.0, 88.0));
     }
 
-    /// BA16: a compact row hides its parts from the bottom up, each only
-    /// where it no longer fits whole; the default height shows them all.
+    /// BA17 (the owner's call on BA16's name strip: rows keep their number,
+    /// pan and volume): under 72 px a row is compact, one line from 24 px and
+    /// the badge's line from 48; from 72 the full layout.
     #[test]
-    fn compact_rows_hide_what_does_not_fit() {
+    fn compact_rows_keep_one_line_and_add_the_badge_where_it_fits() {
         use row::*;
-        let all = Parts { keys: true, number: true, badge: true, controls: true };
-        assert_eq!(parts(crate::state::ROW_H_DEFAULT), all);
-        assert_eq!(parts(crate::state::ROW_H_MAX), all);
-        assert_eq!(parts(68.0), Parts { controls: false, ..all });
-        assert_eq!(parts(60.0), Parts { keys: true, number: true, badge: false, controls: false });
-        assert_eq!(parts(52.0), Parts { keys: true, number: false, badge: false, controls: false });
-        assert_eq!(parts(crate::state::ROW_H_MIN), Parts { keys: false, number: false, badge: false, controls: false });
-        // Each threshold is on the grid and leaves the part 4 px under it.
-        for (h, bottom) in [(H_KEYS, KEYS_Y + 24.0), (H_BADGE, 58.0), (H_CONTROLS, PAN_WELL_Y + PAN_WELL_H * 0.5 + HTHUMB_H * 0.5)] {
-            assert!(h % 4.0 == 0.0 && h - bottom >= 4.0, "{h} {bottom}");
+        let full = Parts { full: true, badge: true };
+        assert_eq!(parts(crate::state::ROW_H_DEFAULT), full);
+        assert_eq!(parts(crate::state::ROW_H_MAX), full);
+        assert_eq!(parts(68.0), Parts { full: false, badge: true });
+        assert_eq!(parts(48.0), Parts { full: false, badge: true });
+        assert_eq!(parts(44.0), Parts { full: false, badge: false });
+        assert_eq!(parts(crate::state::ROW_H_MIN), Parts { full: false, badge: false });
+        // Line 1 fits the smallest row with 4 px above and below its controls.
+        assert_eq!(C_TOP + C_H + C_TOP, crate::state::ROW_H_MIN);
+        assert_eq!(C_TOP + C_H * 0.5, LINE_MID);
+        // Line 2: the badge (18 px, from 40 − 16) ends 4 px or more above 48.
+        let badge_bottom = 40.0 - C_BADGE_UP + 18.0;
+        assert!(badge_bottom - LINE_H >= 0.0 && H_LINE2 - badge_bottom >= 4.0, "{badge_bottom}");
+        assert_eq!((badge_up(72.0), badge_up(68.0)), (0.0, C_BADGE_UP));
+        // The line's parts sit on the 4 px grid and inside the control block:
+        // M, S, the pan box, then the volume box in the fader's column.
+        let l = HeaderLayout::default();
+        let xs = [0.0, C_SOLO_X, C_PAN_X, l.col_b() - l.col_a()];
+        let ws = [C_KEY, C_KEY, C_PAN_W, C_VOL_W];
+        for k in 0..4 {
+            assert!(xs[k] % 4.0 == 0.0 && ws[k] % 4.0 == 0.0);
+            if k > 0 {
+                assert_eq!(xs[k] - (xs[k - 1] + ws[k - 1]), 4.0, "4 px apart: {k}");
+            }
         }
+        assert_eq!(l.col_a() + xs[3] + ws[3], l.ctrl_x() + CTRL_W, "the volume box ends where the block does");
         assert_eq!(fader_len(crate::state::ROW_H_MIN), 0.0, "never a negative well");
     }
 }

@@ -40,6 +40,10 @@ pub fn solo() -> &'static str {
 
 pub const VOLUME: &str = "Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter · drag or scroll · double-click the number to type";
 pub const PAN: &str = "Pan: where the track sits between the left and right speakers (C is the centre; 25L, 30R) · drag or scroll · double-click the number to type";
+/// The compact row's value boxes (BA17): the same controls, dragged along
+/// their own axis.
+pub const VOLUME_BOX: &str = "Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter \u{B7} drag up or down, or scroll \u{B7} double-click to type a value";
+pub const PAN_BOX: &str = "Pan: where the track sits between the left and right speakers (C is the centre; 25L, 30R) \u{B7} drag left or right, or scroll \u{B7} double-click to type a value";
 pub const CLIP_MARK: &str = "Too-loud light: turns white when this track goes over 0 dB, the most a sound file can hold, and stays lit · click to reset";
 pub const PEAK: &str = "PEAK: the loudest this track has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
 
