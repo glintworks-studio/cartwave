@@ -130,9 +130,13 @@ impl Vrc6Saw {
                 self.period = (self.period & 0xFF) | (((v & 0x0F) as u16) << 8);
                 self.enabled = v & 0x80 != 0;
                 if !self.enabled {
-                    // Held at 0 until E is set; the divider is not reset.
+                    // Held at 0 until E is set; the step sequence (the adds
+                    // and their every-second-clock parity) restarts, the
+                    // divider is not reset (NESdev "VRC6 audio": clearing
+                    // and setting E "mostly" resets the phase).
                     self.acc = 0;
                     self.adds = 0;
+                    self.odd = false;
                 }
             }
             _ => {}
@@ -142,8 +146,12 @@ impl Vrc6Saw {
     #[inline]
     pub fn clock_timer(&mut self, shift: u8) -> bool {
         self.timer_left = (self.period >> shift) as u32 + 1;
+        if !self.enabled {
+            // The step sequence is held while disabled (see `write`).
+            return false;
+        }
         self.odd = !self.odd;
-        if self.odd || !self.enabled {
+        if self.odd {
             return false;
         }
         let old = self.acc >> 3;
@@ -157,16 +165,14 @@ impl Vrc6Saw {
         old != self.acc >> 3
     }
 
-    /// Disabled: the accumulator is held at 0 (only the divider parity moves).
+    /// Disabled: the accumulator and the step sequence are held (only the
+    /// divider runs).
     pub fn can_sleep(&self) -> bool {
         !self.enabled
     }
 
     pub fn catch_up(&mut self, elapsed: u64, shift: u8) {
-        let n = catch_up_timer(&mut self.timer_left, (self.period >> shift) as u64 + 1, elapsed);
-        if n & 1 == 1 {
-            self.odd = !self.odd;
-        }
+        catch_up_timer(&mut self.timer_left, (self.period >> shift) as u64 + 1, elapsed);
     }
 
     /// High 5 bits of the accumulator.
@@ -236,6 +242,34 @@ mod tests {
             out.push(s.output());
         }
         assert_eq!(out, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 0, 0, 1]);
+    }
+
+    #[test]
+    fn saw_enable_restarts_the_step_sequence() {
+        // NESdev "VRC6 audio": clearing E forces the accumulator to zero, and
+        // clearing then setting E "mostly" resets the saw's phase: all but the
+        // frequency divider. The accumulator adds on every second divider
+        // clock and resets on the 14th, so after E is set again the sequence
+        // starts over: no add on the first clock, the first add on the
+        // second, whichever clock the saw was disabled on.
+        for clocks_before in 0..4 {
+            let mut s = Vrc6Saw::default();
+            s.write(0, 0x08);
+            s.write(2, 0x80);
+            for _ in 0..clocks_before {
+                s.clock_timer(0);
+            }
+            s.write(2, 0x00);
+            // Divider clocks while disabled don't move the held sequence.
+            s.clock_timer(0);
+            s.write(2, 0x80);
+            let mut out = std::vec![s.output()];
+            for _ in 0..16 {
+                s.clock_timer(0);
+                out.push(s.output());
+            }
+            assert_eq!(out, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 0, 0, 1], "disabled after {clocks_before} clocks");
+        }
     }
 
     #[test]
