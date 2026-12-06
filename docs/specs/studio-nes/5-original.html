@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>5 · The kept original</title></head><body>
+<template id="over">
+<div class="modal" style="left:420px;top:224px;width:280px;padding:4px 0;font-size:13px">
+  <div style="padding:4px 12px" class="hi">Rename</div><div style="padding:4px 12px" class="hi">Colour ›</div><div style="padding:4px 12px" class="hi">Plays on: Pulse 1 ›</div>
+  <div style="height:1px;background:#232323;margin:4px 0"></div>
+  <div style="padding:4px 12px" class="hi">Listen to my original</div>
+  <div style="padding:4px 12px;background:#2A2A2A" class="hi">Go back to my original</div>
+  <div style="padding:4px 12px 4px 12px;color:#808080;font-size:12px">Fixed: 1 chord, top note kept (bar 3)</div>
+  <div style="padding:4px 12px" class="hi">Forget my original</div>
+  <div style="height:1px;background:#232323;margin:4px 0"></div>
+  <div style="padding:4px 12px" class="hi">Delete</div>
+</div>
+<div class="callout" style="left:720px;top:560px;width:400px">After Apply: the Melody part has no mark, and its clip carries a neutral tag where the fix was made ("Fixed · original kept"). The part's menu can play the original or go back to it (one undo step). The original is saved in the project file until you go back or choose "Forget my original".</div>
+</template>
+<script src="song.js"></script>
+<script>const T = SONG('console'); T[0].notes = T[0].notes.filter(n => n[4] === undefined || n[4] === null);
+T[0].tag = [2.3, 'Fixed · original kept', 44, 'neutral'];
+T[1].warn = 1; T[1].tag = [0.2, '8 chords: the NES plays 1 note each', 44]; T[1].sound = 'Soft Square Pad · Wide';
+window.SCREEN = { mode: 'console', tracks: T, statusL: 'Fixed: Melody, bar 3: kept the top note. Your original is kept (right-click the part).', statusR: 'Go back to my original: Melody plays exactly as you wrote it again. One undo step.' };</script>
+<script src="kit.js"></script></body></html>

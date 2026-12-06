@@ -1,0 +1,26 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>9 · Export MIDI, more options</title></head><body>
+<template id="over">
+<div class="shade" style="background:rgba(0,0,0,.35)"></div>
+<div class="modal" style="right:16px;top:68px;width:560px">
+  <div class="mtitle">Export</div>
+  <div class="rule"></div>
+  <div style="display:flex;flex-direction:column;gap:8px">
+<div class="opt"><div class="radio"></div><div><div class="ot">Audio file <span class="small">(WAV)</span></div><div class="od">For videos, games and sharing. Sounds the way you hear it now: Studio.</div></div></div>
+<div class="opt"><div class="radio"></div><div><div class="ot">NES music file <span class="small">(NSF)</span></div><div class="od">Plays in NES music players, exactly like the NES side.</div></div></div>
+<div class="opt"><div class="radio"></div><div><div class="ot">NES cartridge <span class="small">(ROM)</span></div><div class="od">Plays in NES emulators and on a flash cartridge, exactly like the NES side.</div></div></div>
+<div class="opt sel"><div class="radio on"></div><div><div class="ot">MIDI file</div><div class="od">Saves your notes as you wrote them. Sounds aren't included.</div></div></div>
+  </div>
+  <div style="margin-top:12px;display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:20px"><span style="color:#9A9A9A">✓</span><span class="small">Every part is included, one MIDI track per part, with its name.</span></div>
+  <div class="rule"></div>
+  <div class="lbl" style="margin-bottom:8px">MORE OPTIONS</div>
+  <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;font-size:13px">
+    <span style="display:flex;gap:8px;align-items:center" class="hi"><span class="radio on" style="margin:0"></span>The notes you wrote</span>
+    <span style="display:flex;gap:8px;align-items:flex-start"><span class="radio" style="margin:2px 0 0"></span><span><span class="hi">The notes the NES plays</span><br><span class="small">One note at a time per part, the NES version of every chord; parts with no voice left out.</span></span></span>
+  </div><div class="rule"></div>
+  <div style="display:flex;gap:8px;align-items:center"><div class="btn">Fewer options ‹</div><div style="flex:1"></div><div class="btn">Cancel</div><div class="btn primary">Export…</div></div>
+</div>
+
+</template>
+<script src="song.js"></script>
+<script>window.SCREEN = { mode: 'studio', tracks: SONG('studio'), statusR: 'Export: save your song as audio, an NES file or MIDI.' };</script>
+<script src="kit.js"></script></body></html>

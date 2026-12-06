@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>3 · The NES side</title></head><body>
+<template id="over">
+<div class="banner"><svg width="14" height="13" viewBox="0 0 10 9"><path d="M5 0.5L9.5 8.5H0.5z" fill="#F0A23A"/></svg>
+  <div class="t">You're hearing your song the way a real NES plays it. <span>3 things sound different from Studio.</span></div>
+  <div class="btn">Show me</div></div>
+<div class="callout" style="right:16px;top:600px;width:360px">The switch is on NES: one click, nothing else moves. The banner appears only on the NES side and only when something differs; "Show me" opens the fix list (screen 4). Notes the NES won't play are drawn faint, with an amber tag where it happens. Your song is not changed.</div>
+</template>
+<script src="song.js"></script>
+<script>const T = SONG('console');
+T[0].warn = 1; T[0].tag = [2.3, 'Chord: the NES plays 1 note', 44];
+T[1].warn = 1; T[1].tag = [0.2, '8 chords: the NES plays 1 note each', 44];
+T[1].sound = 'Soft Square Pad · Wide';
+window.SCREEN = { mode: 'console', banner: 1, tracks: T, budget: '',
+  statusR: 'NES: you hear what a real NES plays. Your song is unchanged; click Studio to hear it with no limits.' };</script>
+<script src="kit.js"></script></body></html>

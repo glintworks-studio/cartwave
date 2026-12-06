@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>1 · New project</title></head><body>
+<template id="over">
+<div class="shade"></div>
+<div class="modal" style="left:220px;top:148px;width:1000px">
+  <div class="mtitle">New project: what's it for?</div>
+  <p class="msub">Choose where your song will play. You choose this once: it stays with the project.</p>
+  <div class="rule"></div>
+  <div style="display:flex;gap:24px">
+    <div style="width:520px;display:flex;flex-direction:column;gap:8px">
+      <div class="opt"><div class="radio"></div><div><div class="ot">Just music</div><div class="od">Any sound, as big as you like. No console.</div></div></div>
+      <div class="opt sel"><div class="radio on"></div><div><div class="ot">NES</div><div class="od">The classic 8-bit sound. Five voices: two pulse voices (square waves), a triangle, noise for drums, and short samples.</div></div></div>
+      <div class="opt"><div class="radio"></div><div><div class="ot">NES with an extra sound chip</div><div class="od">Three more voices (two extra pulses and a saw), as some Japanese cartridges had. They play on the Japanese NES, the Famicom.</div></div></div>
+    </div>
+    <div style="flex:1">
+      <div class="lbl" style="margin-bottom:8px">IT STARTS WITH THESE PARTS</div>
+      <div style="display:grid;grid-template-columns:16px 1fr auto;column-gap:12px;row-gap:8px;align-items:center;font-size:13px">
+        <i style="width:16px;height:16px;border-radius:4px;background:#4FA8E0"></i><span class="hi" style="font-weight:600">Melody</span><span class="small">Pulse 1</span>
+        <i style="width:16px;height:16px;border-radius:4px;background:#5DC8C0"></i><span class="hi" style="font-weight:600">Harmony</span><span class="small">Pulse 2</span>
+        <i style="width:16px;height:16px;border-radius:4px;background:#7F86E0"></i><span class="hi" style="font-weight:600">Bass</span><span class="small">Triangle</span>
+        <i style="width:16px;height:16px;border-radius:4px;background:#B5AC98"></i><span class="hi" style="font-weight:600">Drums</span><span class="small">Noise</span>
+        <i style="width:16px;height:16px;border-radius:4px;background:#E39A42"></i><span class="hi" style="font-weight:600">Samples</span><span class="small">Samples</span>
+      </div>
+      <p class="small" style="margin:16px 0 0">One part for each of the NES's five voices. Add more parts anytime: a part with no free voice plays in Studio only.</p>
+    </div>
+  </div>
+  <div class="rule"></div>
+  <p class="small" style="margin:0 0 12px">To move a song to another console later: export it as MIDI, start a new project, and start from that MIDI file.</p>
+  <div style="display:flex;gap:8px;align-items:center">
+    <div class="btn">Start from a MIDI file…</div><div class="btn">Open an example song</div>
+    <div style="flex:1"></div><div class="btn">Cancel</div><div class="btn primary">Create</div>
+  </div>
+</div>
+<div class="callout" style="left:220px;top:720px;width:1000px;max-width:1000px">Opens on File ▸ New and on first start. Choosing "NES with an extra sound chip" adds three parts: Lead 2 (Extra pulse 1), Pad (Extra pulse 2), Brass (Saw). "Just music" starts the same five parts with no voices. Genesis, Game Boy and SNES are not listed until they exist (VISION: nothing pretends to work).</div>
+</template>
+<script>window.SCREEN = { mode: 'studio', tracks: [], statusL: '' };</script>
+<script src="kit.js"></script></body></html>

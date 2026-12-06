@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>7 · Reopen keeps everything</title></head><body>
+<template id="over">
+<div class="banner"><svg width="14" height="13" viewBox="0 0 10 9"><path d="M5 0.5L9.5 8.5H0.5z" fill="#F0A23A"/></svg>
+  <div class="t">You're hearing your song the way a real NES plays it. <span>1 thing sounds different from Studio.</span></div>
+  <div class="btn">Show me</div></div>
+<div class="callout" style="right:16px;top:600px;width:380px">Reopening a project changes nothing (T88). The chord in Melody, bar 3, is still there, drawn faint on the NES side, with its amber tag; the NES plays one note of it, exactly as before saving. Studio plays all three.</div>
+</template>
+<script src="song.js"></script>
+<script>const T = SONG('console');
+T[0].warn = 1; T[0].tag = [2.3, 'Chord: the NES plays 1 note', 44];
+T[1].notes = T[1].notes.filter(n => n[4] === undefined || n[4] === null); T[1].clips = [[0, 8, 'Line']];
+window.SCREEN = { mode: 'console', banner: 1, tracks: T, statusL: 'Opened · My song. Nothing was changed: 1 chord the NES plays as one note is kept and marked.' };</script>
+<script src="kit.js"></script></body></html>
