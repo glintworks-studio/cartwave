@@ -80,6 +80,24 @@ const TOL_CENTS: f64 = 1.0;
 /// two frames (1,000 samples) +-0.4. Shorter stretches can't resolve 1 cent
 /// and are counted in `pitch_skipped`.
 const MIN_PITCH_SAMPLES: usize = 600;
+/// The noise timer's periods (NTSC, CPU cycles), by `$400E`'s low nibble.
+const NOISE_PERIODS: [f64; 16] = [4.0, 8.0, 16.0, 32.0, 64.0, 96.0, 128.0, 160.0, 202.0, 254.0, 380.0, 508.0, 762.0, 1016.0, 2034.0, 4068.0];
+/// T100 (the owner's 2026-12-06): slow noise is judged over several frames.
+/// A noise frame whose level window holds fewer LFSR steps than this is
+/// judged over the frames around it (same period, noise on, loud) until the
+/// window holds this many: a window's level depends on how many of its random
+/// bits are ones, and the two emulators' LFSRs sit at different points of the
+/// sequence. Chosen from the LFSR alone, before any comparison
+/// (T100, a simulation of the 15-bit LFSR: between two independent points of the long
+/// sequence the window's level differs by more than 0.45 dB 1.2% of the time
+/// at 128 steps, 18% at 24, 65% at 6). At most `GROUP_MAX_HALF` frames each side.
+const GROUP_NOISE_STEPS: f64 = 128.0;
+/// T100: a pitched frame whose register period moves (a new period at this
+/// tick, or the pulse sweep on) is judged over the moving frames around it,
+/// this many each side (five frames): its window holds a pitch that changes
+/// at a different moment in each player (NSFPlay's 6502 writes as PLAY runs).
+const GROUP_PITCH_HALF: usize = 2;
+const GROUP_MAX_HALF: usize = 12;
 
 /// The export corpus (crates/ui/tests/engine6502.rs: SONGS, VRC6_SONGS).
 const CORPUS: [&str; 14] = [
@@ -490,7 +508,8 @@ fn reg_states(driver: &[Vec<(u16, u8)>], c: usize) -> Vec<Reg> {
                     let t = r[0x0A] as u16 | ((r[0x0B] as u16 & 7) << 8);
                     Reg { period: cyc(32.0, t), on: t >= 2, sweep: false, start, vol: 15, shape: 0 }
                 }
-                3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: 0 },
+                // The noise's shape: `$400E`'s period index and mode bit.
+                3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: r[0x0E] & 0x8F },
                 4 => Reg { period: 0.0, on: true, sweep: false, start, vol: 15, shape: 0 },
                 _ => {
                     let b = 0x18 + (c - 5) * 4;
@@ -762,8 +781,15 @@ struct Row {
 /// One view's measurements before the global gain.
 struct Measured {
     row: Row,
+    /// Per frame, the level judged: the frame's own window, or for slow
+    /// noise and moving pitch the window over several frames (T100).
     dbo: Vec<f64>,
     dbt: Vec<f64>,
+    /// Per frame over the frame's own window (the global gain, steadiness,
+    /// the loud threshold), and how many frames the judged window spans.
+    dbo1: Vec<f64>,
+    dbt1: Vec<f64>,
+    span: Vec<usize>,
     /// Per frame over the plain window (the mix's power sum, T69).
     dbo0: Vec<f64>,
     dbt0: Vec<f64>,
@@ -892,7 +918,74 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
             }
         }
     }
-    Measured { row, dbo, dbt, dbo0, dbt0, tol, sums: None }
+    let (gdbo, gdbt, span) = grouped((o, t), view, regs, (&dbo, &dbt));
+    Measured { row, dbo: gdbo, dbt: gdbt, dbo1: dbo, dbt1: dbt, span, dbo0, dbt0, tol, sums: None }
+}
+
+/// T100 (the owner's 2026-12-06): the level of slow-noise and moving-pitch
+/// frames judged over several frames, the tolerance unchanged. Returns the
+/// judged level per frame (ours, NSFPlay's) and the frames each window spans.
+/// A grouped frame's window: from 0.2 frame after the first frame's tick to
+/// the last frame's end, one mean removed, over the neighbouring frames of
+/// the same kind (noise: on, the same period index, above -40 dBFS in ours;
+/// pitch: on and moving), at most `GROUP_MAX_HALF` each side. Every other
+/// frame keeps its own window (`own`).
+fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, own: (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+    let (o, t) = renders;
+    let frames = own.0.len();
+    let (mut go, mut gt, mut span) = (own.0.to_vec(), own.1.to_vec(), vec![1usize; frames]);
+    let Some((r, pitched)) = regs else { return (go, gt, span) };
+    let l = frame_len();
+    let noise = view == "noise";
+    // Per frame: its group key (frames that may share a window) and how many
+    // frames each side the window wants; `None`: the frame's own window.
+    let want: Vec<Option<(u8, usize)>> = (0..frames)
+        .map(|k| {
+            let c = r[k];
+            if !c.on || c.vol == 0 || own.0[k] <= LOUD_DB {
+                return None;
+            }
+            if noise {
+                let per = NOISE_PERIODS[(c.shape & 15) as usize];
+                let steps = |half: usize| (2.0 * half as f64 + 0.8) * FRAME_CYCLES / per;
+                if steps(0) >= GROUP_NOISE_STEPS {
+                    return None;
+                }
+                let half = (1..=GROUP_MAX_HALF).find(|&h| steps(h) >= GROUP_NOISE_STEPS).unwrap_or(GROUP_MAX_HALF);
+                Some((c.shape, half))
+            } else if pitched && c.period > 0.0 && (c.sweep || (k > 0 && r[k - 1].on && r[k - 1].period != c.period)) {
+                Some((0xFF, GROUP_PITCH_HALF))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let level = |x: &[f64], a: f64, b: f64| -> f64 {
+        let (a, b) = ((a as usize).min(x.len()), (b as usize).min(x.len()));
+        if b <= a {
+            return -200.0;
+        }
+        let s = &x[a..b];
+        let m = s.iter().sum::<f64>() / s.len() as f64;
+        10.0 * (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len() as f64).max(1e-20).log10()
+    };
+    for k in 0..frames {
+        let Some((key, half)) = want[k] else { continue };
+        let same = |j: usize| want[j].is_some_and(|(kk, _)| kk == key);
+        let (mut a, mut b) = (k, k);
+        while a > 0 && k - (a - 1) <= half && same(a - 1) {
+            a -= 1;
+        }
+        while b + 1 < frames && b + 1 - k <= half && same(b + 1) {
+            b += 1;
+        }
+        if a == b {
+            continue;
+        }
+        let (s0, s1) = ((a as f64 + 0.2) * l, (b as f64 + 1.0) * l);
+        (go[k], gt[k], span[k]) = (level(o, s0, s1), level(t, s0, s1), b - a + 1);
+    }
+    (go, gt, span)
 }
 
 fn main() {
@@ -913,6 +1006,23 @@ fn main() {
         }
     };
     let keep_wavs = std::env::var_os("NSFPLAY_KEEP_WAVS").is_some();
+    // The tool's own checks (T100): `NSFPLAY_AA=1` compares our render with
+    // itself in place of NSFPlay's (an A/A: every view must pass);
+    // `NSFPLAY_PLANT=<view>:<dB>` scales our solo of that view by a known
+    // level error (it must miss, with the mix through its power sum).
+    let aa = std::env::var_os("NSFPLAY_AA").is_some();
+    let plant: Option<(String, f64)> = std::env::var("NSFPLAY_PLANT").ok().and_then(|v| {
+        let (view, d) = v.split_once(':')?;
+        Some((view.to_string(), d.parse().ok()?))
+    });
+    // Diagnostic only, not the gate (T100): `NSFPLAY_TND_DB=<dB>` scales
+    // NSFPlay's triangle, noise and DMC solos, e.g. +0.446 to undo the 0.95
+    // NSFPlay applies to that group over NESdev's published mixer.
+    let tnd_db: f64 = std::env::var("NSFPLAY_TND_DB").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    if aa || plant.is_some() || tnd_db != 0.0 {
+        println!("diagnostic: NSFPlay's tnd group {tnd_db:+.3} dB");
+        println!("tool check: A/A {aa}, planted fault {plant:?}");
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let projects: Vec<PathBuf> = if args.len() > 1 { args[1..].iter().map(PathBuf::from).collect() } else { CORPUS.iter().map(|r| root.join(r)).collect() };
     std::fs::create_dir_all(out.join("frames")).expect("out dir");
@@ -943,7 +1053,7 @@ fn main() {
         std::fs::write(out.join("frames").join(format!("{name}.writes.tsv")), regs).expect("write writes");
         let mix_o = dc_block(&ours(&file, frames, 0));
         let wav = |v: &str| out.join("wav").join(format!("{name}.{v}.nsfplay.wav"));
-        let mix_t = dc_block(&nsfplay(&bin, &nsf, &wav("mix"), frames, 0).unwrap_or_else(|e| panic!("{name}: {e}")));
+        let mix_t = if aa { mix_o.clone() } else { dc_block(&nsfplay(&bin, &nsf, &wav("mix"), frames, 0).unwrap_or_else(|e| panic!("{name}: {e}"))) };
         let (lag, drift, sign, blocks) = align(&mix_o, &mix_t);
         let len = mix_o.len();
         println!(
@@ -959,8 +1069,18 @@ fn main() {
                 (mix_o.clone(), warped(&mix_t, lag, drift, sign, len), None, TOL_MIX_DB)
             } else {
                 let (_, _, bit, pitched) = CHANNELS[c];
-                let o = dc_block(&ours(&file, frames, !(1u8 << c)));
-                let t = dc_block(&nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit)).unwrap_or_else(|e| panic!("{name} {vn}: {e}")));
+                let mut o = dc_block(&ours(&file, frames, !(1u8 << c)));
+                let mut t = if aa { o.clone() } else { dc_block(&nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit)).unwrap_or_else(|e| panic!("{name} {vn}: {e}"))) };
+                if (2..=4).contains(&c) && tnd_db != 0.0 {
+                    let g = 10f64.powf(tnd_db / 20.0);
+                    t.iter_mut().for_each(|v| *v *= g);
+                }
+                if let Some((pv, d)) = &plant {
+                    if pv == vn {
+                        let g = 10f64.powf(d / 20.0);
+                        o.iter_mut().for_each(|v| *v *= g);
+                    }
+                }
                 (o, warped(&t, lag, drift, sign, len), Some((reg_states(&b.driver, c), pitched)), TOL_SOLO_DB)
             };
             if keep_wavs {
@@ -977,7 +1097,7 @@ fn main() {
     // The global gain: NSFPlay's output scale against ours, one number for
     // every view: the median, over every pulse 1 solo's loud frames, of
     // ours minus NSFPlay (dB). Pulse 1 alone is the mixer's simplest case.
-    let mut diffs: Vec<f64> = all.iter().filter(|m| m.row.view == "p1").flat_map(|m| m.dbo.iter().zip(&m.dbt).filter(|(o, _)| **o > LOUD_DB).map(|(o, t)| o - t).collect::<Vec<_>>()).collect();
+    let mut diffs: Vec<f64> = all.iter().filter(|m| m.row.view == "p1").flat_map(|m| m.dbo1.iter().zip(&m.dbt1).filter(|(o, _)| **o > LOUD_DB).map(|(o, t)| o - t).collect::<Vec<_>>()).collect();
     if diffs.is_empty() {
         diffs.push(0.0);
     }
@@ -1009,17 +1129,18 @@ fn main() {
             Some((so, st)) => (so, st),
             None => (&m.dbo, &m.dbt),
         };
-        let (dbo, dbt, r) = (&m.dbo, &m.dbt, &mut m.row);
+        // Steadiness and the loud threshold from each frame's own window.
+        let (dbo, dbt, dbo1, r) = (&m.dbo, &m.dbt, &m.dbo1, &mut m.row);
         r.gain = gdb;
-        let mut ft = String::from("frame\tours_db\tnsfplay_db\tdiff_db\tsteady\n");
+        let mut ft = String::from("frame\tours_db\tnsfplay_db\tdiff_db\tsteady\tspan_frames\n");
         let mut sum = 0.0;
         for k in 0..r.frames {
             let d = lt[k] + gdb - lo[k];
             let direct = dbt[k] + gdb - dbo[k];
-            let step = |i: usize, j: usize| (dbo[i] - dbo[j]).abs() > 3.0;
+            let step = |i: usize, j: usize| (dbo1[i] - dbo1[j]).abs() > 3.0;
             let steady = (k == 0 || !step(k, k - 1)) && (k + 1 >= r.frames || !step(k, k + 1));
-            let _ = writeln!(ft, "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}", lo[k], lt[k] + gdb, steady as u8);
-            if dbo[k] <= LOUD_DB {
+            let _ = writeln!(ft, "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}\t{}", lo[k], lt[k] + gdb, steady as u8, m.span[k]);
+            if dbo1[k] <= LOUD_DB {
                 continue;
             }
             r.loud += 1;
