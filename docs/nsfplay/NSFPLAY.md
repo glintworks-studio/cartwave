@@ -58,7 +58,18 @@ nsf2wav -q -s 48000 -c 1 -t 1 -f 0 -l <song ms + 500> \
 ## 3. What it measures
 
 Ours: the NSF's bytes in our NSF player (`ui::nsf::Player`), each frame's writes into
-`chip::synth::Synth` at the frame's first cycle, as the editor's driver does. NSFPlay's render is
+`chip::synth::Synth` at the frame's first cycle, as the editor's driver does, **heard through
+NSFPlay's output path** (since T53, Run 12, the owner's decision of 2026-12-05c): our emulator
+rendered at 480 kHz (its own band-limited steps), then NSFPlay's rate converter applied to it
+exactly: the 21-tap Hamming window (M = 10, normalised, taps quantised to 16 bits as xgm
+`RateConverter` does), every tenth sample kept. NSFPlay's converter can't be turned off; it is
+a weak low-pass (below) that also lets through the aliases of 24-72 kHz content, so applying the
+same converter to ours is the faithful comparison. Comparing both below 6 kHz instead would still
+hold the converter's -0.5 dB near 6 kHz and the aliases folded below 6 kHz from 42-54 kHz, and
+would throw away every channel's upper band. (NSFPlay point-samples its chips at 480 kHz; ours is
+band-limited there: what point sampling folds from above 240 kHz is a few tenths of a percent of
+a pulse's power.) `NSFPLAY_OURS_PATH=blep48k` gives Run 11's method, our 48 kHz output as the
+editor plays it. NSFPlay's render is
 read through the time map by windowed-sinc interpolation (64 taps, flat to 20 kHz; linear
 interpolation, used first, was a low-pass of up to -10 dB near 20 kHz at half-sample fractions).
 
@@ -69,13 +80,14 @@ written to `frames/<project>.writes.tsv`) and measures each render **at sample r
 |---|---|---|
 | Alignment | — | Cross-correlation of the mixes per 1 s block, a line through the lags (lag + drift); the mix's map for its solos |
 | Global gain | — | NSFPlay's scale against ours: the median of ours − NSFPlay over every pulse 1 solo's loud frames |
-| Level per frame | ±1.0 dB solo, ±1.5 dB mix, frames above −40 dBFS | RMS, the window's mean removed, from 0.2 frame after each tick to the next (after both players' writes: NSFPlay's 6502 writes the VRC6 up to ~0.17 frame after the tick); on pitched solos over whole register periods. **Gated on steady frames**: a frame next to a level step > 3 dB is left out |
+| Level per frame | ±1.0 dB solo, ±1.5 dB mix, frames above −40 dBFS | **The mix's level is the power sum of its solos' levels**, per frame, in each emulator (the owner's 2026-12-05c): free-running phases differ between the emulators, so how the channels add inside a frame differs (T69); the mix against NSFPlay's mix is still reported (`mix_direct_*`).  RMS, the window's mean removed, from 0.2 frame after each tick to the next (after both players' writes: NSFPlay's 6502 writes the VRC6 up to ~0.17 frame after the tick); on pitched solos over whole register periods. **Gated on steady frames**: a frame next to a level step > 3 dB is left out |
 | Onsets | the same frame | The frames whose registers start a note: a note-start register ($4003, $4007, $400B, $400F, $4015 starting the DMC, a VRC6 E bit set), the channel turned on, the register volume up ≥ 6 dB, or a new period > 40 cents away and held. The kind is decided once for both renders: a **level** start where their mean rise (RMS over whole periods, before vs after the tick) is ≥ 3 dB, else a **pitch** start for a held move, else nothing to hear (`onset_silent`, not gated: e.g. $400B rewritten inside a slide). Each render's start in samples: a level start where the waveform first departs halfway from its excursion before toward its excursion after (peak at least doubling), or where a trailing peak-to-peak passes halfway; a pitch start at the first rising-crossing interval at the new period. **Gated:** `onset_absent` (a render with no start: under 1 dB of rise, or none found) and `onset_miss` (both start, more than half a frame plus the period apart: a start found from extremes or crossings is only known to the period) |
 | Pitch | ±1 cent | Per stretch of frames with **one register period** (no pulse sweep), one volume and duty, loud in both renders, from a quarter frame after its first tick to a quarter frame before the next change (at most 0.5 s): the lag near the register period where each render best matches itself, refined over up to 256 periods. Ours against NSFPlay's; each also against the register (`notes.tsv`). A stretch is also cut where the volume or duty changes (a changing waveform moves the self-match). Stretches under 600 samples or three periods are counted in `pitch_skipped`, not measured: on a one-frame stretch (a 400-sample window) the estimator's own spread against the exact register period, on our render, is ±1.1 cents (p95), so it can't resolve 1 cent; from two frames ±0.4 |
 | Null residual | reported | Global (the map, one gain) and local (each 0.5 s at its best lag ±32 samples) |
 | Mix vs its solos | reported | `powersum.tsv`: per frame, each mix against the power sum of its solos, in both emulators; where the sums agree and the mixes don't, the channels add with different phases |
 
-Outputs in `<out>`: `results.tsv` (a row per project and view, verdict `pass`/`miss`),
+Outputs in `<out>`: `results.tsv` (a row per project and view, verdict `pass`/`miss`; on the
+mix, `mix_direct_steady_over` / `mix_direct_max_db`: the mix against NSFPlay's mix, not gated),
 `notes.tsv`, `powersum.tsv`, `frames/<project>.<view>.tsv` (per frame: ours, NSFPlay,
 difference, steady), `frames/<project>.<view>.onsets.tsv` (per note start: each render's start
 in samples from the tick, verdict), `frames/<project>.powersum.tsv`.
@@ -85,7 +97,8 @@ in samples from the tick, verdict), `frames/<project>.powersum.tsv`.
 Bit for bit is impossible by design (spec §7): different APU models, mixers, filters,
 resampling. Measured (T53):
 
-- **NSFPlay's output path is a low-pass** on every channel: its rate converter (xgm
+- **NSFPlay's output path is a low-pass** on every channel (since Run 12 ours goes through
+  the same converter, so it no longer shows as a difference): its rate converter (xgm
   `RateConverter`) renders at 10 × 48 kHz and decimates through a 21-tap Hamming window
   (−0.8 dB at 8 kHz, −1.8 at 12, −3.3 at 16, −4.9 at 19.5 kHz). It can't be turned off (the
   window's length in time is fixed by `QUALITY`'s own scaling). Channels with much
@@ -102,3 +115,8 @@ resampling. Measured (T53):
   while disabled. Both hold the register pitch; the saw's phase at a note's start differs.
 - **The noise's level per frame at slow periods** depends on the LFSR's bits in that frame
   (period 15: about 7 LFSR steps a frame), and the two LFSRs run at different phases.
+- **Levels on frames where the pitch moves every frame** (slides, vibrato, the swept saw): the
+  level window holds one or a few periods of a pitch that changes at a different moment in each
+  player (NSFPlay's 6502 writes as PLAY runs, ours at the tick; the saw's divider rules differ),
+  so its level measures where the change falls, not the channel's volume. On held pitches the
+  pitched solos agree within ±1 dB on all but two frames of the corpus (T53, Run 12).

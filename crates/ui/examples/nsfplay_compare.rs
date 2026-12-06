@@ -20,6 +20,8 @@
 //!   PLAY at 60.0988 Hz (`VSYNC_ADJUST=1`, our frame rate), no stop on
 //!   silence or fade; a solo through its channel mask (`MASK`), ours
 //!   through `Synth::set_mask` (the other channels' DAC inputs read 0 in both).
+//!   Ours is heard through NSFPlay's own output path (its rate converter,
+//!   `rconv_taps`), which NSFPlay can't turn off.
 //!
 //! The renders are aligned by cross-correlation (the mix's time map: a lag
 //! and a drift, used for its solos too; NSFPlay's render read through it by
@@ -39,7 +41,8 @@
 //!   up to 256 periods; ours against NSFPlay's, each also against the register;
 //! - level per frame (RMS, the frame's mean removed; on pitched solos over
 //!   whole register periods) within +-1.0 dB per solo and +-1.5 dB on the
-//!   mix, on frames above -40 dBFS, after one global gain (NSFPlay's output
+//!   mix (the mix's level: the power sum of its solos', in each emulator),
+//!   on frames above -40 dBFS, after one global gain (NSFPlay's output
 //!   scale against ours: the median over every pulse 1 solo); "steady" frames
 //!   leave out a frame on either side of a level step > 3 dB (sub-frame write
 //!   timing differs: our player writes at the frame's start, NSFPlay's 6502
@@ -114,12 +117,48 @@ fn frame_len() -> f64 {
     FRAME_CYCLES / CPU_HZ_NTSC * SR
 }
 
+/// NSFPlay's output path (xgm `RateConverter`, `QUALITY` 10): the chip
+/// point-sampled at 10 x 48 kHz, each output sample a 21-tap Hamming window
+/// (M = 10, normalised, its taps quantised to 16 bits as NSFPlay does) over
+/// the 480 kHz samples, every tenth kept. No sinc: the window alone is the
+/// low-pass (-0.8 dB at 8 kHz, -4.9 dB at 19.5 kHz) and lets through what
+/// aliases. It can't be turned off in NSFPlay, so ours goes through it too:
+/// the comparison hears what NSFPlay outputs (T53, the owner's 2026-12-05c).
+const OVERSAMPLE: usize = 10;
+
+fn rconv_taps() -> [f64; OVERSAMPLE + 1] {
+    let m = OVERSAMPLE as f64;
+    let w = |n: usize| 0.54 + 0.46 * (std::f64::consts::PI * n as f64 / m).cos();
+    let gain = w(0) + 2.0 * (1..=OVERSAMPLE).map(w).sum::<f64>();
+    let mut h = [0.0; OVERSAMPLE + 1];
+    for (n, v) in h.iter_mut().enumerate() {
+        *v = (w(n) / gain * 65_536.0).trunc() / 65_536.0;
+    }
+    h
+}
+
+/// Which output path our render takes: NSFPlay's (the default, above), or
+/// with `NSFPLAY_OURS_PATH=blep48k` our own band-limited 48 kHz output, as
+/// the editor plays it (Run 11's method, kept to reproduce its numbers).
+fn ours_through_rconv() -> bool {
+    std::env::var("NSFPLAY_OURS_PATH").map_or(true, |v| v != "blep48k")
+}
+
 /// The file through our NSF player into our emulator: INIT and the first
 /// PLAY at cycle 0 (the editor's frame 0), then one PLAY per frame, each
-/// frame's writes at its first cycle.
+/// frame's writes at its first cycle. Through NSFPlay's output path
+/// (`rconv_taps`) unless `ours_through_rconv` says otherwise: our emulator
+/// rendered at 480 kHz (its own band-limited steps, flat far past 24 kHz),
+/// then NSFPlay's window and decimation, which pass the 24-240 kHz content's
+/// aliases as NSFPlay's do. NSFPlay point-samples at 480 kHz; what that
+/// folds from above 240 kHz is a few tenths of a percent of a pulse's power.
+/// (Point-sampling ours, `Synth::band_limited` off, loses time at 480 kHz:
+/// tens of cents off; not used.) The editor's own sound is untouched.
 fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
+    let rconv = ours_through_rconv();
+    let os = if rconv { OVERSAMPLE } else { 1 };
     let mut pl = ui::nsf::Player::load(file).expect("our player loads the export");
-    let mut s = Box::new(Synth::new(SR));
+    let mut s = Box::new(Synth::new(SR * os as f64));
     s.set_vrc6(file[0x7B] & 1 != 0);
     s.set_filter(FilterMode::Off);
     for (i, b) in s.rom.iter_mut().enumerate() {
@@ -136,9 +175,10 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
     let mut pending: Vec<(u16, u8)> = pl.writes().to_vec();
     pl.play().expect("PLAY");
     pending.extend_from_slice(pl.writes());
-    let mut out = vec![0f32; ((frames as f64 * frame_len()) + TAIL_S * SR) as usize];
+    let n = ((frames as f64 * frame_len()) + TAIL_S * SR) as usize;
+    let mut hi = vec![0f32; n * os + OVERSAMPLE];
     let mut k = 0usize;
-    for chunk in out.chunks_mut(chip::blep::MAX_FRAMES) {
+    for chunk in hi.chunks_mut(chip::blep::MAX_FRAMES) {
         let end = s.cycle_for_samples(chunk.len());
         loop {
             let at = chip::engine6502::frame_cycle(k);
@@ -155,7 +195,22 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
         }
         s.render(chunk);
     }
-    out
+    if !rconv {
+        hi.truncate(n);
+        return hi;
+    }
+    let h = rconv_taps();
+    (0..n)
+        .map(|j| {
+            let c = j * OVERSAMPLE;
+            let x = |i: isize| hi.get((c as isize + i).max(0) as usize).copied().unwrap_or(0.0) as f64;
+            let mut v = h[0] * x(0);
+            for (i, w) in h.iter().enumerate().skip(1) {
+                v += w * (x(i as isize) + x(-(i as isize)));
+            }
+            v as f32
+        })
+        .collect()
 }
 
 fn nsfplay(bin: &Path, nsf: &Path, wav: &Path, frames: usize, mask: u32) -> Result<Vec<f32>, String> {
@@ -697,6 +752,11 @@ struct Row {
     null_db: f64,
     null_local_db: f64,
     gain: f64,
+    /// The mix only: its own level against NSFPlay's mix (reported, not
+    /// gated since T53 Run 12: where it misses, the channels add with
+    /// other phases, T69): steady frames over +-1.5 dB, the largest.
+    direct_over: usize,
+    direct_max_db: f64,
 }
 
 /// One view's measurements before the global gain.
@@ -708,6 +768,9 @@ struct Measured {
     dbo0: Vec<f64>,
     dbt0: Vec<f64>,
     tol: f64,
+    /// The mix only: per frame, the power sum of its solos' levels (ours,
+    /// NSFPlay's before the global gain), the level the mix is gated on.
+    sums: Option<(Vec<f64>, Vec<f64>)>,
 }
 
 /// `renders`: ours, NSFPlay's (aligned); `regs`: a solo's channel
@@ -829,7 +892,7 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
             }
         }
     }
-    Measured { row, dbo, dbt, dbo0, dbt0, tol }
+    Measured { row, dbo, dbt, dbo0, dbt0, tol, sums: None }
 }
 
 fn main() {
@@ -922,17 +985,40 @@ fn main() {
     let gdb = diffs[diffs.len() / 2];
     println!("global gain (NSFPlay -> ours): {gdb:+.3} dB, the median of {} pulse 1 frames", diffs.len());
 
-    let mut t = String::from("project\tview\tframes\tlag_samples\tdrift_samples_per_s\tloud_frames\tlevel_over\tlevel_max_db\tlevel_mean_db\tsteady_frames\tsteady_over\tsteady_max_db\tonsets_ours\tonsets_nsfplay\tonset_miss\tonset_absent\tonset_silent\tnotes\tpitch_skipped\tcents_max\tcents_over\tnull_db\tnull_local_db\tgain_db\tverdict\n");
+    // The mix's level (the owner's 2026-12-05c): each emulator's mix judged
+    // by the power sum of its solos, frame by frame, over the solos' own
+    // windows. Free-running phases differ between the emulators, so how the
+    // channels add inside one frame (their interference) differs too (T69);
+    // the power sum is the mix's level without the phases.
+    let pw = |d: f64| 10f64.powf(d / 10.0);
+    for (_, a, b) in &projects_views {
+        let frames = all[*a].row.frames;
+        let sum = |f: &dyn Fn(&Measured) -> &Vec<f64>| -> Vec<f64> {
+            (0..frames).map(|k| 10.0 * all[a + 1..*b].iter().map(|m| pw(f(m)[k])).sum::<f64>().max(1e-20).log10()).collect()
+        };
+        let sums = (sum(&|m| &m.dbo), sum(&|m| &m.dbt));
+        all[*a].sums = Some(sums);
+    }
+
+    let mut t = String::from("project\tview\tframes\tlag_samples\tdrift_samples_per_s\tloud_frames\tlevel_over\tlevel_max_db\tlevel_mean_db\tsteady_frames\tsteady_over\tsteady_max_db\tonsets_ours\tonsets_nsfplay\tonset_miss\tonset_absent\tonset_silent\tnotes\tpitch_skipped\tcents_max\tcents_over\tnull_db\tnull_local_db\tgain_db\tmix_direct_steady_over\tmix_direct_max_db\tverdict\n");
     for m in &mut all {
+        // The mix: the level difference is the power sums' (the steady
+        // frames and the loud threshold still from the mix itself); its
+        // own mix-against-mix difference is reported beside it.
+        let (lo, lt) = match &m.sums {
+            Some((so, st)) => (so, st),
+            None => (&m.dbo, &m.dbt),
+        };
         let (dbo, dbt, r) = (&m.dbo, &m.dbt, &mut m.row);
         r.gain = gdb;
         let mut ft = String::from("frame\tours_db\tnsfplay_db\tdiff_db\tsteady\n");
         let mut sum = 0.0;
         for k in 0..r.frames {
-            let d = dbt[k] + gdb - dbo[k];
+            let d = lt[k] + gdb - lo[k];
+            let direct = dbt[k] + gdb - dbo[k];
             let step = |i: usize, j: usize| (dbo[i] - dbo[j]).abs() > 3.0;
             let steady = (k == 0 || !step(k, k - 1)) && (k + 1 >= r.frames || !step(k, k + 1));
-            let _ = writeln!(ft, "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}", dbo[k], dbt[k] + gdb, steady as u8);
+            let _ = writeln!(ft, "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}", lo[k], lt[k] + gdb, steady as u8);
             if dbo[k] <= LOUD_DB {
                 continue;
             }
@@ -948,6 +1034,12 @@ fn main() {
                     r.max_steady_db = d;
                 }
                 r.steady_over += (d.abs() > m.tol) as usize;
+                if m.sums.is_some() {
+                    r.direct_over += (direct.abs() > m.tol) as usize;
+                    if direct.abs() > r.direct_max_db.abs() {
+                        r.direct_max_db = direct;
+                    }
+                }
             }
         }
         r.mean_db = if r.loud > 0 { sum / r.loud as f64 } else { 0.0 };
@@ -958,7 +1050,7 @@ fn main() {
         let ok = r.steady_over == 0 && r.onset_absent == 0 && r.onset_miss == 0 && r.cents_over == 0;
         let _ = writeln!(
             t,
-            "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}",
+            "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}\t{:.2}\t{}",
             r.project,
             r.view,
             r.frames,
@@ -983,6 +1075,8 @@ fn main() {
             r.null_db,
             r.null_local_db,
             r.gain,
+            r.direct_over,
+            r.direct_max_db,
             if ok { "pass" } else { "miss" }
         );
     }
