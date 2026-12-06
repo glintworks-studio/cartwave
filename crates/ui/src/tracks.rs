@@ -87,7 +87,7 @@ pub fn channels_of(k: VoiceKind) -> &'static [usize] {
 /// Hover help on a console track's fader (phase A spec §2, §9 answer 2):
 /// it works and is heard in the editor; the export plays at 0 dB.
 pub fn channel_help(c: usize) -> String {
-    format!("Fader: heard in the editor · on the {} the hardware export plays at 0 dB (the checker marks any other level, K-08)", channel_name(c))
+    crate::help_words::channel_volume(c)
 }
 
 /// The output filter a profile starts with (UX.md §3): the console's own

@@ -577,6 +577,15 @@ impl DisplayWell {
         out
     }
 
+    /// The hover help for the cell under `x` (logical px from the
+    /// display's left): each says what it shows (CB-06).
+    pub fn help_at(x: f32) -> &'static str {
+        use crate::help_words as w;
+        let lefts = Self::cell_lefts();
+        let cell = lefts.iter().rposition(|&l| x >= l - DIVIDER_MARGIN).unwrap_or(0);
+        [w::DISPLAY_LIGHTS, w::DISPLAY_TIME, w::DISPLAY_POSITION, w::DISPLAY_START, w::DISPLAY_LENGTH, w::BPM][cell]
+    }
+
     fn over_bpm(x: f32) -> bool {
         let l = Self::cell_lefts()[5];
         x >= l - DIVIDER_MARGIN && x <= l + CELL_W[5] + DIVIDER_MARGIN
@@ -665,6 +674,7 @@ impl View for DisplayWell {
                     let bpm = bpm0 + (y0 - y) * BPM_PER_PX * fine;
                     cx.emit(AppEvent::SetBpm((bpm * 100.0).round() / 100.0));
                 } else {
+                    cx.emit(AppEvent::HoverHelp(Self::help_at(x).into()));
                     let over = Self::over_bpm(x);
                     if over != self.hover_bpm {
                         self.hover_bpm = over;

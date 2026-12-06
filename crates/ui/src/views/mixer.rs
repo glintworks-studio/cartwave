@@ -758,16 +758,17 @@ impl Strip {
     fn help(&self, part: Part) -> String {
         use super::chrome::{PanSlider, VolumeFader};
         match part {
-            Part::Plate if self.main() => "Main: everything you hear, after the master gain · the output device is in Settings > Audio".into(),
+            Part::Plate if self.main() => crate::help_words::MAIN.into(),
             Part::Plate => "Track: click to select · double-click the name to rename".into(),
             Part::Knob | Part::PanValue => PanSlider::HELP.into(),
-            Part::Mute => "Mute this track".into(),
-            Part::Solo => if crate::shortcuts::MACOS { "Solo this track only · Cmd-click to solo several" } else { "Solo this track only · Ctrl-click to solo several" }.into(),
+            Part::Mute => crate::help_words::MUTE.into(),
+            Part::Solo => crate::help_words::solo().into(),
+            Part::Clip if self.main() => VolumeFader::MAIN_CLIP_HELP.into(),
             Part::Clip => VolumeFader::CLIP_HELP.into(),
-            Part::Peak if self.main() => "PEAK: the Main track's sample peak since the last reset (held) · click to reset".into(),
-            Part::Peak => "PEAK: this track's peak since the last reset (held) · click to reset".into(),
+            Part::Peak if self.main() => crate::help_words::MAIN_PEAK.into(),
+            Part::Peak => crate::help_words::PEAK.into(),
             Part::Fader | Part::Readout if self.main() => VolumeFader::MAIN_HELP.into(),
-            Part::Fader | Part::Readout => VolumeFader::HELP.into(),
+            Part::Fader | Part::Readout => self.channel().map_or_else(|| VolumeFader::HELP.into(), crate::help_words::channel_volume),
             Part::Other => String::new(),
         }
     }

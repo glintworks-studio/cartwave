@@ -1,0 +1,181 @@
+//! The hover help for labels and abbreviations a newcomer may not know
+//! (Run 13, owner 2026-12-06: BPM, M/S and dB stay, and hovering explains
+//! each). Each line says what the thing is in plain words, then how to
+//! change it. It shows in the status bar (VISION.md principle 3: no
+//! tooltips), so it is one line that fits the narrowest window
+//! (`views::statusbar::help_room`; tested below).
+
+use chip::voice::VoiceKind;
+
+use crate::shortcuts::{self, Action};
+use crate::tracks;
+
+// The display (top bar), one line per cell.
+pub const DISPLAY_LIGHTS: &str = "Lights: playing and looping · below them, the sound output's quality (samples per second, bits per sample)";
+pub const DISPLAY_TIME: &str = "TIME: where the playhead is, in minutes and seconds";
+pub const DISPLAY_POSITION: &str = "POSITION: where the playhead is, as bar . beat . sixteenth note (1.1.1 is the start)";
+pub const DISPLAY_START: &str = "START: where the selection begins (bar . beat . sixteenth) · \u{2013} means nothing is selected";
+pub const DISPLAY_LENGTH: &str = "LENGTH: how long the selection is (bars . beats . sixteenths)";
+pub const BPM: &str = "Tempo in BPM (beats per minute): the song's speed · drag up or down, or scroll (Shift: finer) · double-click to type a number";
+
+/// TAP (its key from the shortcut table).
+pub fn tap() -> String {
+    format!("TAP: sets the tempo (BPM) from your taps · click or press {} in time with the beat; a 2 s pause starts over", shortcuts::label(Action::Tap))
+}
+
+pub const RECORD: &str = "Record: not available yet (it arrives with MIDI keyboard input)";
+pub const SPECTRUM: &str = "Spectrum: how loud the mix is from low pitches (left) to high (right) · right-click for its styles";
+pub const CPU_MEM: &str = "CPU: how busy the sound engine is (OFF: no sound output running) · MEM: the memory Cartwave uses";
+
+// A track's controls (the header row and the mixer strip).
+pub const MUTE: &str = "M (mute): silences this track · click again to hear it";
+
+pub fn solo() -> &'static str {
+    if shortcuts::MACOS {
+        "S (solo): plays only this track · Cmd-click to solo several · click again to hear every track"
+    } else {
+        "S (solo): plays only this track · Ctrl-click to solo several · click again to hear every track"
+    }
+}
+
+pub const VOLUME: &str = "Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter · drag or scroll · double-click the number to type";
+pub const PAN: &str = "Pan: where the track sits between the left and right speakers (C is the centre; 25L, 30R) · drag or scroll · double-click the number to type";
+pub const CLIP_MARK: &str = "Too-loud light: turns white when this track goes over 0 dB, the most a sound file can hold, and stays lit · click to reset";
+pub const PEAK: &str = "PEAK: the loudest this track has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
+
+/// A console track's fader: it works while you edit; the hardware export
+/// plays the channel at 0 dB (phase A spec §2, §9 answer 2; the checker's K-08).
+pub fn channel_volume(c: usize) -> String {
+    format!("Volume in dB (decibels): heard while you work, but the hardware export plays the {} at 0 dB (unchanged) · the checker flags other levels", tracks::channel_name(c))
+}
+
+// The Main track.
+pub const MAIN: &str = "Main: the whole mix, everything you hear · its fader sets the overall volume · the output device is in Settings > Audio";
+pub const MAIN_VOLUME: &str = "Main volume in dB (decibels), for the whole mix: 0 dB leaves it as it is, up to +6 dB · drag or scroll";
+pub const MAIN_CLIP_MARK: &str = "Too-loud light: turns white when the whole mix goes over 0 dB, the most a sound file can hold · click to reset (PEAK too)";
+pub const MAIN_PEAK: &str = "PEAK: the loudest the whole mix has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
+
+/// What a voice sounds like, in plain words.
+fn voice_words(k: VoiceKind) -> &'static str {
+    match k {
+        VoiceKind::Pulse => "a buzzy square wave",
+        VoiceKind::Triangle => "a soft, round tone, often the bass",
+        VoiceKind::Noise => "hiss, for drums and effects",
+        VoiceKind::Dpcm => "short recorded samples, often drums",
+        VoiceKind::Vrc6Pulse => "a square wave from the VRC6 chip",
+        VoiceKind::Saw => "a bright, brassy wave",
+    }
+}
+
+/// The chip of a console channel, in plain words.
+fn chip_words(c: usize) -> &'static str {
+    if c < 5 {
+        "the 2A03, the NES's sound chip"
+    } else {
+        "the VRC6, an extra sound chip on some Famicom cartridges"
+    }
+}
+
+/// The track badge: "2A03 P1" (on a console channel) or "PULSE" (Studio).
+pub fn badge(channel: Option<usize>, voice: VoiceKind) -> String {
+    match channel {
+        Some(c) => {
+            let name = tracks::channel_name(c);
+            let chan = name.split_once(' ').map_or(name, |(_, rest)| rest);
+            format!("{}: this track plays on {chan} of {} · click to pick another channel, or Studio", tracks::channel_badge(c), chip_words(c))
+        }
+        None => format!("{}: {} · a Studio track, on no console channel · click to put it on one", tracks::kind_badge(voice), voice_words(voice)),
+    }
+}
+
+/// The channel budget beside the ruler ("TRACKS"): `text` is the budget's
+/// own ("Pulse 2/2 · Triangle 1/1 · …").
+pub fn budget(chip: &str, text: &str, over: bool) -> String {
+    format!("Console channels in use on the {chip}, of those it has: {text}{}", if over { " · more than it has" } else { "" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::views::chrome::{PanSlider, VolumeFader};
+
+    /// Every fixed line and the longest generated ones.
+    fn all() -> Vec<String> {
+        let mut v: Vec<String> = [
+            DISPLAY_LIGHTS, DISPLAY_TIME, DISPLAY_POSITION, DISPLAY_START, DISPLAY_LENGTH, BPM, RECORD, SPECTRUM, CPU_MEM, MUTE, VOLUME, PAN, CLIP_MARK, PEAK, MAIN, MAIN_VOLUME,
+            MAIN_CLIP_MARK, MAIN_PEAK,
+        ]
+        .map(String::from)
+        .to_vec();
+        v.push(tap());
+        v.push(solo().into());
+        v.extend((0..8).map(channel_volume));
+        v.extend((0..8).map(|c| badge(Some(c), VoiceKind::Pulse)));
+        v.extend(VoiceKind::ALL.iter().map(|&k| badge(None, k)));
+        v.push(budget("Famicom + VRC6", "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1", true));
+        v
+    }
+
+    #[test]
+    fn the_fader_says_what_db_means_and_that_the_wheel_works() {
+        let h = VolumeFader::HELP;
+        assert!(h.contains("decibels") && h.contains("0 dB") && h.contains("scroll"), "{h}");
+        assert!(VolumeFader::MAIN_HELP.contains("decibels") && VolumeFader::MAIN_HELP.contains("scroll"));
+    }
+
+    #[test]
+    fn pan_says_left_and_right() {
+        let h = PanSlider::HELP;
+        assert!(h.contains("left") && h.contains("right") && h.contains("scroll"), "{h}");
+    }
+
+    /// CB-06: the BPM says what BPM is and how to change it.
+    #[test]
+    fn bpm_says_beats_per_minute_and_how_to_change_it() {
+        assert!(BPM.contains("beats per minute") && BPM.contains("drag") && BPM.contains("type"));
+        assert!(tap().contains("BPM"));
+    }
+
+    /// AR-64 / MX-11: M and S name their letters; PEAK and the clip mark say what over 0 dB means.
+    #[test]
+    fn the_letters_are_spelled_out() {
+        assert!(MUTE.starts_with("M (mute)") && solo().starts_with("S (solo)"));
+        assert!(PEAK.contains("loudest") && CLIP_MARK.contains("0 dB") && !CLIP_MARK.contains("dBFS"));
+        assert!(channel_volume(0).contains("decibels") && !channel_volume(0).contains("K-08"));
+    }
+
+    /// The display explains the cell under the pointer: the BPM over the BPM.
+    #[test]
+    fn the_display_explains_the_cell_under_the_pointer() {
+        use crate::views::topbar::{DisplayWell, CELL_W};
+        let lefts = DisplayWell::cell_lefts();
+        let mid = |i: usize| lefts[i] + CELL_W[i] * 0.5;
+        assert_eq!(DisplayWell::help_at(mid(5)), BPM);
+        assert_eq!(DisplayWell::help_at(mid(2)), DISPLAY_POSITION);
+        assert_eq!(DisplayWell::help_at(mid(0)), DISPLAY_LIGHTS);
+        assert_eq!(DisplayWell::help_at(0.0), DISPLAY_LIGHTS);
+    }
+
+    #[test]
+    fn the_badge_names_the_chip_and_the_channel() {
+        let b = badge(Some(0), VoiceKind::Pulse);
+        assert!(b.starts_with("2A03 P1:") && b.contains("Pulse 1") && b.contains("NES"), "{b}");
+        let b = badge(Some(7), VoiceKind::Saw);
+        assert!(b.starts_with("VRC6 SAW:") && b.contains("Saw of the VRC6"), "{b}");
+        assert!(badge(None, VoiceKind::Noise).starts_with("NOISE: hiss"));
+    }
+
+    /// One line that fits the status bar of the narrowest window, beside
+    /// the message's room (WN-10, CB-16: nothing else moves, nothing is cut).
+    #[test]
+    fn every_line_fits_the_narrowest_status_bar() {
+        use crate::views::gfx::{self, Face};
+        let room = crate::views::statusbar::help_room(crate::MIN_WINDOW_SIZE.0 as f32);
+        let f = gfx::font(Face::Medium, crate::views::statusbar::TEXT_PX);
+        for h in all() {
+            assert!(!h.contains('\n'));
+            let w = gfx::text_width(&f, &h);
+            assert!(w <= room, "{w:.0} > {room:.0}: {h}");
+        }
+    }
+}

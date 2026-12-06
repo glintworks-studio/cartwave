@@ -127,9 +127,9 @@ if obs.get("p209_dev") is not None:
 if obs.get("p210_dev") is not None:
     S = "P2-10"
     d = lst("p210_dev")
-    for name, pat in [("fader", r"^dev: help Volume"), ("M key", r"^dev: help Mute"), ("pan", r"^dev: help Pan"),
+    for name, pat in [("fader", r"^dev: help Volume"), ("M key", r"^dev: help M \(mute\)"), ("pan", r"^dev: help Pan"),
                       ("view keys", r"^dev: help Arrangement view"), ("transport", r"^dev: help (Play|Stop|Record|Loop)"),
-                      ("display", r"^dev: help Display"), ("TAP", r"^dev: help Tap"), ("spectrum", r"^dev: help Spectrum"),
+                      ("display", r"^dev: help (Tempo in BPM|TIME|POSITION|START|LENGTH|Lights)"), ("TAP", r"^dev: help TAP"), ("spectrum", r"^dev: help Spectrum"),
                       ("CPU/MEM", r"^dev: help CPU"), ("ruler", r"^dev: help Ruler"), ("Overview", r"^dev: help Overview")]:
         check(S, has(d, pat), f"hover help for the {name}")
     check(S, has(d, r"^dev: menu Problems"), "a click on the problem icon lists the problems")
