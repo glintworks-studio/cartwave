@@ -51,6 +51,13 @@ stops, at once, both ways).
   little dark room past the end, so the end is always seen and the clip can't be scrolled out of sight).
   Every change (wheel, ruler, keys, Follow) goes through one rule, so the stored scroll never overshoots
   and the first notch back always moves.
+- **No bar for a sliver (decided 2026-12-06):** while the whole clip fits the view there is nothing to scroll
+  (no end room, no bar); the 1/4 end room applies only once the clip is wider than the view. A hide
+  threshold would leave scrolling with no bar to show it. Windows hides a scroll bar exactly when the page
+  covers the range ([Win32 "About Scroll Bars"](https://learn.microsoft.com/en-us/windows/win32/controls/about-scroll-bars)),
+  macOS when the content fits ([NSScrollView autohidesScrollers](https://developer.apple.com/documentation/appkit/nsscrollview/autohidesscrollers)),
+  neither with a threshold; Live makes bar display a setting ("Display & Input"). Both bars now follow
+  that one rule: shown only while something is out of view.
 - **Different:** a double-click with nothing selected shows the whole clip (Live: first to last note). The
   newcomer's clip is the thing they opened; W gives Live's "the notes" view.
 

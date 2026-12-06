@@ -2555,8 +2555,19 @@ impl PianoState {
 
     /// The largest time scroll for a clip of `clip_len` ticks.
     pub fn max_scroll(&self, clip_len: u32) -> f64 {
-        let vis = self.visible_ticks();
-        (clip_len as f64 + vis * Self::END_ROOM - vis).max(0.0)
+        Self::max_scroll_for(clip_len, self.visible_ticks())
+    }
+
+    /// The largest time scroll for a clip of `clip_len` ticks in a view
+    /// `vis` ticks wide: none while the whole clip fits (so no scroll bar,
+    /// as the OS scroll bars do), else until the end reaches three quarters
+    /// of the width (`END_ROOM`).
+    pub fn max_scroll_for(clip_len: u32, vis: f64) -> f64 {
+        let len = clip_len as f64;
+        if len <= vis {
+            return 0.0;
+        }
+        (len + vis * Self::END_ROOM - vis).max(0.0)
     }
 
     /// Keeps the time zoom and scroll inside their limits (every user
@@ -2745,5 +2756,22 @@ mod fader_tests {
         assert_eq!(a.lane_at(1.0e6), None);
         assert_eq!(a.lane_at_clamped(1.0e6), 7);
         assert_eq!(a.lanes_height(), 7.0 * 73.0 + 145.0);
+    }
+}
+
+#[cfg(test)]
+mod piano_time_tests {
+    use super::PianoState;
+
+    /// A clip that fits the view has nothing to scroll (no bar with a few px
+    /// of travel); one tick wider and the end room applies.
+    #[test]
+    fn a_clip_that_fits_does_not_scroll() {
+        let vis = 1000.0;
+        assert_eq!(PianoState::max_scroll_for(0, vis), 0.0);
+        assert_eq!(PianoState::max_scroll_for(810, vis), 0.0);
+        assert_eq!(PianoState::max_scroll_for(1000, vis), 0.0);
+        assert_eq!(PianoState::max_scroll_for(1001, vis), 251.0);
+        assert_eq!(PianoState::max_scroll_for(4000, vis), 3250.0);
     }
 }

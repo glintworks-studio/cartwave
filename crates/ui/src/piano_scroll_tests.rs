@@ -482,13 +482,13 @@ fn time_in_its_own_process() {
         let grid_w = roll.w - 64.0;
         app.point(roll.x + roll.w * 0.5, roll.y + roll.h * 0.4);
         let (_, len) = app.rows_and_len();
-        // At the opening zoom the clip nearly fits: time scrolls only until
-        // its end is at 3/4 of the width.
+        // At the opening zoom the clip fits: nothing to scroll, so no
+        // scroll bar (not a bar with a few px of travel).
         app.mods(Modifiers::SHIFT);
         app.window(WindowEvent::MouseScroll(0.0, -5.0));
         let (_, t, ppt) = app.view();
-        let want = (len as f64 - 0.75 * grid_w as f64 / ppt).max(0.0);
-        assert!((t - want).abs() < 1e-6, "{scale}: stops at the end room: {t} vs {want} (len {len})");
+        assert!(len as f64 <= grid_w as f64 / ppt, "{scale}: the opening clip fits ({len} ticks)");
+        assert_eq!(t, 0.0, "{scale}: a clip that fits doesn't scroll");
         app.mods(Modifiers::empty());
         for _ in 0..3 {
             app.cmd(Action::ZoomIn);
@@ -513,6 +513,9 @@ fn time_in_its_own_process() {
         let (_, _, ppt_min) = app.view();
         let fit = (grid_w as f64 / (len as f64 * 1.08)).min(256.0 / crate::state::TICKS_PER_BAR as f64);
         assert!((ppt_min - fit).abs() < 1e-9, "{scale}: widest zoom: the clip fits (or the opening zoom): {ppt_min} vs {fit}");
+        app.mods(Modifiers::SHIFT);
+        app.window(WindowEvent::MouseScroll(0.0, -5.0));
+        assert_eq!(app.view().1, 0.0, "{scale}: at the widest zoom nothing scrolls (no bar)");
         app.mods(Modifiers::empty());
         app.cmd(Action::ZoomIn);
         app.cmd(Action::ZoomIn);
