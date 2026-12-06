@@ -2477,6 +2477,9 @@ pub struct PianoState {
     /// Rows scrolled down from the highest row shown (the channel's highest
     /// playable note, or a higher note of the clip).
     pub top: f32,
+    /// The clip shown last (kept while the piano roll is closed): reopening
+    /// it keeps its note selection (BA2, PR-60).
+    pub last_clip: Option<u32>,
     /// Centre this row (0 = bottom) on the next draw, until the view is
     /// scrolled: opening a clip centres its notes (BA2, PR-17).
     pub centre_row: Option<u32>,
@@ -2507,6 +2510,7 @@ impl Default for PianoState {
             row_h: 12.0,
             top: 0.0,
             centre_row: None,
+            last_clip: None,
             width_px: 800.0,
             hover: String::new(),
             lane_volume: 12,

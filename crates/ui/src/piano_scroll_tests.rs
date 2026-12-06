@@ -405,6 +405,26 @@ fn rows_in_its_own_process() {
         });
         assert!(total > 0 && in_view == total, "{scale}: H shows every note: {in_view} of {total}");
 
+        // PR-60: Esc / Close and reopen keep the selection.
+        app.cmd(Action::SelectAll);
+        let (cid, sel) = app.state(|s| s.s.piano.with_untracked(|p| (p.clip.unwrap(), p.sel.clone())));
+        assert!(!sel.is_empty());
+        app.send(AppEvent::ClosePiano);
+        app.send(AppEvent::OpenPiano(cid));
+        app.lay_out();
+        assert_eq!(app.state(|s| s.s.piano.with_untracked(|p| p.sel.clone())), sel, "{scale}: reopening keeps the selection");
+
+        // PR-50: → many times never pushes a note past the clip's end.
+        for _ in 0..200 {
+            app.cmd(Action::NudgeRight);
+        }
+        let past = app.state(|s| {
+            let id = s.s.piano.with_untracked(|p| p.clip.unwrap());
+            s.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.notes.iter().filter(|n| n.end() > c.len_ticks).count()))
+        });
+        assert_eq!(past, Some(0), "{scale}: → stops at the clip's end");
+        app.send(AppEvent::Run(Action::Undo));
+
         // Ctrl+Alt+E: the piano roll takes all the height but one track; again, back.
         let pane = app.state(|s| s.s.piano_pane_h.get_untracked());
         let h0 = app.bounds("piano-roll").h;

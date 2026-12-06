@@ -3930,11 +3930,16 @@ impl AppState {
         let clip_len = self.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.len_ticks));
         self.s.arrangement.update(|a| a.selection = vec![id]);
         let lane_volume = self.track_params(TrackIx(lane)).map_or(15, |(Chan(chan), p)| p.get(chan, ParamId::Volume) as u8);
+        let alive: Vec<u32> = self.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.notes.iter().map(|n| n.id).collect())).unwrap_or_default();
         self.s.piano.update(|p| {
-            if p.clip != Some(id) {
+            // Reopening the clip last shown keeps its selection and view
+            // (BA2, PR-60); another clip starts fresh.
+            if p.clip != Some(id) && p.last_clip != Some(id) {
                 p.sel.clear();
                 p.scroll_ticks = 0.0;
             }
+            p.sel.retain(|n| alive.contains(n));
+            p.last_clip = Some(id);
             p.clip = Some(id);
             p.lane_volume = lane_volume;
             // Centre the notes (or middle C) vertically, exactly, on the
@@ -4081,7 +4086,6 @@ impl AppState {
         }
         self.s.piano.update(|p| {
             p.clip = None;
-            p.sel.clear();
             p.loop_clip = false;
             p.hover.clear();
         });
@@ -4709,6 +4713,22 @@ impl AppState {
             Action::Quit => cx.emit(WindowEvent::WindowClose),
             Action::Undo => self.undo(false),
             Action::Redo => self.undo(true),
+            // BA2: the piano roll's view keys work as soon as it is the
+            // active editor (a clip just opened by a double-click in the
+            // arrangement leaves the focus there), not only once clicked.
+            Action::FitWidth
+            | Action::FitHeight
+            | Action::PageOctaveUp
+            | Action::PageOctaveDown
+            | Action::PageRowUp
+            | Action::PageRowDown
+            | Action::PageTimeLeft
+            | Action::PageTimeRight => {
+                if !piano {
+                    return false;
+                }
+                cx.emit_custom(Event::new(PianoCmd(a)).target(Entity::root()).propagate(Propagation::Subtree));
+            }
             // The Edit menu while the piano roll is the active editor: the
             // piano roll does it (its keys reach it directly when focused).
             Action::Cut | Action::Copy | Action::Paste | Action::Duplicate | Action::Delete | Action::SelectAll | Action::Quantize
@@ -4851,14 +4871,6 @@ impl AppState {
             | Action::ZoomBack
             | Action::ZoomToFit
             | Action::FitSong
-            | Action::FitWidth
-            | Action::FitHeight
-            | Action::PageOctaveUp
-            | Action::PageOctaveDown
-            | Action::PageRowUp
-            | Action::PageRowDown
-            | Action::PageTimeLeft
-            | Action::PageTimeRight
             | Action::DrawMode
             | Action::GridNarrow
             | Action::GridWiden
