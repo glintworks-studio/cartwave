@@ -81,10 +81,7 @@ const TOL_CENTS: f64 = 1.0;
 /// and are counted in `pitch_skipped`.
 const MIN_PITCH_SAMPLES: usize = 600;
 /// The noise timer's periods (NTSC, CPU cycles), by `$400E`'s low nibble.
-const NOISE_PERIODS: [f64; 16] = [
-    4.0, 8.0, 16.0, 32.0, 64.0, 96.0, 128.0, 160.0, 202.0, 254.0, 380.0, 508.0, 762.0, 1016.0,
-    2034.0, 4068.0,
-];
+const NOISE_PERIODS: [f64; 16] = [4.0, 8.0, 16.0, 32.0, 64.0, 96.0, 128.0, 160.0, 202.0, 254.0, 380.0, 508.0, 762.0, 1016.0, 2034.0, 4068.0];
 /// T100 (the owner's 2026-12-06): slow noise is judged over several frames.
 /// A noise frame whose level window holds fewer LFSR steps than this is
 /// judged over the frames around it (same period, noise on, loud) until the
@@ -224,11 +221,7 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
     (0..n)
         .map(|j| {
             let c = j * OVERSAMPLE;
-            let x = |i: isize| {
-                hi.get((c as isize + i).max(0) as usize)
-                    .copied()
-                    .unwrap_or(0.0) as f64
-            };
+            let x = |i: isize| hi.get((c as isize + i).max(0) as usize).copied().unwrap_or(0.0) as f64;
             let mut v = h[0] * x(0);
             for (i, w) in h.iter().enumerate().skip(1) {
                 v += w * (x(i as isize) + x(-(i as isize)));
@@ -238,52 +231,18 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
         .collect()
 }
 
-fn nsfplay(
-    bin: &Path,
-    nsf: &Path,
-    wav: &Path,
-    frames: usize,
-    mask: u32,
-) -> Result<Vec<f32>, String> {
+fn nsfplay(bin: &Path, nsf: &Path, wav: &Path, frames: usize, mask: u32) -> Result<Vec<f32>, String> {
     let ms = ((frames as f64 * frame_len() / SR + TAIL_S) * 1000.0).ceil() as u32;
     let o = Command::new(bin)
-        .args([
-            "-q",
-            "-s",
-            "48000",
-            "-c",
-            "1",
-            "-t",
-            "1",
-            "-f",
-            "0",
-            "-l",
-            &ms.to_string(),
-        ])
-        .args([
-            "-o",
-            "LPF=0",
-            "-o",
-            "HPF=256",
-            "-o",
-            "AUTO_STOP=0",
-            "-o",
-            "AUTO_DETECT=0",
-            "-o",
-            "MASTER_VOLUME=64",
-            "-o",
-            "VSYNC_ADJUST=1",
-        ])
+        .args(["-q", "-s", "48000", "-c", "1", "-t", "1", "-f", "0", "-l", &ms.to_string()])
+        .args(["-o", "LPF=0", "-o", "HPF=256", "-o", "AUTO_STOP=0", "-o", "AUTO_DETECT=0", "-o", "MASTER_VOLUME=64", "-o", "VSYNC_ADJUST=1"])
         .args(["-o", &format!("MASK={mask}")])
         .arg(nsf)
         .arg(wav)
         .output()
         .map_err(|e| format!("{}: {e}", bin.display()))?;
     if !o.status.success() {
-        return Err(format!(
-            "nsf2wav failed: {}",
-            String::from_utf8_lossy(&o.stderr)
-        ));
+        return Err(format!("nsf2wav failed: {}", String::from_utf8_lossy(&o.stderr)));
     }
     read_wav16(wav)
 }
@@ -300,21 +259,12 @@ fn read_wav16(p: &Path) -> Result<Vec<f32>, String> {
         let d = &b[i + 8..(i + 8 + n).min(b.len())];
         if &b[i..i + 4] == b"fmt " {
             ch = u16::from_le_bytes([d[2], d[3]]) as usize;
-            let (sr, bits) = (
-                u32::from_le_bytes(d[4..8].try_into().unwrap()),
-                u16::from_le_bytes([d[14], d[15]]),
-            );
+            let (sr, bits) = (u32::from_le_bytes(d[4..8].try_into().unwrap()), u16::from_le_bytes([d[14], d[15]]));
             if sr != 48_000 || bits != 16 {
-                return Err(format!(
-                    "{}: {sr} Hz {bits}-bit, want 48 kHz 16-bit",
-                    p.display()
-                ));
+                return Err(format!("{}: {sr} Hz {bits}-bit, want 48 kHz 16-bit", p.display()));
             }
         } else if &b[i..i + 4] == b"data" {
-            return Ok(d
-                .chunks_exact(2 * ch)
-                .map(|f| i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0)
-                .collect());
+            return Ok(d.chunks_exact(2 * ch).map(|f| i16::from_le_bytes([f[0], f[1]]) as f32 / 32768.0).collect());
         }
         i += 8 + n + (n & 1);
     }
@@ -358,13 +308,7 @@ fn dc_block(x: &[f32]) -> Vec<f64> {
 
 /// Cross-correlation of `a[start..end]` with `b` shifted by each lag in
 /// `lags`: the best lag, its sign and its normalised correlation.
-fn xcorr(
-    a: &[f64],
-    b: &[f64],
-    start: usize,
-    end: usize,
-    lags: std::ops::RangeInclusive<isize>,
-) -> (isize, f64, f64) {
+fn xcorr(a: &[f64], b: &[f64], start: usize, end: usize, lags: std::ops::RangeInclusive<isize>) -> (isize, f64, f64) {
     let ea: f64 = a[start..end].iter().map(|v| v * v).sum();
     let (mut best, mut lag, mut sign, mut norm) = (0.0f64, 0isize, 1.0, 0.0);
     for l in lags {
@@ -381,11 +325,7 @@ fn xcorr(
             best = c.abs();
             lag = l;
             sign = c.signum();
-            norm = if ea > 0.0 && eb > 0.0 {
-                c.abs() / (ea * eb).sqrt()
-            } else {
-                0.0
-            };
+            norm = if ea > 0.0 && eb > 0.0 { c.abs() / (ea * eb).sqrt() } else { 0.0 };
         }
     }
     (lag, sign, norm)
@@ -424,10 +364,7 @@ fn align(a: &[f64], b: &[f64]) -> (f64, f64, f64, usize) {
         return (pts.first().map_or(0.0, |p| p.1), 0.0, sign, pts.len());
     }
     let n = pts.len() as f64;
-    let (mx, my) = (
-        pts.iter().map(|p| p.0).sum::<f64>() / n,
-        pts.iter().map(|p| p.1).sum::<f64>() / n,
-    );
+    let (mx, my) = (pts.iter().map(|p| p.0).sum::<f64>() / n, pts.iter().map(|p| p.1).sum::<f64>() / n);
     let sxx: f64 = pts.iter().map(|p| (p.0 - mx).powi(2)).sum();
     let sxy: f64 = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
     let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
@@ -453,18 +390,9 @@ fn warped(b: &[f64], lag: f64, drift: f64, sign: f64, len: usize) -> Vec<f64> {
         for (i, v) in row.iter_mut().enumerate() {
             // Tap i is sample j - HALF + 1 + i; its distance from t.
             let x = (i as isize - HALF + 1) as f64 - f;
-            let sinc = if x.abs() < 1e-12 {
-                2.0 * fc
-            } else {
-                (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x)
-            };
+            let sinc = if x.abs() < 1e-12 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x) };
             let u = (x + HALF as f64) / (2.0 * HALF as f64);
-            let w = if (0.0..=1.0).contains(&u) {
-                0.42 - 0.5 * (2.0 * std::f64::consts::PI * u).cos()
-                    + 0.08 * (4.0 * std::f64::consts::PI * u).cos()
-            } else {
-                0.0
-            };
+            let w = if (0.0..=1.0).contains(&u) { 0.42 - 0.5 * (2.0 * std::f64::consts::PI * u).cos() + 0.08 * (4.0 * std::f64::consts::PI * u).cos() } else { 0.0 };
             *v = sinc * w;
             sum += *v;
         }
@@ -481,11 +409,7 @@ fn warped(b: &[f64], lag: f64, drift: f64, sign: f64, len: usize) -> Vec<f64> {
                 return 0.0;
             }
             let row = &table[ph * taps..(ph + 1) * taps];
-            sign * row
-                .iter()
-                .zip(&b[first as usize..first as usize + taps])
-                .map(|(w, x)| w * x)
-                .sum::<f64>()
+            sign * row.iter().zip(&b[first as usize..first as usize + taps]).map(|(w, x)| w * x).sum::<f64>()
         })
         .collect()
 }
@@ -504,11 +428,7 @@ fn frame_db(x: &[f64], frames: usize, per: &[Option<f64>]) -> Vec<f64> {
             let a = (((k as f64 + 0.2) * l) as usize).min(x.len());
             let mut b = (((k as f64 + 1.0) * l) as usize).min(x.len());
             if let Some(p) = per.get(k).copied().flatten() {
-                let n = if p > 0.8 * l {
-                    p
-                } else {
-                    (0.8 * l / p).floor() * p
-                };
+                let n = if p > 0.8 * l { p } else { (0.8 * l / p).floor() * p };
                 b = (a + n.round() as usize).min(x.len());
             }
             if b <= a {
@@ -582,64 +502,21 @@ fn reg_states(driver: &[Vec<(u16, u8)>], c: usize) -> Vec<Reg> {
                     let t = r[b + 2] as u16 | ((r[b + 3] as u16 & 7) << 8);
                     let sw = r[b + 1];
                     let vol = if r[b] & 0x10 != 0 { r[b] & 15 } else { 15 };
-                    Reg {
-                        period: cyc(16.0, t),
-                        on: t >= 8,
-                        sweep: sw & 0x80 != 0 && sw & 7 != 0,
-                        start,
-                        vol,
-                        shape: r[b] >> 6,
-                    }
+                    Reg { period: cyc(16.0, t), on: t >= 8, sweep: sw & 0x80 != 0 && sw & 7 != 0, start, vol, shape: r[b] >> 6 }
                 }
                 2 => {
                     let t = r[0x0A] as u16 | ((r[0x0B] as u16 & 7) << 8);
-                    Reg {
-                        period: cyc(32.0, t),
-                        on: t >= 2,
-                        sweep: false,
-                        start,
-                        vol: 15,
-                        shape: 0,
-                    }
+                    Reg { period: cyc(32.0, t), on: t >= 2, sweep: false, start, vol: 15, shape: 0 }
                 }
                 // The noise's shape: `$400E`'s period index and mode bit.
-                3 => Reg {
-                    period: 0.0,
-                    on: true,
-                    sweep: false,
-                    start,
-                    vol: if r[0x0C] & 0x10 != 0 {
-                        r[0x0C] & 15
-                    } else {
-                        15
-                    },
-                    shape: r[0x0E] & 0x8F,
-                },
-                4 => Reg {
-                    period: 0.0,
-                    on: true,
-                    sweep: false,
-                    start,
-                    vol: 15,
-                    shape: 0,
-                },
+                3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: r[0x0E] & 0x8F },
+                4 => Reg { period: 0.0, on: true, sweep: false, start, vol: 15, shape: 0 },
                 _ => {
                     let b = 0x18 + (c - 5) * 4;
                     let t = r[b + 1] as u16 | ((r[b + 2] as u16 & 15) << 8);
                     let on = r[b + 2] & 0x80 != 0;
-                    let vol = if c == 7 {
-                        (r[b] & 0x3F).min(15)
-                    } else {
-                        r[b] & 15
-                    };
-                    Reg {
-                        period: cyc(if c == 7 { 14.0 } else { 16.0 }, t),
-                        on,
-                        sweep: false,
-                        start,
-                        vol,
-                        shape: if c == 7 { 0 } else { r[b] >> 4 },
-                    }
+                    let vol = if c == 7 { (r[b] & 0x3F).min(15) } else { r[b] & 15 };
+                    Reg { period: cyc(if c == 7 { 14.0 } else { 16.0 }, t), on, sweep: false, start, vol, shape: if c == 7 { 0 } else { r[b] >> 4 } }
                 }
             };
             prev_on = match c {
@@ -662,11 +539,7 @@ fn self_match(x: &[f64], c: f64, span: usize, w: usize) -> Option<f64> {
     let ma = x[..w].iter().sum::<f64>() / w as f64;
     let score = |l: usize| -> f64 {
         let mb = x[l..l + w].iter().sum::<f64>() / w as f64;
-        -x[..w]
-            .iter()
-            .zip(&x[l..l + w])
-            .map(|(a, b)| (a - ma - (b - mb)).powi(2))
-            .sum::<f64>()
+        -x[..w].iter().zip(&x[l..l + w]).map(|(a, b)| (a - ma - (b - mb)).powi(2)).sum::<f64>()
     };
     let lags: Vec<usize> = (c - span..=c + span).collect();
     let v: Vec<f64> = lags.iter().map(|&l| score(l)).collect();
@@ -675,11 +548,7 @@ fn self_match(x: &[f64], c: f64, span: usize, w: usize) -> Option<f64> {
         return None;
     }
     let den = v[i - 1] - 2.0 * v[i] + v[i + 1];
-    let d = if den != 0.0 {
-        0.5 * (v[i - 1] - v[i + 1]) / den
-    } else {
-        0.0
-    };
+    let d = if den != 0.0 { 0.5 * (v[i - 1] - v[i + 1]) / den } else { 0.0 };
     Some(lags[i] as f64 + d)
 }
 
@@ -753,17 +622,8 @@ fn pre_post(x: &[f64], k: usize, from: f64, now: f64) -> (f64, f64) {
     let l = frame_len();
     let tick = k as f64 * l;
     let at = |f: f64| ((tick + f * l).max(0.0) as usize).min(x.len());
-    let whole = |p: f64, min: f64| {
-        if p > 0.0 {
-            (min / p).ceil() * p / l
-        } else {
-            min / l
-        }
-    };
-    (
-        rms(&x[at(-0.25 - whole(from, 0.55 * l))..at(-0.25)]),
-        rms(&x[at(0.25)..at(0.25 + whole(now, l))]),
-    )
+    let whole = |p: f64, min: f64| if p > 0.0 { (min / p).ceil() * p / l } else { min / l };
+    (rms(&x[at(-0.25 - whole(from, 0.55 * l))..at(-0.25)]), rms(&x[at(0.25)..at(0.25 + whole(now, l))]))
 }
 
 /// Where the note starting at frame `k` (the registers say so) starts in
@@ -790,27 +650,17 @@ fn onset_at(x: &[f64], k: usize, level: bool, to: Option<f64>, from: f64, now: f
             if p1 > p0 + 8 {
                 let n = (p1 - p0) as f64;
                 let (mx, my) = ((n - 1.0) / 2.0, x[p0..p1].iter().sum::<f64>() / n);
-                let sxy: f64 = x[p0..p1]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| (i as f64 - mx) * (v - my))
-                    .sum();
+                let sxy: f64 = x[p0..p1].iter().enumerate().map(|(i, v)| (i as f64 - mx) * (v - my)).sum();
                 let sxx: f64 = (0..p1 - p0).map(|i| (i as f64 - mx).powi(2)).sum();
                 let slope = sxy / sxx;
                 let line = |i: usize| my + slope * (i as f64 - p0 as f64 - mx);
                 let dev_pre = (p0..p1).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
-                let dev_post = (at(0.25)..at(1.25))
-                    .map(|i| (x[i] - line(i)).abs())
-                    .fold(0.0, f64::max);
+                let dev_post = (at(0.25)..at(1.25)).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
                 let th = 0.5 * (dev_pre + dev_post);
                 // Only on a clear rise (the peak doubles): on a small one the
                 // new peaks sit near the halfway mark and the first to pass
                 // it is a matter of the DC's drift.
-                let first = if dev_post > 2.0 * dev_pre {
-                    (p1..at(1.25)).find(|&i| (x[i] - line(i)).abs() > th)
-                } else {
-                    None
-                };
+                let first = if dev_post > 2.0 * dev_pre { (p1..at(1.25)).find(|&i| (x[i] - line(i)).abs() > th) } else { None };
                 if let Some(i) = first {
                     return Some(i as f64 - tick);
                 }
@@ -820,25 +670,12 @@ fn onset_at(x: &[f64], k: usize, level: bool, to: Option<f64>, from: f64, now: f
             // drift doesn't move it) passing halfway between before's and
             // after's. A start is placed this way only to the period.
             let w = now.max(SR / 1000.0).min(l / 2.0) as usize;
-            let p2p = |s: &[f64]| {
-                s.iter().fold(f64::MIN, |m, &v| m.max(v))
-                    - s.iter().fold(f64::MAX, |m, &v| m.min(v))
-            };
+            let p2p = |s: &[f64]| s.iter().fold(f64::MIN, |m, &v| m.max(v)) - s.iter().fold(f64::MAX, |m, &v| m.min(v));
             let (q0, q1) = (at(-0.25 - (0.55 * l).max(now) / l), at(-0.25));
             let (r0, r1) = (at(0.25), at(0.25 + (l.max(now)) / l));
             if q1 > q0 + w && r1 > r0 + w && at(-0.25) >= w {
-                let before = median(
-                    (q0 + w..=q1)
-                        .step_by((w / 4).max(1))
-                        .map(|i| p2p(&x[i - w..i]))
-                        .collect(),
-                );
-                let after = median(
-                    (r0 + w..=r1)
-                        .step_by((w / 4).max(1))
-                        .map(|i| p2p(&x[i - w..i]))
-                        .collect(),
-                );
+                let before = median((q0 + w..=q1).step_by((w / 4).max(1)).map(|i| p2p(&x[i - w..i])).collect());
+                let after = median((r0 + w..=r1).step_by((w / 4).max(1)).map(|i| p2p(&x[i - w..i])).collect());
                 if after > before {
                     let th = 0.5 * (before + after);
                     if let Some(i) = (at(-0.25)..at(1.25)).find(|&i| p2p(&x[i + 1 - w..=i]) > th) {
@@ -851,11 +688,7 @@ fn onset_at(x: &[f64], k: usize, level: bool, to: Option<f64>, from: f64, now: f
     if let (false, Some(p)) = (level, to) {
         let (a, b) = (at(-0.25), at(2.0) + (2.0 * p) as usize);
         let b = b.min(x.len());
-        let tol = if from > 0.0 {
-            (0.4 * (p / from - 1.0).abs()).min(0.02)
-        } else {
-            0.02
-        };
+        let tol = if from > 0.0 { (0.4 * (p / from - 1.0).abs()).min(0.02) } else { 0.02 };
         let up = rising(&x[a..b]);
         for w in up.windows(2) {
             if ((w[1] - w[0]) / p - 1.0).abs() < tol {
@@ -868,10 +701,7 @@ fn onset_at(x: &[f64], k: usize, level: bool, to: Option<f64>, from: f64, now: f
 
 /// Least-squares gain of `t` onto `o`.
 fn ls(o: &[f64], t: &[f64]) -> f64 {
-    let (a, b) = o
-        .iter()
-        .zip(t)
-        .fold((0.0, 0.0), |(a, b), (x, y)| (a + x * y, b + y * y));
+    let (a, b) = o.iter().zip(t).fold((0.0, 0.0), |(a, b), (x, y)| (a + x * y, b + y * y));
     if b > 0.0 {
         a / b
     } else {
@@ -901,11 +731,7 @@ fn null(o: &[f64], t: &[f64]) -> (f64, f64) {
             let mut r = 0.0;
             for (j, &a) in o.iter().enumerate().take(end).skip(i) {
                 let q = j as isize + l;
-                let b = if q >= 0 && (q as usize) < t.len() {
-                    t[q as usize]
-                } else {
-                    0.0
-                };
+                let b = if q >= 0 && (q as usize) < t.len() { t[q as usize] } else { 0.0 };
                 r += (a - g * b).powi(2);
             }
             best = best.min(r);
@@ -913,10 +739,7 @@ fn null(o: &[f64], t: &[f64]) -> (f64, f64) {
         el += best;
         i = end;
     }
-    (
-        10.0 * (e / s).max(1e-20).log10(),
-        10.0 * (el / s).max(1e-20).log10(),
-    )
+    (10.0 * (e / s).max(1e-20).log10(), 10.0 * (el / s).max(1e-20).log10())
 }
 
 #[derive(Default)]
@@ -980,16 +803,7 @@ struct Measured {
 /// registers per frame and whether it is pitched (`None`: the mix); `tol`:
 /// the level tolerance.
 #[allow(clippy::too_many_arguments)]
-fn measure(
-    name: &str,
-    view: &str,
-    renders: (&[f64], &[f64]),
-    frames: usize,
-    regs: Option<(&[Reg], bool)>,
-    tol: f64,
-    out: &Path,
-    notes: &mut String,
-) -> Measured {
+fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, regs: Option<(&[Reg], bool)>, tol: f64, out: &Path, notes: &mut String) -> Measured {
     let (o, t) = renders;
     let l = frame_len();
     let none = vec![None; frames];
@@ -998,18 +812,11 @@ fn measure(
     // period's RMS depends on the phase; on a slide the period moves a
     // little inside the window, still far nearer whole periods).
     let per: Vec<Option<f64>> = match regs {
-        Some((r, true)) => (0..frames)
-            .map(|k| (r[k].on && r[k].period > 0.0).then_some(r[k].period))
-            .collect(),
+        Some((r, true)) => (0..frames).map(|k| (r[k].on && r[k].period > 0.0).then_some(r[k].period)).collect(),
         _ => none.clone(),
     };
     let (dbo, dbt) = (frame_db(o, frames, &per), frame_db(t, frames, &per));
-    let mut row = Row {
-        project: name.into(),
-        view: view.into(),
-        frames,
-        ..Default::default()
-    };
+    let mut row = Row { project: name.into(), view: view.into(), frames, ..Default::default() };
     (row.null_db, row.null_local_db) = null(o, t);
     if let Some((r, pitched)) = regs {
         // Onsets: the frames whose registers start a note (a note-start
@@ -1023,18 +830,8 @@ fn measure(
         let mut ot = String::from("frame\tkind\tours_samples\tnsfplay_samples\tverdict\n");
         for k in 1..frames.saturating_sub(2) {
             let (p, c) = (r[k - 1], r[k]);
-            let moved = pitched
-                && c.on
-                && p.on
-                && !c.sweep
-                && c.period > 0.0
-                && p.period > 0.0
-                && (1200.0 * (c.period / p.period).log2()).abs() > 40.0
-                && r[k + 1].period == c.period;
-            let rise = c.start
-                || (c.on && !p.on)
-                || (c.vol > 0 && c.vol as u32 >= 2 * p.vol.max(1) as u32 && p.vol < c.vol)
-                || (p.vol == 0 && c.vol > 0);
+            let moved = pitched && c.on && p.on && !c.sweep && c.period > 0.0 && p.period > 0.0 && (1200.0 * (c.period / p.period).log2()).abs() > 40.0 && r[k + 1].period == c.period;
+            let rise = c.start || (c.on && !p.on) || (c.vol > 0 && c.vol as u32 >= 2 * p.vol.max(1) as u32 && p.vol < c.vol) || (p.vol == 0 && c.vol > 0);
             if !(moved || rise) || !c.on || c.vol == 0 {
                 continue;
             }
@@ -1054,20 +851,10 @@ fn measure(
                 row.onset_silent += 1;
                 continue;
             }
-            let find = |x: &[f64], r: f64| {
-                if level && r < 1.0 {
-                    None
-                } else {
-                    onset_at(x, k, level, to, p.period, c.period)
-                }
-            };
+            let find = |x: &[f64], r: f64| if level && r < 1.0 { None } else { onset_at(x, k, level, to, p.period, c.period) };
             let (a, b) = (find(o, ro), find(t, rt));
             let kind = if level { "level" } else { "pitch" };
-            let slack = if level {
-                c.period
-            } else {
-                p.period.max(c.period)
-            };
+            let slack = if level { c.period } else { p.period.max(c.period) };
             let verdict = match (a, b) {
                 (None, None) => {
                     row.onset_silent += 1;
@@ -1093,10 +880,7 @@ fn measure(
             let f = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.1}"));
             let _ = writeln!(ot, "{k}\t{kind}\t{}\t{}\t{verdict}", f(a), f(b));
         }
-        let _ = std::fs::write(
-            out.join("frames").join(format!("{name}.{view}.onsets.tsv")),
-            ot,
-        );
+        let _ = std::fs::write(out.join("frames").join(format!("{name}.{view}.onsets.tsv")), ot);
         if pitched {
             // Pitch per stretch of frames with one register period (no sweep),
             // one volume and duty (a waveform that changes inside the stretch
@@ -1106,17 +890,7 @@ fn measure(
             let mut k = 0;
             while k < frames {
                 let c = r[k];
-                let ok = |i: usize| {
-                    r[i].on
-                        && !r[i].sweep
-                        && r[i].period > 0.0
-                        && r[i].period == c.period
-                        && r[i].vol == c.vol
-                        && r[i].shape == c.shape
-                        && r[i].vol > 0
-                        && dbo0[i] > LOUD_DB
-                        && dbt0[i] > LOUD_DB
-                };
+                let ok = |i: usize| r[i].on && !r[i].sweep && r[i].period > 0.0 && r[i].period == c.period && r[i].vol == c.vol && r[i].shape == c.shape && r[i].vol > 0 && dbo0[i] > LOUD_DB && dbt0[i] > LOUD_DB;
                 if !ok(k) {
                     k += 1;
                     continue;
@@ -1126,15 +900,8 @@ fn measure(
                     e += 1;
                 }
                 let s0 = ((k as f64 + 0.25) * l) as usize;
-                let s1 = (((e as f64 - 0.25) * l) as usize)
-                    .min(s0 + SR as usize / 2)
-                    .min(o.len());
-                match (s1 >= s0 + MIN_PITCH_SAMPLES).then(|| {
-                    (
-                        period_near(&o[s0..s1], c.period),
-                        period_near(&t[s0..s1], c.period),
-                    )
-                }) {
+                let s1 = (((e as f64 - 0.25) * l) as usize).min(s0 + SR as usize / 2).min(o.len());
+                match (s1 >= s0 + MIN_PITCH_SAMPLES).then(|| (period_near(&o[s0..s1], c.period), period_near(&t[s0..s1], c.period))) {
                     Some((Some(po), Some(pt))) => {
                         let cents = 1200.0 * (po / pt).log2();
                         row.notes += 1;
@@ -1152,18 +919,7 @@ fn measure(
         }
     }
     let (gdbo, gdbt, span) = grouped((o, t), view, regs, (&dbo, &dbt));
-    Measured {
-        row,
-        dbo: gdbo,
-        dbt: gdbt,
-        dbo1: dbo,
-        dbt1: dbt,
-        span,
-        dbo0,
-        dbt0,
-        tol,
-        sums: None,
-    }
+    Measured { row, dbo: gdbo, dbt: gdbt, dbo1: dbo, dbt1: dbt, span, dbo0, dbt0, tol, sums: None }
 }
 
 /// T100 (the owner's 2026-12-06): the level of slow-noise and moving-pitch
@@ -1174,18 +930,11 @@ fn measure(
 /// the same kind (noise: on, the same period index, above -40 dBFS in ours;
 /// pitch: on and moving), at most `GROUP_MAX_HALF` each side. Every other
 /// frame keeps its own window (`own`).
-fn grouped(
-    renders: (&[f64], &[f64]),
-    view: &str,
-    regs: Option<(&[Reg], bool)>,
-    own: (&[f64], &[f64]),
-) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, own: (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
     let (o, t) = renders;
     let frames = own.0.len();
     let (mut go, mut gt, mut span) = (own.0.to_vec(), own.1.to_vec(), vec![1usize; frames]);
-    let Some((r, pitched)) = regs else {
-        return (go, gt, span);
-    };
+    let Some((r, pitched)) = regs else { return (go, gt, span) };
     let l = frame_len();
     let noise = view == "noise";
     // Per frame: its group key (frames that may share a window) and how many
@@ -1202,14 +951,9 @@ fn grouped(
                 if steps(0) >= GROUP_NOISE_STEPS {
                     return None;
                 }
-                let half = (1..=GROUP_MAX_HALF)
-                    .find(|&h| steps(h) >= GROUP_NOISE_STEPS)
-                    .unwrap_or(GROUP_MAX_HALF);
+                let half = (1..=GROUP_MAX_HALF).find(|&h| steps(h) >= GROUP_NOISE_STEPS).unwrap_or(GROUP_MAX_HALF);
                 Some((c.shape, half))
-            } else if pitched
-                && c.period > 0.0
-                && (c.sweep || (k > 0 && r[k - 1].on && r[k - 1].period != c.period))
-            {
+            } else if pitched && c.period > 0.0 && (c.sweep || (k > 0 && r[k - 1].on && r[k - 1].period != c.period)) {
                 Some((0xFF, GROUP_PITCH_HALF))
             } else {
                 None
@@ -1223,9 +967,7 @@ fn grouped(
         }
         let s = &x[a..b];
         let m = s.iter().sum::<f64>() / s.len() as f64;
-        10.0 * (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len() as f64)
-            .max(1e-20)
-            .log10()
+        10.0 * (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len() as f64).max(1e-20).log10()
     };
     for k in 0..frames {
         let Some((key, half)) = want[k] else { continue };
@@ -1249,9 +991,7 @@ fn grouped(
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(out) = args.first().map(PathBuf::from) else {
-        eprintln!(
-            "usage: nsfplay_compare <out dir> [project.chipdaw ...]  (NSFPLAY_NSF2WAV=<nsf2wav>)"
-        );
+        eprintln!("usage: nsfplay_compare <out dir> [project.chipdaw ...]  (NSFPLAY_NSF2WAV=<nsf2wav>)");
         std::process::exit(2);
     };
     let bin = match std::env::var_os("NSFPLAY_NSF2WAV").map(PathBuf::from) {
@@ -1278,20 +1018,13 @@ fn main() {
     // Diagnostic only, not the gate (T100): `NSFPLAY_TND_DB=<dB>` scales
     // NSFPlay's triangle, noise and DMC solos, e.g. +0.446 to undo the 0.95
     // NSFPlay applies to that group over NESdev's published mixer.
-    let tnd_db: f64 = std::env::var("NSFPLAY_TND_DB")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0);
+    let tnd_db: f64 = std::env::var("NSFPLAY_TND_DB").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     if aa || plant.is_some() || tnd_db != 0.0 {
         println!("diagnostic: NSFPlay's tnd group {tnd_db:+.3} dB");
         println!("tool check: A/A {aa}, planted fault {plant:?}");
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let projects: Vec<PathBuf> = if args.len() > 1 {
-        args[1..].iter().map(PathBuf::from).collect()
-    } else {
-        CORPUS.iter().map(|r| root.join(r)).collect()
-    };
+    let projects: Vec<PathBuf> = if args.len() > 1 { args[1..].iter().map(PathBuf::from).collect() } else { CORPUS.iter().map(|r| root.join(r)).collect() };
     std::fs::create_dir_all(out.join("frames")).expect("out dir");
     std::fs::create_dir_all(out.join("wav")).expect("out dir");
 
@@ -1302,30 +1035,14 @@ fn main() {
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let p = ui::file::load(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let b = ui::nsf::build(&p).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let meta = ui::nsf::Meta {
-            title: name.clone(),
-            artist: "Cartwave".into(),
-            copyright: "2026".into(),
-        };
+        let meta = ui::nsf::Meta { title: name.clone(), artist: "Cartwave".into(), copyright: "2026".into() };
         let file = ui::nsf::write_nsf(&b.image, &meta);
         let nsf = out.join("wav").join(format!("{name}.nsf"));
         std::fs::write(&nsf, &file).expect("write nsf");
         let frames = b.driver.len();
         let used: Vec<usize> = (0..8)
-            .filter(|&c| {
-                b.driver
-                    .iter()
-                    .flatten()
-                    .any(|&(a, _)| CHANNELS[c].1.iter().any(|&(lo, hi)| (lo..=hi).contains(&a)))
-            })
-            .filter(|&c| {
-                c != 4
-                    || b.image.samples > 0
-                    || b.driver
-                        .iter()
-                        .flatten()
-                        .any(|&(a, v)| a == 0x4011 && v != 0)
-            })
+            .filter(|&c| b.driver.iter().flatten().any(|&(a, _)| CHANNELS[c].1.iter().any(|&(lo, hi)| (lo..=hi).contains(&a))))
+            .filter(|&c| c != 4 || b.image.samples > 0 || b.driver.iter().flatten().any(|&(a, v)| a == 0x4011 && v != 0))
             .collect();
         let mut regs = String::from("frame\taddr\tvalue\n");
         for (k, w) in b.driver.iter().enumerate() {
@@ -1333,18 +1050,10 @@ fn main() {
                 let _ = writeln!(regs, "{k}\t{a:04X}\t{v:02X}");
             }
         }
-        std::fs::write(out.join("frames").join(format!("{name}.writes.tsv")), regs)
-            .expect("write writes");
+        std::fs::write(out.join("frames").join(format!("{name}.writes.tsv")), regs).expect("write writes");
         let mix_o = dc_block(&ours(&file, frames, 0));
         let wav = |v: &str| out.join("wav").join(format!("{name}.{v}.nsfplay.wav"));
-        let mix_t = if aa {
-            mix_o.clone()
-        } else {
-            dc_block(
-                &nsfplay(&bin, &nsf, &wav("mix"), frames, 0)
-                    .unwrap_or_else(|e| panic!("{name}: {e}")),
-            )
-        };
+        let mix_t = if aa { mix_o.clone() } else { dc_block(&nsfplay(&bin, &nsf, &wav("mix"), frames, 0).unwrap_or_else(|e| panic!("{name}: {e}"))) };
         let (lag, drift, sign, blocks) = align(&mix_o, &mix_t);
         let len = mix_o.len();
         println!(
@@ -1357,23 +1066,11 @@ fn main() {
         let first = all.len();
         for (vn, c) in views {
             let (o, t, regs, tol) = if c == usize::MAX {
-                (
-                    mix_o.clone(),
-                    warped(&mix_t, lag, drift, sign, len),
-                    None,
-                    TOL_MIX_DB,
-                )
+                (mix_o.clone(), warped(&mix_t, lag, drift, sign, len), None, TOL_MIX_DB)
             } else {
                 let (_, _, bit, pitched) = CHANNELS[c];
                 let mut o = dc_block(&ours(&file, frames, !(1u8 << c)));
-                let mut t = if aa {
-                    o.clone()
-                } else {
-                    dc_block(
-                        &nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit))
-                            .unwrap_or_else(|e| panic!("{name} {vn}: {e}")),
-                    )
-                };
+                let mut t = if aa { o.clone() } else { dc_block(&nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit)).unwrap_or_else(|e| panic!("{name} {vn}: {e}"))) };
                 if (2..=4).contains(&c) && tnd_db != 0.0 {
                     let g = 10f64.powf(tnd_db / 20.0);
                     t.iter_mut().for_each(|v| *v *= g);
@@ -1384,34 +1081,13 @@ fn main() {
                         o.iter_mut().for_each(|v| *v *= g);
                     }
                 }
-                (
-                    o,
-                    warped(&t, lag, drift, sign, len),
-                    Some((reg_states(&b.driver, c), pitched)),
-                    TOL_SOLO_DB,
-                )
+                (o, warped(&t, lag, drift, sign, len), Some((reg_states(&b.driver, c), pitched)), TOL_SOLO_DB)
             };
             if keep_wavs {
-                write_wav_f32(
-                    &out.join("wav").join(format!("{name}.{vn}.ours.wav")),
-                    &o.iter().map(|&x| x as f32).collect::<Vec<_>>(),
-                );
-                write_wav_f32(
-                    &out.join("wav")
-                        .join(format!("{name}.{vn}.nsfplay_aligned.wav")),
-                    &t.iter().map(|&x| x as f32).collect::<Vec<_>>(),
-                );
+                write_wav_f32(&out.join("wav").join(format!("{name}.{vn}.ours.wav")), &o.iter().map(|&x| x as f32).collect::<Vec<_>>());
+                write_wav_f32(&out.join("wav").join(format!("{name}.{vn}.nsfplay_aligned.wav")), &t.iter().map(|&x| x as f32).collect::<Vec<_>>());
             }
-            let mut m = measure(
-                &name,
-                vn,
-                (&o, &t),
-                frames,
-                regs.as_ref().map(|(r, p)| (r.as_slice(), *p)),
-                tol,
-                &out,
-                &mut notes,
-            );
+            let mut m = measure(&name, vn, (&o, &t), frames, regs.as_ref().map(|(r, p)| (r.as_slice(), *p)), tol, &out, &mut notes);
             (m.row.lag, m.row.drift) = (lag, drift * SR);
             all.push(m);
         }
@@ -1421,27 +1097,13 @@ fn main() {
     // The global gain: NSFPlay's output scale against ours, one number for
     // every view: the median, over every pulse 1 solo's loud frames, of
     // ours minus NSFPlay (dB). Pulse 1 alone is the mixer's simplest case.
-    let mut diffs: Vec<f64> = all
-        .iter()
-        .filter(|m| m.row.view == "p1")
-        .flat_map(|m| {
-            m.dbo1
-                .iter()
-                .zip(&m.dbt1)
-                .filter(|(o, _)| **o > LOUD_DB)
-                .map(|(o, t)| o - t)
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let mut diffs: Vec<f64> = all.iter().filter(|m| m.row.view == "p1").flat_map(|m| m.dbo1.iter().zip(&m.dbt1).filter(|(o, _)| **o > LOUD_DB).map(|(o, t)| o - t).collect::<Vec<_>>()).collect();
     if diffs.is_empty() {
         diffs.push(0.0);
     }
     diffs.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let gdb = diffs[diffs.len() / 2];
-    println!(
-        "global gain (NSFPlay -> ours): {gdb:+.3} dB, the median of {} pulse 1 frames",
-        diffs.len()
-    );
+    println!("global gain (NSFPlay -> ours): {gdb:+.3} dB, the median of {} pulse 1 frames", diffs.len());
 
     // The mix's level (the owner's 2026-12-05c): each emulator's mix judged
     // by the power sum of its solos, frame by frame, over the solos' own
@@ -1452,16 +1114,7 @@ fn main() {
     for (_, a, b) in &projects_views {
         let frames = all[*a].row.frames;
         let sum = |f: &dyn Fn(&Measured) -> &Vec<f64>| -> Vec<f64> {
-            (0..frames)
-                .map(|k| {
-                    10.0 * all[a + 1..*b]
-                        .iter()
-                        .map(|m| pw(f(m)[k]))
-                        .sum::<f64>()
-                        .max(1e-20)
-                        .log10()
-                })
-                .collect()
+            (0..frames).map(|k| 10.0 * all[a + 1..*b].iter().map(|m| pw(f(m)[k])).sum::<f64>().max(1e-20).log10()).collect()
         };
         let sums = (sum(&|m| &m.dbo), sum(&|m| &m.dbt));
         all[*a].sums = Some(sums);
@@ -1486,14 +1139,7 @@ fn main() {
             let direct = dbt[k] + gdb - dbo[k];
             let step = |i: usize, j: usize| (dbo1[i] - dbo1[j]).abs() > 3.0;
             let steady = (k == 0 || !step(k, k - 1)) && (k + 1 >= r.frames || !step(k, k + 1));
-            let _ = writeln!(
-                ft,
-                "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}\t{}",
-                lo[k],
-                lt[k] + gdb,
-                steady as u8,
-                m.span[k]
-            );
+            let _ = writeln!(ft, "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}\t{}", lo[k], lt[k] + gdb, steady as u8, m.span[k]);
             if dbo1[k] <= LOUD_DB {
                 continue;
             }
@@ -1518,17 +1164,11 @@ fn main() {
             }
         }
         r.mean_db = if r.loud > 0 { sum / r.loud as f64 } else { 0.0 };
-        std::fs::write(
-            out.join("frames")
-                .join(format!("{}.{}.tsv", r.project, r.view)),
-            ft,
-        )
-        .expect("write frames");
+        std::fs::write(out.join("frames").join(format!("{}.{}.tsv", r.project, r.view)), ft).expect("write frames");
         // The gate (spec §7.2 as stated): steady frames' levels, every note
         // start in both renders on the same frame (none absent, none on
         // another frame), pitch per stretch of one register period.
-        let ok =
-            r.steady_over == 0 && r.onset_absent == 0 && r.onset_miss == 0 && r.cents_over == 0;
+        let ok = r.steady_over == 0 && r.onset_absent == 0 && r.onset_miss == 0 && r.cents_over == 0;
         let _ = writeln!(
             t,
             "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}\t{:.2}\t{}",
@@ -1587,8 +1227,7 @@ fn power_sums(all: &[Measured], projects: &[(String, usize, usize)], gdb: f64, o
         let solos = &all[a + 1..*b];
         let frames = mix.row.frames;
         let mut ft = String::from("frame\tours_mix_db\tours_sum_db\tnsfplay_mix_db\tnsfplay_sum_db\tmix_diff_db\tsum_diff_db\tsteady\n");
-        let (mut md, mut sd, mut om, mut tm, mut x, mut y) =
-            (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let (mut md, mut sd, mut om, mut tm, mut x, mut y) = (vec![], vec![], vec![], vec![], vec![], vec![]);
         let mut over = (0usize, 0usize);
         for k in 0..frames {
             let so: f64 = solos.iter().map(|s| p(s.dbo0[k])).sum();
@@ -1597,13 +1236,7 @@ fn power_sums(all: &[Measured], projects: &[(String, usize, usize)], gdb: f64, o
             let (so, st) = (10.0 * so.max(1e-20).log10(), 10.0 * st.max(1e-20).log10());
             let step = |i: usize, j: usize| (mix.dbo[i] - mix.dbo[j]).abs() > 3.0;
             let steady = (k == 0 || !step(k, k - 1)) && (k + 1 >= frames || !step(k, k + 1));
-            let _ = writeln!(
-                ft,
-                "{k}\t{mo:.3}\t{so:.3}\t{mt:.3}\t{st:.3}\t{:.3}\t{:.3}\t{}",
-                mt - mo,
-                st - so,
-                steady as u8
-            );
+            let _ = writeln!(ft, "{k}\t{mo:.3}\t{so:.3}\t{mt:.3}\t{st:.3}\t{:.3}\t{:.3}\t{}", mt - mo, st - so, steady as u8);
             if mix.dbo[k] <= LOUD_DB || !steady {
                 continue;
             }
@@ -1645,8 +1278,7 @@ fn power_sums(all: &[Measured], projects: &[(String, usize, usize)], gdb: f64, o
             q(&mut tm, 0.1),
             q(&mut tm, 0.9)
         );
-        std::fs::write(out.join("frames").join(format!("{name}.powersum.tsv")), ft)
-            .expect("write power sums");
+        std::fs::write(out.join("frames").join(format!("{name}.powersum.tsv")), ft).expect("write power sums");
     }
     std::fs::write(out.join("powersum.tsv"), &sum).expect("write power sums");
     print!("{sum}");
