@@ -8,6 +8,7 @@ use vizia::backend::BackendContext;
 use vizia::events::EventManager;
 use vizia::prelude::*;
 
+use crate::views::piano_roll::{RULER_H, VOL_GAP, VOL_H};
 use crate::{AppEvent, AppState};
 
 const CHILD: &str = "CARTWAVE_TEST_PIANO_SCROLL_CHILD";
@@ -41,6 +42,16 @@ fn the_wheel_scrolls_pitch_and_shift_scrolls_time() {
 #[test]
 fn the_scroll_bar_drags_the_rows() {
     in_child("piano_scroll_tests::bar_in_its_own_process");
+}
+
+#[test]
+fn the_rows_are_the_channels_and_zoom() {
+    in_child("piano_scroll_tests::rows_in_its_own_process");
+}
+
+#[test]
+fn time_stops_at_the_clip_and_the_ruler_navigates() {
+    in_child("piano_scroll_tests::time_in_its_own_process");
 }
 
 #[test]
@@ -128,6 +139,28 @@ impl App {
         *self.cx.modifiers() = m;
     }
 
+    /// A piano-roll command, as the Edit menu or a key sends it.
+    fn cmd(&mut self, a: crate::shortcuts::Action) {
+        self.cx.with_current(Entity::root(), |cx| {
+            cx.emit_custom(Event::new(crate::PianoCmd(a)).target(Entity::root()).propagate(Propagation::Subtree))
+        });
+        self.flush();
+    }
+
+    /// The hover read-out (the row under the pointer).
+    fn hover(&mut self) -> String {
+        self.state(|s| s.s.piano.with_untracked(|p| p.hover.clone()))
+    }
+
+    /// (row height, clip length) of the open clip.
+    fn rows_and_len(&mut self) -> (f32, u32) {
+        self.state(|s| {
+            let p = s.s.piano.get_untracked();
+            let len = s.s.arrangement.with_untracked(|a| a.clip(p.clip.unwrap()).map(|c| c.len_ticks)).unwrap();
+            (p.row_h, len)
+        })
+    }
+
     /// The largest `top` for this pane: rows minus the rows that fit.
     fn max_top(&mut self) -> f32 {
         // Scroll far down; the view stops at the last row.
@@ -147,6 +180,11 @@ fn wheel_in_its_own_process() {
         let mut app = App::open(1440.0, 920.0, scale);
         let roll = app.bounds("piano-roll");
         assert!(roll.w > 600.0 && roll.h > 200.0, "the piano roll is open: {roll:?}");
+        // BA2: time scrolls only while the clip is wider than the view (the
+        // first clip, 4 bars, fits at the opening zoom): zoom in first.
+        for _ in 0..3 {
+            app.cmd(crate::shortcuts::Action::ZoomIn);
+        }
         // Over the note grid.
         app.point(roll.x + roll.w * 0.5, roll.y + roll.h * 0.4);
         let (top0, t0, ppt) = app.view();
@@ -219,7 +257,7 @@ fn bar_in_its_own_process() {
         // under the ruler (18) to 4 px over the grid's bottom (the volume
         // lane, 56 + 6, is below it).
         let x = roll.x + roll.w - 6.0;
-        let (y0, y1) = (roll.y + 18.0 + 4.0, roll.y + roll.h - 62.0 - 4.0);
+        let (y0, y1) = (roll.y + RULER_H + 4.0, roll.y + roll.h - VOL_H - VOL_GAP - 4.0);
         let len = y1 - y0;
         // The thumb is at the top: grab it and drag it all the way down.
         app.point(x, y0 + 2.0);
@@ -285,5 +323,215 @@ fn header_in_its_own_process() {
                 println!("{at}: readout {:.0}+{:.0} hint {:.0}+{:.0} close {:.0}+{:.0}", readout.x, readout.w, hint.x, hint.w, close.x, close.w);
             }
         }
+    }
+}
+
+/// BA2: the rows are the notes the channel plays (scrolling stops on a
+/// playable row at both ends); Alt + wheel zooms them in 4 px steps around
+/// the pointer; H fits the notes; Page Up / Down scroll an octave or a row.
+#[test]
+fn rows_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    use crate::shortcuts::Action;
+    for scale in [1.0f32, 1.5] {
+        let mut app = App::open(1440.0, 920.0, scale);
+        let roll = app.bounds("piano-roll");
+        let (gy0, gy1) = (roll.y + RULER_H, roll.y + roll.h - VOL_H - VOL_GAP);
+        let x = roll.x + roll.w * 0.5;
+        // The top edge: the highest row shown is one the channel plays.
+        app.point(x, gy0 + 40.0);
+        app.window(WindowEvent::MouseScroll(0.0, 1000.0));
+        app.point(x, gy0 + 1.0);
+        let top_row = app.hover();
+        assert!(top_row.contains("period"), "{scale}: the top row plays: {top_row:?}");
+        // The bottom edge, the same.
+        app.window(WindowEvent::MouseScroll(0.0, -1000.0));
+        app.point(x, gy1 - 1.0);
+        let bottom_row = app.hover();
+        assert!(bottom_row.contains("period"), "{scale}: the bottom row plays: {bottom_row:?}");
+        assert!(bottom_row.starts_with("A1"), "{scale}: Pulse's lowest note is A1: {bottom_row:?}");
+
+        // Alt + wheel up: rows 4 px taller, the row under the pointer stays.
+        app.point(x, gy0 + 200.0);
+        let under = app.hover();
+        assert_eq!(app.rows_and_len().0, 12.0, "{scale}: default row height");
+        app.mods(Modifiers::ALT);
+        app.window(WindowEvent::MouseScroll(0.0, 1.0));
+        assert_eq!(app.rows_and_len().0, 16.0, "{scale}: one notch, one 4 px step");
+        app.point(x, gy0 + 200.0);
+        assert_eq!(app.hover(), under, "{scale}: the row under the pointer stays put");
+        app.window(WindowEvent::MouseScroll(0.0, 20.0));
+        assert_eq!(app.rows_and_len().0, 32.0, "{scale}: stops at 32");
+        // Down: never shorter than what fills the grid (76 rows in ~840 px: 12).
+        app.window(WindowEvent::MouseScroll(0.0, -20.0));
+        let small = app.rows_and_len().0;
+        assert_eq!(small, 8.0, "{scale}: stored at the smallest step");
+        // A trackpad's fractions add up to whole steps.
+        app.window(WindowEvent::MouseScroll(0.0, 0.5));
+        assert_eq!(app.rows_and_len().0, 8.0, "{scale}: half a notch: no step yet");
+        app.window(WindowEvent::MouseScroll(0.0, 0.5));
+        assert_eq!(app.rows_and_len().0, 12.0, "{scale}: the second half: one step");
+        app.mods(Modifiers::empty());
+
+        // Page Down: an octave lower; Shift: one row; Up: back.
+        app.window(WindowEvent::MouseScroll(0.0, 1000.0));
+        let (t0, ..) = app.view();
+        app.cmd(Action::PageOctaveDown);
+        assert_eq!(app.view().0, t0 + 12.0, "{scale}: Page Down: an octave");
+        app.cmd(Action::PageRowDown);
+        assert_eq!(app.view().0, t0 + 13.0, "{scale}: Shift+Page Down: a row");
+        app.cmd(Action::PageRowUp);
+        app.cmd(Action::PageOctaveUp);
+        assert_eq!(app.view().0, t0, "{scale}: and back up");
+
+        // H: the notes fit the height, centred: every note's row is in view.
+        app.cmd(Action::FitHeight);
+        let h = app.rows_and_len().0;
+        assert!((8.0..=32.0).contains(&h) && h % 4.0 == 0.0, "{scale}: H picks a 4 px step: {h}");
+        let (in_view, total) = app.state(|s| {
+            let p = s.s.piano.get_untracked();
+            let c = s.s.arrangement.with_untracked(|a| a.clip(p.clip.unwrap()).cloned()).unwrap();
+            let kind = crate::notes::RowKind::for_lane(0);
+            let (_, hi) = kind.playable_rows();
+            let rows = (gy1 - gy0) / p.row_h;
+            let shown = |r: u32| {
+                let from_top = (hi - r) as f32;
+                from_top >= p.top && from_top + 1.0 <= p.top + rows
+            };
+            let n: Vec<_> = c.audible_notes().collect();
+            (n.iter().filter(|n| shown(kind.row_of(n.pitch))).count(), n.len())
+        });
+        assert!(total > 0 && in_view == total, "{scale}: H shows every note: {in_view} of {total}");
+
+        // Ctrl+Alt+E: the piano roll takes all the height but one track; again, back.
+        let pane = app.state(|s| s.s.piano_pane_h.get_untracked());
+        let h0 = app.bounds("piano-roll").h;
+        app.send(AppEvent::Run(Action::FullClipView));
+        app.lay_out();
+        assert_eq!(app.state(|s| s.s.piano_pane_h.get_untracked()), crate::state::PIANO_PANE_MIN, "{scale}: full size");
+        let h1 = app.bounds("piano-roll").h;
+        assert!(h1 >= h0 + pane - crate::state::PIANO_PANE_MIN - 1.0, "{scale}: the piano roll grew: {h0} -> {h1}");
+        app.send(AppEvent::Run(Action::FullClipView));
+        app.lay_out();
+        assert_eq!(app.state(|s| s.s.piano_pane_h.get_untracked()), pane, "{scale}: and back");
+    }
+}
+
+/// BA2: time stops at the clip's start and a little after its end, both
+/// ways at once; the ruler zooms (drag up / down), scrolls (sideways),
+/// places the playhead (click) and fits (double-click), as the arrangement's.
+#[test]
+fn time_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    use crate::shortcuts::Action;
+    for scale in [1.0f32, 1.5] {
+        let mut app = App::open(1440.0, 920.0, scale);
+        let roll = app.bounds("piano-roll");
+        let grid_w = roll.w - 64.0;
+        app.point(roll.x + roll.w * 0.5, roll.y + roll.h * 0.4);
+        let (_, len) = app.rows_and_len();
+        // At the opening zoom the clip nearly fits: time scrolls only until
+        // its end is at 3/4 of the width.
+        app.mods(Modifiers::SHIFT);
+        app.window(WindowEvent::MouseScroll(0.0, -5.0));
+        let (_, t, ppt) = app.view();
+        let want = (len as f64 - 0.75 * grid_w as f64 / ppt).max(0.0);
+        assert!((t - want).abs() < 1e-6, "{scale}: stops at the end room: {t} vs {want} (len {len})");
+        app.mods(Modifiers::empty());
+        for _ in 0..3 {
+            app.cmd(Action::ZoomIn);
+        }
+
+        // Shift + wheel far right: stops with the clip's end at 3/4 width.
+        app.mods(Modifiers::SHIFT);
+        app.window(WindowEvent::MouseScroll(0.0, -1000.0));
+        let (_, t, ppt) = app.view();
+        let end_x = (len as f64 - t) * ppt;
+        assert!((end_x - grid_w as f64 * 0.75).abs() < 1.0, "{scale}: the end stops at 3/4 width: {end_x} of {grid_w}");
+        // One notch back moves at once.
+        app.window(WindowEvent::MouseScroll(0.0, 1.0));
+        assert!((app.view().1 - (t - 60.0 / ppt)).abs() < 1e-6, "{scale}: no dead notches at the right");
+        app.window(WindowEvent::MouseScroll(0.0, 1000.0));
+        assert_eq!(app.view().1, 0.0, "{scale}: stops at the clip's start");
+        app.mods(Modifiers::empty());
+
+        // Ctrl + wheel out, many notches: stops with the whole clip in view.
+        app.mods(Modifiers::CTRL);
+        app.window(WindowEvent::MouseScroll(0.0, -100.0));
+        let (_, _, ppt_min) = app.view();
+        let fit = (grid_w as f64 / (len as f64 * 1.08)).min(256.0 / crate::state::TICKS_PER_BAR as f64);
+        assert!((ppt_min - fit).abs() < 1e-9, "{scale}: widest zoom: the clip fits (or the opening zoom): {ppt_min} vs {fit}");
+        app.mods(Modifiers::empty());
+        app.cmd(Action::ZoomIn);
+        app.cmd(Action::ZoomIn);
+
+        // The ruler: drag down 100 px zooms in around the grabbed beat.
+        let ry = roll.y + RULER_H * 0.5;
+        let gx = roll.x + 64.0;
+        let px = gx + 300.0;
+        let (_, t0, ppt0) = app.view();
+        let grabbed = t0 + 300.0 / ppt0;
+        let playhead0 = app.state(|s| s.s.transport.with_untracked(|t| t.playhead_ticks));
+        app.point(px, ry);
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.point(px, ry + 100.0);
+        let (_, t1, ppt1) = app.view();
+        assert!((ppt1 / ppt0 - (100.0 * 0.012f64).exp()).abs() < 1e-6, "{scale}: drag down zooms in: {ppt0} -> {ppt1}");
+        assert!((t1 + 300.0 / ppt1 - grabbed).abs() < 1.0, "{scale}: the grabbed beat stays under the pointer");
+        // Sideways: the grabbed beat follows the pointer.
+        app.point(px - 100.0, ry + 100.0);
+        let (_, t2, ppt2) = app.view();
+        assert!((t2 + 200.0 / ppt2 - grabbed).abs() < 1.0, "{scale}: sideways scrolls with the pointer");
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        let playhead1 = app.state(|s| s.s.transport.with_untracked(|t| t.playhead_ticks));
+        assert_eq!(playhead1, playhead0, "{scale}: a drag doesn't move the playhead");
+
+        // A click places the playhead.
+        app.point(gx + 100.0, ry);
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        let playhead2 = app.state(|s| s.s.transport.with_untracked(|t| t.playhead_ticks));
+        assert_ne!(playhead2, playhead0, "{scale}: a click places the playhead");
+        // A double-click fits the clip (nothing selected): a second press at
+        // the same place in time (the toolkit makes it the double-click).
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        let (_, t3, ppt3) = app.view();
+        let exact = grid_w as f64 / (len as f64 * 1.08);
+        assert!((ppt3 - exact).abs() < 1e-6 && t3 == 0.0, "{scale}: double-click fits the clip: {ppt3} vs {exact}, {t3}");
+        // X goes back.
+        app.cmd(Action::ZoomBack);
+        assert_eq!(app.view().2, ppt2, "{scale}: X goes back");
+
+        // The horizontal scroll bar (PR-09), zoomed in: a press near the
+        // track's right end and a drag past it: the clip's end room; a press
+        // at its left end: back to the start. The rows stay.
+        for _ in 0..3 {
+            app.cmd(Action::ZoomIn);
+        }
+        let bar_y = roll.y + roll.h - VOL_H - VOL_GAP - 6.0;
+        let (rows0, ..) = app.view();
+        app.point(roll.x + roll.w - 20.0, bar_y);
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.point(roll.x + roll.w + 200.0, bar_y);
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        let (rows1, t5, ppt5) = app.view();
+        let want = len as f64 - 0.75 * grid_w as f64 / ppt5;
+        assert!((t5 - want).abs() < 1e-6, "{scale}: the bar drags to the end room: {t5} vs {want}");
+        assert_eq!(rows1, rows0, "{scale}: the bar keeps the rows");
+        app.point(roll.x + 64.0 + 6.0, bar_y);
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        assert!(app.view().1 < want * 0.25, "{scale}: a press at the left end jumps back: {}", app.view().1);
+
+        // Ctrl / Cmd + Page Down: about a screen later.
+        let (_, t4, ppt4) = app.view();
+        app.cmd(Action::PageTimeRight);
+        let moved = (app.view().1 - t4) * ppt4;
+        assert!(moved > 0.0 && moved <= grid_w as f64 * 0.9 + 0.5, "{scale}: a screen later: {moved}");
     }
 }

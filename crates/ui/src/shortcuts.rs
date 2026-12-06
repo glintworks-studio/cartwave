@@ -129,6 +129,20 @@ pub enum Action {
     ZoomToFit,
     /// W (P2-R: Optimize Arrangement Width): the whole song in view; again goes back.
     FitSong,
+    /// Piano roll, W and H (BA2; Live's Fit Content to View Width / Height):
+    /// all the notes across the width; their pitch range down the height.
+    FitWidth,
+    FitHeight,
+    /// Piano roll, Page Up / Down (BA2; Live's Scroll Editor keys): an
+    /// octave; with Shift one row; with Ctrl / Cmd time by a screen.
+    PageOctaveUp,
+    PageOctaveDown,
+    PageRowUp,
+    PageRowDown,
+    PageTimeLeft,
+    PageTimeRight,
+    /// Ctrl+Alt+E / Cmd+Option+E (BA2; Live's Toggle Full-Size Clip View).
+    FullClipView,
     /// View ▸ Show Overview (Ctrl+Alt+O / Cmd+Option+O, P2-R).
     ShowOverview,
     /// View ▸ Mixer: Tab switches Arrangement / Mixer in place (Batch 4b §7;
@@ -283,6 +297,16 @@ pub static TABLE: &[Shortcut] = &[
     sc!(ZoomToFit, "view.zoom_fit", "Zoom to Fit", "View", &[], &[], ARR),
     // Polish 2 §7.2: W fits the whole song (the manual's Optimize Arrangement Width).
     sc!(FitSong, "view.fit_song", "Fit the Whole Song", "View", &[k(Code::KeyW)], &[k(Code::KeyW)], ARR),
+    // BA2: the piano roll's fit and scroll keys (Live's MIDI Note Editor keys).
+    sc!(FitWidth, "view.fit_width", "Fit the Notes to the Width", "View", &[k(Code::KeyW)], &[k(Code::KeyW)], PIANO),
+    sc!(FitHeight, "view.fit_height", "Fit the Notes to the Height", "View", &[k(Code::KeyH)], &[k(Code::KeyH)], PIANO),
+    sc!(PageOctaveUp, "view.page_octave_up", "Scroll Up an Octave", "View", &[k(Code::PageUp)], &[k(Code::PageUp)], PIANO),
+    sc!(PageOctaveDown, "view.page_octave_down", "Scroll Down an Octave", "View", &[k(Code::PageDown)], &[k(Code::PageDown)], PIANO),
+    sc!(PageRowUp, "view.page_row_up", "Scroll Up a Row", "View", &[shift(Code::PageUp)], &[shift(Code::PageUp)], PIANO),
+    sc!(PageRowDown, "view.page_row_down", "Scroll Down a Row", "View", &[shift(Code::PageDown)], &[shift(Code::PageDown)], PIANO),
+    sc!(PageTimeLeft, "view.page_time_left", "Scroll Back a Screen", "View", &[cmd(Code::PageUp)], &[cmd(Code::PageUp)], PIANO),
+    sc!(PageTimeRight, "view.page_time_right", "Scroll Forward a Screen", "View", &[cmd(Code::PageDown)], &[cmd(Code::PageDown)], PIANO),
+    sc!(FullClipView, "view.full_clip", "Full-Size Piano Roll", "View", &[cmd_alt(Code::KeyE)], &[cmd_alt(Code::KeyE)], APP),
     sc!(ShowOverview, "view.overview", "Show Overview", "View", &[cmd_alt(Code::KeyO)], &[cmd_alt(Code::KeyO)], APP),
     sc!(ToggleMixer, "view.mixer", "Mixer", "View", &[k(Code::Tab)], &[k(Code::Tab)], APP),
     sc!(ToggleDetail, "view.detail", "Clip / Device View", "View", &[shift(Code::Tab)], &[shift(Code::Tab)], APP),
@@ -383,6 +407,8 @@ fn key_name(code: Code, mac: bool) -> String {
         Code::Delete => if mac { "⌦" } else { "Del" },
         Code::Backspace => if mac { "⌫" } else { "Backspace" },
         Code::Home => "Home",
+        Code::PageUp => "Page Up",
+        Code::PageDown => "Page Down",
         Code::Comma => ",",
         Code::Equal => "+",
         Code::Minus => "\u{2212}",

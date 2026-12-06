@@ -17,6 +17,8 @@ use vizia::vg;
 
 use super::arrangement::{draw_scroll_bar, BAR_HIT, BAR_INSET, BAR_MIN_THUMB, BAR_THICK};
 use super::gfx::{self, Face};
+use super::overview::{CLICK_SLOP, ZOOM_PER_PX};
+use super::ruler::RULER_HELP;
 use crate::ids::{Chan, TrackIx};
 use crate::input;
 use crate::notes::{self, Note, RowKind, MIN_NOTE_TICKS};
@@ -27,11 +29,13 @@ use crate::{AppEvent, Signals};
 
 /// Width of the key / row-label column.
 pub const KEYS_W: f32 = 64.0;
-/// Height of the bar-number ruler.
-pub const RULER_H: f32 = 18.0;
-/// Height of the volume lane (lanes with volume only), and the gap above it.
+/// Height of the bar-number ruler (BA2: 20, was 18, so the rows below it
+/// sit on the 4 px grid).
+pub const RULER_H: f32 = 20.0;
+/// Height of the volume lane (lanes with volume only), and the gap above it
+/// (BA2: 8, was 6, so the grid's bottom edge is on the 4 px grid too).
 pub const VOL_H: f32 = 56.0;
-pub const VOL_GAP: f32 = 6.0;
+pub const VOL_GAP: f32 = 8.0;
 /// The note grid never gets shorter than this while the volume lane shows.
 const MIN_GRID_H: f32 = 96.0;
 /// Width of the resize zones at a note's ends.
@@ -85,24 +89,74 @@ struct Map {
     top: f32,
     /// The largest `top`: the lowest row sits on the grid's bottom edge.
     max_top: f32,
+    /// The rows shown, bottom and top (BA2): what the channel can play,
+    /// widened to any note of the clip outside it. Scrolling stops at them.
+    lo: u32,
+    hi: u32,
+    /// The largest time scroll (`PianoState::max_scroll`) and the ticks
+    /// across the grid: the horizontal scroll bar.
+    max_scroll: f64,
+    vis: f64,
+}
+
+/// The rows the piano roll shows (BA2, PR-10/11): the channel's playable
+/// rows, widened to the clip's notes (`notes`: their lowest and highest
+/// row) so a note out of range is never hidden.
+fn row_window(kind: RowKind, notes: Option<(u32, u32)>) -> (u32, u32) {
+    let (lo, hi) = kind.playable_rows();
+    match notes {
+        Some((a, b)) => (lo.min(a), hi.max(b)),
+        None => (lo, hi),
+    }
+}
+
+/// The lowest and highest row of a clip's notes.
+fn note_rows(c: &Clip, kind: RowKind) -> Option<(u32, u32)> {
+    c.notes.iter().filter(|n| n.start < c.len_ticks).map(|n| kind.row_of(n.pitch)).fold(None, |acc, r| match acc {
+        None => Some((r, r)),
+        Some((a, b)) => Some((a.min(r), b.max(r))),
+    })
+}
+
+/// The smallest row height (a 4 px step) at which `rows` rows fill a grid
+/// `grid_h` tall: rows never get shorter than that, so the grid never shows
+/// empty space below the lowest row (BA2).
+fn fill_row_h(grid_h: f32, rows: u32) -> f32 {
+    let step = PianoState::ROW_H_STEP;
+    ((grid_h / rows.max(1) as f32) / step).ceil() * step
 }
 
 impl Map {
-    fn new(p: &PianoState, geo: Geo, kind: RowKind) -> Self {
-        // Rows keep a fixed height (the grid scrolls instead of squeezing
-        // when the pane is resized). Noise (16 rows) and DPCM (4) rows are
-        // taller so their labels fit.
+    fn new(p: &PianoState, geo: Geo, kind: RowKind, notes: Option<(u32, u32)>, clip_len: u32) -> Self {
+        // Rows keep their height when the pane is resized (the grid
+        // scrolls), but never get shorter than what fills the grid. Noise
+        // (16 rows) and DPCM (8) rows are taller so their labels fit.
         const DRUM_ROW_H: f32 = 24.0;
+        let (lo, hi) = row_window(kind, notes);
+        let n = hi - lo + 1;
+        let grid_h = geo.grid_y1 - geo.grid_y0;
+        let fill = fill_row_h(grid_h, n);
         let row_h = match kind {
-            RowKind::Piano { .. } => p.row_h,
-            _ => DRUM_ROW_H,
+            RowKind::Piano { .. } => p.row_h.clamp(PianoState::ROW_H_MIN, PianoState::ROW_H_MAX).max(fill),
+            _ => DRUM_ROW_H.max(fill),
         };
-        let visible = (geo.grid_y1 - geo.grid_y0) / row_h;
-        let max_top = (kind.rows() as f32 - visible).max(0.0);
-        Self { geo, kind, ppt: p.px_per_tick, scroll: p.scroll_ticks, row_h, top: p.top.clamp(0.0, max_top), max_top }
+        let visible = grid_h / row_h;
+        let max_top = (n as f32 - visible).max(0.0);
+        let top = match p.centre_row {
+            Some(c) => (hi.saturating_sub(c.clamp(lo, hi))) as f32 + 0.5 - visible * 0.5,
+            None => p.top,
+        };
+        let vis = (geo.w - geo.grid_x0).max(1.0) as f64 / p.px_per_tick;
+        let max_scroll = (clip_len as f64 + vis * PianoState::END_ROOM - vis).max(0.0);
+        Self { geo, kind, ppt: p.px_per_tick, scroll: p.scroll_ticks, row_h, top: top.clamp(0.0, max_top), max_top, lo, hi, max_scroll, vis }
     }
 
-    /// The vertical scroll bar along the grid's right edge, while the rows
+    /// Rows shown (the window `lo..=hi`).
+    fn rows(&self) -> u32 {
+        self.hi - self.lo + 1
+    }
+
+/// The vertical scroll bar along the grid's right edge, while the rows
     /// don't all fit (the arrangement's bar style).
     fn vbar(&self) -> Option<VBar> {
         if self.max_top <= 0.0 {
@@ -111,7 +165,7 @@ impl Map {
         let g = self.geo;
         let start = g.grid_y0 + BAR_INSET;
         let len = (g.grid_y1 - g.grid_y0 - 2.0 * BAR_INSET).max(1.0);
-        let rows = self.kind.rows() as f32;
+        let rows = self.rows() as f32;
         let visible = rows - self.max_top;
         let thumb = (len * visible / rows).clamp(BAR_MIN_THUMB.min(len), len);
         let t = (self.top / self.max_top).clamp(0.0, 1.0);
@@ -123,6 +177,36 @@ impl Map {
             thumb_len: thumb,
             rows_per_px: if len > thumb { self.max_top / (len - thumb) } else { 0.0 },
         })
+    }
+
+    /// The horizontal scroll bar along the grid's bottom edge, while the
+    /// clip is wider than the view (BA2, PR-09; the arrangement's style). It
+    /// stops short of the vertical bar's column.
+    fn hbar(&self) -> Option<VBar> {
+        if self.max_scroll <= 0.0 && self.scroll <= 0.0 {
+            return None;
+        }
+        let g = self.geo;
+        let start = g.grid_x0 + BAR_INSET;
+        let len = (g.w - BAR_HIT - start).max(1.0);
+        let max = self.max_scroll.max(self.scroll);
+        let total = max + self.vis;
+        let thumb = (len * (self.vis / total) as f32).clamp(BAR_MIN_THUMB.min(len), len);
+        let t = if max > 0.0 { (self.scroll / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
+        Some(VBar {
+            x: g.grid_y1 - BAR_INSET - BAR_THICK,
+            track_start: start,
+            track_len: len,
+            thumb_start: start + t * (len - thumb),
+            thumb_len: thumb,
+            rows_per_px: if len > thumb { (max / (len - thumb) as f64) as f32 } else { 0.0 },
+        })
+    }
+
+    /// Whether (x, y) is on the horizontal bar's hit band.
+    fn on_hbar(&self, x: f32, y: f32) -> bool {
+        let g = self.geo;
+        (self.max_scroll > 0.0 || self.scroll > 0.0) && y >= g.grid_y1 - BAR_HIT && y < g.grid_y1 && x >= g.grid_x0 && x < g.w - BAR_HIT
     }
 
     /// Whether (x, y) is on the scroll bar's hit band.
@@ -140,14 +224,14 @@ impl Map {
 
     /// Top y of a row (rows count up from the bottom; the top row is drawn first).
     fn y_of_row(&self, row: u32) -> f32 {
-        let from_top = (self.kind.rows() - 1 - row) as f32;
+        let from_top = self.hi as f32 - row as f32;
         self.geo.grid_y0 + (from_top - self.top) * self.row_h
     }
 
+    /// The row at `y`, inside the rows shown.
     fn row_at(&self, y: f32) -> Option<u32> {
         let from_top = ((y - self.geo.grid_y0) / self.row_h + self.top).floor();
-        let rows = self.kind.rows() as f32;
-        (from_top >= 0.0 && from_top < rows).then_some((rows - 1.0 - from_top) as u32)
+        (from_top >= 0.0 && from_top < self.rows() as f32).then_some(self.hi - from_top as u32)
     }
 
     /// Row delta for a vertical pointer movement (up = positive).
@@ -156,10 +240,12 @@ impl Map {
     }
 }
 
-/// The vertical scroll bar's geometry (logical px relative to the view).
+/// A scroll bar's geometry (logical px relative to the view). For the
+/// horizontal bar, `x` is its top edge, the track runs along x, and
+/// `rows_per_px` is ticks per px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct VBar {
-    /// Its left edge.
+    /// Its left edge (vertical bar) or top edge (horizontal).
     x: f32,
     track_start: f32,
     track_len: f32,
@@ -176,6 +262,9 @@ struct VBar {
 enum Wheel {
     /// Zoom time around the pointer by `1.15^notches`.
     Zoom(f32),
+    /// Rows taller (+) or shorter (-) by notches, around the pointer
+    /// (Alt / Option + wheel: Live's key-track zoom; BA2, PR-21).
+    RowZoom(f32),
     /// Rows down (+) or up (-), and px later (+) or earlier (-).
     Scroll { rows: f32, px: f64 },
 }
@@ -187,6 +276,9 @@ enum Wheel {
 fn wheel(sx: f32, sy: f32, mods: &Modifiers) -> Wheel {
     if input::zoom_wheel(mods) {
         Wheel::Zoom(sy)
+    } else if mods.alt() {
+        // Some systems send Alt + wheel sideways: both axes count.
+        Wheel::RowZoom(sx + sy)
     } else if mods.shift() {
         Wheel::Scroll { rows: 0.0, px: -((sx + sy) as f64) * PX_PER_NOTCH }
     } else {
@@ -212,9 +304,14 @@ enum Drag {
     Volume { targets: Vec<u32>, paint: bool },
     /// A key held down (audition).
     Key,
-    Ruler,
+    /// The ruler (BA2, as the arrangement's, UX.md N1–N3): a click places
+    /// the playhead; a drag up or down zooms around the grabbed tick, sideways
+    /// scrolls; with Shift it scrubs.
+    Ruler { press: (f32, f32), anchor: f64, ppt0: f64, moved: bool, scrub: bool },
     /// The scroll bar's thumb: the press's y and `top` then.
     Bar { press: f32, start: f32, rows_per_px: f32 },
+    /// The horizontal bar's thumb: the press's x and the scroll then.
+    HBar { press: f32, start: f64, ticks_per_px: f64 },
 }
 
 pub struct PianoRoll {
@@ -225,6 +322,12 @@ pub struct PianoRoll {
     cursor: CursorIcon,
     /// The pointer is over the scroll bar.
     bar_hot: bool,
+    /// The pointer is over the horizontal scroll bar.
+    hbar_hot: bool,
+    /// The pointer is over the ruler (its zoom cursor and hover help show).
+    ruler_hot: bool,
+    /// Alt + wheel: whole row-height steps from a trackpad's fractions.
+    row_steps: input::WheelSteps,
     layer: RefCell<Layer>,
 }
 
@@ -237,7 +340,18 @@ struct Layer {
 
 impl PianoRoll {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
-        Self { s, drag: None, hover_row: None, hover_zone: None, cursor: CursorIcon::Default, bar_hot: false, layer: RefCell::new(Layer::default()) }
+        Self {
+            s,
+            drag: None,
+            hover_row: None,
+            hover_zone: None,
+            cursor: CursorIcon::Default,
+            bar_hot: false,
+            hbar_hot: false,
+            ruler_hot: false,
+            row_steps: input::WheelSteps::default(),
+            layer: RefCell::new(Layer::default()),
+        }
             .build(cx, |_| {})
             .navigable(true)
             .width(Stretch(1.0))
@@ -268,7 +382,10 @@ impl PianoRoll {
         let b = cx.bounds();
         let s = cx.scale_factor();
         let chan = self.chan(TrackIx(lane));
-        Map::new(p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0))
+        let kind = RowKind::for_lane(chan.0);
+        let notes = p.clip.and_then(|cid| self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| note_rows(c, kind))));
+        let len = p.clip.and_then(|cid| self.s.arrangement.with_untracked(|a| a.clip(cid).map(|c| c.len_ticks))).unwrap_or(0);
+        Map::new(p, Geo::new(b.w / s, b.h / s, chan), kind, notes, len)
     }
 
     /// The channel of `track`: what its rows and controls are (a studio
@@ -361,11 +478,34 @@ impl PianoRoll {
             return;
         }
 
-        // Ruler: move the playhead.
+        // The horizontal bar (BA2, PR-09), as the vertical one. A note under
+        // its band wins (the band covers the bottom row).
+        let on_note = || self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| Self::hit_note(c, &m, x, y))).is_some();
+        if m.on_hbar(x, y) && !on_note() {
+            if let Some(bar) = m.hbar() {
+                let mut start = m.scroll;
+                let tpp = bar.rows_per_px as f64;
+                if x < bar.thumb_start || x > bar.thumb_start + bar.thumb_len {
+                    let centre = bar.thumb_start + bar.thumb_len * 0.5;
+                    start = (start + (x - centre) as f64 * tpp).clamp(0.0, m.max_scroll);
+                    self.set_scroll(start, clip_len);
+                }
+                self.drag = Some(Drag::HBar { press: x, start, ticks_per_px: tpp });
+                cx.capture();
+                cx.needs_redraw();
+            }
+            return;
+        }
+
+        // Ruler: a click places the playhead, a drag navigates, Shift scrubs.
         if y < m.geo.grid_y0 {
-            let t = Self::snap(cx, p.grid, m.tick_at(x)).clamp(0, clip_len as i64);
-            cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
-            self.drag = Some(Drag::Ruler);
+            let scrub = mods.shift() || x < m.geo.grid_x0;
+            if scrub {
+                let t = Self::snap(cx, p.grid, m.tick_at(x)).clamp(0, clip_len as i64);
+                cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
+            }
+            let anchor = m.tick_at(x.max(m.geo.grid_x0));
+            self.drag = Some(Drag::Ruler { press: (x, y), anchor, ppt0: p.px_per_tick, moved: false, scrub });
             cx.capture();
             return;
         }
@@ -519,12 +659,34 @@ impl PianoRoll {
             self.set_top(start + (y - press) * rows_per_px, &m);
             return;
         }
+        if let Some(Drag::HBar { press, start, ticks_per_px }) = self.drag {
+            self.set_scroll(start + (x - press) as f64 * ticks_per_px, clip_len);
+            return;
+        }
         let Some(drag) = self.drag.as_mut() else { return };
         match drag {
-            Drag::Bar { .. } => {}
-            Drag::Ruler => {
-                let t = Self::snap(cx, p.grid, m.tick_at(x)).clamp(0, clip_len as i64);
-                cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
+            Drag::Bar { .. } | Drag::HBar { .. } => {}
+            Drag::Ruler { press, anchor, ppt0, moved, scrub } => {
+                if *scrub {
+                    let t = Self::snap(cx, p.grid, m.tick_at(x)).clamp(0, clip_len as i64);
+                    cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
+                    return;
+                }
+                if !*moved && (x - press.0).abs() < CLICK_SLOP && (y - press.1).abs() < CLICK_SLOP {
+                    return;
+                }
+                *moved = true;
+                // The grabbed tick stays under the pointer: up and down zoom
+                // around it (down: in), sideways scrolls.
+                let (anchor, ppt0, dy) = (*anchor, *ppt0, y - press.1);
+                let gx = (x - m.geo.grid_x0).max(0.0) as f64;
+                self.s.piano.update(|p| {
+                    let (lo, hi) = p.ppt_range(clip_len);
+                    p.px_per_tick = (ppt0 * (dy as f64 * ZOOM_PER_PX).exp()).clamp(lo, hi);
+                    p.scroll_ticks = anchor - gx / p.px_per_tick;
+                    p.settle_time(clip_len);
+                });
+                self.set_cursor(cx, CursorIcon::ZoomIn);
             }
             Drag::Key => {}
             Drag::Draw { id, start } => {
@@ -657,7 +819,16 @@ impl PianoRoll {
                     Self::audition(cx, lane, None, None);
                 }
             }
-            Drag::Ruler | Drag::Marquee { .. } | Drag::Bar { .. } => {}
+            Drag::Ruler { press, moved: false, scrub: false, .. } => {
+                // A click: the playhead goes there, as in the arrangement.
+                if let Some((_, lane, clip_start, clip_len, p)) = open {
+                    let m = self.map(cx, lane, &p);
+                    let t = Self::snap(cx, p.grid, m.tick_at(press.0)).clamp(0, clip_len as i64);
+                    cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
+                }
+            }
+            Drag::Ruler { moved: true, .. } => self.dev_scroll(-1.0),
+            Drag::Ruler { .. } | Drag::Marquee { .. } | Drag::Bar { .. } | Drag::HBar { .. } => {}
             Drag::Volume { .. } => cx.emit(AppEvent::GestureEnd),
             Drag::Draw { id, .. } => {
                 self.finish_drag(&[id]);
@@ -716,6 +887,13 @@ impl PianoRoll {
         let Some((cid, lane, _, _, p)) = self.open() else { return };
         let (x, y) = Self::local(cx);
         let m = self.map(cx, lane, &p);
+        let hhot = m.on_hbar(x, y) && !m.on_vbar(x, y);
+        if hhot != self.hbar_hot {
+            self.hbar_hot = hhot;
+            cx.needs_redraw();
+        }
+        // The horizontal bar's band lies over the bottom row: the row's
+        // read-out still shows there (a note under it also wins a press).
         let hot = m.on_vbar(x, y);
         if hot != self.bar_hot {
             self.bar_hot = hot;
@@ -735,7 +913,15 @@ impl PianoRoll {
             None
         };
         self.hover_zone = zone;
+        // The ruler (BA2): the zoom cursor and its hover help, as the
+        // arrangement's ruler.
+        let on_ruler = y >= 0.0 && y < m.geo.grid_y0 && x >= m.geo.grid_x0;
+        if on_ruler != self.ruler_hot {
+            self.ruler_hot = on_ruler;
+            cx.emit(AppEvent::HoverHelp(if on_ruler { RULER_HELP.into() } else { String::new() }));
+        }
         let icon = match zone {
+            _ if on_ruler => CursorIcon::ZoomIn,
             Some(Zone::Left | Zone::Right) => CursorIcon::EwResize,
             Some(Zone::Body) => CursorIcon::Grab,
             None => CursorIcon::Default,
@@ -747,15 +933,70 @@ impl PianoRoll {
     /// rows (no blank space past the highest or lowest note).
     fn set_top(&self, top: f32, m: &Map) {
         let top = top.clamp(0.0, m.max_top);
-        self.s.piano.update(|p| p.top = top);
+        self.s.piano.update(|p| {
+            p.top = top;
+            p.centre_row = None;
+        });
         self.dev_scroll(m.max_top);
+    }
+
+    /// Scrolls time to `ticks`, inside the limits.
+    fn set_scroll(&self, ticks: f64, clip_len: u32) {
+        self.s.piano.update(|p| {
+            p.scroll_ticks = ticks;
+            p.settle_time(clip_len);
+        });
+        self.dev_scroll(-1.0);
+    }
+
+    /// Rows taller or shorter by `steps` 4 px steps, keeping the row under
+    /// `y` (the pointer) where it is (BA2, PR-21).
+    fn zoom_rows(&self, cx: &EventContext, lane: usize, steps: i32, y: f32) {
+        let p = self.s.piano.get_untracked();
+        let m = self.map(cx, lane, &p);
+        if !matches!(m.kind, RowKind::Piano { .. }) {
+            return;
+        }
+        let gy = (y - m.geo.grid_y0).clamp(0.0, m.geo.grid_y1 - m.geo.grid_y0);
+        let under = gy / m.row_h + m.top;
+        let row_h = (m.row_h + steps as f32 * PianoState::ROW_H_STEP).clamp(PianoState::ROW_H_MIN, PianoState::ROW_H_MAX);
+        self.s.piano.update(|p| {
+            p.row_h = row_h;
+            p.centre_row = None;
+        });
+        let p = self.s.piano.get_untracked();
+        let m2 = self.map(cx, lane, &p);
+        self.set_top(under - gy / m2.row_h, &m2);
+    }
+
+    /// Fits the rows to the clip's notes (H; Live's Fit Content to View
+    /// Height): the tallest row step at which they all show, centred. With
+    /// no notes, the whole range at the smallest step.
+    fn fit_rows(&self, cx: &EventContext, lane: usize) {
+        let p = self.s.piano.get_untracked();
+        let m = self.map(cx, lane, &p);
+        let span = p.clip.and_then(|cid| self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| note_rows(c, m.kind))));
+        let grid_h = m.geo.grid_y1 - m.geo.grid_y0;
+        let (lo, hi) = span.unwrap_or((m.lo, m.hi));
+        // One spare row above and below the notes.
+        let need = (hi - lo + 3) as f32;
+        let fit = ((grid_h / need) / PianoState::ROW_H_STEP).floor() * PianoState::ROW_H_STEP;
+        let row_h = if span.is_some() { fit.clamp(PianoState::ROW_H_MIN, PianoState::ROW_H_MAX) } else { PianoState::ROW_H_MIN };
+        self.s.piano.update(|p| {
+            p.row_h = row_h;
+            p.centre_row = Some((lo + hi) / 2);
+        });
+        // Settle the centring into `top`, so the next scroll starts there.
+        let p = self.s.piano.get_untracked();
+        let m2 = self.map(cx, lane, &p);
+        self.set_top(m2.top, &m2);
     }
 
     /// Dev: where the view is (the real-input proof reads it).
     fn dev_scroll(&self, max_top: f32) {
         if crate::dev::enabled() {
             let p = self.s.piano.get_untracked();
-            eprintln!("dev: piano scroll top {:.2} max {max_top:.2} ticks {:.1} px_per_bar {:.1}", p.top, p.scroll_ticks, p.px_per_tick * TICKS_PER_BAR as f64);
+            eprintln!("dev: piano scroll top {:.2} max {max_top:.2} ticks {:.1} px_per_bar {:.1} row_h {:.0}", p.top, p.scroll_ticks, p.px_per_tick * TICKS_PER_BAR as f64, p.row_h);
         }
     }
 
@@ -826,28 +1067,35 @@ impl PianoRoll {
         }
     }
 
-    /// Z / X / + / − (P11, R75). Z: the selected notes (or the whole clip);
-    /// X: back one zoom, then the whole clip.
-    fn zoom(&mut self, action: Action, clip_len: u32, sel_span: Option<(u32, u32)>) {
+    /// Z / X / + / − (P11, R75); W (BA2). Z: the selected notes (or the
+    /// whole clip); X: back one zoom, then the whole clip; W: all the notes
+    /// (Live's Fit Content to View Width), or the whole clip. Every result
+    /// stays inside the time limits (`PianoState::settle_time`).
+    fn zoom(&mut self, action: Action, clip_len: u32, sel_span: Option<(u32, u32)>, all_span: Option<(u32, u32)>) {
         self.s.piano.update(|p| {
             let w = p.width_px.max(64.0) as f64;
             let fit = |p: &mut PianoState, a: u32, b: u32| {
                 let span = (b.max(a + 1) - a) as f64 * 1.08;
-                let ppb = (w / span * TICKS_PER_BAR as f64).clamp(PianoState::MIN_PX_PER_BAR, PianoState::MAX_PX_PER_BAR);
-                p.px_per_tick = ppb / TICKS_PER_BAR as f64;
-                p.scroll_ticks = (a as f64 - span * 0.04).max(0.0);
+                let (lo, hi) = p.ppt_range(clip_len);
+                p.px_per_tick = (w / span).clamp(lo, hi);
+                p.scroll_ticks = a as f64 - span * 0.04;
             };
             match action {
                 Action::ZoomIn | Action::ZoomOut => {
                     let f = if action == Action::ZoomIn { 1.25 } else { 0.8 };
                     let centre = p.scroll_ticks + w * 0.5 / p.px_per_tick;
-                    let ppb = (p.px_per_tick * TICKS_PER_BAR as f64 * f).clamp(PianoState::MIN_PX_PER_BAR, PianoState::MAX_PX_PER_BAR);
-                    p.px_per_tick = ppb / TICKS_PER_BAR as f64;
-                    p.scroll_ticks = (centre - w * 0.5 / p.px_per_tick).max(0.0);
+                    let (lo, hi) = p.ppt_range(clip_len);
+                    p.px_per_tick = (p.px_per_tick * f).clamp(lo, hi);
+                    p.scroll_ticks = centre - w * 0.5 / p.px_per_tick;
                 }
                 Action::ZoomToSelection => {
                     p.zoom_back.push((p.px_per_tick, p.scroll_ticks));
                     let (a, b) = sel_span.unwrap_or((0, clip_len));
+                    fit(p, a, b);
+                }
+                Action::FitWidth => {
+                    p.zoom_back.push((p.px_per_tick, p.scroll_ticks));
+                    let (a, b) = all_span.unwrap_or((0, clip_len));
                     fit(p, a, b);
                 }
                 _ => match p.zoom_back.pop() {
@@ -858,7 +1106,46 @@ impl PianoRoll {
                     None => fit(p, 0, clip_len),
                 },
             }
+            p.settle_time(clip_len);
         });
+        if crate::dev::enabled() {
+            let p = self.s.piano.get_untracked();
+            eprintln!("dev: piano zoom {action:?} px_per_bar {:.1} ticks {:.1}", p.px_per_tick * TICKS_PER_BAR as f64, p.scroll_ticks);
+        }
+    }
+
+    /// After a key moved the view: the hovered row and the read-out follow
+    /// the pointer, if it is over the piano roll.
+    fn hover_after_key(&mut self, cx: &mut EventContext) {
+        let b = cx.bounds();
+        let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+        if mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h {
+            self.update_hover(cx);
+        }
+    }
+
+    /// Page Up / Down: an octave; with Shift, one row; with Ctrl / Cmd,
+    /// time by a screen (Live's Scroll Editor keys; BA2, PR-14–16).
+    fn page(&self, cx: &EventContext, lane: usize, clip_len: u32, action: Action) {
+        let p = self.s.piano.get_untracked();
+        let m = self.map(cx, lane, &p);
+        let rows = match action {
+            Action::PageOctaveUp => -(m.kind.octave_rows() as f32),
+            Action::PageOctaveDown => m.kind.octave_rows() as f32,
+            Action::PageRowUp => -1.0,
+            Action::PageRowDown => 1.0,
+            _ => 0.0,
+        };
+        if rows != 0.0 {
+            self.set_top(m.top + rows, &m);
+            return;
+        }
+        let dir = if action == Action::PageTimeRight { 1.0 } else { -1.0 };
+        self.s.piano.update(|p| {
+            p.scroll_ticks += dir * p.visible_ticks() * 0.9;
+            p.settle_time(clip_len);
+        });
+        self.dev_scroll(m.max_top);
     }
 
     /// A key while the piano roll has focus, through the shortcut table
@@ -969,9 +1256,25 @@ impl PianoRoll {
                 }
                 return true;
             }
-            Action::ZoomIn | Action::ZoomOut | Action::ZoomToSelection | Action::ZoomBack => {
-                let span = self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| notes::span(&c.notes, &sel)));
-                self.zoom(action, clip_len, span);
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomToSelection | Action::ZoomBack | Action::FitWidth => {
+                let (span, all) = self.s.arrangement.with_untracked(|a| {
+                    a.clip(cid).map_or((None, None), |c| {
+                        let ids: Vec<u32> = c.audible_notes().map(|n| n.id).collect();
+                        (notes::span(&c.notes, &sel), notes::span(&c.notes, &ids))
+                    })
+                });
+                self.zoom(action, clip_len, span, all);
+                self.hover_after_key(cx);
+                return true;
+            }
+            Action::FitHeight => {
+                self.fit_rows(cx, lane);
+                self.hover_after_key(cx);
+                return true;
+            }
+            Action::PageOctaveUp | Action::PageOctaveDown | Action::PageRowUp | Action::PageRowDown | Action::PageTimeLeft | Action::PageTimeRight => {
+                self.page(cx, lane, clip_len, action);
+                self.hover_after_key(cx);
                 return true;
             }
             Action::GridNarrow | Action::GridWiden | Action::GridTriplet => {
@@ -1046,6 +1349,17 @@ impl View for PianoRoll {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        // A pending centring (a clip just opened) becomes the stored scroll
+        // as soon as the view has its size, so what is stored is what shows.
+        if self.s.piano.with_untracked(|p| p.centre_row.is_some()) && cx.bounds().h > 0.0 {
+            if let Some((_, lane, _, _, p)) = self.open() {
+                let m = self.map(cx, lane, &p);
+                self.s.piano.update(|p| {
+                    p.top = m.top;
+                    p.centre_row = None;
+                });
+            }
+        }
         event.map(|we, meta| match we {
             WindowEvent::MouseDown(MouseButton::Left) => {
                 cx.emit(AppEvent::EditorFocus(Ctx::PianoRoll));
@@ -1069,7 +1383,12 @@ impl View for PianoRoll {
                             self.edit(cid, |c| notes::set_volume(&mut c.notes, &targets, None));
                             cx.emit(AppEvent::Commit);
                         }
-                    } else if p.draw || y < m.geo.grid_y0 || x < m.geo.grid_x0 || m.on_vbar(x, y) {
+                    } else if y < m.geo.grid_y0 && x >= m.geo.grid_x0 && !cx.modifiers().shift() {
+                        // BA2, PR-24: a double-click on the ruler zooms to the
+                        // selected notes, or the whole clip (X goes back).
+                        self.drag = None;
+                        self.run(cx, Action::ZoomToSelection);
+                    } else if p.draw || y < m.geo.grid_y0 || x < m.geo.grid_x0 || m.on_vbar(x, y) || m.on_hbar(x, y) {
                         // Draw Mode, the ruler, the keys and the scroll bar: a
                         // double-click acts as a press.
                         self.on_press(cx);
@@ -1103,6 +1422,11 @@ impl View for PianoRoll {
             WindowEvent::MouseLeave if self.drag.is_none() => {
                 self.hover_row = None;
                 self.bar_hot = false;
+                self.hbar_hot = false;
+                if self.ruler_hot {
+                    self.ruler_hot = false;
+                    cx.emit(AppEvent::HoverHelp(String::new()));
+                }
                 self.s.piano.update(|p| p.hover.clear());
                 self.set_cursor(cx, CursorIcon::Default);
                 cx.needs_redraw();
@@ -1117,26 +1441,36 @@ impl View for PianoRoll {
                 }
             }
             WindowEvent::MouseScroll(sx, sy) => {
-                let (x, _) = Self::local(cx);
-                let max_top = self.open().map_or(0.0, |(_, lane, _, _, p)| self.map(cx, lane, &p).max_top);
-                let action = wheel(*sx, *sy, cx.modifiers());
-                self.s.piano.update(|p| match action {
-                    Wheel::Zoom(notches) => {
-                        // Zoom around the pointer.
-                        let anchor = p.scroll_ticks + (x - KEYS_W).max(0.0) as f64 / p.px_per_tick;
-                        let ppb = (p.px_per_tick * TICKS_PER_BAR as f64 * 1.15f64.powf(notches as f64))
-                            .clamp(PianoState::MIN_PX_PER_BAR, PianoState::MAX_PX_PER_BAR);
-                        p.px_per_tick = ppb / TICKS_PER_BAR as f64;
-                        p.scroll_ticks = (anchor - (x - KEYS_W).max(0.0) as f64 / p.px_per_tick).max(0.0);
+                let (x, y) = Self::local(cx);
+                if let Some((_, lane, _, clip_len, p)) = self.open() {
+                    let m = self.map(cx, lane, &p);
+                    match wheel(*sx, *sy, cx.modifiers()) {
+                        Wheel::Zoom(notches) => self.s.piano.update(|p| {
+                            // Zoom around the pointer.
+                            let gx = (x - KEYS_W).max(0.0) as f64;
+                            let anchor = p.scroll_ticks + gx / p.px_per_tick;
+                            let (lo, hi) = p.ppt_range(clip_len);
+                            p.px_per_tick = (p.px_per_tick * 1.15f64.powf(notches as f64)).clamp(lo, hi);
+                            p.scroll_ticks = anchor - gx / p.px_per_tick;
+                            p.settle_time(clip_len);
+                        }),
+                        Wheel::RowZoom(notches) => {
+                            let steps = self.row_steps.steps(notches);
+                            if steps != 0 {
+                                self.zoom_rows(cx, lane, steps, y);
+                            }
+                        }
+                        Wheel::Scroll { rows, px } => self.s.piano.update(|p| {
+                            // Start from the rows shown (a centred or taller view).
+                            p.top = (m.top + rows).clamp(0.0, m.max_top);
+                            p.centre_row = None;
+                            p.scroll_ticks += px / p.px_per_tick;
+                            p.settle_time(clip_len);
+                        }),
                     }
-                    Wheel::Scroll { rows, px } => {
-                        // The view may hold a `top` past the end from a taller
-                        // pane: start from the one shown.
-                        p.top = (p.top.min(max_top) + rows).clamp(0.0, max_top);
-                        p.scroll_ticks = (p.scroll_ticks + px / p.px_per_tick).max(0.0);
-                    }
-                });
-                self.dev_scroll(max_top);
+                    let max_top = self.map(cx, lane, &self.s.piano.get_untracked()).max_top;
+                    self.dev_scroll(max_top);
+                }
                 self.update_hover(cx);
                 meta.consume();
             }
@@ -1168,7 +1502,8 @@ impl View for PianoRoll {
             let lane = c.lane;
             let color = a.lanes[lane].color;
             let chan = a.lanes[lane].layout_chan();
-            let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), RowKind::for_lane(chan.0));
+            let kind = RowKind::for_lane(chan.0);
+            let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), kind, note_rows(c, kind), c.len_ticks);
             let px = |v: f32| v * s;
 
             let checked = self.s.checked.get_untracked();
@@ -1274,6 +1609,13 @@ impl View for PianoRoll {
                 let active = matches!(self.drag, Some(Drag::Bar { .. }));
                 draw_scroll_bar(canvas, track, thumb, s, active, self.bar_hot);
             }
+            if let Some(bar) = m.hbar() {
+                let to_px = |x: f32, y: f32, w: f32, h: f32| gfx::snap(vg::Rect::from_xywh(rect.left + px(x), rect.top + px(y), px(w), px(h)));
+                let track = to_px(bar.track_start, bar.x, bar.track_len, BAR_THICK);
+                let thumb = to_px(bar.thumb_start, bar.x, bar.thumb_len, BAR_THICK);
+                let active = matches!(self.drag, Some(Drag::HBar { .. }));
+                draw_scroll_bar(canvas, track, thumb, s, active, self.hbar_hot);
+            }
         });
         canvas.restore();
     }
@@ -1298,8 +1640,8 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
     // Rows.
     canvas.save();
     canvas.clip_rect(vg::Rect::from_ltrb(0.0, gy0, w, gy1), None, None);
-    let first = m.row_at(g.grid_y0).unwrap_or(kind.rows() - 1);
-    let last = m.row_at(g.grid_y1 - 0.01).unwrap_or(0);
+    let first = m.row_at(g.grid_y0).unwrap_or(m.hi);
+    let last = m.row_at(g.grid_y1 - 0.01).unwrap_or(m.lo);
     for row in last..=first {
         let y = px(m.y_of_row(row));
         let rh = px(m.row_h);
@@ -1334,7 +1676,8 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         };
         if let (Some(l), true) = (label, rh >= 8.0 * s) {
             let ink = match (playable, black) {
-                (false, _) => TEXT_LO.with_alpha(0.5),
+                // BA2: 4.5:1 or more on the dark key (was half-alpha, about 2:1).
+                (false, _) => TEXT_LO,
                 (true, false) if piano => Rgba::hex(0x333333),
                 _ => TEXT_HI,
             };
@@ -1528,7 +1871,7 @@ mod mark_tests {
         let clip = a.clip(id).unwrap();
         let kind = RowKind::for_lane(0);
         let p = PianoState { top: (kind.row_of(64) as f32 - 8.0).max(0.0), sel: sel.to_vec(), ..Default::default() };
-        let m = Map::new(&p, Geo::new(w as f32, h as f32, Chan(0)), kind);
+        let m = Map::new(&p, Geo::new(w as f32, h as f32, Chan(0)), kind, note_rows(clip, kind), clip.len_ticks);
         draw_notes(c, 1.0, &m, clip, Rgba::hex(0x4FB8C9), &p, marked, &|_| true);
         let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
         let mut px = vec![0u8; (w * h * 4) as usize];
@@ -1554,5 +1897,34 @@ mod mark_tests {
         // Selected: the outline is still drawn (a pixel differs from the unselected one).
         assert_ne!(paint(&[2], &[2]), marked);
         assert!(amber(&paint(&[2], &[2])) >= 10);
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    /// BA2: the rows are what the channel plays, widened to its notes.
+    #[test]
+    fn the_rows_shown_are_the_playable_ones_and_the_notes() {
+        let pulse = RowKind::for_lane(0);
+        let (lo, hi) = pulse.playable_rows();
+        assert_eq!(row_window(pulse, None), (lo, hi));
+        assert_eq!(row_window(pulse, Some((lo + 3, hi - 3))), (lo, hi), "notes inside: unchanged");
+        assert_eq!(row_window(pulse, Some((0, hi))), (0, hi), "a note below the range widens it");
+        assert_eq!(row_window(RowKind::Noise, None), (0, 15));
+    }
+
+    /// Rows fill the grid in 4 px steps: never shorter than that.
+    #[test]
+    fn rows_fill_the_grid_on_the_4_px_grid() {
+        assert_eq!(fill_row_h(600.0, 76), 8.0);
+        assert_eq!(fill_row_h(700.0, 76), 12.0);
+        assert_eq!(fill_row_h(300.0, 16), 20.0);
+        for (h, n) in [(123.0, 7), (999.0, 88), (40.0, 4)] {
+            let r = fill_row_h(h, n);
+            assert_eq!(r % 4.0, 0.0);
+            assert!(r * n as f32 >= h, "{h} {n}: {r}");
+        }
     }
 }
