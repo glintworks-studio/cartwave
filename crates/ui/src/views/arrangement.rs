@@ -1054,8 +1054,11 @@ impl View for Arrangement {
                         a.view.zoom_at(mx as f64, 1.15f64.powf(sy as f64));
                     } else {
                         // Vertical wheel scrolls horizontally: all lanes fit on screen.
+                        // A sideways wheel or swipe arrives with winit's sign
+                        // (positive: left), the same as the piano roll's (BA1), so
+                        // both deltas are negated: right / down moves later.
                         const SCROLL_PX_PER_NOTCH: f64 = 60.0;
-                        let px = (sx as f64 - sy as f64) * SCROLL_PX_PER_NOTCH;
+                        let px = -(sx as f64 + sy as f64) * SCROLL_PX_PER_NOTCH;
                         a.view.scroll_ticks =
                             (a.view.scroll_ticks + a.view.px_to_ticks(px)).max(0.0);
                     }
