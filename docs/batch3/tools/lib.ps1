@@ -30,6 +30,13 @@ function Launch([string]$Project = "", [string]$Data, [string[]]$AppArgs = @(), 
   Start-Sleep -Milliseconds 1500
   $global:AppH = (Get-Process -Id $script:proc.Id).MainWindowHandle
   [In]::SetForegroundWindow($global:AppH) | Out-Null
+  # The window can exist seconds before the app takes input (the first start of a fresh build: 5.3 s on win, Run 11's
+  # DP-03 x20, T90). Move the mouse inside until the app logs it (dev mode: "dev: mouse window enter"), at most 15 s.
+  $t0 = Get-Date
+  while (((Get-Date) - $t0).TotalSeconds -lt 15) {
+    MoveL 700 10; Start-Sleep -Milliseconds 100; MoveL 704 12
+    if (Select-String -Path $err -Pattern '^dev: mouse window enter' -Quiet -ErrorAction SilentlyContinue) { break }
+    Start-Sleep -Milliseconds 200 }
 }
 function Alive { [bool](Get-Process -Id $script:proc.Id -ErrorAction SilentlyContinue) }
 function Title { (Get-Process -Id $script:proc.Id).MainWindowTitle }
