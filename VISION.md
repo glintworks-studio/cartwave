@@ -2,7 +2,8 @@
 
 *Signed off by the CEO · 2026-11-25, updated 2026-11-26 (the meeting) and 2026-12-03 (the new
 direction: the hardware target and the checker, hardware export, phases A–D; signed off by the CEO
-on 2026-12-03) · Owners: Product (Marcus) and Design (Sam) · Sound design: Mika Torres*
+on 2026-12-03) and 2026-12-05 (the meeting on Run 11: rule #1, the Studio | console switch, parts
+named by role, fixes that keep the original, MIDI in and out; *awaiting the CEO's sign-off*) · Owners: Product (Marcus) and Design (Sam) · Sound design: Mika Torres*
 
 **Every prompt, spec and review starts from this page.** If a change conflicts with it,
 the change is wrong, or this page needs updating first, with the CEO's sign-off.
@@ -22,6 +23,14 @@ the change is wrong, or this page needs updating first, with the CEO's sign-off.
 Ableton, with the power of a modern retro-sound instrument, and a song that plays on the real
 console whenever you want it.
 
+## Why Cartwave
+A producer's DAW whose console side is exact. Write freely in **Studio**, as in any modern DAW: any
+number of parts, chords, wide sounds. Flip the switch to the project's console (**NES**) and you hear
+exactly what a real NES plays, because the editor runs the same engine as the exported file. What
+differs is listed in plain words, with a fix you can listen to before you apply it. It is not a
+tracker: no hexadecimal, no pattern grid, no channel columns; the piano roll, the arrangement and
+the mixer do the work.
+
 ## Who it's for
 Indie game developers and musicians who already know a modern DAW. **Ableton Live is the
 only workflow reference.** Tracker conventions are not a design input: purists get frame-level
@@ -40,24 +49,33 @@ Three audiences, each with its own must (the creators research, December 2026):
 2. **As powerful as a professional retro instrument library.** Rich, playable sounds:
    polyphony, layering, modulation, effects and a big preset library, across many classic
    sound chips over time.
-3. **Authentic when you want it.** Give the project a hardware target, and a checker tells
-   you, exactly, anything the real console can't play. When the checker is clear, the song
+3. **Authentic when you want it.** Choose the console when you create the project, and one
+   switch, **Studio | NES**, lets you hear the song with no limits or exactly as the console
+   plays it. What the console can't play is listed, exactly. When nothing is listed, the song
    you hear is the song the console plays: the export runs the same sound engine as the
    editor.
 
 ## Design principles
+**Rule #1: anyone can use it.** If a newcomer would have to ask what something means, it's wrong.
+Every word on every screen is checked against it (the Studio | NES spec, §7). A word passes when it
+is clear from itself or from what sits beside it; hover help backs a word up, it never rescues one.
+*Open:* who the newcomer is (the spec assumes this page's audience, someone who knows a modern DAW
+and nothing about the NES; owner question Q1 of the spec).
+
 1. **Copy behaviour, never identity.** We match Ableton's *workflow conventions*, not its
    look, names, icons or text. "Ableton" never appears in the product.
 2. **Every control has exactly one home.** No duplicates. If two places do the same thing,
    one of them goes.
 3. **Nothing pretends to work.** A control that does nothing in the current state is hidden
    or clearly disabled, with the reason on hover (in the status bar: there are no tooltips).
-4. **Authenticity is opt-in, per project, and never a lock.** A project has no hardware
-   target by default. With one, nothing is blocked: the checker marks what the hardware can't
-   do, and only a **strict** export refuses.
-5. **Warn, don't surprise, and never be wrong.** The checker says why, and offers a way
-   forward (Fit to hardware, where one applies). Its rules are exact: a rule the real hardware
-   doesn't have is a bug (creators object to *wrong* restrictions more than to any).
+4. **The console is chosen once, per project, and never a lock.** The new-project screen asks
+   what the project is for (just music, or a console) and the choice stays with the project.
+   Nothing is blocked: the checker marks what the hardware can't do, and only an export set to
+   "don't export" when something can't play (today's **strict**) refuses.
+5. **Warn, don't surprise, and never be wrong.** The checker says why, in plain words, and
+   offers a fix: you **listen to it first, then apply it**, and the part you wrote is kept
+   (below). Its rules are exact: a rule the real hardware doesn't have is a bug (creators
+   object to *wrong* restrictions more than to any).
 6. **Ask only when it matters.** No dialog when nothing conflicts.
 7. **Game-ready output.** Seamless loops, stems and sensible loudness are core features.
 8. **Fast and glitch-free on ordinary computers.** PERF.md and ENGINE.md budgets are
@@ -73,13 +91,20 @@ status bar (principle 3).
 "authenticity is opt-in, per track" and "any action that would break an active profile asks
 first").
 
+*Decided 2026-12-05:* rule #1 is new; principle 4 is rewritten for the console chosen once (it
+was "a project has no hardware target by default"); principle 5's way forward is the fix list
+(it was Fit to hardware).
+
 ## The core model
 
 ### Tracks are instruments
-Every track is an instrument. In a project with a **hardware target** (below), a track plays
-on one of the console's real **channels**; any track can instead be a **studio track** (no
-channel: unrestricted). "Studio" means *unrestricted*, not a pricing tier. There are no
-locked tracks.
+Every track is an instrument and a **musical part, named by its role**: a new NES project starts
+with **Melody, Harmony, Bass, Drums and Samples**, one on each of the console's five channels
+(the extra chip adds Lead 2, Pad and Brass). **Channels are assigned automatically** (on screen,
+"voices"): by role when a part is created or imported, and changeable in the part's header. When
+parts outnumber channels, the extra parts are **Studio only** (no channel: unrestricted, heard on
+the Studio side, silent on the console side, listed). "Studio" means *unrestricted*, not a
+pricing tier. There are no locked tracks. The rule in detail: the Studio | NES spec, §1 and §3.
 
 - **Studio tracks are unlimited, as in Ableton:** any number of tracks, unlimited polyphony
   and unlimited effects per track. The only limit is the computer's CPU, which a CPU meter
@@ -135,11 +160,20 @@ effects).
 asking to unlock.
 
 ### The hardware target and the checker
-*Decided 2026-12-03: this section replaces "Hardware profiles and locked tracks".*
+*Decided 2026-12-03: this section replaces "Hardware profiles and locked tracks". Updated
+2026-12-05: the console is chosen once, and the Studio | console switch.*
 
-- A project can have a **hardware target**: one real console setup. The first targets are
-  **NES (2A03)** and **Famicom + VRC6**. More consoles arrive as more targets. The default is
-  **none** (a studio project).
+- A project can have a **hardware target** (on screen, its **console**): one real console setup.
+  The first targets are **NES (2A03)** and **Famicom + VRC6** (on screen, "NES with an extra
+  sound chip"). More consoles arrive as more targets.
+- **The console is chosen once**, on the new-project screen ("What's it for?": just music, NES,
+  NES with an extra sound chip), and **stays with the project**. Project Settings shows it,
+  read-only. Nothing else chooses or changes it: not the switch, not a preset.
+- **The switch: Studio | (the project's console)**, for example **STUDIO | NES**, in the top bar.
+  **Studio** plays every part as written, with no limits; **NES** plays exactly what the NES
+  plays (the console path, "Editor = export"). One click flips it; no label ("Listen as" is
+  gone); hovering explains it. The switch never chooses the console (no ▾ menu). A "just
+  music" project has no switch. "Normal" is now "Studio" everywhere.
 - **The checker** marks everything in the project the target can't play: too many tracks for
   its channels, a chord on a channel, a note outside a channel's range, studio-only controls,
   effects, a fader or pan the console doesn't have, DPCM that doesn't fit, a song too large
@@ -150,13 +184,17 @@ asking to unlock.
   (`docs/specs/phase-a-checker-export.md`). Something the hardware does, even oddly (a VRC6
   saw rate above 42, a triangle at period 0), is not marked as an error. A rule that is wrong
   is a bug, fixed like one.
-- **Channels:** under a target, each track plays on one of the console's channels (assigned
-  automatically, changeable in the track header), or is a studio track. A studio track is
-  heard in the editor and marked by the checker: it isn't in the hardware export.
+- **Channels:** under a target, each part plays on one of the console's channels (assigned
+  automatically by role, changeable in the part's header), or is Studio only. A Studio-only
+  part is heard on the Studio side, silent and listed on the console side, and isn't in the
+  hardware export. *Proposed with the Studio | NES spec, for sign-off:* the Studio side also
+  plays console parts with no limits (chords, wide sounds); the console side plays exactly what
+  the editor plays today.
 - **The checker is the list of differences.** When it is clear, what you hear is what the
   console plays. Every mark is something the editor plays that the hardware export won't.
 - **Authentic presets** belong to a target and live in the browser's **Hardware** folder.
-  Loading one sets the project's target (if it has none) and puts the track on a channel.
+  Loading one puts the part on a free channel; it no longer sets the project's target (the
+  console is chosen once, above). *Open:* what loading one does in a "just music" project.
 - **Channel budget**, shown for the project: e.g. *Pulse 2/2 · Triangle 1/1 · Noise 1/1 ·
   DPCM 0/1 · VRC6 Pulse 1/2 · Saw 0/1*. It turns red when over.
   **Checker clear = the song plays on real hardware.**
@@ -166,10 +204,18 @@ asking to unlock.
   Reference: `docs/design/meeting-2026-11-26/main-track.*`.
 - **Under the hood:** tracks on hardware channels play through **one virtual console**: our
   own 6502 sound engine running in our emulator, with the console's real (non-linear) mixer
-  ("Editor = export", below). Studio tracks each get their own chip instance, a normal mixer
+  ("Editor = export", below). Studio tracks each get their own chip instance, an ordinary mixer
   and effects.
-- **Fit to hardware** stays wherever one applies (fold a note into range, reduce a chord, the
-  last note wins). It is offered by the checker's mark, not forced by a dialog.
+- **Fixes: previewed, then applied, keeping the original.** What the console can't play is
+  listed in plain words, one row per kind of thing per part, each with its fix choices (keep
+  the top note, keep the bottom note, play the chord as a fast arpeggio, move it up an
+  octave…; by default, melodies keep the top note, basses the bottom note, harmony and pads
+  play arpeggios). **Listen** plays the fix without changing the song; **Apply** changes it, as
+  one undo step. **Every applied fix keeps a copy of the original part**, saved with the
+  project, for undo and "go back to my original". The fix list replaces Fit to hardware and the
+  import's conflict dialog; it is offered, never forced (the spec, §4).
+- **Nothing is dropped on reopen.** Opening a project changes nothing: a chord on a console
+  part is kept and marked, not reduced (T88).
 - **No locks.** Locked tracks (🔒), "Reset and lock", pinned faders and pans, and the dialogs
   that asked before breaking a profile are gone. Faders and pans work on every track; on a
   hardware channel the checker marks a fader that isn't at 0 dB or a pan that isn't centred.
@@ -199,7 +245,21 @@ hardware carry over; the locks and their dialogs go in phase A.
   emulator, bit for bit, and matches the NSF played by NSFPlay within a stated tolerance (the
   spec).
 
+### MIDI in and out
+*Decided 2026-12-05.* **Moving a song to another console or app is MIDI:** export MIDI, start a
+new project, import it.
+- **MIDI export** writes **the notes you wrote**, with no question, and one line says: "Saves
+  your notes as you wrote them. Sounds aren't included." **"The notes the NES plays"** sits
+  behind **More options**. One MIDI track per part, named as the part. *Not built yet:* the
+  Studio | NES spec proposes it (its ticket SN8).
+- **The new-project screen** offers **"Start from a MIDI file"**: the file's parts arrive named
+  by role, on channels assigned automatically, every note as written.
+- MIDI import into an open song is built (below). MIDI keyboard input and recording are phase B.
+
 ### Importing MIDI (drag and drop)
+*Built in 4b as below. The Studio | NES spec proposes, for sign-off, that every note comes in as
+written and that the conflict dialog goes: its Fit choices move into the fix list, and the only
+question left is which part gets a channel when parts outnumber them.*
 - Drag a `.mid` over the arrangement and a **live ghost preview** shows the tracks to be
   added: one per MIDI part, with its name and note count, at the drop position. Drop on
   empty space for new tracks, or onto an existing track to put the clip there.
@@ -380,6 +440,8 @@ Browser, Save Preset As…), UX.md §4g.
 
 ## Export
 - Seamless loops, stems and the game export, as today.
+- **MIDI file:** the notes you wrote, or, behind More options, the notes the NES plays ("MIDI in
+  and out", above).
 - **Loudness targets** are an export setting (e.g. "Game: −16 LUFS / −1 dBTP").
 - **Authentic export** bypasses Main's devices, so the file is exactly the chip mix.
 - **Hardware export (phase A, in the first build):** **NSF**, **NSFe** (track names and
@@ -406,13 +468,15 @@ there are no loudness targets and no devices on Main yet. **To change in the exp
 - **Settings window** (Preferences on macOS): Audio (device, buffer size, sample rate),
   Display (frame-rate cap), Editing (default grid, follow playhead), Files (autosave,
   recovery), Warnings ("don't ask again" resets).
-- **Project settings:** hardware target, output filter. The chip and filter move **out of
+- **Project settings:** the console (shown, read-only: chosen once on the new-project screen),
+  output filter. The chip and filter move **out of
   the top bar**. **Tempo lives in the top bar**, as in the reference, with the time signature
   next to it (not in Project Settings).
 - **Ableton-standard editing**, including: double-click a note to delete it, double-click
   empty space to create one; Ctrl/Cmd+R renames clips and tracks; right-click context menus
   everywhere; a full shortcut map.
-- **An empty-project start** that tells a new user what to do first.
+- **A new-project start** ("What's it for?") that tells a new user what to do first: it starts
+  with parts named by role, one per channel, or from a MIDI file.
 
 ## What carries over (nothing important is thrown away)
 The emulator, band-limited synthesis, the real-time engine (zero-dropout architecture), the
@@ -538,19 +602,23 @@ the device chain; time signatures and scales; the export polish; the newcomer pa
 The road to 1.0, in batches; each ends when its exit check passes:
 1. **Finish phase A.** Exit: every phase A ticket merged; the exported NSF renders bit for bit like the editor.
 2. **Phase A QA sweep.** Exit: every step passes or has a ticket.
-3. **The device chain:** MIDI effects (Chip Arp, Chord, Scale), then audio effects (Compressor, Limiter, Delay,
+3. **Studio | NES** (added 2026-12-05): the new-project screen, the switch, parts named by role with channels
+   assigned automatically, the fix list that keeps the original, the simple export dialog; spec
+   `docs/specs/studio-nes.md`, *its tickets awaiting the CEO's sign-off*. The device chain waits for that
+   sign-off.
+4. **The device chain:** MIDI effects (Chip Arp, Chord, Scale), then audio effects (Compressor, Limiter, Delay,
    Reverb), on any track and Main, with checker marks on console tracks. Exit: effects load from the browser,
    automate, and render identically in export.
-4. **Time signatures and scales.** Exit: meter changes follow the ruler, grid, clock, loop and MIDI; scale input
+5. **Time signatures and scales.** Exit: meter changes follow the ruler, grid, clock, loop and MIDI; scale input
    and fold work.
-5. **Phase B without the plugin:** the effect lane, MIDI keyboard input and recording, engine-data export. Exit:
+6. **Phase B without the plugin:** the effect lane, MIDI keyboard input and recording, engine-data export. Exit:
    recording is sample-accurate and undoable; engine data assembles in a test homebrew project.
-6. **The export polish:** loudness targets, authentic export. Exit: within 0.5 LU and -1 dBTP.
-7. **The newcomer path:** templates per style, a first-run guide, plain-language help. Exit: a scripted check
+7. **The export polish:** loudness targets, authentic export. Exit: within 0.5 LU and -1 dBTP.
+8. **The newcomer path:** templates per style, a first-run guide, plain-language help. Exit: a scripted check
    that a new user can finish a template song.
-8. **Linux:** the Wayland window, ALSA/PipeWire, in-window menus, file dialogs, drag and drop, an AppImage, the
+9. **Linux:** the Wayland window, ALSA/PipeWire, in-window menus, file dialogs, drag and drop, an AppImage, the
    test harness. Exit: the full test suite passes on Linux.
-9. **Release prep and the final full sweep.** Exit: every release checklist item done; the sweep passes on all
+10. **Release prep and the final full sweep.** Exit: every release checklist item done; the sweep passes on all
    three systems.
 
 ## How we work from here
@@ -598,3 +666,17 @@ The road to 1.0, in batches; each ends when its exit check passes:
 - **Next consoles:** Genesis, then Game Boy, then SNES; the arcade board (YM2151) is dropped.
 - **Studio and Analog instruments stay dropped:** Cartwave is a chiptune DAW with Ableton's
   workflow.
+
+*2026-12-05, CEO, the meeting on Run 11's report, recorded by Run 12 (awaiting the CEO's sign-off
+of this text):*
+- **Rule #1: anyone can use it.** If a newcomer would have to ask what something means, it's wrong.
+- **The switch is Studio | (the project's console)**, for example STUDIO | NES; "Normal" is now
+  "Studio" everywhere; no "Listen as" label, hovering explains it. **The switch never chooses the
+  console:** it is chosen once, on the new-project screen ("What's it for?"), and stays with the
+  project; no ▾ menu.
+- **Moving a song to another console or app is MIDI:** MIDI export writes the notes you wrote,
+  with no question; "the notes the NES plays" is behind More options; the new-project screen gets
+  "Start from a MIDI file".
+- **Every applied fix keeps a copy of the original part**, for undo and "go back to my original".
+- **Cartwave never drops notes on reopen:** a chord on a console track is kept and marked.
+- **The Studio | NES batch** comes before the device chain, which waits for its sign-off.
