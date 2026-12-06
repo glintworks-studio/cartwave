@@ -413,6 +413,34 @@ fn rows_in_its_own_process() {
         app.send(AppEvent::OpenPiano(cid));
         app.lay_out();
         assert_eq!(app.state(|s| s.s.piano.with_untracked(|p| p.sel.clone())), sel, "{scale}: reopening keeps the selection");
+        app.state(|s| s.s.piano.update(|p| p.sel.clear()));
+
+        // PR-54: a drag down across two volume bars paints: the first keeps
+        // the higher value it was given, the second gets the lower one.
+        let (notes2, t, ppt) = app.state(|s| {
+            let p = s.s.piano.get_untracked();
+            let c = s.s.arrangement.with_untracked(|a| a.clip(p.clip.unwrap()).cloned()).unwrap();
+            let mut n: Vec<_> = c.audible_notes().copied().collect();
+            n.sort_by_key(|n| n.start);
+            (n, p.scroll_ticks, p.px_per_tick)
+        });
+        let (a, b) = (notes2[0], notes2.iter().find(|n| n.start >= notes2[0].end() + 2 * crate::state::PPQ).copied().unwrap());
+        let nx = |n: &crate::notes::Note| roll.x + 64.0 + ((n.start as f64 + n.len as f64 * 0.3 - t) * ppt) as f32;
+        let (v0, v1) = (roll.y + roll.h - VOL_H, roll.y + roll.h);
+        app.point(nx(&a), v0 + (v1 - v0) * 0.2);
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        for i in 1..=10 {
+            let f = i as f32 / 10.0;
+            app.point(nx(&a) + (nx(&b) - nx(&a)) * f, v0 + (v1 - v0) * (0.2 + 0.5 * f));
+        }
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        let vol = |app: &mut App, id: u32| app.state(|s| {
+            let cid = s.s.piano.with_untracked(|p| p.clip.unwrap());
+            s.s.arrangement.with_untracked(|ar| ar.clip(cid).and_then(|c| c.notes.iter().find(|n| n.id == id).and_then(|n| n.volume)))
+        });
+        let (va, vb) = (vol(&mut app, a.id), vol(&mut app, b.id));
+        assert!(va.is_some() && vb.is_some() && va > vb, "{scale}: the volumes follow the pointer: {va:?} {vb:?}");
+        app.send(AppEvent::Run(Action::Undo));
 
         // PR-50: → many times never pushes a note past the clip's end.
         for _ in 0..200 {
