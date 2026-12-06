@@ -18,7 +18,7 @@ use crate::theme::tokens::*;
 use crate::{AppEvent, Signals};
 
 const PAD_X: f32 = 16.0;
-const TEXT_PX: f32 = 11.0;
+pub const TEXT_PX: f32 = 11.0;
 const ICON_GAP: f32 = 8.0;
 /// The message ink (`#9A9A9A`, 6.4:1 on the bar) and the help ink
 /// (`#808080`, 4.9:1).
@@ -26,6 +26,16 @@ const MSG_INK: Rgba = Rgba::hex(0x9A9A9A);
 const HELP_INK: Rgba = Rgba::hex(0x808080);
 /// The warning icon: amber, the meter's hot stop (not lime: not an "on" state).
 const WARN_INK: Rgba = Rgba::hex(0xF0A23A);
+/// The room the message keeps beside the hover help (logical px): the
+/// idle text of an untitled project ("Unsaved changes · Untitled").
+const MSG_MIN: f32 = 200.0;
+
+/// The widest hover help the bar shows whole (logical px, bar width `w`):
+/// a longer line is cut with "…" so it never leaves the window (WN-10).
+pub fn help_room(w: f32) -> f32 {
+    (w - 2.0 * PAD_X - 24.0 - MSG_MIN).max(0.0)
+}
+
 /// The warning icon's box (logical px) and the gap before the message.
 const WARN_W: f32 = 12.0;
 
@@ -126,7 +136,8 @@ impl View for StatusBar {
         let msg = self.s.status.get_untracked();
         let (icon, text) = if msg.is_empty() { (Icon::Check, StatusBar::idle_text(&self.s)) } else { (Icon::Dot, msg.lines().next().unwrap_or_default().to_string()) };
         let help = self.s.hover_help.get_untracked();
-        let help_w = if help.is_empty() { 0.0 } else { gfx::text_width(&f, &help) };
+        let help_max = help_room(r.width() / s) * s;
+        let help_w = if help.is_empty() { 0.0 } else { gfx::text_width(&f, &help).min(help_max) };
         let room = (r.right - PAD_X * s - help_w - 24.0 * s - x).max(0.0);
         let iw = draw_icon(canvas, icon, x, r.center_y(), s);
         x += iw + ICON_GAP * s;
@@ -134,7 +145,7 @@ impl View for StatusBar {
 
         // Hover help, right-aligned.
         if !help.is_empty() {
-            gfx::draw_text(canvas, &help, (r.right - PAD_X * s - help_w).round(), base, &f, HELP_INK);
+            gfx::draw_text_clipped(canvas, &help, (r.right - PAD_X * s - help_w).round(), base, help_w.ceil(), &f, HELP_INK);
         }
     }
 }

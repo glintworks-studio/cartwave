@@ -49,6 +49,7 @@ pub mod tracks;
 pub mod track_ui;
 pub mod warn;
 pub mod tap;
+pub mod help_words;
 pub mod target;
 pub mod tempo;
 pub mod testing;
@@ -459,6 +460,10 @@ pub enum AppEvent {
     SetLanePan(usize, i8),
     /// The status bar's hover-help line (empty: none).
     HoverHelp(String),
+    /// A view the pointer left clears its own help line, unless the next
+    /// view has put up its own already (vizia sends the new view's move
+    /// before the old view's leave).
+    HoverHelpEnd(String),
     /// The status bar's warning icon was clicked (window logical x, y).
     ShowProblems(f32, f32),
     /// The status bar's message was clicked: the whole text.
@@ -737,10 +742,23 @@ impl Model for AppState {
                 self.status_until = Some(Instant::now() + Duration::from_secs(REPORT_SECS));
                 self.open_context_menu(edit::MenuSite::Message, *x, *y)
             }
+            AppEvent::HoverHelpEnd(t) => {
+                if self.s.hover_help.with_untracked(|h| h == t) {
+                    if dev::enabled() {
+                        eprintln!("dev: hover-help cleared");
+                    }
+                    self.s.hover_help.set(String::new());
+                }
+            }
             AppEvent::HoverHelp(t) => {
                 if self.s.hover_help.with_untracked(|h| h != t) {
-                    if dev::enabled() && !t.is_empty() {
-                        eprintln!("dev: help {t}");
+                    if dev::enabled() {
+                        // Not "dev: help …": the scenario tools read those lines as shown help.
+                        if t.is_empty() {
+                            eprintln!("dev: hover-help cleared");
+                        } else {
+                            eprintln!("dev: help {t}");
+                        }
                     }
                     self.s.hover_help.set(t.clone());
                 }
@@ -2564,11 +2582,14 @@ pub trait HelpExt {
 impl<V: View> HelpExt for Handle<'_, V> {
     fn help(self, text: impl Into<String>) -> Self {
         let t: String = text.into();
-        self.on_hover(move |cx| cx.emit(AppEvent::HoverHelp(t.clone()))).on_hover_out(|cx| cx.emit(AppEvent::HoverHelp(String::new())))
+        let end = t.clone();
+        self.on_hover(move |cx| cx.emit(AppEvent::HoverHelp(t.clone()))).on_hover_out(move |cx| cx.emit(AppEvent::HoverHelpEnd(end.clone())))
     }
 
     fn help_fn(self, text: impl Fn() -> String + Send + Sync + 'static) -> Self {
-        self.on_hover(move |cx| cx.emit(AppEvent::HoverHelp(text()))).on_hover_out(|cx| cx.emit(AppEvent::HoverHelp(String::new())))
+        let text = std::sync::Arc::new(text);
+        let end = text.clone();
+        self.on_hover(move |cx| cx.emit(AppEvent::HoverHelp(text()))).on_hover_out(move |cx| cx.emit(AppEvent::HoverHelpEnd(end())))
     }
 }
 
@@ -3170,7 +3191,7 @@ fn top_bar(cx: &mut Context, s: Signals) {
             HStack::new(cx, |cx| {
                 TopKeyView::new(cx, s, TopKey::Play).help(format!("Play ({}) · the display shows what's playing", shortcuts::label(Action::PlayStop)));
                 TopKeyView::new(cx, s, TopKey::Stop).help(format!("Stop ({}) · press again to go back to the start ({})", shortcuts::label(Action::PlayStop), shortcuts::label(Action::Rewind)));
-                TopKeyView::new(cx, s, TopKey::Record).help("Record: arrives with MIDI input");
+                TopKeyView::new(cx, s, TopKey::Record).help(help_words::RECORD);
                 TopKeyView::new(cx, s, TopKey::Loop).help("Loop: plays the song between the loop brace's ends (the ruler)");
             })
             .class("key-group");
@@ -3191,8 +3212,9 @@ fn top_bar(cx: &mut Context, s: Signals) {
         .class("bar-group");
         Element::new(cx).class("bar-spacer");
         HStack::new(cx, |cx| {
-            DisplayWell::new(cx, s).help("Display: time, position, selection start and length, tempo · drag or wheel the BPM (Shift: finer) · double-click it to type");
-            TopKeyView::new(cx, s, TopKey::Tap).help(format!("Tap tempo ({}): the average of the last four taps · taps more than 2 s apart start over", shortcuts::label(Action::Tap)));
+            // Each cell explains itself (CB-06): `DisplayWell::help_at`.
+            DisplayWell::new(cx, s).on_hover_out(|cx| cx.emit(AppEvent::HoverHelp(String::new())));
+            TopKeyView::new(cx, s, TopKey::Tap).help(help_words::tap());
         })
         .class("bar-group");
         Element::new(cx).class("bar-spacer");
@@ -3201,10 +3223,10 @@ fn top_bar(cx: &mut Context, s: Signals) {
                 .width(s.bar_fit.map(|f| Pixels(f.spectrum)))
                 .display(s.bar_fit.map(|f| if f.spectrum > 0.0 { Display::Flex } else { Display::None }))
                 .height(Pixels(WELL_H))
-                .help("Spectrum of the mix · right-click for its styles");
+                .help(help_words::SPECTRUM);
             CpuMem::new(cx, s)
                 .display(s.bar_fit.map(|f| if f.cpu_mem { Display::Flex } else { Display::None }))
-                .help("CPU: the sound engine's time per buffer, as a share of it (OFF: no output running) · MEM: this app's private memory");
+                .help(help_words::CPU_MEM);
         })
         .class("bar-group");
     })

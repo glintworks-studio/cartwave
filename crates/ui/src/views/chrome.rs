@@ -982,20 +982,26 @@ fn inside(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
     x >= r.0 && x < r.0 + r.2 && y >= r.1 - 2.0 && y < r.1 + r.3 + 2.0
 }
 
-/// The hover-help line for a point in a row (polish 2 §6.5).
-pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32) -> &'static str {
+/// The hover-help line for a point in a row (polish 2 §6.5). `channel`:
+/// the console channel a locked track plays on (its fader says the export
+/// plays it at 0 dB). The row's line is the last one sent on a move, so it
+/// covers its child views too (the fader's clip mark at its top).
+pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32, channel: Option<usize>) -> String {
+    use crate::help_words as w;
     if y >= h + 1.0 - ROW_EDGE_GRAB {
-        "Track height: drag the row's bottom edge · Alt+wheel over a track"
+        "Track height: drag the row's bottom edge · Alt+wheel over a track".into()
+    } else if x >= l.col_b() && x < l.col_b() + COL_B_W && y < CLIP_HIT_H {
+        VolumeFader::CLIP_HELP.into()
     } else if inside(db_value_rect(l, h), x, y) || (x >= l.col_b() && x < l.col_b() + COL_B_W) {
-        VolumeFader::HELP
+        channel.map_or_else(|| VolumeFader::HELP.into(), w::channel_volume)
     } else if inside(pan_value_rect(l), x, y) || (x >= l.col_a() - PanSlider::PAD && x < l.col_a() + COL_A_W + PanSlider::PAD && (row::PAN_WELL_Y - 6.0..row::PAN_WELL_Y + 10.0).contains(&y)) {
-        PanSlider::HELP
+        PanSlider::HELP.into()
     } else if (row::KEYS_Y..row::KEYS_Y + KEY_SIZE).contains(&y) && x >= l.col_a() && x < l.col_a() + KEY_SIZE {
-        "Mute this track"
+        w::MUTE.into()
     } else if (row::KEYS_Y..row::KEYS_Y + KEY_SIZE).contains(&y) && x >= l.col_a() + KEY_SIZE + row::KEY_GAP && x < l.col_a() + 2.0 * KEY_SIZE + row::KEY_GAP {
-        if crate::shortcuts::MACOS { "Solo this track only · Cmd-click to solo several" } else { "Solo this track only · Ctrl-click to solo several" }
+        w::solo().into()
     } else {
-        "Track: click to select · double-click the name to rename · right-click for its menu"
+        "Track: click to select · double-click the name to rename · right-click for its menu".into()
     }
 }
 
@@ -1260,7 +1266,12 @@ impl View for TrackRow {
                         self.edge_hover = false;
                         cx.emit(WindowEvent::SetCursor(CursorIcon::Default));
                     }
-                    cx.emit(AppEvent::HoverHelp(String::new()));
+                    // Into one of its own controls (M, S, pan, fader) the
+                    // row still explains them: keep the line.
+                    let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+                    if !cx.bounds().contains_point(mx, my) {
+                        cx.emit(AppEvent::HoverHelp(String::new()));
+                    }
                     cx.needs_redraw();
                 }
                 WindowEvent::MouseMove(_, _) if self.press.is_some_and(|p| !p.1) => {
@@ -1305,7 +1316,10 @@ impl View for TrackRow {
                     }
                     let (x, y) = local_mouse(cx);
                     let l = self.s.header.get_untracked();
-                    cx.emit(AppEvent::HoverHelp(row_help(&l, self.row_h(), x, y).into()));
+                    let target = self.s.target.get_untracked();
+                    let (channel, voice, console) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or((None, chip::voice::VoiceKind::Pulse, None), |t| (t.channel, t.voice, a.console(t, target))));
+                    let help = if self.badge_hover { crate::help_words::badge(channel, voice) } else { row_help(&l, self.row_h(), x, y, console) };
+                    cx.emit(AppEvent::HoverHelp(help));
                 }
                 // §4.2: drag a track's bottom edge to change its height (one undo step).
                 WindowEvent::MouseDown(MouseButton::Left) if self.on_edge(cx) => {
@@ -1668,10 +1682,10 @@ pub struct VolumeFader {
 pub const MAIN: usize = usize::MAX;
 
 impl VolumeFader {
-    pub const HELP: &'static str = "Volume: drag to change · double-click the value to type it in dB";
-    pub const CLIP_HELP: &'static str = "Clip: lights white when the track goes over 0 dBFS and stays lit · click to reset";
-    pub const MAIN_CLIP_HELP: &'static str = "Clip: lights white when the output goes over 0 dBFS and stays lit · click to reset (with PEAK)";
-    pub const MAIN_HELP: &'static str = "Main: the gain after the whole mix, −inf … +6 dB (drag or wheel); it works on every track";
+    pub const HELP: &'static str = crate::help_words::VOLUME;
+    pub const CLIP_HELP: &'static str = crate::help_words::CLIP_MARK;
+    pub const MAIN_CLIP_HELP: &'static str = crate::help_words::MAIN_CLIP_MARK;
+    pub const MAIN_HELP: &'static str = crate::help_words::MAIN_VOLUME;
     /// dB per wheel notch.
     const WHEEL_DB: f32 = 1.0;
 
@@ -1821,7 +1835,11 @@ impl View for VolumeFader {
             }
             WindowEvent::MouseEnter => {
                 self.hover = true;
-                cx.emit(AppEvent::HoverHelp(if self.lane == MAIN { Self::MAIN_HELP } else { Self::HELP }.into()));
+                cx.emit(AppEvent::HoverHelp(match lock {
+                    Some(c) => crate::help_words::channel_volume(c),
+                    None if self.lane == MAIN => Self::MAIN_HELP.into(),
+                    None => Self::HELP.into(),
+                }));
                 cx.needs_redraw();
             }
             WindowEvent::MouseLeave => {
@@ -1887,8 +1905,7 @@ pub struct PanSlider {
 }
 
 impl PanSlider {
-    pub const HELP: &'static str =
-        "Pan: drag to change · double-click the value to type it (C, 25L, 30R)";
+    pub const HELP: &'static str = crate::help_words::PAN;
     pub const PAD: f32 = 4.0;
 
     pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {

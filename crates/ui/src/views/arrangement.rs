@@ -1671,7 +1671,7 @@ impl View for TracksCell {
                 let help = if b.rows.is_empty() {
                     "Tracks · no hardware target: every track is a studio track (File > Project Settings…)".to_string()
                 } else {
-                    format!("Channel budget ({}): {}{}", chip.label(), b.text(false), if b.over() { " · over budget" } else { "" })
+                    crate::help_words::budget(chip.label(), &b.text(false), b.over())
                 };
                 cx.emit(crate::AppEvent::HoverHelp(help));
             }

@@ -135,12 +135,13 @@ impl View for MainHeader {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
-            WindowEvent::MouseMove(..) => {
+            // Over its fader the fader explains itself (Main volume).
+            WindowEvent::MouseMove(..) if cx.hovered() == cx.current() => {
                 let (x, y) = local(cx);
                 let r = self.peak_rect();
                 let on = x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
                 cx.emit(AppEvent::HoverHelp(
-                    if on { "PEAK: the Main track's sample peak since the last reset (held) · click to reset" } else { "Main: everything you hear, after the master gain · the output device is in Settings > Audio" }.into(),
+                    if on { crate::help_words::MAIN_PEAK } else { crate::help_words::MAIN }.into(),
                 ));
             }
             WindowEvent::MouseDown(MouseButton::Left) => {
@@ -151,7 +152,8 @@ impl View for MainHeader {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseLeave => cx.emit(AppEvent::HoverHelp(String::new())),
+            // Into its fader: the fader's line stays.
+            WindowEvent::MouseLeave if !cx.bounds().contains_point(cx.mouse().cursor_x, cx.mouse().cursor_y) => cx.emit(AppEvent::HoverHelp(String::new())),
             _ => {}
         });
     }
