@@ -8,6 +8,8 @@
 use vizia::prelude::*;
 use crate::HelpExt;
 
+use super::dialog;
+
 use crate::file::Settings;
 use crate::notes::Grid;
 use crate::state::{Snap, Target};
@@ -26,6 +28,13 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     pub const ALL: [SettingsTab; 6] = [Self::Audio, Self::Display, Self::LookAndFeel, Self::Editing, Self::Files, Self::Warnings];
+
+    /// The next tab (or the previous), wrapping round (Ctrl+Tab, DG-11).
+    pub fn step(self, forward: bool) -> SettingsTab {
+        let n = Self::ALL.len();
+        let i = Self::ALL.iter().position(|&t| t == self).unwrap_or(0);
+        Self::ALL[if forward { (i + 1) % n } else { (i + n - 1) % n }]
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -104,11 +113,17 @@ fn row(cx: &mut Context, label: &str, content: impl FnOnce(&mut Context)) {
 
 fn choice(cx: &mut Context, text: impl Into<String>, on: bool, enabled: bool, ev: impl Fn() -> AppEvent + Send + Sync + 'static) {
     let text = text.into();
-    Button::new(cx, move |cx| Label::new(cx, text.clone()))
+    let b = Button::new(cx, move |cx| Label::new(cx, text.clone()))
         .class("btn")
         .toggle_class("checked", on)
         .disabled(!enabled)
         .on_press(move |cx| cx.emit(ev()));
+    dialog::place(b);
+}
+
+/// A Settings tab's place in the panel's focus order: after Close (0).
+pub fn tab_place(t: SettingsTab) -> u32 {
+    1 + SettingsTab::ALL.iter().position(|&x| x == t).unwrap_or(0) as u32
 }
 
 fn note(cx: &mut Context, text: impl Into<String>) {
@@ -123,12 +138,15 @@ pub fn build(cx: &mut Context, s: Signals) {
     let open = Memo::new(move |_| s.modal.get().is_some());
     Binding::new(cx, open, move |cx| {
         if !open.get() {
+            dialog::closed();
             return;
         }
         Backdrop::new(cx, AppEvent::CloseModal).class("modal-backdrop").position_type(PositionType::Absolute).width(Stretch(1.0)).height(Stretch(1.0));
         Binding::new(cx, s.modal, move |cx| {
             let Some(m) = s.modal.get() else { return };
-            VStack::new(cx, |cx| {
+            dialog::begin();
+            let panel = VStack::new(cx, |cx| {
+                dialog::Keys.build(cx);
                 let title = match m {
                     Modal::Settings(_) => "SETTINGS",
                     Modal::ProjectSettings => "PROJECT SETTINGS",
@@ -138,7 +156,8 @@ pub fn build(cx: &mut Context, s: Signals) {
                 HStack::new(cx, |cx| {
                     Label::new(cx, title).class("section-title");
                     Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
-                    Button::new(cx, |cx| Label::new(cx, "Close")).class("btn").on_press(|cx| cx.emit(AppEvent::CloseModal));
+                    // The panel's one white default button (DG-09): Enter presses it.
+                    dialog::default_button(cx, "Close", Some(|cx| cx.emit(AppEvent::CloseModal))).help("Close (Esc or Enter).");
                 })
                 .class("modal-head");
                 match m {
@@ -154,6 +173,7 @@ pub fn build(cx: &mut Context, s: Signals) {
             .left(Stretch(1.0))
             .right(Stretch(1.0))
             .top(Pixels(crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
+            dialog::frame(panel);
         });
     });
 }
@@ -167,6 +187,7 @@ fn settings(cx: &mut Context, s: Signals, tab: SettingsTab) {
     .class("modal-tabs");
     Element::new(cx).class("modal-rule");
     Binding::new(cx, s.settings, move |cx| {
+        dialog::scope(dialog::ROWS);
         let st = s.settings.get();
         match tab {
             SettingsTab::Audio => audio(cx, s, &st),
@@ -184,6 +205,7 @@ fn audio(cx: &mut Context, s: Signals, st: &Settings) {
     Binding::new(cx, s.audio_devices, {
         let dev = st.audio_device.clone();
         move |cx| {
+            dialog::scope(2 * dialog::ROWS);
             let devices = s.audio_devices.get();
             row(cx, "Output device", |cx| {
                 VStack::new(cx, |cx| {
@@ -395,6 +417,7 @@ fn warnings(cx: &mut Context, st: &Settings) {
 
 fn project_settings(cx: &mut Context, s: Signals) {
     Binding::new(cx, s.target, move |cx| {
+        dialog::scope(dialog::ROWS);
         let chip = s.target.get();
         row(cx, "Hardware target", |cx| {
             for p in Target::ALL {
@@ -427,6 +450,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
         }
     });
     Binding::new(cx, s.filter_state, move |cx| {
+        dialog::scope(2 * dialog::ROWS);
         let (mode, auto) = s.filter_state.get();
         row(cx, "Output filter", |cx| {
             let follows = format!("Follow the target ({})", filter_name(crate::tracks::default_filter(s.target.get_untracked())));
@@ -437,6 +461,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
         });
     });
     Binding::new(cx, s.project_format, move |cx| {
+        dialog::scope(3 * dialog::ROWS);
         let (rate, bits) = s.project_format.get();
         row(cx, "Sample rate", |cx| {
             for r in crate::file::PROJECT_RATES {
@@ -531,5 +556,20 @@ impl View for Backdrop {
             WindowEvent::MouseScroll(..) | WindowEvent::MouseUp(_) | WindowEvent::MouseDoubleClick(_) => meta.consume(),
             _ => {}
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ctrl_tab_walks_the_settings_tabs_round_and_lands_on_the_tab_button() {
+        assert_eq!(SettingsTab::Audio.step(true), SettingsTab::Display);
+        assert_eq!(SettingsTab::Warnings.step(true), SettingsTab::Audio);
+        assert_eq!(SettingsTab::Audio.step(false), SettingsTab::Warnings);
+        // Close is place 0; the tabs follow it in reading order.
+        assert_eq!(tab_place(SettingsTab::Audio), 1);
+        assert_eq!(tab_place(SettingsTab::Warnings), 6);
     }
 }

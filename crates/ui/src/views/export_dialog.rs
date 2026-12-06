@@ -270,11 +270,12 @@ fn choice(cx: &mut Context, d: &ExportDialog, text: &str, p: Pick, enabled: bool
         None
     };
     let button = move |cx: &mut Context| {
-        Button::new(cx, move |cx| Label::new(cx, text.clone()))
+        let b = Button::new(cx, move |cx| Label::new(cx, text.clone()))
             .class("btn")
             .toggle_class("checked", on)
             .disabled(!enabled)
             .on_press(move |cx| cx.emit(AppEvent::ExportPick(p)));
+        super::dialog::place(b);
     };
     match why {
         // On a wrapper: a disabled button is never hovered.
@@ -289,6 +290,7 @@ pub fn build(cx: &mut Context, s: Signals) {
     let open = Memo::new(move |_| s.export_dlg.get().is_some());
     Binding::new(cx, open, move |cx| {
         if !open.get() {
+            super::dialog::closed();
             return;
         }
         super::modal::Backdrop::new(cx, AppEvent::ExportClose)
@@ -300,7 +302,9 @@ pub fn build(cx: &mut Context, s: Signals) {
             let Some(d) = s.export_dlg.get() else { return };
             let busy = d.running.is_some();
             let looping = d.opts.range == Range::Loop;
-            VStack::new(cx, |cx| {
+            super::dialog::begin();
+            let panel = VStack::new(cx, |cx| {
+                super::dialog::Keys.build(cx);
                 Label::new(cx, "EXPORT").class("section-title");
                 row(cx, "Target", |cx| {
                     for t in Target::ALL {
@@ -320,28 +324,27 @@ pub fn build(cx: &mut Context, s: Signals) {
                 let blocked = d.blocked();
                 HStack::new(cx, |cx| {
                     if busy {
-                        Button::new(cx, |cx| Label::new(cx, "Cancel")).class("btn").on_press(|cx| cx.emit(AppEvent::ExportCancel));
+                        let b = Button::new(cx, |cx| Label::new(cx, "Cancel")).class("btn").on_press(|cx| cx.emit(AppEvent::ExportCancel));
+                        super::dialog::place(b);
                     } else {
+                        // Export… is the dialog's one white default button (DG-01): Enter presses it.
                         match blocked.clone() {
                             // On a wrapper: a disabled button is never hovered (E3).
                             Some(why) => {
                                 crate::tip_wrap(cx, |cx| {
-                                    Button::new(cx, |cx| Label::new(cx, "Export…")).class("btn").class("checked").disabled(true);
+                                    super::dialog::default_button(cx, "Export…", None);
                                 })
                                 .help(why);
                             }
                             None => {
-                                Button::new(cx, |cx| Label::new(cx, "Export…"))
-                                    .class("btn")
-                                    .class("checked")
-                                    .on_press(|cx| cx.emit(AppEvent::ExportGo))
-                                    .help("Choose where to save, then export (Enter).");
+                                super::dialog::default_button(cx, "Export…", Some(|cx| cx.emit(AppEvent::ExportGo))).help("Choose where to save, then export (Enter).");
                             }
                         }
-                        Button::new(cx, |cx| Label::new(cx, "Close"))
+                        let b = Button::new(cx, |cx| Label::new(cx, "Close"))
                             .class("btn")
                             .on_press(|cx| cx.emit(AppEvent::ExportClose))
                             .help("Close (Esc). Your choices are kept for next time.");
+                        super::dialog::place(b);
                     }
                 })
                 .gap(Pixels(8.0))
@@ -352,6 +355,7 @@ pub fn build(cx: &mut Context, s: Signals) {
             .left(Stretch(1.0))
             .right(Stretch(1.0))
             .top(Pixels(crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
+            super::dialog::frame(panel);
         });
     });
 }
@@ -408,10 +412,11 @@ fn wav_rows(cx: &mut Context, d: &ExportDialog, busy: bool, looping: bool) {
             row(cx, label, |cx| {
                 for lane in lanes {
                     let t = format!("{} · {}", SHORT_LANE[lane], GROUP_NAMES[d.group_of[lane] as usize]);
-                    Button::new(cx, move |cx| Label::new(cx, t.clone()))
+                    let b = Button::new(cx, move |cx| Label::new(cx, t.clone()))
                         .class("btn")
                         .disabled(busy)
                         .on_press(move |cx| cx.emit(AppEvent::ExportGroup(lane)));
+                    super::dialog::place(b);
                 }
             });
         }

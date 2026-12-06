@@ -4,6 +4,7 @@ pub mod browser;
 pub mod chrome;
 pub mod clip;
 pub mod dial;
+pub mod dialog;
 pub mod export_dialog;
 pub mod gfx;
 pub mod header_layout;

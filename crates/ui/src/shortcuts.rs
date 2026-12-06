@@ -180,6 +180,8 @@ pub enum Action {
     // Dialogs
     CloseDialog,
     ConfirmDialog,
+    NextDialogTab,
+    PrevDialogTab,
     // Help
     GettingStarted,
     // Dev mode only (F-02)
@@ -320,7 +322,10 @@ pub static TABLE: &[Shortcut] = &[
     sc!(TextCut, "text.cut", "Cut text", "Text fields", &[cmd(Code::KeyX)], &[cmd(Code::KeyX)], TEXT),
     sc!(TextPaste, "text.paste", "Paste text", "Text fields", &[cmd(Code::KeyV)], &[cmd(Code::KeyV)], TEXT),
     sc!(CloseDialog, "dialog.close", "Close the dialog", "Dialogs", &[k(Code::Escape)], &[k(Code::Escape)], MODAL),
-    sc!(ConfirmDialog, "dialog.confirm", "Confirm (Export)", "Dialogs", &[k(Code::Enter), k(Code::NumpadEnter)], &[k(Code::Enter), k(Code::NumpadEnter)], MODAL),
+    sc!(ConfirmDialog, "dialog.confirm", "Press the default (white) button", "Dialogs", &[k(Code::Enter), k(Code::NumpadEnter)], &[k(Code::Enter), k(Code::NumpadEnter)], MODAL),
+    // Live 12 manual, Accessibility and Keyboard Navigation: Ctrl+Tab (Win) / Option+Tab (Mac) between the Settings tabs.
+    sc!(NextDialogTab, "dialog.next_tab", "Next Settings tab", "Dialogs", &[cmd(Code::Tab)], &[alt(Code::Tab)], MODAL),
+    sc!(PrevDialogTab, "dialog.prev_tab", "Previous Settings tab", "Dialogs", &[cmd_shift(Code::Tab)], &[alt_shift(Code::Tab)], MODAL),
     sc!(GettingStarted, "help.getting_started", "Getting Started", "Help", &[], &[], APP),
     Shortcut { action: Action::DevStats, id: "dev.stats", name: "Frame-time overlay", group: "Dev mode", win: &[k(Code::F3)], mac: &[k(Code::F3)], ctx: APP, system: false, dev: true },
     Shortcut { action: Action::DevStress, id: "dev.stress", name: "200-clip stress set (replaces the song)", group: "Dev mode", win: &[k(Code::F4)], mac: &[k(Code::F4)], ctx: APP, system: false, dev: true },
@@ -546,6 +551,12 @@ mod tests {
             assert_eq!(lookup(Code::KeyU, &ctrl, Ctx::Arrangement), None);
             assert_eq!(lookup(Code::KeyS, &ctrl, Ctx::Modal), None);
             assert_eq!(lookup(Code::Escape, &none, Ctx::Modal), Some(Action::CloseDialog));
+            // BASICS DG-02/DG-10/DG-11: Enter presses the default button; Ctrl+Tab and Ctrl+Shift+Tab change Settings tabs.
+            assert_eq!(lookup(Code::Enter, &none, Ctx::Modal), Some(Action::ConfirmDialog));
+            assert_eq!(lookup(Code::Tab, &ctrl, Ctx::Modal), Some(Action::NextDialogTab));
+            assert_eq!(lookup(Code::Tab, &(ctrl | Modifiers::SHIFT), Ctx::Modal), Some(Action::PrevDialogTab));
+            assert_eq!(lookup(Code::Tab, &none, Ctx::Modal), None, "plain Tab moves the focus (the toolkit's)");
+            assert_eq!(lookup(Code::Tab, &ctrl, Ctx::Arrangement), None);
             // Alt+F4 is the system's.
             assert_eq!(lookup(Code::F4, &Modifiers::ALT, Ctx::Arrangement), None);
         }

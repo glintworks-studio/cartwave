@@ -606,6 +606,8 @@ pub enum AppEvent {
     MenuCmd(menus::Cmd),
     /// A keyboard action (keys and menu items run the same code).
     Run(Action),
+    /// A key pressed in a dialog (views::dialog::Keys): its action in the dialog context.
+    DialogAction(Action),
     OpenModal(Modal),
     CloseModal,
     SetSetting(Set),
@@ -981,6 +983,10 @@ impl Model for AppState {
             AppEvent::MenuCmd(c) => self.run_menu_cmd(cx, *c),
             AppEvent::Run(a) => {
                 self.run_action(cx, *a, true);
+            }
+            // A key in a dialog (views::dialog::Keys), as the key handler below would run it.
+            AppEvent::DialogAction(a) => {
+                self.run_action(cx, *a, false);
             }
             AppEvent::OpenModal(m) => self.open_modal(*m),
             AppEvent::CloseModal => self.s.modal.set(None),
@@ -1381,9 +1387,16 @@ impl Model for AppState {
                     }
                 }
                 if ctx == Ctx::Modal {
+                    // Tab moved the focus inside the dialog: from now on it shows its ring (DG-04).
+                    if *code == Code::Tab {
+                        views::dialog::ring(true);
+                    }
                     meta.consume();
                 }
             } else {
+                if let WindowEvent::MouseDown(_) = we {
+                    views::dialog::ring(false);
+                }
                 self.draw_key(we, Ctx::Arrangement, cx.modifiers());
             }
         });
@@ -4750,12 +4763,29 @@ impl AppState {
                     self.s.time_sel.set(None);
                 }
             }
-            // Enter in the export dialog exports (E2).
+            // Enter presses the open dialog's one white default button (E2,
+            // BASICS DG-02/DG-10): Export… in Export, Close in the panels and the
+            // checker's report. When that button has the focus the toolkit presses
+            // it on key-up; otherwise the focus moves to it first, so the focused
+            // button isn't pressed as well.
             Action::ConfirmDialog => {
-                if self.s.modal.with_untracked(|m| m.is_none()) && self.s.export_dlg.with_untracked(|d| d.is_some()) {
+                if !self.s.dialog_open() || views::dialog::enter(cx) {
+                    return true;
+                }
+                if self.s.modal.with_untracked(|m| m.is_some()) {
+                    self.s.modal.set(None);
+                } else if self.s.report_open.get_untracked() {
+                    self.s.report_open.set(false);
+                } else if self.s.export_dlg.with_untracked(|d| d.as_ref().is_some_and(|d| d.blocked().is_none())) {
                     self.export_go();
-                } else {
-                    return false;
+                }
+            }
+            // Settings: Ctrl+Tab / Ctrl+Shift+Tab (Option on macOS) change tabs (DG-11).
+            Action::NextDialogTab | Action::PrevDialogTab => {
+                if let Some(Modal::Settings(tab)) = self.s.modal.get_untracked() {
+                    let t = tab.step(a == Action::NextDialogTab);
+                    self.open_modal(Modal::Settings(t));
+                    views::dialog::want(views::modal::tab_place(t));
                 }
             }
             Action::Shorten | Action::Lengthen | Action::PrevNote | Action::NextNote => return false,
