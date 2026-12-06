@@ -832,6 +832,8 @@ impl PianoRoll {
                     let m = self.map(cx, lane, &p);
                     let t = Self::snap(cx, p.grid, m.tick_at(press.0)).clamp(0, clip_len as i64);
                     cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
+                    // The next paste lands here (PR-47).
+                    self.s.piano.update(|p| p.paste_at = Some((t as u32).min(clip_len.saturating_sub(1))));
                 }
             }
             Drag::Ruler { moved: true, .. } => self.dev_scroll(-1.0),

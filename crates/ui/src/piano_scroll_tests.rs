@@ -544,6 +544,27 @@ fn time_in_its_own_process() {
         app.window(WindowEvent::MouseUp(MouseButton::Left));
         let playhead2 = app.state(|s| s.s.transport.with_untracked(|t| t.playhead_ticks));
         assert_ne!(playhead2, playhead0, "{scale}: a click places the playhead");
+        // PR-47: copy the selected notes, click the ruler, paste: they land
+        // at the click (not after the selection).
+        let first = app.state(|s| {
+            let id = s.s.piano.with_untracked(|p| p.clip.unwrap());
+            s.s.arrangement.with_untracked(|a| a.clip(id).and_then(|c| c.audible_notes().min_by_key(|n| n.start).map(|n| n.id)))
+        });
+        app.state(|s| s.s.piano.update(|p| p.sel = vec![first.unwrap()]));
+        app.cmd(Action::Copy);
+        let at = app.state(|s| s.s.transport.with_untracked(|t| t.playhead_ticks)) as u32;
+        let before = app.state(|s| s.s.piano.with_untracked(|p| p.paste_at));
+        assert!(before.is_some(), "{scale}: the ruler click set the paste point");
+        app.cmd(Action::Paste);
+        let pasted = app.state(|s| {
+            let p = s.s.piano.get_untracked();
+            s.s.arrangement.with_untracked(|a| a.clip(p.clip.unwrap()).map(|c| (c.start_ticks, c.notes.iter().filter(|n| p.sel.contains(&n.id)).map(|n| n.start).min())))
+        });
+        let (cs, start) = pasted.unwrap();
+        assert_eq!(start, Some(at - cs), "{scale}: pasted at the ruler click");
+        app.send(AppEvent::Run(Action::Undo));
+        app.state(|s| s.s.piano.update(|p| p.sel.clear()));
+
         // A double-click fits the clip (nothing selected): a second press at
         // the same place in time (the toolkit makes it the double-click).
         app.window(WindowEvent::MouseDown(MouseButton::Left));

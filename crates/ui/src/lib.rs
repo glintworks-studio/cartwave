@@ -3937,6 +3937,7 @@ impl AppState {
             if p.clip != Some(id) && p.last_clip != Some(id) {
                 p.sel.clear();
                 p.scroll_ticks = 0.0;
+                p.paste_at = None;
             }
             p.sel.retain(|n| alive.contains(n));
             p.last_clip = Some(id);
@@ -4259,7 +4260,9 @@ impl AppState {
             let Some(c) = a.clip_mut(id) else { return };
             let kind = RowKind::for_lane(chan.0);
             let rel = playhead - c.start_ticks as f64;
-            let at = if let Some((_, end)) = notes::span(&c.notes, &p.sel) {
+            let at = if let Some(at) = p.paste_at {
+                at
+            } else if let Some((_, end)) = notes::span(&c.notes, &p.sel) {
                 end
             } else if rel >= 0.0 && rel < c.len_ticks as f64 {
                 rel as u32
@@ -4274,7 +4277,11 @@ impl AppState {
             c.next_note_id = next;
         });
         if !new.is_empty() {
-            self.s.piano.update(|p| p.sel = new);
+            // Used once: the next paste follows the pasted notes.
+            self.s.piano.update(|p| {
+                p.sel = new;
+                p.paste_at = None;
+            });
             self.commit();
         }
     }

@@ -2477,6 +2477,10 @@ pub struct PianoState {
     /// Rows scrolled down from the highest row shown (the channel's highest
     /// playable note, or a higher note of the clip).
     pub top: f32,
+    /// Where a click in the piano roll's ruler put the insert point (tick
+    /// in the clip): the next paste lands there (BA2, PR-47; Live pastes at
+    /// the insert marker).
+    pub paste_at: Option<u32>,
     /// The clip shown last (kept while the piano roll is closed): reopening
     /// it keeps its note selection (BA2, PR-60).
     pub last_clip: Option<u32>,
@@ -2511,6 +2515,7 @@ impl Default for PianoState {
             top: 0.0,
             centre_row: None,
             last_clip: None,
+            paste_at: None,
             width_px: 800.0,
             hover: String::new(),
             lane_volume: 12,
