@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>6 · Start from a MIDI file</title></head><body>
+<template id="over">
+<div class="shade"></div>
+<div class="modal" style="left:240px;top:96px;width:960px">
+  <div class="mtitle">Start from a MIDI file: my-song.mid</div>
+  <p class="msub">A new NES project. This file has 7 parts; the NES has 5 voices. Each part gets the voice that suits it best.</p>
+  <div class="rule"></div>
+  <div style="display:grid;grid-template-columns:200px 96px 160px 1fr;column-gap:16px;row-gap:12px;align-items:center;font-size:13px">
+    <span class="lbl">IN THE FILE</span><span class="lbl">NOTES</span><span class="lbl">BECOMES</span><span class="lbl">PLAYS ON THE NES</span>
+<span class="hi" style="font-weight:600">Lead</span><span class="small">412</span><span class="hi">Melody</span><span class="hi">Pulse 1</span>
+<span class="hi" style="font-weight:600">Counter melody</span><span class="small">288</span><span class="hi">Harmony</span><span class="hi">Pulse 2</span>
+<span class="hi" style="font-weight:600">Bass</span><span class="small">256</span><span class="hi">Bass</span><span class="hi">Triangle</span>
+<span class="hi" style="font-weight:600">Drum kit</span><span class="small">640</span><span class="hi">Drums</span><span class="hi">Noise</span>
+<span class="hi" style="font-weight:600">Kick and snare</span><span class="small">128</span><span class="hi">Samples</span><span class="hi">Samples</span>
+    <span class="hi" style="font-weight:600">Piano chords</span><span class="small">196</span><span class="hi">Chords</span>
+    <span style="display:flex;gap:8px;align-items:center"><span class="btn small" style="width:320px;justify-content:space-between"><span class="amber">Studio only: no free voice</span><span>▾</span></span></span>
+    <span class="hi" style="font-weight:600">Strings</span><span class="small">88</span><span class="hi">Pad</span>
+    <span style="display:flex;gap:8px;align-items:center"><span class="btn small" style="width:320px;justify-content:space-between"><span class="amber">Studio only: no free voice</span><span>▾</span></span></span>
+  </div>
+  <div class="modal" style="position:absolute;left:520px;top:322px;width:400px;padding:4px 0;font-size:13px">
+    <div style="padding:4px 12px" class="hi">Studio only: no free voice</div>
+    <div style="padding:4px 12px;color:#808080;font-size:12px">You hear it in Studio; the NES leaves it out.</div>
+    <div style="height:1px;background:#232323;margin:4px 0"></div>
+    <div style="padding:4px 12px;background:#2A2A2A" class="hi">Take Pulse 2 from Harmony</div>
+    <div style="padding:4px 12px;color:#808080;font-size:12px">Harmony becomes Studio only.</div>
+    <div style="padding:4px 12px" class="hi">Share Pulse 2 with Harmony</div>
+    <div style="padding:4px 12px;color:#808080;font-size:12px">Plays where Harmony rests; Harmony wins where both play.</div>
+  </div>
+  <div class="rule" style="margin-top:168px"></div>
+  <p class="small" style="margin:0 0 12px">Every note comes in as written. Chords on one voice are kept and marked, and the fix list offers a fix. You can change any part's voice later in its header.</p>
+  <div style="display:flex;gap:8px"><div class="btn">Back</div><div style="flex:1"></div><div class="btn">Cancel</div><div class="btn primary">Create</div></div>
+</div>
+<div class="callout" style="left:1208px;top:420px;width:224px">"Share" is a proposal (owner question 3): it needs the engine to play two parts on one voice. Without it, the menu has the first two items only.</div>
+</template>
+<script>window.SCREEN = { mode: 'studio', tracks: [], statusL: '' };</script>
+<script src="kit.js"></script></body></html>

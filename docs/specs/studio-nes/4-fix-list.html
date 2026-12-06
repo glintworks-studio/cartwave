@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="kit.css"><title>4 · The fix list</title></head><body>
+<template id="over">
+<div class="banner"><svg width="14" height="13" viewBox="0 0 10 9"><path d="M5 0.5L9.5 8.5H0.5z" fill="#F0A23A"/></svg>
+  <div class="t">You're hearing your song the way a real NES plays it. <span>3 things sound different from Studio.</span></div>
+  <div class="btn checked">Show me</div></div>
+<div class="modal" style="right:16px;top:172px;width:640px;padding:16px">
+  <div class="mtitle">3 things sound different on the NES</div>
+  <p class="msub">Listen to a fix first. Nothing changes until you apply it.</p>
+  <div class="rule"></div>
+  <div style="display:flex;flex-direction:column;gap:12px">
+    <div class="opt" style="flex-direction:column;gap:8px;background:#121212">
+      <div style="display:flex;width:100%;align-items:center"><span class="amber" style="font-weight:700;width:120px">Melody</span><span class="small">bar 3</span></div>
+      <div class="hi">A chord of 3 notes. The NES plays one note at a time on a part.</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap" class="small">
+        <span style="display:flex;gap:8px;align-items:center" class="hi"><span class="radio on" style="margin:0"></span>Keep the top note</span>
+        <span style="display:flex;gap:8px;align-items:center"><span class="radio" style="margin:0"></span>Keep the bottom note</span>
+        <span style="display:flex;gap:8px;align-items:center"><span class="radio" style="margin:0"></span>Play it as a fast arpeggio (the notes take turns)</span>
+      </div>
+      <div style="display:flex;gap:8px;width:100%;align-items:center"><div class="btn small">▶ Listen</div><div class="btn small">Apply</div><div style="flex:1"></div><span class="small">Melodies keep the top note</span></div>
+    </div>
+    <div class="opt" style="flex-direction:column;gap:8px;background:#121212">
+      <div style="display:flex;width:100%;align-items:center"><span class="amber" style="font-weight:700;width:120px">Harmony</span><span class="small">8 chords, bars 1 to 8</span></div>
+      <div class="hi">Chords. The NES plays one note at a time on a part.</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap" class="small">
+        <span style="display:flex;gap:8px;align-items:center"><span class="radio" style="margin:0"></span>Keep the top note</span>
+        <span style="display:flex;gap:8px;align-items:center"><span class="radio" style="margin:0"></span>Keep the bottom note</span>
+        <span style="display:flex;gap:8px;align-items:center" class="hi"><span class="radio on" style="margin:0"></span>Play them as fast arpeggios (the notes take turns)</span>
+      </div>
+      <div style="display:flex;gap:8px;width:100%;align-items:center"><div class="btn small checked">■ Stop</div><div class="btn small">Apply</div><div style="flex:1"></div><span class="small">Pads and harmonies play arpeggios</span></div>
+    </div>
+    <div class="opt" style="flex-direction:column;gap:8px;background:#121212">
+      <div style="display:flex;width:100%;align-items:center"><span class="amber" style="font-weight:700;width:120px">Harmony</span><span class="small">the sound</span></div>
+      <div class="hi">A wide sound (3 voices per note). The NES plays one voice.</div>
+      <div style="display:flex;gap:16px" class="small"><span style="display:flex;gap:8px;align-items:center" class="hi"><span class="radio on" style="margin:0"></span>Play one voice</span></div>
+      <div style="display:flex;gap:8px;width:100%;align-items:center"><div class="btn small">▶ Listen</div><div class="btn small">Apply</div></div>
+    </div>
+  </div>
+  <div class="rule"></div>
+  <div style="display:flex;gap:8px;align-items:center"><span class="small" style="flex:1">Every fix keeps a copy of your original part. Go back to it anytime (right-click the part).</span><div class="btn">Close</div><div class="btn primary">Apply all 3</div></div>
+</div>
+<div class="callout" style="left:316px;top:600px;width:380px">"Listen" plays the fixed version from the spot, looped, until Stop; nothing is saved or changed until Apply. Each choice starts at the default for the part's role: melody, top note; bass, bottom note; harmony and pads, arpeggio. Apply and Apply all are one undo step each.</div>
+</template>
+<script src="song.js"></script>
+<script>const T = SONG('console');
+T[0].warn = 1; T[0].tag = [2.3, 'Chord: the NES plays 1 note', 44];
+T[1].warn = 1; T[1].sound = 'Soft Square Pad · Wide';
+window.SCREEN = { mode: 'console', banner: 1, tracks: T, statusR: 'Listening to the fix: Harmony as fast arpeggios. Nothing has changed yet.' };</script>
+<script src="kit.js"></script></body></html>
