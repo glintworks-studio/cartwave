@@ -464,10 +464,6 @@ pub mod dark_layout {
     }
 }
 
-#[cfg(all(windows, feature = "menus"))]
-#[path = "menus_dark.rs"]
-mod dark;
-
 #[cfg(feature = "menus")]
 pub use native::NativeMenus;
 
@@ -567,30 +563,14 @@ mod native {
             me
         }
 
-        /// Windows: attaches the bar to the main window's HWND, and the
-        /// owner-draw hook for the dark dropdowns (`dark`; it does nothing
-        /// while Dark menus is off).
+        /// Windows: attaches the native menu bar to the main window's HWND
+        /// (the system's own look; dark menus removed, d-2026-12-06-17).
         #[cfg(target_os = "windows")]
         pub fn attach_hwnd(&self, hwnd: isize) -> Result<(), String> {
             // SAFETY: `hwnd` is the live main window; the menu (owned by the
             // app model) outlives it.
-            unsafe { self.menu.init_for_hwnd_with_theme(hwnd, muda::MenuTheme::Dark) }.map_err(|e| e.to_string())?;
-            // SAFETY: as above; installed after muda's subclass, so it sees
-            // the menu messages first and passes on everything it doesn't own.
-            if !unsafe { super::dark::install(hwnd) } {
-                eprintln!("dark menus: SetWindowSubclass failed; dropdowns stay light");
-            }
+            unsafe { self.menu.init_for_hwnd(hwnd) }.map_err(|e| e.to_string())?;
             Ok(())
-        }
-
-        /// Settings > Display > Dark menus. Windows: applies the next time a
-        /// dropdown opens (each popup is re-flagged as it opens). Elsewhere
-        /// nothing (macOS draws its own menus).
-        pub fn set_dark(&self, on: bool) {
-            #[cfg(target_os = "windows")]
-            super::dark::set_enabled(on);
-            #[cfg(not(target_os = "windows"))]
-            let _ = on;
         }
 
         /// macOS: the app's menu bar, replacing winit's default one. Call
