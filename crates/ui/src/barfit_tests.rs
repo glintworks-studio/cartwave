@@ -112,7 +112,10 @@ impl App {
             let e = cx.resolve_entity_identifier(id).unwrap_or_else(|| panic!("no {id}"));
             let b = cx.cache.get_bounds(e);
             if b.w > 0.0 {
-                assert!(b.h > 0.0 && b.y >= 0.0 && b.y + b.h <= 76.0 * scale, "{id} {b:?}");
+                // The control bar's band, below the in-window menu bar on Linux
+                // (menubar::height() is 0 on Windows and macOS): as strict as before.
+                let top = crate::menubar::height() * scale;
+                assert!(b.h > 0.0 && b.y >= top && b.y + b.h <= top + 76.0 * scale, "{id} {b:?}");
                 out.push((id, b.x / scale, (b.x + b.w) / scale));
             }
         }
