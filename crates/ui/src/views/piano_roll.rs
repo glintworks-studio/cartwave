@@ -147,7 +147,7 @@ impl Map {
             None => p.top,
         };
         let vis = (geo.w - geo.grid_x0).max(1.0) as f64 / p.px_per_tick;
-        let max_scroll = (clip_len as f64 + vis * PianoState::END_ROOM - vis).max(0.0);
+        let max_scroll = PianoState::max_scroll_for(clip_len, vis);
         Self { geo, kind, ppt: p.px_per_tick, scroll: p.scroll_ticks, row_h, top: top.clamp(0.0, max_top), max_top, lo, hi, max_scroll, vis }
     }
 
