@@ -784,6 +784,12 @@ impl View for LibraryView {
     }
 
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
+        crate::state_out::note_browser(|| crate::state_out::BrowserProbe {
+            section: self.section.label().to_string(),
+            scroll: self.scroll,
+            rows: self.rows.len(),
+            selected_row: self.sel.as_ref().and_then(|sel| self.rows.iter().position(|r| matches!(r, Row::Item { item, .. } if item == sel))),
+        });
         let b = cx.bounds();
         let s = cx.scale_factor();
         let rect: vg::Rect = b.into();

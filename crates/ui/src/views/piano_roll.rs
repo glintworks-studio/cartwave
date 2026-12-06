@@ -286,6 +286,18 @@ fn wheel(sx: f32, sy: f32, mods: &Modifiers) -> Wheel {
     }
 }
 
+/// The highest and lowest (partly) visible row's pitch in a piano roll of
+/// `w` × `h` logical px showing a track of channel `chan`, as drawn (the
+/// stored scroll clamps to the rows). For `CARTWAVE_STATE_OUT`.
+pub fn visible_pitches(p: &PianoState, w: f32, h: f32, chan: Chan, clip: Option<&Clip>) -> (u8, u8) {
+    let kind = RowKind::for_lane(chan.0);
+    let (notes, len) = clip.map_or((None, 4 * TICKS_PER_BAR), |c| (note_rows(c, kind), c.len_ticks));
+    let m = Map::new(p, Geo::new(w, h, chan), kind, notes, len);
+    let top = m.row_at(m.geo.grid_y0).unwrap_or(kind.rows() - 1);
+    let bottom = m.row_at(m.geo.grid_y1 - 0.01).unwrap_or(0);
+    (kind.pitch_of(top), kind.pitch_of(bottom))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Zone {
     Body,
@@ -1937,5 +1949,27 @@ mod range_tests {
             assert_eq!(r % 4.0, 0.0);
             assert!(r * n as f32 >= h, "{h} {n}: {r}");
         }
+    }
+}
+
+#[cfg(test)]
+mod visible_tests {
+    use super::*;
+
+    #[test]
+    fn visible_pitches_follow_the_scroll_and_clamp_at_the_ends() {
+        // BA2's rows: the channel's playable range (Pulse A1..C8), filled on the 4 px grid.
+        let p = PianoState::default();
+        let (lo, hi) = RowKind::for_lane(0).playable_rows();
+        let (lo_pitch, hi_pitch) = (RowKind::for_lane(0).pitch_of(lo), RowKind::for_lane(0).pitch_of(hi));
+        let (top, bottom) = visible_pitches(&p, 800.0, 400.0, Chan(0), None);
+        assert_eq!(top, hi_pitch, "at the top: the highest playable note");
+        assert!(bottom < top && bottom >= lo_pitch);
+        // Scrolled 10 rows down: both ends move down by 10.
+        let (t2, b2) = visible_pitches(&PianoState { top: 10.0, ..p.clone() }, 800.0, 400.0, Chan(0), None);
+        assert_eq!((t2, b2), (top - 10, bottom - 10));
+        // Past the bottom: clamps so the lowest playable row shows last.
+        let (_, b3) = visible_pitches(&PianoState { top: 500.0, ..p }, 800.0, 400.0, Chan(0), None);
+        assert_eq!(b3, lo_pitch);
     }
 }
