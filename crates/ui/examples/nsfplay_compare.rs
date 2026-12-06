@@ -98,6 +98,20 @@ const GROUP_NOISE_STEPS: f64 = 128.0;
 /// at a different moment in each player (NSFPlay's 6502 writes as PLAY runs).
 const GROUP_PITCH_HALF: usize = 2;
 const GROUP_MAX_HALF: usize = 12;
+/// T53d: the longest run of LFSR steps with the noise muted (bit 0 set): 15
+/// in either mode (a simulation of both feedback taps). A noise note's start
+/// in a render can wait this many steps for its first sounding bit.
+const NOISE_MUTED_RUN: f64 = 15.0;
+/// T53d: a noise note's start is looked for, and its rise measured, over at
+/// least this many LFSR steps after the tick (at least a frame).
+const NOISE_ONSET_STEPS: f64 = 16.0;
+/// T53d (the owner's 2026-12-06 decision d-2026-12-06-13): NSFPlay scales
+/// its triangle/noise/DMC table by 0.95 against NESdev's published mixer
+/// formula (xgm `NES_DMC::InitializeTNDTable`); the comparison undoes it by
+/// default, `NSFPLAY_TND_DB=0` keeps NSFPlay's own. 20 log10(1/0.95) dB.
+fn tnd_undo_db() -> f64 {
+    -20.0 * 0.95f64.log10()
+}
 
 /// The export corpus (crates/ui/tests/engine6502.rs: SONGS, VRC6_SONGS).
 const CORPUS: [&str; 14] = [
@@ -172,7 +186,12 @@ fn ours_through_rconv() -> bool {
 /// folds from above 240 kHz is a few tenths of a percent of a pulse's power.
 /// (Point-sampling ours, `Synth::band_limited` off, loses time at 480 kHz:
 /// tens of cents off; not used.) The editor's own sound is untouched.
-fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
+///
+/// `detune`: the tool's planted pitch fault (T53d, `NSFPLAY_PLANT=<view>:pitch`):
+/// channel `c`'s timer period written one semitone up (`(t + 1) / 2^(1/12)`),
+/// the low byte on each period write, the high bits only when the driver
+/// writes the high register itself (so no extra note starts).
+fn ours(file: &[u8], frames: usize, mask: u8, detune: Option<usize>) -> Vec<f32> {
     let rconv = ours_through_rconv();
     let os = if rconv { OVERSAMPLE } else { 1 };
     let mut pl = ui::nsf::Player::load(file).expect("our player loads the export");
@@ -190,6 +209,7 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
     s.write(0x4015, 0x0F);
     s.write(0x4017, 0x40);
     pl.init().expect("INIT");
+    let mut shadow = [0u8; 2];
     let mut pending: Vec<(u16, u8)> = pl.writes().to_vec();
     pl.play().expect("PLAY");
     pending.extend_from_slice(pl.writes());
@@ -205,7 +225,10 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
             }
             s.run_until(at);
             for &(a, v) in &pending {
-                s.write(a, v);
+                match detune.and_then(|c| detune_write(c, &mut shadow, a, v)) {
+                    Some(ws) => ws.iter().for_each(|&(a, v)| s.write(a, v)),
+                    None => s.write(a, v),
+                }
             }
             pl.play().expect("PLAY");
             pending = pl.writes().to_vec();
@@ -229,6 +252,32 @@ fn ours(file: &[u8], frames: usize, mask: u8) -> Vec<f32> {
             v as f32
         })
         .collect()
+}
+
+/// The planted pitch fault's writes for one driver write (`ours`'s `detune`):
+/// `None` if the write isn't channel `c`'s period. `shadow`: the driver's own
+/// low byte and high register.
+fn detune_write(c: usize, shadow: &mut [u8; 2], a: u16, v: u8) -> Option<Vec<(u16, u8)>> {
+    let (lo, hi, bits) = match c {
+        0 => (0x4002, 0x4003, 7u16),
+        1 => (0x4006, 0x4007, 7),
+        2 => (0x400A, 0x400B, 7),
+        5 => (0x9001, 0x9002, 15),
+        6 => (0xA001, 0xA002, 15),
+        7 => (0xB001, 0xB002, 15),
+        _ => return None,
+    };
+    if a != lo && a != hi {
+        return None;
+    }
+    shadow[(a == hi) as usize] = v;
+    let t = shadow[0] as u16 | ((shadow[1] as u16 & bits) << 8);
+    let d = (((t as f64 + 1.0) / 2f64.powf(1.0 / 12.0)).round() as u16).saturating_sub(1);
+    let mut w = vec![(lo, (d & 0xFF) as u8)];
+    if a == hi {
+        w.push((hi, (v & !(bits as u8)) | ((d >> 8) as u8 & bits as u8)));
+    }
+    Some(w)
 }
 
 fn nsfplay(bin: &Path, nsf: &Path, wav: &Path, frames: usize, mask: u32) -> Result<Vec<f32>, String> {
@@ -442,6 +491,52 @@ fn frame_db(x: &[f64], frames: usize, per: &[Option<f64>]) -> Vec<f64> {
         .collect()
 }
 
+/// The level of `x` over `[a, b)` samples, the window's mean removed (dB).
+fn win_db(x: &[f64], a: f64, b: f64) -> f64 {
+    let (a, b) = ((a.max(0.0) as usize).min(x.len()), (b.max(0.0) as usize).min(x.len()));
+    if b <= a {
+        return -200.0;
+    }
+    let s = &x[a..b];
+    let m = s.iter().sum::<f64>() / s.len() as f64;
+    10.0 * (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len() as f64).max(1e-20).log10()
+}
+
+/// T53d: whether channel registers change audibly at frame `k`'s tick (period,
+/// on, volume, waveform, or a note-start register): NSFPlay's 6502 applies
+/// such a write up to ~0.17 frame after the tick, ours at the tick.
+fn changes(r: &[Reg], k: usize) -> bool {
+    k < r.len() && (r[k].start || (k > 0 && (r[k].period != r[k - 1].period || r[k].on != r[k - 1].on || r[k].vol != r[k - 1].vol || r[k].shape != r[k - 1].shape)))
+}
+
+/// T53d: a pitched frame's level window when its register period is longer
+/// than 0.8 frame (one whole period doesn't fit after 0.2 frame): one whole
+/// period inside the stretch where both renders hold this frame's registers:
+/// from 0.2 frame after the tick as before, unless that period would reach
+/// the next tick that changes the registers; then the period ending at that
+/// tick, if it starts no earlier than this frame's tick and the registers
+/// don't change at this tick. `Some((a, b))`; `None` where neither fits (a
+/// racing frame: its window would hold another frame's registers in one
+/// render and not the other, T53d rule 4).
+/// Frames with shorter periods keep `frame_db`'s window.
+fn long_window(r: &[Reg], k: usize, total: usize) -> Option<Option<(f64, f64)>> {
+    let l = frame_len();
+    let c = r[k];
+    if !(c.on && c.period > 0.8 * l) {
+        return None;
+    }
+    let lo = (k as f64 + 0.2) * l;
+    let next = (k + 1..r.len()).find(|&j| changes(r, j)).map_or(total as f64, |j| j as f64 * l);
+    let p = c.period.round();
+    Some(if lo + p <= next {
+        Some((lo, lo + p))
+    } else if !changes(r, k) && next - p >= k as f64 * l {
+        Some((next - p, next))
+    } else {
+        None
+    })
+}
+
 /// One channel's registers per frame, from the driver's writes (the same
 /// bytes both players run): what the detector expects to hear.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -506,16 +601,21 @@ fn reg_states(driver: &[Vec<(u16, u8)>], c: usize) -> Vec<Reg> {
                 }
                 2 => {
                     let t = r[0x0A] as u16 | ((r[0x0B] as u16 & 7) << 8);
-                    Reg { period: cyc(32.0, t), on: t >= 2, sweep: false, start, vol: 15, shape: 0 }
+                    // A linear counter reload of 0 silences it (T53d).
+                    Reg { period: cyc(32.0, t), on: t >= 2, sweep: false, start, vol: if r[0x08] & 0x7F == 0 { 0 } else { 15 }, shape: 0 }
                 }
                 // The noise's shape: `$400E`'s period index and mode bit.
-                3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: r[0x0E] & 0x8F },
+                // Bit 6 (unused by `$400E`): the envelope is on (T53d), so a
+                // decaying envelope and a constant volume 15 are told apart.
+                3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: (r[0x0E] & 0x8F) | if r[0x0C] & 0x10 == 0 { 0x40 } else { 0 } },
                 4 => Reg { period: 0.0, on: true, sweep: false, start, vol: 15, shape: 0 },
                 _ => {
                     let b = 0x18 + (c - 5) * 4;
                     let t = r[b + 1] as u16 | ((r[b + 2] as u16 & 15) << 8);
                     let on = r[b + 2] & 0x80 != 0;
-                    let vol = if c == 7 { (r[b] & 0x3F).min(15) } else { r[b] & 15 };
+                    // The saw's whole 6-bit rate (T53d: a rate change above 15 is a
+                    // register change too).
+                    let vol = if c == 7 { r[b] & 0x3F } else { r[b] & 15 };
                     Reg { period: cyc(if c == 7 { 14.0 } else { 16.0 }, t), on, sweep: false, start, vol, shape: if c == 7 { 0 } else { r[b] >> 4 } }
                 }
             };
@@ -699,6 +799,57 @@ fn onset_at(x: &[f64], k: usize, level: bool, to: Option<f64>, from: f64, now: f
     None
 }
 
+/// T53d rule 2: a noise note's start judged over the hit. The RMS before frame
+/// `k`'s tick (as `pre_post`) and after it, from 0.25 frame after the tick
+/// over the longer of a frame and `NOISE_ONSET_STEPS` steps of the period
+/// `np` (samples): at slow periods one frame holds a handful of random bits.
+fn noise_rise(x: &[f64], k: usize, np: f64, prev: f64) -> (f64, f64) {
+    let l = frame_len();
+    let tick = k as f64 * l;
+    let at = |s: f64| ((tick + s).max(0.0) as usize).min(x.len());
+    let h = l.max(NOISE_ONSET_STEPS * np);
+    (rms(&x[at(-0.25 * l - noise_before(prev))..at(-0.25 * l)]), rms(&x[at(0.25 * l)..at(0.25 * l + h)]))
+}
+
+/// T53d: the stretch before a noise note's tick that `noise_rise` and
+/// `noise_onset` compare with: the longer of 0.55 frame and
+/// `NOISE_ONSET_STEPS` steps of the period before (`prev`, samples).
+fn noise_before(prev: f64) -> f64 {
+    (0.55 * frame_len()).max(NOISE_ONSET_STEPS * prev)
+}
+
+/// T53d rule 2: where a noise note starts in one render (samples from the
+/// tick): the first sample from a quarter frame before the tick that departs
+/// from the line through the stretch before (0.8 to 0.25 frame before) by
+/// more than halfway to the largest departure over the hit (as `noise_rise`'s
+/// window). The noise's output is two-level, so its first sounding bit
+/// crosses halfway at once; that bit comes after a random run of muted steps
+/// (up to `NOISE_MUTED_RUN`). `None` where the hit departs no further than
+/// the stretch before.
+fn noise_onset(x: &[f64], k: usize, np: f64, prev: f64) -> Option<f64> {
+    let l = frame_len();
+    let tick = k as f64 * l;
+    let at = |s: f64| ((tick + s).max(0.0) as usize).min(x.len());
+    let (p0, p1) = (at(-0.25 * l - noise_before(prev)), at(-0.25 * l));
+    let end = at(0.25 * l + l.max(NOISE_ONSET_STEPS * np));
+    if p1 <= p0 + 8 || end <= p1 {
+        return None;
+    }
+    let n = (p1 - p0) as f64;
+    let (mx, my) = ((n - 1.0) / 2.0, x[p0..p1].iter().sum::<f64>() / n);
+    let sxy: f64 = x[p0..p1].iter().enumerate().map(|(i, v)| (i as f64 - mx) * (v - my)).sum();
+    let sxx: f64 = (0..p1 - p0).map(|i| (i as f64 - mx).powi(2)).sum();
+    let slope = sxy / sxx;
+    let line = |i: usize| my + slope * (i as f64 - p0 as f64 - mx);
+    let dev_pre = (p0..p1).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
+    let dev_post = (p1..end).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
+    if dev_post <= dev_pre {
+        return None;
+    }
+    let th = 0.5 * (dev_pre + dev_post);
+    (p1..end).find(|&i| (x[i] - line(i)).abs() > th).map(|i| i as f64 - tick)
+}
+
 /// Least-squares gain of `t` onto `o`.
 fn ls(o: &[f64], t: &[f64]) -> f64 {
     let (a, b) = o.iter().zip(t).fold((0.0, 0.0), |(a, b), (x, y)| (a + x * y, b + y * y));
@@ -766,6 +917,9 @@ struct Row {
     /// Stretches of one period too short to measure (under 600 samples or
     /// three periods).
     pitch_skipped: usize,
+    /// T53d: stretches one render holds at the register's pitch and the
+    /// other doesn't (no period within 5 %): gated.
+    pitch_absent: usize,
     cents_max: f64,
     cents_over: usize,
     null_db: f64,
@@ -790,6 +944,9 @@ struct Measured {
     dbo1: Vec<f64>,
     dbt1: Vec<f64>,
     span: Vec<usize>,
+    /// Per frame: the solo's registers say it sounds (on, volume above 0);
+    /// such a frame is judged where either render is loud (the mix: ours).
+    sounding: Vec<bool>,
     /// Per frame over the plain window (the mix's power sum, T69).
     dbo0: Vec<f64>,
     dbt0: Vec<f64>,
@@ -815,7 +972,19 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
         Some((r, true)) => (0..frames).map(|k| (r[k].on && r[k].period > 0.0).then_some(r[k].period)).collect(),
         _ => none.clone(),
     };
-    let (dbo, dbt) = (frame_db(o, frames, &per), frame_db(t, frames, &per));
+    let (mut dbo, mut dbt) = (frame_db(o, frames, &per), frame_db(t, frames, &per));
+    // T53d rule 4: a long period's window stays inside the stretch where
+    // both renders hold the frame's registers (`long_window`).
+    let mut racing = vec![false; frames];
+    if let Some((r, true)) = regs {
+        for k in 0..frames {
+            match long_window(r, k, o.len()) {
+                Some(Some((a, b))) => (dbo[k], dbt[k]) = (win_db(o, a, b), win_db(t, a, b)),
+                Some(None) => racing[k] = true,
+                None => {}
+            }
+        }
+    }
     let mut row = Row { project: name.into(), view: view.into(), frames, ..Default::default() };
     (row.null_db, row.null_local_db) = null(o, t);
     if let Some((r, pitched)) = regs {
@@ -841,8 +1010,15 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
             // The kind is decided once for both renders: a level rise where
             // their mean rise is >= 3 dB (a render rising under 1 dB has no
             // start there), else a pitch move, else nothing to hear.
+            // The noise (T53d rule 2): its note is judged over the hit, at
+            // least `NOISE_ONSET_STEPS` LFSR steps (`noise_rise`, `noise_onset`).
+            let noise_p = (view == "noise").then(|| NOISE_PERIODS[(c.shape & 15) as usize] * SR / CPU_HZ_NTSC);
+            let noise_prev = NOISE_PERIODS[(p.shape & 15) as usize] * SR / CPU_HZ_NTSC;
             let rise = |x: &[f64]| {
-                let (a, b) = pre_post(x, k, p.period, c.period);
+                let (a, b) = match noise_p {
+                    Some(np) => noise_rise(x, k, np, noise_prev),
+                    None => pre_post(x, k, p.period, c.period),
+                };
                 db(b) - db(a)
             };
             let (ro, rt) = (rise(o), rise(t));
@@ -851,10 +1027,23 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
                 row.onset_silent += 1;
                 continue;
             }
-            let find = |x: &[f64], r: f64| if level && r < 1.0 { None } else { onset_at(x, k, level, to, p.period, c.period) };
+            let find = |x: &[f64], r: f64| match (level && r < 1.0, noise_p) {
+                (true, _) => None,
+                (false, Some(np)) => noise_onset(x, k, np, noise_prev),
+                (false, None) => onset_at(x, k, level, to, p.period, c.period),
+            };
             let (a, b) = (find(o, ro), find(t, rt));
             let kind = if level { "level" } else { "pitch" };
-            let slack = if level { c.period } else { p.period.max(c.period) };
+            // The noise: a render's first sounding bit can wait up to
+            // `NOISE_MUTED_RUN` steps after the tick, in either render.
+            let slack = match noise_p {
+                Some(np) => NOISE_MUTED_RUN * np,
+                None if level => c.period,
+                // A pitch move: the new period starts at the timer's next
+                // reload (up to one old period after the write), and a start
+                // found from crossings is known to the new period (T53d).
+                None => p.period + c.period,
+            };
             let verdict = match (a, b) {
                 (None, None) => {
                     row.onset_silent += 1;
@@ -890,7 +1079,10 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
             let mut k = 0;
             while k < frames {
                 let c = r[k];
-                let ok = |i: usize| r[i].on && !r[i].sweep && r[i].period > 0.0 && r[i].period == c.period && r[i].vol == c.vol && r[i].shape == c.shape && r[i].vol > 0 && dbo0[i] > LOUD_DB && dbt0[i] > LOUD_DB;
+                // T53d: a note-start register inside the stretch ends it (a
+                // pulse's sequencer restarts there, at a different moment in
+                // each render).
+                let ok = |i: usize| (i == k || !r[i].start) && r[i].on && !r[i].sweep && r[i].period > 0.0 && r[i].period == c.period && r[i].vol == c.vol && r[i].shape == c.shape && r[i].vol > 0 && dbo0[i] > LOUD_DB && dbt0[i] > LOUD_DB;
                 if !ok(k) {
                     k += 1;
                     continue;
@@ -912,80 +1104,131 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
                         let vs = |p: f64| 1200.0 * (p / c.period).log2();
                         let _ = writeln!(notes, "{name}\t{view}\t{k}\t{}\t{:.3}\t{:.3}\t{:.3}\t{cents:.3}\t{:.3}\t{:.3}", e - k, SR / c.period, SR / po, SR / pt, vs(po), vs(pt));
                     }
+                    // T53d: a stretch long enough to measure where one
+                    // render has no period within 5 % of the register's (the
+                    // other has): that render plays another pitch. Gated
+                    // with the cents (a semitone is 5.9 %).
+                    Some((Some(_), None)) | Some((None, Some(_))) => {
+                        row.pitch_absent += 1;
+                        let _ = writeln!(notes, "{name}\t{view}\t{k}\t{}\t{:.3}\tabsent\tabsent\tabsent\tabsent\tabsent", e - k, SR / c.period);
+                    }
                     _ => row.pitch_skipped += 1,
                 }
                 k = e;
             }
         }
     }
-    let (gdbo, gdbt, span) = grouped((o, t), view, regs, (&dbo, &dbt));
-    Measured { row, dbo: gdbo, dbt: gdbt, dbo1: dbo, dbt1: dbt, span, dbo0, dbt0, tol, sums: None }
+    let (gdbo, gdbt, span) = grouped((o, t), view, regs, (&dbo, &dbt), &racing);
+    let sounding = (0..frames).map(|k| regs.is_some_and(|(r, _)| r[k].on && r[k].vol > 0)).collect();
+    Measured { row, dbo: gdbo, dbt: gdbt, dbo1: dbo, dbt1: dbt, span, sounding, dbo0, dbt0, tol, sums: None }
 }
 
-/// T100 (the owner's 2026-12-06): the level of slow-noise and moving-pitch
-/// frames judged over several frames, the tolerance unchanged. Returns the
-/// judged level per frame (ours, NSFPlay's) and the frames each window spans.
-/// A grouped frame's window: from 0.2 frame after the first frame's tick to
-/// the last frame's end, one mean removed, over the neighbouring frames of
-/// the same kind (noise: on, the same period index, above -40 dBFS in ours;
-/// pitch: on and moving), at most `GROUP_MAX_HALF` each side. Every other
-/// frame keeps its own window (`own`).
-fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, own: (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
+/// The level of slow-noise, racing and moving-pitch frames judged over more
+/// than the frame (T100, T53d; the tolerance unchanged). Returns the judged
+/// level per frame (ours, NSFPlay's) and how many frames each judged level
+/// spans. Every other frame keeps its own window (`own`).
+/// - **Slow noise** (T53d rule 1): a noise frame whose own window holds fewer
+///   than `GROUP_NOISE_STEPS` LFSR steps (periods 8-15) is judged by the
+///   noise's level at its setting over the whole song: the power over every
+///   such frame's window (0.2 frame after the tick to the next, each window's
+///   mean removed) with the same period, mode, envelope flag and register
+///   volume. One pool, one level, in both renders over the same frames: what
+///   the listener hears of that setting, not which random bits one short hit
+///   drew (see docs/nsfplay/NSFPLAY.md, rule 1).
+/// - **Racing frames** (T53d rule 4, `long_window`): over the run of
+///   consecutive racing frames around it (at most `GROUP_MAX_HALF` each
+///   side), from 0.2 frame after the first one's tick to the last one's end.
+/// - **Moving pitch** (T100): a pitched frame whose period moved at its tick
+///   (or with the sweep on) over the moving frames around it, two each side.
+fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, own: (&[f64], &[f64]), racing: &[bool]) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
     let (o, t) = renders;
     let frames = own.0.len();
     let (mut go, mut gt, mut span) = (own.0.to_vec(), own.1.to_vec(), vec![1usize; frames]);
     let Some((r, pitched)) = regs else { return (go, gt, span) };
     let l = frame_len();
-    let noise = view == "noise";
-    // Per frame: its group key (frames that may share a window) and how many
-    // frames each side the window wants; `None`: the frame's own window.
-    let want: Vec<Option<(u8, usize)>> = (0..frames)
-        .map(|k| {
-            let c = r[k];
-            if !c.on || c.vol == 0 || own.0[k] <= LOUD_DB {
-                return None;
+    if view == "noise" {
+        // Pools by setting: (shape: period index, mode, envelope flag; volume).
+        let mut pools: std::collections::BTreeMap<(u8, u8), Vec<usize>> = std::collections::BTreeMap::new();
+        for (k, c) in r.iter().enumerate().take(frames) {
+            let per = NOISE_PERIODS[(c.shape & 15) as usize];
+            // By the registers alone: a frame whose random bits happen to be
+            // muted in one render belongs to its setting's pool all the same.
+            if c.on && c.vol > 0 && 0.8 * FRAME_CYCLES / per < GROUP_NOISE_STEPS {
+                pools.entry((c.shape, c.vol)).or_default().push(k);
             }
-            if noise {
-                let per = NOISE_PERIODS[(c.shape & 15) as usize];
-                let steps = |half: usize| (2.0 * half as f64 + 0.8) * FRAME_CYCLES / per;
-                if steps(0) >= GROUP_NOISE_STEPS {
-                    return None;
+        }
+        let pool = |x: &[f64], ks: &[usize]| -> f64 {
+            let (mut e, mut n) = (0.0, 0usize);
+            for &k in ks {
+                let (a, b) = ((((k as f64 + 0.2) * l) as usize).min(x.len()), (((k as f64 + 1.0) * l) as usize).min(x.len()));
+                if b > a {
+                    let s = &x[a..b];
+                    let m = s.iter().sum::<f64>() / s.len() as f64;
+                    e += s.iter().map(|v| (v - m) * (v - m)).sum::<f64>();
+                    n += s.len();
                 }
-                let half = (1..=GROUP_MAX_HALF).find(|&h| steps(h) >= GROUP_NOISE_STEPS).unwrap_or(GROUP_MAX_HALF);
-                Some((c.shape, half))
-            } else if pitched && c.period > 0.0 && (c.sweep || (k > 0 && r[k - 1].on && r[k - 1].period != c.period)) {
-                Some((0xFF, GROUP_PITCH_HALF))
-            } else {
-                None
             }
-        })
-        .collect();
-    let level = |x: &[f64], a: f64, b: f64| -> f64 {
-        let (a, b) = ((a as usize).min(x.len()), (b as usize).min(x.len()));
-        if b <= a {
-            return -200.0;
+            10.0 * (e / n.max(1) as f64).max(1e-20).log10()
+        };
+        for ks in pools.values() {
+            let (po, pt) = (pool(o, ks), pool(t, ks));
+            for &k in ks {
+                (go[k], gt[k], span[k]) = (po, pt, ks.len());
+            }
         }
-        let s = &x[a..b];
-        let m = s.iter().sum::<f64>() / s.len() as f64;
-        10.0 * (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len() as f64).max(1e-20).log10()
-    };
+        return (go, gt, span);
+    }
+    if !pitched {
+        return (go, gt, span);
+    }
     for k in 0..frames {
-        let Some((key, half)) = want[k] else { continue };
-        let same = |j: usize| want[j].is_some_and(|(kk, _)| kk == key);
-        let (mut a, mut b) = (k, k);
-        while a > 0 && k - (a - 1) <= half && same(a - 1) {
-            a -= 1;
+        let c = r[k];
+        if !c.on || c.vol == 0 || own.0[k] <= LOUD_DB {
+            continue;
         }
-        while b + 1 < frames && b + 1 - k <= half && same(b + 1) {
-            b += 1;
+        let (mut a, mut b) = (k, k);
+        if racing[k] {
+            while a > 0 && k - (a - 1) <= GROUP_MAX_HALF && racing[a - 1] {
+                a -= 1;
+            }
+            while b + 1 < frames && b + 1 - k <= GROUP_MAX_HALF && racing[b + 1] {
+                b += 1;
+            }
+            // A run of one: the frame and the next (its window has to reach
+            // past the next register change in both renders).
+            if a == b {
+                b = (k + 1).min(frames - 1);
+            }
+        } else {
+            let moving = |j: usize| r[j].on && r[j].vol > 0 && r[j].period > 0.0 && (r[j].sweep || (j > 0 && r[j - 1].on && r[j - 1].period != r[j].period));
+            if !moving(k) {
+                continue;
+            }
+            while a > 0 && k - (a - 1) <= GROUP_PITCH_HALF && moving(a - 1) {
+                a -= 1;
+            }
+            while b + 1 < frames && b + 1 - k <= GROUP_PITCH_HALF && moving(b + 1) {
+                b += 1;
+            }
         }
         if a == b {
             continue;
         }
         let (s0, s1) = ((a as f64 + 0.2) * l, (b as f64 + 1.0) * l);
-        (go[k], gt[k], span[k]) = (level(o, s0, s1), level(t, s0, s1), b - a + 1);
+        (go[k], gt[k], span[k]) = (win_db(o, s0, s1), win_db(t, s0, s1), b - a + 1);
     }
     (go, gt, span)
+}
+
+/// The tool's planted faults on our solo of one view (T100, T53d).
+#[derive(Debug, Clone, Copy)]
+enum Plant {
+    /// A level error, dB.
+    Db(f64),
+    /// One semitone up.
+    Pitch,
+    /// One note silenced.
+    Drop,
 }
 
 fn main() {
@@ -1011,15 +1254,25 @@ fn main() {
     // `NSFPLAY_PLANT=<view>:<dB>` scales our solo of that view by a known
     // level error (it must miss, with the mix through its power sum).
     let aa = std::env::var_os("NSFPLAY_AA").is_some();
-    let plant: Option<(String, f64)> = std::env::var("NSFPLAY_PLANT").ok().and_then(|v| {
+    // T53d: `<view>:pitch` writes that channel's period a semitone up in our
+    // render; `<view>:drop` silences one of its notes in our render (the
+    // first note start past a third of the song whose next start is at
+    // least 8 frames later, from its tick to that next start).
+    let plant: Option<(String, Plant)> = std::env::var("NSFPLAY_PLANT").ok().and_then(|v| {
         let (view, d) = v.split_once(':')?;
-        Some((view.to_string(), d.parse().ok()?))
+        let p = match d {
+            "pitch" => Plant::Pitch,
+            "drop" => Plant::Drop,
+            _ => Plant::Db(d.parse().ok()?),
+        };
+        Some((view.to_string(), p))
     });
     // Diagnostic only, not the gate (T100): `NSFPLAY_TND_DB=<dB>` scales
     // NSFPlay's triangle, noise and DMC solos, e.g. +0.446 to undo the 0.95
     // NSFPlay applies to that group over NESdev's published mixer.
-    let tnd_db: f64 = std::env::var("NSFPLAY_TND_DB").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    if aa || plant.is_some() || tnd_db != 0.0 {
+    let tnd_db: f64 = std::env::var("NSFPLAY_TND_DB").ok().and_then(|v| v.parse().ok()).unwrap_or_else(tnd_undo_db);
+    println!("NSFPlay's triangle/noise/DMC solos {tnd_db:+.3} dB (NESdev's mixer formula; NSFPLAY_TND_DB=0 keeps NSFPlay's 0.95)");
+    if aa || plant.is_some() {
         println!("diagnostic: NSFPlay's tnd group {tnd_db:+.3} dB");
         println!("tool check: A/A {aa}, planted fault {plant:?}");
     }
@@ -1051,7 +1304,7 @@ fn main() {
             }
         }
         std::fs::write(out.join("frames").join(format!("{name}.writes.tsv")), regs).expect("write writes");
-        let mix_o = dc_block(&ours(&file, frames, 0));
+        let mix_o = dc_block(&ours(&file, frames, 0, None));
         let wav = |v: &str| out.join("wav").join(format!("{name}.{v}.nsfplay.wav"));
         let mix_t = if aa { mix_o.clone() } else { dc_block(&nsfplay(&bin, &nsf, &wav("mix"), frames, 0).unwrap_or_else(|e| panic!("{name}: {e}"))) };
         let (lag, drift, sign, blocks) = align(&mix_o, &mix_t);
@@ -1069,17 +1322,31 @@ fn main() {
                 (mix_o.clone(), warped(&mix_t, lag, drift, sign, len), None, TOL_MIX_DB)
             } else {
                 let (_, _, bit, pitched) = CHANNELS[c];
-                let mut o = dc_block(&ours(&file, frames, !(1u8 << c)));
-                let mut t = if aa { o.clone() } else { dc_block(&nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit)).unwrap_or_else(|e| panic!("{name} {vn}: {e}"))) };
-                if (2..=4).contains(&c) && tnd_db != 0.0 {
+                let planted = plant.as_ref().filter(|(pv, _)| pv == vn).map(|&(_, p)| p);
+                let clean = dc_block(&ours(&file, frames, !(1u8 << c), None));
+                let mut o = if matches!(planted, Some(Plant::Pitch)) { dc_block(&ours(&file, frames, !(1u8 << c), Some(c))) } else { clean.clone() };
+                // The A/A compares our clean render with itself: the planted
+                // fault, if any, is on the "ours" side only.
+                let mut t = if aa { clean } else { dc_block(&nsfplay(&bin, &nsf, &wav(vn), frames, 0x00FF_FFFF & !(1u32 << bit)).unwrap_or_else(|e| panic!("{name} {vn}: {e}"))) };
+                if (2..=4).contains(&c) && tnd_db != 0.0 && !aa {
                     let g = 10f64.powf(tnd_db / 20.0);
                     t.iter_mut().for_each(|v| *v *= g);
                 }
-                if let Some((pv, d)) = &plant {
-                    if pv == vn {
+                match planted {
+                    Some(Plant::Db(d)) => {
                         let g = 10f64.powf(d / 20.0);
                         o.iter_mut().for_each(|v| *v *= g);
                     }
+                    Some(Plant::Drop) => {
+                        let r = reg_states(&b.driver, c);
+                        let starts: Vec<usize> = (1..frames).filter(|&k| r[k].start && r[k].on && r[k].vol > 0).collect();
+                        if let Some(w) = starts.windows(2).find(|w| w[0] > frames / 3 && w[1] >= w[0] + 8) {
+                            let l = frame_len();
+                            println!("planted: {name} {vn} note at frame {} silenced to frame {}", w[0], w[1]);
+                            o[((w[0] as f64 * l) as usize).min(len)..((w[1] as f64 * l) as usize).min(len)].iter_mut().for_each(|v| *v = 0.0);
+                        }
+                    }
+                    _ => {}
                 }
                 (o, warped(&t, lag, drift, sign, len), Some((reg_states(&b.driver, c), pitched)), TOL_SOLO_DB)
             };
@@ -1120,7 +1387,7 @@ fn main() {
         all[*a].sums = Some(sums);
     }
 
-    let mut t = String::from("project\tview\tframes\tlag_samples\tdrift_samples_per_s\tloud_frames\tlevel_over\tlevel_max_db\tlevel_mean_db\tsteady_frames\tsteady_over\tsteady_max_db\tonsets_ours\tonsets_nsfplay\tonset_miss\tonset_absent\tonset_silent\tnotes\tpitch_skipped\tcents_max\tcents_over\tnull_db\tnull_local_db\tgain_db\tmix_direct_steady_over\tmix_direct_max_db\tverdict\n");
+    let mut t = String::from("project\tview\tframes\tlag_samples\tdrift_samples_per_s\tloud_frames\tlevel_over\tlevel_max_db\tlevel_mean_db\tsteady_frames\tsteady_over\tsteady_max_db\tonsets_ours\tonsets_nsfplay\tonset_miss\tonset_absent\tonset_silent\tnotes\tpitch_skipped\tpitch_absent\tcents_max\tcents_over\tnull_db\tnull_local_db\tgain_db\tmix_direct_steady_over\tmix_direct_max_db\tverdict\n");
     for m in &mut all {
         // The mix: the level difference is the power sums' (the steady
         // frames and the loud threshold still from the mix itself); its
@@ -1130,7 +1397,7 @@ fn main() {
             None => (&m.dbo, &m.dbt),
         };
         // Steadiness and the loud threshold from each frame's own window.
-        let (dbo, dbt, dbo1, r) = (&m.dbo, &m.dbt, &m.dbo1, &mut m.row);
+        let (dbo, dbt, dbo1, dbt1, sounding, r) = (&m.dbo, &m.dbt, &m.dbo1, &m.dbt1, &m.sounding, &mut m.row);
         r.gain = gdb;
         let mut ft = String::from("frame\tours_db\tnsfplay_db\tdiff_db\tsteady\tspan_frames\n");
         let mut sum = 0.0;
@@ -1140,7 +1407,11 @@ fn main() {
             let step = |i: usize, j: usize| (dbo1[i] - dbo1[j]).abs() > 3.0;
             let steady = (k == 0 || !step(k, k - 1)) && (k + 1 >= r.frames || !step(k, k + 1));
             let _ = writeln!(ft, "{k}\t{:.3}\t{:.3}\t{d:.3}\t{}\t{}", lo[k], lt[k] + gdb, steady as u8, m.span[k]);
-            if dbo1[k] <= LOUD_DB {
+            // Loud in ours, or in NSFPlay's where the registers say the
+            // channel sounds (T53d: a note ours drops is judged too). Not the
+            // song's last frame: its window reaches past the song's end, where
+            // NSFPlay's PLAY goes on into the loop and ours stops.
+            if k + 1 == r.frames || (dbo1[k] <= LOUD_DB && !(sounding[k] && dbt1[k] + gdb > LOUD_DB)) {
                 continue;
             }
             r.loud += 1;
@@ -1168,10 +1439,10 @@ fn main() {
         // The gate (spec §7.2 as stated): steady frames' levels, every note
         // start in both renders on the same frame (none absent, none on
         // another frame), pitch per stretch of one register period.
-        let ok = r.steady_over == 0 && r.onset_absent == 0 && r.onset_miss == 0 && r.cents_over == 0;
+        let ok = r.steady_over == 0 && r.onset_absent == 0 && r.onset_miss == 0 && r.cents_over == 0 && r.pitch_absent == 0;
         let _ = writeln!(
             t,
-            "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}\t{:.2}\t{}",
+            "{}\t{}\t{}\t{:.1}\t{:.3}\t{}\t{}\t{:.2}\t{:.2}\t{}\t{}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{}\t{:.1}\t{:.1}\t{:.3}\t{}\t{:.2}\t{}",
             r.project,
             r.view,
             r.frames,
@@ -1191,6 +1462,7 @@ fn main() {
             r.onset_silent,
             r.notes,
             r.pitch_skipped,
+            r.pitch_absent,
             r.cents_max,
             r.cents_over,
             r.null_db,
