@@ -1332,9 +1332,6 @@ pub struct Settings {
     pub reduced_auto_colours: bool,
     /// New clips: "track" (the track's colour) or "random".
     pub new_clip_colour: String,
-    /// Windows: the menu bar's dropdowns are drawn dark (Settings > Display;
-    /// on by default since the polish pass, docs/design/DARK-MENUS.md).
-    pub dark_menus: bool,
     // ── Look & Feel (polish 2 §5) ──
     /// The track headers' width, logical px (380 … 600; dragging the boundary).
     pub header_width: f32,
@@ -1382,8 +1379,6 @@ impl Default for Settings {
             ui_scale: 100,
             spectrum_style: "bars".into(),
             preview_on_select: true,
-            // On by default since the polish pass (the CEO approved it).
-            dark_menus: true,
             auto_track_colours: true,
             default_track_colour: "#7F86E0".into(),
             reduced_auto_colours: false,
@@ -2017,25 +2012,15 @@ mod tests {
         assert_eq!(newer.frame_cap, 120);
     }
 
-    /// Dark menus are off unless the user turns them on, and the choice
-    /// survives a save and load of settings.json.
+    /// Dark menus were removed (d-2026-12-06-17): a settings file that still
+    /// has the old `dark_menus` key opens, keeps its other settings and
+    /// doesn't write the key back.
     #[test]
-    fn dark_menus_default_on_and_round_trip() {
-        assert!(Settings::default().dark_menus, "on by default (polish pass)");
-        let old: Settings = serde_json::from_str(r#"{"ui_scale": 125}"#).unwrap();
-        assert!(old.dark_menus, "a file from before the setting gets the default: on");
-        let off = Settings { dark_menus: false, ..Settings::default() };
-        let text = serde_json::to_string_pretty(&off).unwrap();
-        assert!(text.contains("\"dark_menus\": false"));
-        let back: Settings = serde_json::from_str(&text).unwrap();
-        assert_eq!(back, off, "turning it off is kept");
-        // Through the real file functions, in a scratch data dir.
-        let dir = std::env::temp_dir().join(format!("cartwave-dark-menus-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        std::fs::write(dir.join("settings.json"), &text).unwrap();
-        let read: Settings = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
-        assert!(!read.dark_menus);
-        let _ = std::fs::remove_dir_all(dir);
+    fn an_old_dark_menus_setting_still_opens() {
+        let old: Settings = serde_json::from_str(r#"{"ui_scale": 125, "dark_menus": false}"#).unwrap();
+        assert_eq!(old.ui_scale, 125);
+        let text = serde_json::to_string_pretty(&old).unwrap();
+        assert!(!text.contains("dark_menus"));
     }
 
     #[test]
