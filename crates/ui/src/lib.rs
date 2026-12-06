@@ -56,6 +56,8 @@ pub mod testing;
 mod audition_tests;
 #[cfg(test)]
 mod barfit_tests;
+#[cfg(test)]
+mod piano_scroll_tests;
 pub mod theme;
 pub mod views;
 
@@ -3313,16 +3315,21 @@ fn piano_panel(cx: &mut Context, s: Signals) {
                 .class("btn")
                 .toggle_class("checked", looping)
                 .on_press(|cx| cx.emit(AppEvent::ToggleLoopClip));
+            // The row read-out and the key hint share what the buttons leave
+            // and give way, never the buttons (R13): the read-out shows up to
+            // 280 px of its text, and the hint takes the rest, truncated with
+            // "…" (its full text in the status bar on hover).
             let hover = s.piano.map(|p| p.hover.clone());
-            Label::new(cx, hover).class("field-label").class("mono-info");
-            Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
-            Label::new(cx, piano_hint()).class("field-label");
+            Label::new(cx, hover).class("field-label").class("mono-info").class("piano-readout").id("piano-readout");
+            let hint = piano_hint();
+            Label::new(cx, hint.clone()).class("field-label").class("piano-hint").id("piano-hint").help(hint);
             Button::new(cx, |cx| Label::new(cx, "Close"))
                 .class("btn")
+                .id("piano-close")
                 .on_press(|cx| cx.emit(AppEvent::ClosePiano));
         })
         .class("piano-header");
-        PianoRoll::new(cx, s);
+        PianoRoll::new(cx, s).id("piano-roll");
     })
     .class("panel")
     .class("piano-panel");

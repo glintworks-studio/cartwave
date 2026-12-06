@@ -201,12 +201,22 @@ struct BarDrag {
 }
 
 /// Scrollbar thickness, inset from the edges, the hit band, and the shortest
-/// thumb (logical px); extra bars of room after the song's end.
-const BAR_THICK: f32 = 4.0;
-const BAR_INSET: f32 = 4.0;
-const BAR_HIT: f32 = 12.0;
-const BAR_MIN_THUMB: f32 = 24.0;
+/// thumb (logical px); extra bars of room after the song's end. The piano
+/// roll's scroll bar uses the same ones.
+pub(super) const BAR_THICK: f32 = 4.0;
+pub(super) const BAR_INSET: f32 = 4.0;
+pub(super) const BAR_HIT: f32 = 12.0;
+pub(super) const BAR_MIN_THUMB: f32 = 24.0;
 const SONG_TAIL_BARS: u32 = 4;
+
+/// A scroll bar (track and thumb, physical px): a thin pill that brightens on
+/// hover and while dragged. The piano roll draws its own the same way.
+pub(super) fn draw_scroll_bar(canvas: &Canvas, track: vg::Rect, thumb: vg::Rect, s: f32, active: bool, hot: bool) {
+    let rad = BAR_THICK * 0.5 * s;
+    canvas.draw_rrect(gfx::rrect(track, rad), &gfx::fill(Rgba::white(0.04)));
+    let alpha = if active { 0.45 } else if hot { 0.32 } else { 0.18 };
+    canvas.draw_rrect(gfx::rrect(thumb, rad), &gfx::fill(Rgba::white(alpha)));
+}
 
 /// Extra px the retained layer's surface is allocated with (see `draw`).
 const LAYER_SLACK: i32 = 256;
@@ -1437,13 +1447,9 @@ impl View for Arrangement {
                         r.height() * s,
                     ))
                 };
-                let (track, thumb) = (to_px(track), to_px(thumb));
                 let active = self.sb_drag.is_some_and(|d| d.axis == bar.axis);
                 let hot = self.sb_hover == Some(bar.axis);
-                let rad = BAR_THICK * 0.5 * s;
-                canvas.draw_rrect(gfx::rrect(track, rad), &gfx::fill(Rgba::white(0.04)));
-                let alpha = if active { 0.45 } else if hot { 0.32 } else { 0.18 };
-                canvas.draw_rrect(gfx::rrect(thumb, rad), &gfx::fill(Rgba::white(alpha)));
+                draw_scroll_bar(canvas, to_px(track), to_px(thumb), s, active, hot);
             }
         });
 

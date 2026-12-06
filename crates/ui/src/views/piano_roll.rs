@@ -15,6 +15,7 @@ use std::hash::{Hash, Hasher};
 use vizia::prelude::*;
 use vizia::vg;
 
+use super::arrangement::{draw_scroll_bar, BAR_HIT, BAR_INSET, BAR_MIN_THUMB, BAR_THICK};
 use super::gfx::{self, Face};
 use crate::ids::{Chan, TrackIx};
 use crate::input;
@@ -41,6 +42,11 @@ const DRAG_SLOP: f32 = 3.0;
 const LABEL_PX: f32 = 11.0;
 /// Grid lines closer than this are not drawn.
 const MIN_LINE_GAP: f32 = 5.0;
+/// The wheel (R13): rows per notch for pitch, px per notch for time. A
+/// trackpad's pixel deltas arrive as fractions of a notch (vizia_winit), so
+/// a swipe moves smoothly at the same rate.
+const ROWS_PER_NOTCH: f32 = 3.0;
+const PX_PER_NOTCH: f64 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Geo {
@@ -77,6 +83,8 @@ struct Map {
     scroll: f64,
     row_h: f32,
     top: f32,
+    /// The largest `top`: the lowest row sits on the grid's bottom edge.
+    max_top: f32,
 }
 
 impl Map {
@@ -91,7 +99,35 @@ impl Map {
         };
         let visible = (geo.grid_y1 - geo.grid_y0) / row_h;
         let max_top = (kind.rows() as f32 - visible).max(0.0);
-        Self { geo, kind, ppt: p.px_per_tick, scroll: p.scroll_ticks, row_h, top: p.top.clamp(0.0, max_top) }
+        Self { geo, kind, ppt: p.px_per_tick, scroll: p.scroll_ticks, row_h, top: p.top.clamp(0.0, max_top), max_top }
+    }
+
+    /// The vertical scroll bar along the grid's right edge, while the rows
+    /// don't all fit (the arrangement's bar style).
+    fn vbar(&self) -> Option<VBar> {
+        if self.max_top <= 0.0 {
+            return None;
+        }
+        let g = self.geo;
+        let start = g.grid_y0 + BAR_INSET;
+        let len = (g.grid_y1 - g.grid_y0 - 2.0 * BAR_INSET).max(1.0);
+        let rows = self.kind.rows() as f32;
+        let visible = rows - self.max_top;
+        let thumb = (len * visible / rows).clamp(BAR_MIN_THUMB.min(len), len);
+        let t = (self.top / self.max_top).clamp(0.0, 1.0);
+        Some(VBar {
+            x: g.w - BAR_INSET - BAR_THICK,
+            track_start: start,
+            track_len: len,
+            thumb_start: start + t * (len - thumb),
+            thumb_len: thumb,
+            rows_per_px: if len > thumb { self.max_top / (len - thumb) } else { 0.0 },
+        })
+    }
+
+    /// Whether (x, y) is on the scroll bar's hit band.
+    fn on_vbar(&self, x: f32, y: f32) -> bool {
+        self.max_top > 0.0 && x >= self.geo.w - BAR_HIT && y >= self.geo.grid_y0 && y < self.geo.grid_y1
     }
 
     fn x_of(&self, tick: f64) -> f32 {
@@ -120,6 +156,44 @@ impl Map {
     }
 }
 
+/// The vertical scroll bar's geometry (logical px relative to the view).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VBar {
+    /// Its left edge.
+    x: f32,
+    track_start: f32,
+    track_len: f32,
+    thumb_start: f32,
+    thumb_len: f32,
+    /// Rows scrolled per px of thumb travel.
+    rows_per_px: f32,
+}
+
+/// What a wheel event does in the note grid (R13; Live's MIDI editor
+/// "Navigation": the wheel scrolls the key tracks, Ctrl / Cmd with it zooms
+/// time, and time scrolls with Shift or a sideways swipe).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wheel {
+    /// Zoom time around the pointer by `1.15^notches`.
+    Zoom(f32),
+    /// Rows down (+) or up (-), and px later (+) or earlier (-).
+    Scroll { rows: f32, px: f64 },
+}
+
+/// `sx`, `sy`: the wheel's deltas in notches, winit's sign (positive: the
+/// content moves right / down, showing what is left / up of it). Shift turns
+/// the vertical wheel into time; some systems (macOS) already send it as a
+/// sideways delta, so both axes count then.
+fn wheel(sx: f32, sy: f32, mods: &Modifiers) -> Wheel {
+    if input::zoom_wheel(mods) {
+        Wheel::Zoom(sy)
+    } else if mods.shift() {
+        Wheel::Scroll { rows: 0.0, px: -((sx + sy) as f64) * PX_PER_NOTCH }
+    } else {
+        Wheel::Scroll { rows: -sy * ROWS_PER_NOTCH, px: -(sx as f64) * PX_PER_NOTCH }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Zone {
     Body,
@@ -139,6 +213,8 @@ enum Drag {
     /// A key held down (audition).
     Key,
     Ruler,
+    /// The scroll bar's thumb: the press's y and `top` then.
+    Bar { press: f32, start: f32, rows_per_px: f32 },
 }
 
 pub struct PianoRoll {
@@ -147,6 +223,8 @@ pub struct PianoRoll {
     hover_row: Option<u32>,
     hover_zone: Option<Zone>,
     cursor: CursorIcon,
+    /// The pointer is over the scroll bar.
+    bar_hot: bool,
     layer: RefCell<Layer>,
 }
 
@@ -159,7 +237,7 @@ struct Layer {
 
 impl PianoRoll {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
-        Self { s, drag: None, hover_row: None, hover_zone: None, cursor: CursorIcon::Default, layer: RefCell::new(Layer::default()) }
+        Self { s, drag: None, hover_row: None, hover_zone: None, cursor: CursorIcon::Default, bar_hot: false, layer: RefCell::new(Layer::default()) }
             .build(cx, |_| {})
             .navigable(true)
             .width(Stretch(1.0))
@@ -265,6 +343,23 @@ impl PianoRoll {
         let m = self.map(cx, lane, &p);
         let mods = *cx.modifiers();
         cx.focus();
+
+        // The scroll bar: grab the thumb, or centre it on the press and grab
+        // it there (as the arrangement's).
+        if m.on_vbar(x, y) {
+            if let Some(bar) = m.vbar() {
+                let mut start = m.top;
+                if y < bar.thumb_start || y > bar.thumb_start + bar.thumb_len {
+                    let centre = bar.thumb_start + bar.thumb_len * 0.5;
+                    start = (start + (y - centre) * bar.rows_per_px).clamp(0.0, m.max_top);
+                    self.set_top(start, &m);
+                }
+                self.drag = Some(Drag::Bar { press: y, start, rows_per_px: bar.rows_per_px });
+                cx.capture();
+                cx.needs_redraw();
+            }
+            return;
+        }
 
         // Ruler: move the playhead.
         if y < m.geo.grid_y0 {
@@ -420,8 +515,13 @@ impl PianoRoll {
         let m = self.map(cx, lane, &p);
         let no_snap = input::bypass_snap(cx.modifiers());
         let snap = |t: f64| if no_snap { t.round() as i64 } else { p.grid.round(t.round() as i64) };
+        if let Some(Drag::Bar { press, start, rows_per_px }) = self.drag {
+            self.set_top(start + (y - press) * rows_per_px, &m);
+            return;
+        }
         let Some(drag) = self.drag.as_mut() else { return };
         match drag {
+            Drag::Bar { .. } => {}
             Drag::Ruler => {
                 let t = Self::snap(cx, p.grid, m.tick_at(x)).clamp(0, clip_len as i64);
                 cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
@@ -557,7 +657,7 @@ impl PianoRoll {
                     Self::audition(cx, lane, None, None);
                 }
             }
-            Drag::Ruler | Drag::Marquee { .. } => {}
+            Drag::Ruler | Drag::Marquee { .. } | Drag::Bar { .. } => {}
             Drag::Volume { .. } => cx.emit(AppEvent::GestureEnd),
             Drag::Draw { id, .. } => {
                 self.finish_drag(&[id]);
@@ -616,7 +716,12 @@ impl PianoRoll {
         let Some((cid, lane, _, _, p)) = self.open() else { return };
         let (x, y) = Self::local(cx);
         let m = self.map(cx, lane, &p);
-        let in_rows = y >= m.geo.grid_y0 && y < m.geo.grid_y1;
+        let hot = m.on_vbar(x, y);
+        if hot != self.bar_hot {
+            self.bar_hot = hot;
+            cx.needs_redraw();
+        }
+        let in_rows = y >= m.geo.grid_y0 && y < m.geo.grid_y1 && !hot;
         let row = if in_rows { m.row_at(y) } else { None };
         if row != self.hover_row {
             self.hover_row = row;
@@ -636,6 +741,22 @@ impl PianoRoll {
             None => CursorIcon::Default,
         };
         self.set_cursor(cx, icon);
+    }
+
+    /// Scrolls the rows so `top` rows are above the grid, kept within the
+    /// rows (no blank space past the highest or lowest note).
+    fn set_top(&self, top: f32, m: &Map) {
+        let top = top.clamp(0.0, m.max_top);
+        self.s.piano.update(|p| p.top = top);
+        self.dev_scroll(m.max_top);
+    }
+
+    /// Dev: where the view is (the real-input proof reads it).
+    fn dev_scroll(&self, max_top: f32) {
+        if crate::dev::enabled() {
+            let p = self.s.piano.get_untracked();
+            eprintln!("dev: piano scroll top {:.2} max {max_top:.2} ticks {:.1} px_per_bar {:.1}", p.top, p.scroll_ticks, p.px_per_tick * TICKS_PER_BAR as f64);
+        }
     }
 
     fn set_cursor(&mut self, cx: &mut EventContext, icon: CursorIcon) {
@@ -948,9 +1069,9 @@ impl View for PianoRoll {
                             self.edit(cid, |c| notes::set_volume(&mut c.notes, &targets, None));
                             cx.emit(AppEvent::Commit);
                         }
-                    } else if p.draw || y < m.geo.grid_y0 || x < m.geo.grid_x0 {
-                        // Draw Mode, the ruler and the keys: a double-click
-                        // acts as a press.
+                    } else if p.draw || y < m.geo.grid_y0 || x < m.geo.grid_x0 || m.on_vbar(x, y) {
+                        // Draw Mode, the ruler, the keys and the scroll bar: a
+                        // double-click acts as a press.
                         self.on_press(cx);
                     } else {
                         self.double_click(cx, cid, lane, &m);
@@ -981,6 +1102,7 @@ impl View for PianoRoll {
             }
             WindowEvent::MouseLeave if self.drag.is_none() => {
                 self.hover_row = None;
+                self.bar_hot = false;
                 self.s.piano.update(|p| p.hover.clear());
                 self.set_cursor(cx, CursorIcon::Default);
                 cx.needs_redraw();
@@ -996,26 +1118,26 @@ impl View for PianoRoll {
             }
             WindowEvent::MouseScroll(sx, sy) => {
                 let (x, _) = Self::local(cx);
-                let mods = *cx.modifiers();
-                let (sx, sy) = (*sx, *sy);
-                self.s.piano.update(|p| {
-                    if input::zoom_wheel(&mods) {
+                let max_top = self.open().map_or(0.0, |(_, lane, _, _, p)| self.map(cx, lane, &p).max_top);
+                let action = wheel(*sx, *sy, cx.modifiers());
+                self.s.piano.update(|p| match action {
+                    Wheel::Zoom(notches) => {
                         // Zoom around the pointer.
                         let anchor = p.scroll_ticks + (x - KEYS_W).max(0.0) as f64 / p.px_per_tick;
-                        let ppb = (p.px_per_tick * TICKS_PER_BAR as f64 * 1.15f64.powf(sy as f64))
+                        let ppb = (p.px_per_tick * TICKS_PER_BAR as f64 * 1.15f64.powf(notches as f64))
                             .clamp(PianoState::MIN_PX_PER_BAR, PianoState::MAX_PX_PER_BAR);
                         p.px_per_tick = ppb / TICKS_PER_BAR as f64;
                         p.scroll_ticks = (anchor - (x - KEYS_W).max(0.0) as f64 / p.px_per_tick).max(0.0);
-                    } else if mods.shift() {
-                        const ROWS_PER_NOTCH: f32 = 3.0;
-                        let d = if sy != 0.0 { sy } else { sx };
-                        p.top = (p.top - d * ROWS_PER_NOTCH).max(0.0);
-                    } else {
-                        const PX_PER_NOTCH: f64 = 60.0;
-                        let px = (sx as f64 - sy as f64) * PX_PER_NOTCH;
+                    }
+                    Wheel::Scroll { rows, px } => {
+                        // The view may hold a `top` past the end from a taller
+                        // pane: start from the one shown.
+                        p.top = (p.top.min(max_top) + rows).clamp(0.0, max_top);
                         p.scroll_ticks = (p.scroll_ticks + px / p.px_per_tick).max(0.0);
                     }
                 });
+                self.dev_scroll(max_top);
+                self.update_hover(cx);
                 meta.consume();
             }
             WindowEvent::KeyDown(code, key)
@@ -1142,6 +1264,15 @@ impl View for PianoRoll {
                         &gfx::fill(Rgba::hex(0xD8E47A).with_alpha(alpha)),
                     );
                 }
+            }
+
+            // The vertical scroll bar, over the grid's right edge.
+            if let Some(bar) = m.vbar() {
+                let to_px = |x: f32, y: f32, w: f32, h: f32| gfx::snap(vg::Rect::from_xywh(rect.left + px(x), rect.top + px(y), px(w), px(h)));
+                let track = to_px(bar.x, bar.track_start, BAR_THICK, bar.track_len);
+                let thumb = to_px(bar.x, bar.thumb_start, BAR_THICK, bar.thumb_len);
+                let active = matches!(self.drag, Some(Drag::Bar { .. }));
+                draw_scroll_bar(canvas, track, thumb, s, active, self.bar_hot);
             }
         });
         canvas.restore();
