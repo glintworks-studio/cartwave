@@ -21,6 +21,7 @@ pub mod hw_export;
 pub mod history;
 pub mod identity;
 pub mod ids;
+pub mod menubar;
 pub mod menus;
 pub mod midi;
 pub mod midi_tracks;
@@ -157,6 +158,10 @@ pub struct Signals {
     pub time_sel: Signal<Option<TimeSel>>,
     /// The open context menu, if any.
     pub menu: Signal<Option<ContextMenuSpec>>,
+    /// The in-window menu bar (Linux, `menubar`): where it is, and what its
+    /// items show (the native bars' `MenuState`).
+    pub menubar: Signal<menubar::Nav>,
+    pub menubar_state: Signal<menus::MenuState>,
     /// The project file path field.
     pub file_path: Signal<String>,
     /// Short status line (saved, errors); clears itself.
@@ -610,6 +615,8 @@ pub enum AppEvent {
     ApplyLayout(usize),
     /// A native menu item.
     MenuCmd(menus::Cmd),
+    /// Input on the in-window menu bar (Linux).
+    MenuBar(views::menubar::Input),
     /// A keyboard action (keys and menu items run the same code).
     Run(Action),
     /// A key pressed in a dialog (views::dialog::Keys): its action in the dialog context.
@@ -987,6 +994,7 @@ impl Model for AppState {
             AppEvent::SaveUserPreset => self.save_user_preset(),
             AppEvent::ApplyLayout(i) => self.apply_layout(cx, *i),
             AppEvent::MenuCmd(c) => self.run_menu_cmd(cx, *c),
+            AppEvent::MenuBar(i) => self.menubar_input(cx, *i),
             AppEvent::Run(a) => {
                 self.run_action(cx, *a, true);
             }
@@ -1371,6 +1379,10 @@ impl Model for AppState {
             }
             if let WindowEvent::KeyDown(code, key) = we {
                 let mods = *cx.modifiers();
+                if menubar::SHOWN && self.menubar_key(code, key.as_ref(), &mods, cx) {
+                    meta.consume();
+                    return;
+                }
                 // The logical key too, as the editors do: the physical code can be
                 // unidentified or the numpad's (remote desktop, injected input).
                 let code = &if matches!(key, Some(vizia::prelude::Key::Delete | vizia::prelude::Key::Backspace)) && !crate::input::command(&mods) { Code::Delete } else { *code };
@@ -2717,6 +2729,8 @@ pub fn build_ui(cx: &mut Context) {
         lane_scroll_max: Signal::new(0.0),
         time_sel: Signal::new(None),
         menu: Signal::new(None),
+        menubar: Signal::new(menubar::Nav::default()),
+        menubar_state: Signal::new(menus::MenuState::default()),
         file_path: Signal::new(String::new()),
         status: Signal::new(String::new()),
         recovery_offer: Signal::new(false),
@@ -2894,6 +2908,8 @@ pub fn build_ui(cx: &mut Context) {
     state.build(cx);
 
     VStack::new(cx, |cx| {
+        // Linux: the in-window menu bar above the control bar.
+        views::menubar::strip(cx, s);
         top_bar(cx, s);
         // The main area (polish 2 §5): browser, track headers and lanes in
         // the order Settings ▸ Look & Feel picks; rebuilt when it changes.
@@ -2987,6 +3003,8 @@ pub fn build_ui(cx: &mut Context) {
         views::picker::build(cx, s);
         // Menus open above the modal panels too (Settings' colour grid).
         context_menu(cx, s);
+        // The menu bar's open menu, above everything.
+        views::menubar::layer(cx, s);
     })
     .class("shell");
 
@@ -3085,10 +3103,10 @@ pub const MIN_WINDOW_SIZE: (u32, u32) = (
     MIN_WINDOW_H,
 );
 /// The height the Overview and the status bar take from the lanes (polish
-/// 2 §6, §7), as shown now.
+/// 2 §6, §7), as shown now, and the in-window menu bar (Linux).
 pub fn chrome_bands(s: &Signals) -> f32 {
     let st = s.settings.with_untracked(|st| st.show_overview);
-    (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
+    menubar::height() + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
 }
 
 /// The status bar is shown unless the dev hook `CARTWAVE_HIDE_STATUS=1`
@@ -4956,6 +4974,130 @@ impl AppState {
         true
     }
 
+    /// Input from the in-window menu bar's views (Linux, `views::menubar`).
+    fn menubar_input(&mut self, cx: &mut EventContext, i: views::menubar::Input) {
+        use views::menubar::Input;
+        let m = menubar::build(&self.menu_state());
+        let mut nav = self.s.menubar.get_untracked();
+        let was_open = nav.is_open();
+        let cmd = match i {
+            Input::ClickTitle(t) => {
+                nav.click_title(&m, t);
+                None
+            }
+            Input::HoverTitle(t) => {
+                nav.hover_title(&m, t);
+                None
+            }
+            Input::HoverRow(r) => {
+                nav.hover_row(&m, r);
+                None
+            }
+            Input::HoverSub(r) => {
+                nav.hover_sub_row(r);
+                None
+            }
+            Input::ReleaseRow(r) => {
+                nav.hover_row(&m, Some(r));
+                nav.activate(&m)
+            }
+            Input::ReleaseSub(r) => {
+                nav.hover_sub_row(Some(r));
+                nav.activate(&m)
+            }
+            Input::Close => {
+                nav.close();
+                None
+            }
+        };
+        if dev::enabled() {
+            eprintln!("dev: menubar {i:?} -> menu {:?} row {:?} cmd {cmd:?}", nav.menu, nav.row);
+        }
+        self.set_menubar(nav, was_open);
+        if let Some(c) = cmd {
+            self.run_menu_cmd(cx, c);
+        }
+    }
+
+    /// A key for the in-window menu bar: while a menu is open every key is
+    /// its own (arrows, Enter, Escape, letters); while closed, F10 and
+    /// Alt+the underlined letter open it (not while a dialog is open).
+    /// Returns whether the bar took the key.
+    fn menubar_key(&mut self, code: &Code, key: Option<&vizia::prelude::Key>, mods: &Modifiers, cx: &mut EventContext) -> bool {
+        use menubar::Key as K;
+        let mut nav = self.s.menubar.get_untracked();
+        let letter = || {
+            let name = format!("{code:?}");
+            name.strip_prefix("Key").and_then(|l| l.chars().next()).filter(|_| name.len() == 4)
+        };
+        if !nav.is_open() {
+            if self.s.dialog_open() || crate::input::command(mods) {
+                return false;
+            }
+            let m = menubar::build(&self.menu_state());
+            let open = match code {
+                Code::F10 if !mods.alt() && !mods.shift() => Some(0),
+                _ if mods.alt() && !mods.shift() => letter().and_then(|c| menubar::menu_for_letter(&m, c)),
+                _ => None,
+            };
+            let Some(i) = open else { return false };
+            nav.open(&m, i, true);
+            if dev::enabled() {
+                eprintln!("dev: menubar opens {i} from {code:?}");
+            }
+            self.set_menubar(nav, false);
+            return true;
+        }
+        let k = match code {
+            Code::ArrowLeft => Some(K::Left),
+            Code::ArrowRight => Some(K::Right),
+            Code::ArrowUp => Some(K::Up),
+            Code::ArrowDown => Some(K::Down),
+            Code::Home => Some(K::Home),
+            Code::End => Some(K::End),
+            Code::Enter | Code::NumpadEnter | Code::Space => Some(K::Enter),
+            Code::Escape => Some(K::Escape),
+            Code::F10 | Code::AltLeft | Code::AltRight => Some(K::Toggle),
+            _ if !crate::input::command(mods) => {
+                // Alt+another letter: that menu; a plain letter: a row.
+                if mods.alt() {
+                    let m = menubar::build(&self.menu_state());
+                    if let Some(i) = letter().and_then(|c| menubar::menu_for_letter(&m, c)) {
+                        nav.open(&m, i, true);
+                        self.set_menubar(nav, true);
+                    }
+                    return true;
+                }
+                letter().map(K::Char).or_else(|| match key {
+                    Some(vizia::prelude::Key::Character(c)) => c.chars().next().map(K::Char),
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        let Some(k) = k else { return true };
+        let m = menubar::build(&self.menu_state());
+        let cmd = nav.key(&m, k);
+        if dev::enabled() {
+            eprintln!("dev: menubar key {k:?} -> menu {:?} row {:?} sub {:?} cmd {cmd:?}", nav.menu, nav.row, nav.sub_open.then_some(nav.sub_row));
+        }
+        self.set_menubar(nav, true);
+        if let Some(c) = cmd {
+            self.run_menu_cmd(cx, c);
+        }
+        true
+    }
+
+    /// Stores the bar's state; opening it closes a context menu.
+    fn set_menubar(&mut self, nav: menubar::Nav, was_open: bool) {
+        if nav.is_open() && !was_open && self.s.menu.with_untracked(|m| m.is_some()) {
+            self.restore_colours();
+            self.s.menu.set(None);
+        }
+        self.s.menubar.set_if_changed(nav);
+        self.s.menubar_state.set_if_changed(self.menu_state());
+    }
+
     fn run_menu_cmd(&mut self, cx: &mut EventContext, c: menus::Cmd) {
         use menus::Cmd;
         #[cfg(target_os = "macos")]
@@ -5347,6 +5489,10 @@ impl AppState {
         if title != self.title {
             self.title = title.clone();
             cx.emit(WindowEvent::SetTitle(title));
+        }
+        if menubar::SHOWN {
+            let st = self.menu_state();
+            self.s.menubar_state.set_if_changed(st);
         }
         #[cfg(feature = "menus")]
         if self.menus.is_some() {
