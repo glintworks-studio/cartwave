@@ -12,6 +12,8 @@
 //!    selection over every track and Create > MIDI Clip; a short phrase in
 //!    each clip, with one chord on a pulse track (two notes at once: the
 //!    checker marks it, N-01);
+//!    File > Save, File > New and File > Open Recent: the reopened song has
+//!    every note and the same marks (T88);
 //! 3. the report panel: Fit on every mark, until the checker is clear;
 //!    File > Save;
 //! 4. File > Export: WAV, then NSF, NSFe and the ROM with Strict on (Strict
@@ -308,6 +310,24 @@ fn end_to_end(target: Target, name: &str) -> Hashes {
     // File > Save as the song is now (marked), for a look at the marks.
     app.send(AppEvent::SetFilePath(app.dir.join(format!("{name}_marked.cartwave")).display().to_string()));
     app.send(AppEvent::Run(Action::Save));
+    // T88: reopen it (File > New, then File > Open Recent): every note is
+    // still there, the chords too, and the checker marks them as before; the
+    // Fit below runs on the reopened song.
+    let notes_now = |app: &App| {
+        app.s.arrangement.with_untracked(|a| {
+            let mut v: Vec<(usize, u32, u32, u8)> = a.clips.iter().flat_map(|c| c.notes.iter().map(|n| (c.lane, c.start_ticks + n.start, n.len, n.pitch))).collect();
+            v.sort_unstable();
+            v
+        })
+    };
+    let written = notes_now(&app);
+    app.send(AppEvent::Run(Action::New));
+    assert!(notes_now(&app).is_empty(), "File > New empties the song");
+    app.send(AppEvent::OpenRecent(0));
+    assert!(app.s.file_path.get_untracked().ends_with(&format!("{name}_marked.cartwave")), "reopened the marked file");
+    assert_eq!(notes_now(&app), written, "{name}: reopening keeps every note");
+    let reopened = app.marks();
+    assert_eq!(reopened, marks, "{name}: the reopened chords are marked as before");
     let mut fits = 0;
     loop {
         app.tick();

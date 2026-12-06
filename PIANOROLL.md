@@ -324,8 +324,10 @@ the file stays readable and diffable. The test song is 51 KB; 50,000 notes are 3
 
 - **Strict where it matters:** unknown fields are rejected at every level, so a typo or a newer
   feature can't be silently dropped.
-- **Lenient where a hand edit is harmless:** on load, overlapping notes are resolved by the mono
-  rule, duplicate note ids are renumbered, volumes are clamped and zero-length notes dropped.
+- **Lenient where a hand edit is harmless:** on load, duplicate note ids are renumbered, volumes
+  are clamped and zero-length notes dropped. Overlapping notes are kept on every track (T88, the
+  owner 2026-12-05: Cartwave never drops notes on reopen): on a channel track the checker marks
+  them (N-01) and offers its Fit; one pitch overlapping itself is cut where it restarts.
 - **Native dialogs:** `rfd` 0.18 (MIT), with default features only (Linux uses xdg-portal and
   Wayland, not GTK, so no LGPL library). Its tree for all targets is 53 crates, all
   MIT/Apache/Zlib/ISC/Unlicense/Unicode-3.0. The dialogs are modal on the UI thread; the audio

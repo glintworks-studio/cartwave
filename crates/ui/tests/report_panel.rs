@@ -204,3 +204,43 @@ fn fit_all_fits_every_mark_with_a_fit() {
     assert_eq!(app.notes(), vec![(0, 240), (240, 480)]);
 }
 
+
+/// T88 (the owner, 2026-12-05: Cartwave never drops notes on reopen): a
+/// chord on a channel track, saved and reopened (File > New, File > Open
+/// Recent), keeps both notes; the checker marks it, the report lists it with
+/// its Fit, and the Fit applies as before. The picture
+/// (`report_panel_reopened.png`): the reopened chord in the piano roll with
+/// the report open.
+#[test]
+fn a_reopened_chord_is_kept_marked_and_fits() {
+    let mut app = App::new();
+    app.s.arrangement.update(|a| {
+        let c = a.clip_mut(a.clips[0].id).unwrap();
+        let note = |id, pitch| ui::notes::Note { id, start: 0, len: 480, pitch, volume: None, fx: Default::default() };
+        c.notes = vec![note(1, 60), note(2, 67)];
+        c.next_note_id = 3;
+    });
+    app.send(AppEvent::Commit);
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("report_panel_reopened.cartwave");
+    app.send(AppEvent::SetFilePath(path.display().to_string()));
+    app.send(AppEvent::Run(ui::shortcuts::Action::Save));
+    app.send(AppEvent::Run(ui::shortcuts::Action::New));
+    assert!(app.s.arrangement.with_untracked(|a| a.clips.is_empty()), "File > New empties the song");
+    app.send(AppEvent::OpenRecent(0));
+    assert_eq!(app.s.file_path.get_untracked(), path.display().to_string(), "reopened the saved file");
+    assert_eq!(app.s.target.get_untracked(), Target::FamicomVrc6);
+    assert_eq!(app.notes(), vec![(0, 480), (0, 480)], "both notes of the chord are kept");
+    app.send(AppEvent::Tick);
+    let i = app.chord_row();
+    let clip = app.s.arrangement.with_untracked(|a| a.clips[0].id);
+    app.send(AppEvent::OpenPiano(clip));
+    let btns = app.open_report();
+    app.draw("reopened");
+    let at = btns.iter().find(|(b, _)| *b == Btn::Fit(i)).expect("Fit on the reopened chord's row").1;
+    app.click(at);
+    assert_eq!(app.notes().len(), 1, "the Fit (the last note wins) leaves one note");
+    app.send(AppEvent::Tick);
+    let s = app.s;
+    let left = s.arrangement.with_untracked(|a| s.checked.with_untracked(|c| rows(a, c)));
+    assert!(!left.iter().any(|r| r.rule == "N-01"), "the mark is gone");
+}

@@ -971,13 +971,11 @@ fn load_clips(clips: Vec<ClipV1>, arrangement: &Arrangement, version: u32) -> Re
                 next += 1;
             }
         }
-        // Locked tracks are monophonic (the tracker rule); a studio track
-        // keeps its chords.
-        if arrangement.lanes[clip.lane].locked() {
-            notes::resolve_mono(&mut clip.notes, &[], &mut next);
-        } else {
-            notes::sort_poly(&mut clip.notes);
-        }
+        // Every track keeps its chords (T88, the owner 2026-12-05: Cartwave
+        // never drops notes on reopen); on a channel track the checker marks
+        // them (N-01) and its Fit offers the last-note-wins cut, as for a
+        // chord drawn in the editor. One pitch never overlaps itself.
+        notes::sort_poly(&mut clip.notes);
         clip.next_note_id = next;
         out.push(Arc::new(clip));
     }
@@ -1832,8 +1830,11 @@ mod tests {
     }
 
     #[test]
-    fn hand_edited_overlaps_are_repaired_on_load() {
-        // A locked track (the legacy layout's Pulse 1): monophonic.
+    fn hand_edited_overlaps_are_kept_and_marked_on_load() {
+        // A channel track (the legacy layout's Pulse 1): overlapping notes
+        // are kept whole and the checker marks them (T88, the owner
+        // 2026-12-05: Cartwave never drops notes on reopen). The other
+        // repairs stay: duplicate ids, volumes past the maximum.
         let mut legacy = Project::new_empty();
         legacy.arrangement = Arrangement::empty();
         legacy.target = Target::FamicomVrc6;
@@ -1846,8 +1847,12 @@ mod tests {
         );
         let p = from_str(&text).expect("loads");
         let c = &p.arrangement.clips[0];
-        assert!(notes::is_mono(&c.notes));
-        assert_eq!(c.notes.len(), 2);
+        assert!(p.arrangement.lanes[0].locked(), "a channel track");
+        let kept: Vec<_> = c.notes.iter().map(|n| (n.start, n.len, n.pitch)).collect();
+        assert_eq!(kept, vec![(0, 960, 60), (480, 960, 62)], "both notes, whole");
+        let k = crate::checker::adapter::check_project(&p.arrangement, p.target, p.master_db, false);
+        let n01: Vec<_> = k.report.marks().filter(|f| f.rule == crate::checker::Rule::N01).collect();
+        assert!(!n01.is_empty(), "the overlap is marked: {:?}", k.report.findings);
         assert_ne!(c.notes[0].id, c.notes[1].id, "duplicate ids renumbered");
         assert_eq!(c.notes[1].volume, Some(15));
         assert_eq!(p.arrangement.next_id, 5);
@@ -1866,6 +1871,45 @@ mod tests {
         assert!(n.iter().any(|x| x.pitch == 64 && x.start == 0 && x.len == 960), "the chord's other note stays: {n:?}");
         let c60: Vec<_> = n.iter().filter(|x| x.pitch == 60).map(|x| (x.start, x.len)).collect();
         assert_eq!(c60, vec![(0, 480), (480, 960)], "the same pitch is cut where it restarts");
+    }
+
+    /// T88: a chord written on a channel track (as the piano roll writes
+    /// it), saved and reopened, keeps every note; the checker marks it as
+    /// before, and its Fit (the last note wins) clears the mark. NES Pulse 1
+    /// and the VRC6 saw.
+    #[test]
+    fn a_chord_on_a_channel_track_is_kept_on_reopen_and_marked() {
+        use crate::checker::adapter::check_project;
+        use crate::checker::panel::{apply_fit, fit_plan};
+        use crate::checker::Rule;
+        for (target, lane) in [(Target::Nes2A03, 0), (Target::FamicomVrc6, 7)] {
+            let mut p = Project::new_empty();
+            p.arrangement = Arrangement::empty();
+            p.target = target;
+            assert!(p.arrangement.lanes[lane].locked(), "{target:?}: track {lane} is a channel track");
+            let id = p.arrangement.add_clip(lane, 0, 1920);
+            {
+                let _rule = notes::rule_scope(true);
+                let c = p.arrangement.clip_mut(id).unwrap();
+                let mut next = c.next_note_id;
+                notes::add(&mut c.notes, &mut next, 0, 480, 48);
+                notes::add(&mut c.notes, &mut next, 0, 480, 55);
+                notes::add(&mut c.notes, &mut next, 480, 480, 52);
+                c.next_note_id = next;
+            }
+            let n01 = |a: &Arrangement| check_project(a, target, 0.0, false).report.marks().filter(|f| f.rule == Rule::N01).count();
+            let before = n01(&p.arrangement);
+            assert!(before > 0, "{target:?}: the chord is marked before saving");
+            let written = p.arrangement.clip(id).unwrap().notes.clone();
+            let mut q = from_str(&to_string(&p)).expect("reopens");
+            let c = q.arrangement.clip(id).unwrap();
+            assert_eq!(c.notes, written, "{target:?}: every note is there after reopening");
+            assert_eq!(n01(&q.arrangement), before, "{target:?}: marked as before");
+            let k = check_project(&q.arrangement, target, 0.0, false);
+            let plan = fit_plan(&k, None);
+            assert!(apply_fit(&mut q.arrangement, &plan) > 0, "{target:?}: the Fit applies");
+            assert_eq!(n01(&q.arrangement), 0, "{target:?}: the Fit clears the mark");
+        }
     }
 
     #[test]
