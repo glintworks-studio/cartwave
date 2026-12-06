@@ -1088,6 +1088,17 @@ thread_local! {
     static AREA: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
 }
 
+/// The status's short form, for a narrow mixer.
+pub fn budget_status_short(chip: crate::state::Target, over: bool) -> &'static str {
+    if chip == crate::state::Target::None {
+        "Studio only"
+    } else if over {
+        "Over budget"
+    } else {
+        "All within"
+    }
+}
+
 // ─────────────────────────────── the budget bar ───────────────────────────────
 
 /// The channel-budget bar across the top (VISION.md form: "FAMICOM + VRC6 ·
@@ -1142,10 +1153,17 @@ impl View for BudgetBar {
             x += 4.0 * s;
             put(count, &mut x, if *over_part { OVER_INK } else { INK_HI });
         }
-        let status = budget_status(chip, over);
+        // The status never overlaps the counts (Run 13, BA5): the full line,
+        // else its short form, else nothing (an over-budget count is red anyway).
         let sf = gfx::font(Face::Medium, 11.0 * s);
-        let sw = gfx::text_width(&sf, status);
-        gfx::draw_text(canvas, status, (r.right - 16.0 * s - sw).round(), base, &sf, if over { OVER_INK } else { INK_LO });
+        let room = r.right - 16.0 * s - (x + 24.0 * s);
+        let fit = [budget_status(chip, over), budget_status_short(chip, over)]
+            .into_iter()
+            .map(|t| (t, gfx::text_width(&sf, t)))
+            .find(|(_, w)| *w <= room);
+        if let Some((status, sw)) = fit {
+            gfx::draw_text(canvas, status, (r.right - 16.0 * s - sw).round(), base, &sf, if over { OVER_INK } else { INK_LO });
+        }
     }
 }
 
@@ -1338,6 +1356,7 @@ mod tests {
         for t in [Target::None, Target::Nes2A03, Target::FamicomVrc6] {
             for over in [false, true] {
                 assert!(!budget_status(t, over).to_lowercase().contains("lock"), "{t:?} {over}");
+                assert!(!budget_status_short(t, over).to_lowercase().contains("lock"), "{t:?} {over}");
             }
         }
     }
