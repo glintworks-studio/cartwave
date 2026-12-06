@@ -27,3 +27,4 @@ pub mod report;
 pub mod statusbar;
 pub mod ruler;
 pub mod topbar;
+pub mod menubar;

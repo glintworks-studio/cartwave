@@ -125,7 +125,9 @@ fn main() -> Result<(), ApplicationError> {
     }
     // winit only applies the minimum to user resizes, so clamp the start size too.
     let (w, h) = parse_size();
-    let size = (w.max(ui::MIN_WINDOW_SIZE.0), h.max(ui::MIN_WINDOW_SIZE.1));
+    // Linux: the in-window menu bar adds its height, so the content keeps its size.
+    let bar = ui::menubar::height() as u32;
+    let size = (w.max(ui::MIN_WINDOW_SIZE.0), h.max(ui::MIN_WINDOW_SIZE.1) + bar);
     // Settings > Display > Interface scale, on top of the OS scale.
     // The pre-rename app-data folder moves over before anything reads it.
     if let ui::file::DataMove::Failed(e) = ui::file::migrate_data_dir() {
@@ -142,7 +144,7 @@ fn main() -> Result<(), ApplicationError> {
     .title(ui::identity::APP_NAME)
     .inner_size(size)
     // Below this the top bar's sides and the lanes would be cut off.
-    .min_inner_size(Some(ui::MIN_WINDOW_SIZE))
+    .min_inner_size(Some((ui::MIN_WINDOW_SIZE.0, ui::MIN_WINDOW_SIZE.1 + bar)))
     // Present on vblank; the UI advances its model once per presented frame.
     // `CARTWAVE_VSYNC=0` turns it off (an experiment knob for PERF measurements).
     .vsync(engine::env::var("CARTWAVE_VSYNC").is_none_or(|v| v != "0"))
