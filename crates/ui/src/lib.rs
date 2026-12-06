@@ -45,6 +45,7 @@ pub mod shortcuts;
 pub mod simplify;
 pub mod songs;
 pub mod state;
+pub mod state_out;
 pub mod tracks;
 pub mod track_ui;
 pub mod warn;
@@ -436,6 +437,8 @@ pub struct AppState {
     /// Batch 5: touch recordings in progress (per envelope: the last tick
     /// written this gesture).
     auto_rec: std::collections::HashMap<automation::AutoKey, u32>,
+    /// `CARTWAVE_STATE_OUT`: the snapshot file for tests (`state_out`).
+    state_out: Option<state_out::Writer>,
 }
 
 /// A dropout problem clears after this long without another underrun.
@@ -1288,7 +1291,7 @@ impl Model for AppState {
                 if self.ask_save(cx, "opening another project") == Proceed::Stop {
                     return;
                 }
-                let Some(path) = self.file_dialog(false).pick_file() else { return };
+                let Some(path) = self.native_file(false) else { return };
                 self.open_project_file(&path);
             }
             // Only on a real change: the field is bound to this signal, and setting
@@ -1429,6 +1432,7 @@ impl AppState {
         self.s.bar_fit.set_if_changed(views::barfit::fit(self.window_logical.0, views::barfit::auto_keys()));
         // The lane viewport follows the window and the inspector.
         self.clamp_lane_scroll();
+        self.write_state(cx);
         self.tests.maybe_stall();
         if let Some(us) = self.tests.maybe_inject() {
             self.send(Command::TestStall(us));
@@ -2651,6 +2655,7 @@ pub fn build_ui(cx: &mut Context) {
     add_styles(cx);
     cx.emit(EnvironmentEvent::SetTooltipDelay(TOOLTIP_DELAY));
     dev::log_mouse(cx);
+    state_out::track_cursor(cx);
     hover::find_view_on_return(cx);
 
     // The default chip; the default output filter follows it.
@@ -2865,6 +2870,7 @@ pub fn build_ui(cx: &mut Context) {
         checker: Default::default(),
         underruns_seen: (0, None),
         auto_rec: Default::default(),
+        state_out: state_out::Writer::from_env(),
     };
     match state.recovery.as_ref().and_then(|r| r.start_session()) {
         Some(file::LastSession::Crashed) => {
@@ -3334,6 +3340,7 @@ fn piano_panel(cx: &mut Context, s: Signals) {
             Element::new(cx).width(Pixels(16.0)).height(Pixels(1.0));
             let draw = s.piano.map(|p| p.draw);
             Button::new(cx, |cx| Label::new(cx, "Draw"))
+                .id("piano-draw")
                 .class("btn")
                 .toggle_class("checked", draw)
                 .on_press(|cx| cx.emit(AppEvent::Run(Action::DrawMode)))
@@ -3341,16 +3348,19 @@ fn piano_panel(cx: &mut Context, s: Signals) {
             Label::new(cx, "GRID").class("field-label");
             let grid = s.piano.map(|p| p.grid.label());
             Button::new(cx, |cx| Label::new(cx, grid))
+                .id("piano-grid")
                 .class("btn")
                 .width(Pixels(60.0))
                 .on_press(|cx| cx.emit(AppEvent::CyclePianoGrid));
             let follow = s.piano.map(|p| p.follow);
             Button::new(cx, |cx| Label::new(cx, "Follow"))
+                .id("piano-follow")
                 .class("btn")
                 .toggle_class("checked", follow)
                 .on_press(|cx| cx.emit(AppEvent::TogglePianoFollow));
             let looping = s.piano.map(|p| p.loop_clip);
             Button::new(cx, |cx| Label::new(cx, "Loop clip"))
+                .id("piano-loop")
                 .class("btn")
                 .toggle_class("checked", looping)
                 .on_press(|cx| cx.emit(AppEvent::ToggleLoopClip));
@@ -3363,8 +3373,8 @@ fn piano_panel(cx: &mut Context, s: Signals) {
             let hint = piano_hint();
             Label::new(cx, hint.clone()).class("field-label").class("piano-hint").id("piano-hint").help(hint);
             Button::new(cx, |cx| Label::new(cx, "Close"))
-                .class("btn")
                 .id("piano-close")
+                .class("btn")
                 .on_press(|cx| cx.emit(AppEvent::ClosePiano));
         })
         .class("piano-header");
@@ -3821,6 +3831,16 @@ impl AppState {
     /// The native Open (`save` false) or Save / Save As dialog. Open lists
     /// both extensions; Save offers `.cartwave` (a `.chipdaw` project's name
     /// comes back as `.cartwave`) and still lists the old one.
+    /// The project's native Open or Save dialog (the state file names it
+    /// while it blocks).
+    fn native_file(&mut self, save: bool) -> Option<std::path::PathBuf> {
+        let d = self.file_dialog(save);
+        self.state_blocking(if save { "save-file" } else { "open-file" }, &[if save { "Save" } else { "Open" }, "Cancel"], if save { "Save" } else { "Open" });
+        let r = if save { d.save_file() } else { d.pick_file() };
+        self.state_blocking("", &[], "");
+        r
+    }
+
     fn file_dialog(&self, save: bool) -> rfd::FileDialog {
         let mut d = if save {
             rfd::FileDialog::new()
@@ -3846,7 +3866,7 @@ impl AppState {
     /// whether the project was saved.
     fn save_project(&mut self) -> bool {
         if self.s.file_path.get_untracked().trim().is_empty() {
-            match self.file_dialog(true).save_file() {
+            match self.native_file(true) {
                 Some(path) => self.s.file_path.set(path.display().to_string()),
                 None => return false,
             }
@@ -3872,7 +3892,7 @@ impl AppState {
 
     /// Save As: a native save dialog, then save there.
     fn save_project_as(&mut self) -> bool {
-        match self.file_dialog(true).save_file() {
+        match self.native_file(true) {
             Some(path) => {
                 self.s.file_path.set(path.display().to_string());
                 self.save_project()
@@ -4100,19 +4120,26 @@ impl AppState {
     /// always scroll when they don't fit (polish pass): under the piano
     /// roll's split, or in a short window (above the inspector, if open).
     fn clamp_lane_scroll(&mut self) {
-        let (content, main_h) = self.s.arrangement.with_untracked(|a| (a.lanes_height(), views::main_track::total_h(a)));
-        let viewport = if self.s.piano_open.get_untracked() {
+        let content = self.s.arrangement.with_untracked(|a| a.lanes_height());
+        let viewport = self.lane_viewport_h();
+        let max = (content - viewport).max(0.0);
+        self.s.lane_scroll_max.set_if_changed(max);
+        let v = self.s.lane_scroll.get_untracked().clamp(0.0, max);
+        self.s.lane_scroll.set_if_changed(v);
+    }
+
+    /// The lane viewport's height, logical px: what the track rows have to
+    /// show in.
+    fn lane_viewport_h(&self) -> f32 {
+        let main_h = self.s.arrangement.with_untracked(views::main_track::total_h);
+        if self.s.piano_open.get_untracked() {
             // The split's pane holds the lanes and the Main row (§7: the lanes
             // give up its height; the piano roll keeps its own).
             self.s.piano_pane_h.get_untracked() - main_h
         } else {
             let inspector = if self.s.inspector.get_untracked() { INSPECTOR_HEIGHT as f32 } else { 0.0 };
             self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - inspector - chrome_bands(&self.s) - main_h
-        };
-        let max = (content - viewport).max(0.0);
-        self.s.lane_scroll_max.set_if_changed(max);
-        let v = self.s.lane_scroll.get_untracked().clamp(0.0, max);
-        self.s.lane_scroll.set_if_changed(v);
+        }
     }
 
     /// Sets the song loop (the ruler's loop brace). `enable` also turns the
@@ -4483,7 +4510,13 @@ impl AppState {
             d = d.set_parent(&*w);
         }
         // The dialog's own loop runs on this thread; the audio keeps going.
+        let mut names = vec![first, "Cancel"];
+        if let Some(sec) = second {
+            names.insert(1, sec);
+        }
+        self.state_blocking("question", &names, first);
         let r = d.show();
+        self.state_blocking("", &[], "");
         self.last_activity = Instant::now();
         match r {
             R::Yes | R::Ok => Some(true),
@@ -5105,6 +5138,214 @@ impl AppState {
 
     #[cfg(not(feature = "menus"))]
     fn install_menus(&mut self, _cx: &mut EventContext) {}
+
+    /// `CARTWAVE_STATE_OUT`: at most every `state_out::MIN_GAP`, the
+    /// snapshot of what a person sees, written when it changed.
+    fn write_state(&mut self, cx: &mut EventContext) {
+        let now = Instant::now();
+        if !self.state_out.as_ref().is_some_and(|w| w.due(now)) {
+            return;
+        }
+        let snap = self.state_snapshot(cx);
+        if let Some(w) = self.state_out.as_mut() {
+            w.offer(snap, now);
+        }
+    }
+
+    /// A native dialog is about to block the UI thread (or, `None`, it closed):
+    /// the state file says so at once.
+    fn state_blocking(&mut self, name: &str, buttons: &[&str], default: &str) {
+        if let Some(w) = self.state_out.as_mut() {
+            w.blocking((!name.is_empty()).then(|| state_out::Dialog {
+                name: name.into(),
+                native: true,
+                buttons: buttons.iter().map(|b| b.to_string()).collect(),
+                default: default.into(),
+                ..Default::default()
+            }));
+        }
+    }
+
+    fn state_snapshot(&self, cx: &mut EventContext) -> state_out::Snapshot {
+        use state_out as so;
+        let scale = cx.scale_factor();
+        let win = cx.cache.get_bounds(Entity::root());
+        // The named views' rectangles (physical px).
+        let mut rects: Vec<(&'static str, [i32; 4], Entity)> = Vec::new();
+        for name in so::REGIONS {
+            if let Some(e) = cx.with_current(Entity::root(), |cx| cx.get_entity_by_element_id(name)) {
+                let b = cx.cache.get_bounds(e);
+                if b.w > 0.0 && b.h > 0.0 {
+                    rects.push((name, [b.x.round() as i32, b.y.round() as i32, b.w.round() as i32, b.h.round() as i32], e));
+                }
+            }
+        }
+        // Controls found by their id (a lookup, not a walk); the piano
+        // roll's header only while it shows.
+        if self.s.piano_open.get_untracked() {
+            for name in so::ID_REGIONS {
+                if let Some(e) = cx.resolve_entity_identifier(name) {
+                    let b = cx.cache.get_bounds(e);
+                    if b.w > 0.0 && b.h > 0.0 {
+                        rects.push((name, [b.x.round() as i32, b.y.round() as i32, b.w.round() as i32, b.h.round() as i32], e));
+                    }
+                }
+            }
+        }
+        let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+        let plain: Vec<(&str, [i32; 4])> = rects.iter().map(|(n, r, _)| (*n, *r)).collect();
+        let focused = cx.focused();
+        let focus = if self.text_edit.is_some() {
+            "text".to_string()
+        } else if focused == Entity::root() {
+            "window".to_string()
+        } else {
+            rects.iter().find(|(_, _, e)| *e == focused).map_or_else(|| "other".to_string(), |(n, _, _)| n.to_string())
+        };
+        let item = |m: &MenuItem| so::MenuItem { label: m.label.clone(), shortcut: m.shortcut.clone(), enabled: m.enabled, checked: m.checked };
+        let menu = self.s.menu.with_untracked(|m| {
+            m.as_ref().map(|m| so::Menu {
+                x: (m.x * scale).round() as i32,
+                y: (m.y * scale).round() as i32,
+                items: m.items.iter().map(item).collect(),
+                sub: m.sub.as_ref().map(|s| s.items.iter().map(item).collect()),
+            })
+        });
+        let dialog = if let Some(m) = self.s.modal.get_untracked() {
+            let (name, tab) = match m {
+                Modal::Settings(t) => ("settings", format!("{t:?}")),
+                Modal::ProjectSettings => ("project-settings", String::new()),
+                Modal::About => ("about", String::new()),
+                Modal::Shortcuts => ("shortcuts", String::new()),
+            };
+            Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], ..Default::default() })
+        } else if let Some(d) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.running.is_some(), d.blocked().is_none()))) {
+            let (busy, can) = d;
+            let buttons = if busy { vec!["Cancel".to_string()] } else { vec!["Export…".to_string(), "Close".to_string()] };
+            Some(so::Dialog { name: "export".into(), buttons, default: if !busy && can { "Export…".into() } else { String::new() }, ..Default::default() })
+        } else if self.s.report_open.get_untracked() {
+            Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], ..Default::default() })
+        } else {
+            None
+        };
+        let piano = self.s.piano.get_untracked();
+        let piano_open = self.s.piano_open.get_untracked() && piano.clip.is_some();
+        let (undo, redo) = self.history.steps();
+        let tr = self.s.transport.get_untracked();
+        let lane_scroll = self.s.lane_scroll.get_untracked();
+        let lane_view = self.lane_viewport_h();
+        let piano_rect = rects.iter().find(|(n, _, _)| *n == "pianoroll").map(|(_, r, _)| *r);
+        let probe = so::browser_probe();
+        self.s.arrangement.with_untracked(|a| {
+            let clip = piano.clip.and_then(|id| a.clip(id));
+            let (top_pitch, bottom_pitch) = match (clip, piano_rect) {
+                (Some(c), Some(r)) => {
+                    let chan = a.channel_of(crate::ids::TrackIx(c.lane)).unwrap_or(crate::ids::Chan(c.lane));
+                    views::piano_roll::visible_pitches(&piano, r[2] as f32 / scale, r[3] as f32 / scale, chan, Some(c))
+                }
+                _ => (0, 0),
+            };
+            let bar = TICKS_PER_BAR as f64;
+            let arr_w = a.view_w as f64;
+            let last_track = a.lane_at(lane_scroll + lane_view - 1.0).unwrap_or(a.lanes.len().saturating_sub(1));
+            so::Snapshot {
+                v: so::VERSION,
+                window: so::Window {
+                    w: win.w.round() as i32,
+                    h: win.h.round() as i32,
+                    scale,
+                    ui_scale: self.settings.ui_scale,
+                    title: self.title.clone(),
+                },
+                focus,
+                hover: so::Hover {
+                    x: mx.round() as i32,
+                    y: my.round() as i32,
+                    element: so::innermost(&plain, mx.round() as i32, my.round() as i32).unwrap_or("").to_string(),
+                    help: self.s.hover_help.get_untracked(),
+                },
+                cursor: so::cursor(),
+                menu,
+                dialog,
+                project: so::Project {
+                    path: self.s.file_path.get_untracked(),
+                    dirty: self.s.dirty.get_untracked(),
+                    tracks: a.lanes.len(),
+                    clips: a.clips.len(),
+                    undo,
+                    redo,
+                },
+                arrangement: so::ArrangementView {
+                    shown: !self.s.view_mixer.get_untracked(),
+                    scroll_ticks: a.view.scroll_ticks,
+                    scroll_y: lane_scroll,
+                    scroll_y_max: self.s.lane_scroll_max.get_untracked(),
+                    px_per_bar: a.view.px_per_bar(),
+                    first_bar: so::one_based(a.view.scroll_ticks, bar),
+                    last_bar: so::one_based(a.view.x_to_tick(arr_w), bar),
+                    first_track: a.lane_at(lane_scroll).unwrap_or(0),
+                    last_track,
+                    selected_clips: a.selection.clone(),
+                    selected_tracks: a.track_sel.clone(),
+                    time_sel: self.s.time_sel.get_untracked().map(|t| [t.start, t.end, t.lane0 as u32, t.lane1 as u32]),
+                    track_tops: (0..=a.lanes.len()).map(|i| a.lane_top(i)).collect(),
+                    clips: a.clips.iter().take(so::MAX_LISTED).map(|c| [c.id, c.lane as u32, c.start_ticks, c.len_ticks]).collect(),
+                    ticks_per_bar: TICKS_PER_BAR,
+                    insert: [a.insert.0, a.insert.1 as u32],
+                    automation: a.auto_mode,
+                    snap: a.snap.label().into(),
+                },
+                piano: so::Piano {
+                    open: piano_open,
+                    clip: piano.clip,
+                    track: clip.map(|c| c.lane),
+                    top_pitch,
+                    bottom_pitch,
+                    top_rows: piano.top,
+                    row_h: piano.row_h,
+                    first_beat: so::one_based(piano.scroll_ticks, PPQ as f64),
+                    last_beat: so::one_based(piano.scroll_ticks + piano.width_px as f64 / piano.px_per_tick, PPQ as f64),
+                    px_per_beat: piano.px_per_tick * PPQ as f64,
+                    notes: clip.map_or(0, |c| c.notes.len()),
+                    note_list: clip.map_or_else(Vec::new, |c| c.notes.iter().take(so::MAX_LISTED).map(|n| [n.id, n.start, n.len, n.pitch as u32, n.volume.map_or(255, u32::from)]).collect()),
+                    clip_len: clip.map_or(0, |c| c.len_ticks),
+                    grid: piano.grid.label().into(),
+                    follow: piano.follow,
+                    loop_clip: piano.loop_clip,
+                    ticks_per_beat: PPQ,
+                    selected: piano.sel.clone(),
+                    tool: if piano.draw { "draw" } else { "pointer" }.into(),
+                    hover: piano.hover.clone(),
+                },
+                mixer: so::Mixer {
+                    open: self.s.view_mixer.get_untracked(),
+                    scroll: self.s.mixer_scroll.get_untracked(),
+                    selected: Some(self.s.lane_sel.get_untracked()).filter(|l| *l < a.lanes.len()),
+                },
+                browser: so::Browser {
+                    open: self.s.browser_open.get_untracked(),
+                    section: probe.section,
+                    scroll: probe.scroll,
+                    rows: probe.rows,
+                    selected_row: probe.selected_row,
+                    query: self.s.browser_query.get_untracked(),
+                },
+                transport: so::Transport {
+                    playing: tr.playing,
+                    position_ticks: tr.playhead_ticks,
+                    position_bar: so::one_based(tr.playhead_ticks, bar),
+                    bpm: tr.bpm,
+                    loop_on: self.s.loop_on.get_untracked(),
+                    loop_start: tr.loop_start_ticks,
+                    loop_end: tr.loop_end_ticks,
+                },
+                status: self.s.status.get_untracked(),
+                guide: self.s.guide.get_untracked(),
+                piano_pane_h: self.s.piano_pane_h.get_untracked(),
+                regions: rects.iter().map(|(n, r, _)| (*n, *r)).collect(),
+            }
+        })
+    }
 
     /// Per tick: the window title (name, unsaved mark), the menu bar's
     /// state, and the audio switch measurement.

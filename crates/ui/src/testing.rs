@@ -20,6 +20,8 @@
 //! - `CARTWAVE_QUIT_AFTER=secs` exit (after the summary) when the time is up.
 //! - `CARTWAVE_SONG=heavy` start on the macro worst case (every lane runs all macros).
 //! - `CARTWAVE_STRESS=1` start on the 200-clip set; `CARTWAVE_AUTOPLAY=1` start playing.
+//! - `CARTWAVE_STATE_OUT=path` a JSON snapshot of what a person sees, kept up to
+//!   date for real-input tests (`state_out.rs`).
 //! - `CARTWAVE_BUFFER=frames` requested buffer size; `CARTWAVE_FILTER=off|nes|440|fc`.
 
 use std::fs::File;

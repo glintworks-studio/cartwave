@@ -7,6 +7,11 @@
 //! (where settings and recovery live), `CARTWAVE_AUDIO=0` (no audio device) and
 //! `CARTWAVE_VSYNC=0` (a measurement knob). They change no document.
 //!
+//! `CARTWAVE_STATE_OUT=<path>` (dev mode only, like the hooks above) keeps a
+//! JSON snapshot of what a person sees at that path for tests that drive the
+//! app with real input: the window, focus, hover, cursor, menus and dialogs,
+//! the project, each editor's view and the transport (`state_out.rs`).
+//!
 //! Every name also works with its pre-rename `CHIPDAW_` prefix (an alias,
 //! `engine::env`); dev mode prints a note when one is used.
 
