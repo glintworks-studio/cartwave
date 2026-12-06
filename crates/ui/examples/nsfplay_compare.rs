@@ -44,9 +44,9 @@
 //!   mix (the mix's level: the power sum of its solos', in each emulator),
 //!   on frames above -40 dBFS, after one global gain (NSFPlay's output
 //!   scale against ours: the median over every pulse 1 solo); "steady" frames
-//!   leave out a frame on either side of a level step > 3 dB (sub-frame write
-//!   timing differs: our player writes at the frame's start, NSFPlay's 6502
-//!   writes as PLAY runs);
+//!   leave out a frame on either side of a level step > 3 dB (where a step
+//!   falls inside a frame still differs: the frame counter's quarter frames,
+//!   the VRC6 period write; docs/nsfplay/NSFPLAY.md §6);
 //! - the null residual (both DC-blocked, aligned, least-squares gain),
 //!   reported, not gated;
 //! - each mix against the power sum of its solos, both emulators (T69):
@@ -176,9 +176,10 @@ fn ours_through_rconv() -> bool {
     std::env::var("NSFPLAY_OURS_PATH").map_or(true, |v| v != "blep48k")
 }
 
-/// The file through our NSF player into our emulator: INIT and the first
-/// PLAY at cycle 0 (the editor's frame 0), then one PLAY per frame, each
-/// frame's writes at its first cycle. Through NSFPlay's output path
+/// The file through our NSF player into our emulator: INIT before the song's
+/// time (its writes at cycle 0), then PLAY at each frame's tick (the
+/// editor's frame times), each write at the cycle our 6502 makes it (T53e;
+/// until T53d every write at the tick). Through NSFPlay's output path
 /// (`rconv_taps`) unless `ours_through_rconv` says otherwise: our emulator
 /// rendered at 480 kHz (its own band-limited steps, flat far past 24 kHz),
 /// then NSFPlay's window and decimation, which pass the 24-240 kHz content's
@@ -208,11 +209,26 @@ fn ours(file: &[u8], frames: usize, mask: u8, detune: Option<usize>) -> Vec<f32>
     }
     s.write(0x4015, 0x0F);
     s.write(0x4017, 0x40);
-    pl.init().expect("INIT");
     let mut shadow = [0u8; 2];
-    let mut pending: Vec<(u16, u8)> = pl.writes().to_vec();
-    pl.play().expect("PLAY");
-    pending.extend_from_slice(pl.writes());
+    // T53e: each write at the CPU cycle our 6502 makes it, INIT from cycle 0
+    // and each PLAY from its frame's tick (as `nsf::render` plays the file,
+    // and as NSFPlay's 6502 does), not every write at the tick: a write's
+    // place inside the frame moves when a note starts against the frame
+    // counter's quarter frame and how much of a frame hears the old volume.
+    let mut queue: std::collections::VecDeque<(u64, u16, u8)> = Default::default();
+    let mut play_until = |s: &mut Synth, queue: &mut std::collections::VecDeque<(u64, u16, u8)>, end: u64| {
+        while let Some(&(at, a, v)) = queue.front() {
+            if at >= end {
+                break;
+            }
+            s.run_until(at);
+            match detune.and_then(|c| detune_write(c, &mut shadow, a, v)) {
+                Some(ws) => ws.iter().for_each(|&(a, v)| s.write(a, v)),
+                None => s.write(a, v),
+            }
+            queue.pop_front();
+        }
+    };
     let n = ((frames as f64 * frame_len()) + TAIL_S * SR) as usize;
     let mut hi = vec![0f32; n * os + OVERSAMPLE];
     let mut k = 0usize;
@@ -223,17 +239,22 @@ fn ours(file: &[u8], frames: usize, mask: u8, detune: Option<usize>) -> Vec<f32>
             if at >= end || k >= frames {
                 break;
             }
+            play_until(&mut s, &mut queue, at);
             s.run_until(at);
-            for &(a, v) in &pending {
-                match detune.and_then(|c| detune_write(c, &mut shadow, a, v)) {
-                    Some(ws) => ws.iter().for_each(|&(a, v)| s.write(a, v)),
-                    None => s.write(a, v),
-                }
+            // INIT as NSFPlay runs it (and the NSF page allows): before the
+            // song's time, its writes at cycle 0; PLAY 0 from the tick, so
+            // the frame counter's quarter frames fall where NSFPlay's do
+            // against every PLAY (its frame counter starts with PLAY 0).
+            let mut from = 0;
+            if k == 0 {
+                from = pl.init().expect("INIT") as u64;
+                queue.extend(pl.writes().iter().map(|&(a, v)| (0, a, v)));
             }
             pl.play().expect("PLAY");
-            pending = pl.writes().to_vec();
+            queue.extend(pl.write_cycles().iter().zip(pl.writes()).map(|(&c, &(a, v))| (c - from, a, v)));
             k += 1;
         }
+        play_until(&mut s, &mut queue, end);
         s.render(chunk);
     }
     if !rconv {
@@ -391,9 +412,20 @@ fn xcorr(a: &[f64], b: &[f64], start: usize, end: usize, lags: std::ops::RangeIn
 fn align(a: &[f64], b: &[f64]) -> (f64, f64, f64, usize) {
     let blk = SR as usize;
     let (mut pts, mut prev, mut sign) = (Vec::new(), None::<isize>, 1.0);
+    // T53e: the first lag and the polarity from up to 8 s from the first
+    // loud block on, not from one second: on a song that repeats one bar
+    // (dp01_tapped) one second also matches a beat away, inverted.
+    let loud = |i: usize| a[i..i + blk].iter().map(|v| v * v).sum::<f64>() / (blk as f64) > 1e-6;
+    if let Some(s) = (0..a.len().saturating_sub(blk)).step_by(blk).find(|&i| loud(i)) {
+        let e = (s + 8 * blk).min(a.len());
+        let (l, sg, n) = xcorr(a, b, s, e, -(0.05 * SR) as isize..=(0.05 * SR) as isize);
+        if n > 0.6 {
+            (prev, sign) = (Some(l), sg);
+        }
+    }
     let mut i = 0;
     while i + blk <= a.len() {
-        if a[i..i + blk].iter().map(|v| v * v).sum::<f64>() / (blk as f64) > 1e-6 {
+        if loud(i) {
             let lags = match prev {
                 None => -(0.05 * SR) as isize..=(0.05 * SR) as isize,
                 Some(p) => p - 48..=p + 48,
@@ -464,12 +496,13 @@ fn warped(b: &[f64], lag: f64, drift: f64, sign: f64, len: usize) -> Vec<f64> {
 }
 
 /// Per frame: RMS with the window's mean removed, in dBFS, from a fifth of a
-/// frame after the tick to the next tick: after both players' writes (ours
-/// at the tick, NSFPlay's as its 6502 runs PLAY, up to ~0.17 frame later on
-/// the VRC6 songs), so a frame's level is the frame's registers' level in
-/// both. Where `per` knows the frame's period, over whole periods from the
-/// window's start (one period if longer): a partial period's RMS depends on
-/// the phase, and free-running phases differ between emulators.
+/// frame after the tick to the next tick: after both players' writes (each
+/// as its 6502 runs PLAY, within ~0.03 frame of the tick in this corpus), so
+/// a frame's level is the frame's registers' level in both. Where `per` knows
+/// the frame's period: up to 0.8 frame, the level per cycle of that period
+/// over the window (`cycle_db`, T53e); longer, one whole period from the
+/// window's start. A partial period's RMS depends on the phase, and
+/// free-running phases differ between emulators.
 fn frame_db(x: &[f64], frames: usize, per: &[Option<f64>]) -> Vec<f64> {
     let l = frame_len();
     (0..frames)
@@ -477,8 +510,12 @@ fn frame_db(x: &[f64], frames: usize, per: &[Option<f64>]) -> Vec<f64> {
             let a = (((k as f64 + 0.2) * l) as usize).min(x.len());
             let mut b = (((k as f64 + 1.0) * l) as usize).min(x.len());
             if let Some(p) = per.get(k).copied().flatten() {
-                let n = if p > 0.8 * l { p } else { (0.8 * l / p).floor() * p };
-                b = (a + n.round() as usize).min(x.len());
+                if p <= 0.8 * l {
+                    if let Some(v) = cycle_db(x, &[(a as f64, b as f64, p)], None) {
+                        return v;
+                    }
+                }
+                b = (a + p.round() as usize).min(x.len());
             }
             if b <= a {
                 return -200.0;
@@ -502,9 +539,85 @@ fn win_db(x: &[f64], a: f64, b: f64) -> f64 {
     10.0 * (s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / s.len() as f64).max(1e-20).log10()
 }
 
+/// T53e: a pitched note's level per waveform cycle, what a listener hears of
+/// it: at each sample of the `spans`, the power over the one register
+/// period `p` around it (its own mean removed), averaged over the spans
+/// (`(from, to, p)` in samples; dB).
+/// One whole period holds the waveform's power whatever its phase, so the
+/// level doesn't depend on how many narrow pulses one render's frame happens
+/// to hold, and a settling far below the note (the 5 Hz DC blocker after the
+/// triangle resumes from the step it halted on, which the frame counter's
+/// timing picks, not the registers) is not counted as the note's level.
+fn cycle_db(x: &[f64], spans: &[(f64, f64, f64)], within: Option<(f64, f64)>) -> Option<f64> {
+    let (mut e, mut cnt) = (0.0, 0usize);
+    for &(a, b, p) in spans {
+        let n = (p.round() as usize).max(1);
+        let h = n / 2;
+        // `within`: every period's window inside these samples.
+        let (a, b) = match within {
+            Some((lo, hi)) => (a.max(lo + h as f64), b.min(hi - (n - h) as f64)),
+            None => (a, b),
+        };
+        if b <= a {
+            continue;
+        }
+        let (a, b) = ((a as usize).min(x.len()), (b as usize).min(x.len()));
+        if b <= a || a < h || b + n - h > x.len() {
+            continue;
+        }
+        // Prefix sums over [a - h, b - h + n).
+        let base = a - h;
+        let seg = &x[base..b - h + n];
+        let (mut s1, mut s2) = (vec![0.0; seg.len() + 1], vec![0.0; seg.len() + 1]);
+        for (i, v) in seg.iter().enumerate() {
+            s1[i + 1] = s1[i] + v;
+            s2[i + 1] = s2[i] + v * v;
+        }
+        for i in 0..b - a {
+            let (m, q) = ((s1[i + n] - s1[i]) / n as f64, (s2[i + n] - s2[i]) / n as f64);
+            e += (q - m * m).max(0.0);
+            cnt += 1;
+        }
+    }
+    (cnt > 0).then(|| 10.0 * (e / cnt as f64).max(1e-20).log10())
+}
+
+/// T53e: NSFPlay's DMC render, each note's stretch (its start's tick to the
+/// next start) read at that note's own lag against ours: the lag within 16
+/// bit periods of its rate (plus 8 samples) where the two match best over
+/// the note's first 8 frames. NESdev "APU DMC"
+/// (<https://www.nesdev.org/wiki/APU_DMC>): a restarted sample is heard only
+/// when the output unit has shifted out its current byte and the byte
+/// already in the sample buffer, up to 16 bit periods; NSFPlay 2.6 has no
+/// sample buffer (`NES_DMC::calc_dmc` reads the next byte when the shift
+/// register empties), so its sample starts up to 8 bit periods sooner. The
+/// same bytes, one moment apart: the level is the sample's, not the moment's.
+fn dmc_levels(o: &[f64], t: &[f64], r: &[Reg], frames: usize) -> Vec<f64> {
+    let l = frame_len();
+    let mut out = t.to_vec();
+    let starts: Vec<usize> = (0..frames).filter(|&k| r[k].start).collect();
+    for (i, &k) in starts.iter().enumerate() {
+        let next = starts.get(i + 1).copied().unwrap_or(frames);
+        let (a, b) = (((k as f64 + 0.2) * l) as usize, (((next.min(k + 8)) as f64) * l) as usize);
+        let (a0, b0) = ((k as f64 * l) as usize, ((next as f64 * l) as usize).min(t.len()));
+        if b > o.len() || b <= a + 8 {
+            continue;
+        }
+        let bit = chip::tables::DMC_RATE_NTSC[(r[k].shape & 15) as usize] as f64 * SR / CPU_HZ_NTSC;
+        let span = (16.0 * bit) as isize + 8;
+        let (lag, _, n) = xcorr(o, t, a, b, -span..=span);
+        if n < 0.5 {
+            continue;
+        }
+        for (j, v) in out.iter_mut().enumerate().take(b0).skip(a0) {
+            *v = t.get((j as isize + lag).max(0) as usize).copied().unwrap_or(0.0);
+        }
+    }
+    out
+}
+
 /// T53d: whether channel registers change audibly at frame `k`'s tick (period,
-/// on, volume, waveform, or a note-start register): NSFPlay's 6502 applies
-/// such a write up to ~0.17 frame after the tick, ours at the tick.
+/// on, volume, waveform, or a note-start register).
 fn changes(r: &[Reg], k: usize) -> bool {
     k < r.len() && (r[k].start || (k > 0 && (r[k].period != r[k - 1].period || r[k].on != r[k - 1].on || r[k].vol != r[k - 1].vol || r[k].shape != r[k - 1].shape)))
 }
@@ -522,7 +635,7 @@ fn changes(r: &[Reg], k: usize) -> bool {
 fn long_window(r: &[Reg], k: usize, total: usize) -> Option<Option<(f64, f64)>> {
     let l = frame_len();
     let c = r[k];
-    if !(c.on && c.period > 0.8 * l) {
+    if !(c.on && c.vol > 0 && c.period > 0.8 * l) {
         return None;
     }
     let lo = (k as f64 + 0.2) * l;
@@ -597,7 +710,8 @@ fn reg_states(driver: &[Vec<(u16, u8)>], c: usize) -> Vec<Reg> {
                     let t = r[b + 2] as u16 | ((r[b + 3] as u16 & 7) << 8);
                     let sw = r[b + 1];
                     let vol = if r[b] & 0x10 != 0 { r[b] & 15 } else { 15 };
-                    Reg { period: cyc(16.0, t), on: t >= 8, sweep: sw & 0x80 != 0 && sw & 7 != 0, start, vol, shape: r[b] >> 6 }
+                    // Shape: the duty, and bit 2 the hardware envelope (T53e).
+                    Reg { period: cyc(16.0, t), on: t >= 8, sweep: sw & 0x80 != 0 && sw & 7 != 0, start, vol, shape: (r[b] >> 6) | if r[b] & 0x10 == 0 { 4 } else { 0 } }
                 }
                 2 => {
                     let t = r[0x0A] as u16 | ((r[0x0B] as u16 & 7) << 8);
@@ -608,7 +722,8 @@ fn reg_states(driver: &[Vec<(u16, u8)>], c: usize) -> Vec<Reg> {
                 // Bit 6 (unused by `$400E`): the envelope is on (T53d), so a
                 // decaying envelope and a constant volume 15 are told apart.
                 3 => Reg { period: 0.0, on: true, sweep: false, start, vol: if r[0x0C] & 0x10 != 0 { r[0x0C] & 15 } else { 15 }, shape: (r[0x0E] & 0x8F) | if r[0x0C] & 0x10 == 0 { 0x40 } else { 0 } },
-                4 => Reg { period: 0.0, on: true, sweep: false, start, vol: 15, shape: 0 },
+                // The DMC's shape: its rate index (T53e, `dmc_levels`).
+                4 => Reg { period: 0.0, on: true, sweep: false, start, vol: 15, shape: r[0x10] & 15 },
                 _ => {
                     let b = 0x18 + (c - 5) * 4;
                     let t = r[b + 1] as u16 | ((r[b + 2] as u16 & 15) << 8);
@@ -841,8 +956,18 @@ fn noise_onset(x: &[f64], k: usize, np: f64, prev: f64) -> Option<f64> {
     let sxx: f64 = (0..p1 - p0).map(|i| (i as f64 - mx).powi(2)).sum();
     let slope = sxy / sxx;
     let line = |i: usize| my + slope * (i as f64 - p0 as f64 - mx);
-    let dev_pre = (p0..p1).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
-    let dev_post = (p1..end).map(|i| (x[i] - line(i)).abs()).fold(0.0, f64::max);
+    // T53e: each stretch's departure is its 90th percentile, not its
+    // largest: the noise's two levels sit at the plateau, while the largest
+    // is the one long run of equal bits the DC blocker (and the line's slope,
+    // carried a frame on) pulls furthest. On a retrigger from a sounding
+    // noise (layout_3 frame 5944: volume 6 to 10) the largest put halfway
+    // above the new plateau, and a render's start then waited for such a run.
+    let p90 = |r: std::ops::Range<usize>| {
+        let mut d: Vec<f64> = r.map(|i| (x[i] - line(i)).abs()).collect();
+        d.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        d[(d.len() * 9 / 10).min(d.len() - 1)]
+    };
+    let (dev_pre, dev_post) = (p90(p0..p1), p90(p1..end));
     if dev_post <= dev_pre {
         return None;
     }
@@ -962,14 +1087,22 @@ struct Measured {
 #[allow(clippy::too_many_arguments)]
 fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, regs: Option<(&[Reg], bool)>, tol: f64, out: &Path, notes: &mut String) -> Measured {
     let (o, t) = renders;
+    let t_raw = t;
     let l = frame_len();
     let none = vec![None; frames];
+    // T53e: the DMC's levels against NSFPlay's render read at each sample's
+    // own lag (`dmc_levels`); its note starts against the render as it is.
+    let t_dmc = (view == "dmc").then(|| regs.map(|(r, _)| dmc_levels(o, t, r, frames))).flatten();
+    let t = t_dmc.as_deref().unwrap_or(t);
     let (dbo0, dbt0) = (frame_db(o, frames, &none), frame_db(t, frames, &none));
     // Levels over whole periods of the frame's register period (a partial
     // period's RMS depends on the phase; on a slide the period moves a
     // little inside the window, still far nearer whole periods).
     let per: Vec<Option<f64>> = match regs {
-        Some((r, true)) => (0..frames).map(|k| (r[k].on && r[k].period > 0.0).then_some(r[k].period)).collect(),
+        // T53e: not on a frame the registers silence (volume 0, a triangle
+        // reloaded with 0): there is no period sounding to take whole
+        // periods of, and a period window would reach into the next note.
+        Some((r, true)) => (0..frames).map(|k| (r[k].on && r[k].vol > 0 && r[k].period > 0.0).then_some(r[k].period)).collect(),
         _ => none.clone(),
     };
     let (mut dbo, mut dbt) = (frame_db(o, frames, &per), frame_db(t, frames, &per));
@@ -999,7 +1132,11 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
         let mut ot = String::from("frame\tkind\tours_samples\tnsfplay_samples\tverdict\n");
         for k in 1..frames.saturating_sub(2) {
             let (p, c) = (r[k - 1], r[k]);
-            let moved = pitched && c.on && p.on && !c.sweep && c.period > 0.0 && p.period > 0.0 && (1200.0 * (c.period / p.period).log2()).abs() > 40.0 && r[k + 1].period == c.period;
+            // A held move (`moved`): the next frame still sounds at the new
+            // period (T53e: a move on a note's last frame, cut at the next
+            // tick, leaves one or two of its periods: too few for a start
+            // to be found from them in both renders; its level is judged).
+            let moved = pitched && c.on && p.on && !c.sweep && c.period > 0.0 && p.period > 0.0 && (1200.0 * (c.period / p.period).log2()).abs() > 40.0 && r[k + 1].period == c.period && r[k + 1].on && r[k + 1].vol > 0;
             let rise = c.start || (c.on && !p.on) || (c.vol > 0 && c.vol as u32 >= 2 * p.vol.max(1) as u32 && p.vol < c.vol) || (p.vol == 0 && c.vol > 0);
             if !(moved || rise) || !c.on || c.vol == 0 {
                 continue;
@@ -1021,7 +1158,7 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
                 };
                 db(b) - db(a)
             };
-            let (ro, rt) = (rise(o), rise(t));
+            let (ro, rt) = (rise(o), rise(t_raw));
             let level = (ro + rt) / 2.0 >= 3.0;
             if !level && to.is_none() {
                 row.onset_silent += 1;
@@ -1032,7 +1169,7 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
                 (false, Some(np)) => noise_onset(x, k, np, noise_prev),
                 (false, None) => onset_at(x, k, level, to, p.period, c.period),
             };
-            let (a, b) = (find(o, ro), find(t, rt));
+            let (a, b) = (find(o, ro), find(t_raw, rt));
             let kind = if level { "level" } else { "pitch" };
             // The noise: a render's first sounding bit can wait up to
             // `NOISE_MUTED_RUN` steps after the tick, in either render.
@@ -1091,7 +1228,14 @@ fn measure(name: &str, view: &str, renders: (&[f64], &[f64]), frames: usize, reg
                 while e < frames && ok(e) {
                     e += 1;
                 }
-                let s0 = ((k as f64 + 0.25) * l) as usize;
+                // T53e: from half a frame after a note-start tick: the
+                // triangle's linear counter (and a pulse's envelope) take the
+                // new note at the frame counter's next quarter frame, up to a
+                // quarter frame after the write, and NSFPlay's quarter frames
+                // drift up to another quarter against ours (§5 rule 9); a
+                // window holding the silence before it matched itself at
+                // another lag (dp01_tapped frame 4491: 315 samples for 309).
+                let s0 = ((k as f64 + if c.start { 0.5 } else { 0.25 }) * l) as usize;
                 let s1 = (((e as f64 - 0.25) * l) as usize).min(s0 + SR as usize / 2).min(o.len());
                 match (s1 >= s0 + MIN_PITCH_SAMPLES).then(|| (period_near(&o[s0..s1], c.period), period_near(&t[s0..s1], c.period))) {
                     Some((Some(po), Some(pt))) => {
@@ -1170,10 +1314,40 @@ fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, 
             }
             10.0 * (e / n.max(1) as f64).max(1e-20).log10()
         };
-        for ks in pools.values() {
-            let (po, pt) = (pool(o, ks), pool(t, ks));
+        // T53e: a setting the song plays too briefly to hold
+        // `GROUP_NOISE_STEPS` steps in all (layout_3: 4 frames at period 15,
+        // about 23 random bits) is judged with every frame of its period,
+        // mode and envelope flag at any register volume, each frame's power
+        // divided by its volume squared (the same in both renders; the
+        // mixer's curve bends it alike in both), then given back its own
+        // volume: the bits of the whole song's use of that sound, not 23.
+        let steps = |shape: u8, n: usize| n as f64 * 0.8 * FRAME_CYCLES / NOISE_PERIODS[(shape & 15) as usize];
+        for (&(shape, vol), ks) in &pools {
+            if steps(shape, ks.len()) >= GROUP_NOISE_STEPS {
+                let (po, pt) = (pool(o, ks), pool(t, ks));
+                for &k in ks {
+                    (go[k], gt[k], span[k]) = (po, pt, ks.len());
+                }
+                continue;
+            }
+            let all: Vec<(usize, u8)> = pools.iter().filter(|((s, _), _)| *s == shape).flat_map(|((_, v), f)| f.iter().map(move |&k| (k, *v))).collect();
+            let norm = |x: &[f64]| -> f64 {
+                let (mut e, mut n) = (0.0, 0usize);
+                for &(k, v) in &all {
+                    let (a, b) = ((((k as f64 + 0.2) * l) as usize).min(x.len()), (((k as f64 + 1.0) * l) as usize).min(x.len()));
+                    if b > a {
+                        let s = &x[a..b];
+                        let m = s.iter().sum::<f64>() / s.len() as f64;
+                        e += s.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / (v as f64 * v as f64);
+                        n += s.len();
+                    }
+                }
+                10.0 * (e / n.max(1) as f64).max(1e-20).log10()
+            };
+            let (po, pt) = (norm(o), norm(t));
+            let g = 20.0 * (vol as f64).log10();
             for &k in ks {
-                (go[k], gt[k], span[k]) = (po, pt, ks.len());
+                (go[k], gt[k], span[k]) = (po + g, pt + g, all.len());
             }
         }
         return (go, gt, span);
@@ -1199,15 +1373,39 @@ fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, 
             if a == b {
                 b = (k + 1).min(frames - 1);
             }
+        } else if (view == "p1" || view == "p2") && c.shape & 4 != 0 && !changes(r, k) {
+            // T53e: a 2A03 pulse on its hardware envelope, between writes,
+            // over the run of such frames around it (at most
+            // `GROUP_PITCH_HALF` each side, so a decay's tail still weighs as
+            // its own frames do), from the frame after the write on:
+            // the envelope steps on the frame counter's quarter frames, and
+            // NSFPlay 2.6's come every 7458 cycles (`NES_DMC::TickFrameSequence`)
+            // where NESdev's "APU Frame Counter"
+            // (<https://www.nesdev.org/wiki/APU_Frame_Counter>, ours) has 29830
+            // cycles per four: half a cycle a quarter, so its steps drift
+            // against ours by a quarter frame every ~3700 frames. The decay
+            // is the same; each step lands up to a quarter frame apart
+            // (raw_volumes frame 3337, 1.1 dB on one frame of a decay).
+            while a > 0 && k - (a - 1) <= GROUP_PITCH_HALF && !changes(r, a) && r[a - 1].shape & 4 != 0 && !changes(r, a - 1) {
+                a -= 1;
+            }
+            while b + 1 < frames && b + 1 - k <= GROUP_PITCH_HALF && !changes(r, b + 1) {
+                b += 1;
+            }
         } else {
             let moving = |j: usize| r[j].on && r[j].vol > 0 && r[j].period > 0.0 && (r[j].sweep || (j > 0 && r[j - 1].on && r[j - 1].period != r[j].period));
             if !moving(k) {
                 continue;
             }
-            while a > 0 && k - (a - 1) <= GROUP_PITCH_HALF && moving(a - 1) {
+            // T53e: the group stays inside one note: a neighbour that starts
+            // a note isn't taken (a note start waits in each render for its
+            // own clock, e.g. the triangle's linear counter for the frame
+            // counter's quarter frame, up to ~0.4 frame after the tick).
+            let same = |j: usize| moving(j) && !r[j].start;
+            while a > 0 && k - (a - 1) <= GROUP_PITCH_HALF && same(a - 1) && !r[a].start {
                 a -= 1;
             }
-            while b + 1 < frames && b + 1 - k <= GROUP_PITCH_HALF && moving(b + 1) {
+            while b + 1 < frames && b + 1 - k <= GROUP_PITCH_HALF && same(b + 1) {
                 b += 1;
             }
         }
@@ -1215,7 +1413,47 @@ fn grouped(renders: (&[f64], &[f64]), view: &str, regs: Option<(&[Reg], bool)>, 
             continue;
         }
         let (s0, s1) = ((a as f64 + 0.2) * l, (b as f64 + 1.0) * l);
-        (go[k], gt[k], span[k]) = (win_db(o, s0, s1), win_db(t, s0, s1), b - a + 1);
+        // T53e: each frame's own stretch (0.2 frame after its tick to the
+        // next), the level per cycle of that frame's register period.
+        let spans: Vec<(f64, f64, f64)> = (a..=b).map(|j| ((j as f64 + 0.2) * l, (j as f64 + 1.0) * l, if r[j].on && r[j].period > 0.0 { r[j].period } else { c.period })).collect();
+        // A racing run's periods each stay inside the run (from its first
+        // tick to the tick after it): a period about a frame long reaching
+        // past it would weigh in the next note's volume at whatever phase
+        // each render's saw or pulse has there; a run too short for that is
+        // judged over the run itself, as before (T53d).
+        //
+        // And in a racing run of a VRC6 pulse each sample is heard against
+        // the register volume of the frame it falls in: divided by it, the level per
+        // cycle taken, then given back this frame's volume. A period about a
+        // frame long puts one cycle (a VRC6 pulse's narrow pulse, a saw's
+        // ramp) on either side of a volume tick by its phase, and the phases
+        // differ: NSFPlay applies a VRC6 period write at once, ours (as
+        // NESdev "VRC6 audio" and Mesen 2) at the divider's next reload, so
+        // on a slide every frame the phases walk apart (§5 rule 5). On a
+        // fade (layout_4 frames 5186, 5270: volume 4, 3, 2, 1 under a slide)
+        // ours played a cycle at 4 where NSFPlay's fell at 3: the same notes
+        // at the same volumes, one cycle's moment apart.
+        let cyc = |x: &[f64]| -> Option<f64> {
+            if !racing[k] {
+                return cycle_db(x, &spans, None);
+            }
+            let (lo, hi) = ((a as f64 * l) as usize, (((b as f64 + 1.0) * l) as usize).min(x.len()));
+            if hi <= lo {
+                return None;
+            }
+            // The VRC6 pulses only: their output is the volume while high,
+            // so dividing by it is exact. The saw's isn't: a cycle across a
+            // rate change keeps what it accumulated at the old rate.
+            let pulse = view == "v1" || view == "v2";
+            let g = |i: usize| if pulse { r[((i as f64 / l) as usize).clamp(a, b)].vol.max(1) as f64 } else { 1.0 };
+            let v: Vec<f64> = (lo..hi).map(|i| x[i] / g(i)).collect();
+            let sp: Vec<(f64, f64, f64)> = spans.iter().map(|&(s, e, p)| (s - lo as f64, e - lo as f64, p)).collect();
+            cycle_db(&v, &sp, Some((0.0, v.len() as f64))).map(|d| d + if pulse { 20.0 * (c.vol as f64).log10() } else { 0.0 })
+        };
+        (go[k], gt[k], span[k]) = match (cyc(o), cyc(t)) {
+            (Some(x), Some(y)) => (x, y, b - a + 1),
+            _ => (win_db(o, s0, s1), win_db(t, s0, s1), b - a + 1),
+        };
     }
     (go, gt, span)
 }
