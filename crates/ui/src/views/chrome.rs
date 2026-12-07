@@ -1053,9 +1053,10 @@ const NAME_INK_MID: f32 = 8.5;
 /// height less 4 px above and below, centred in the row and in the number
 /// column (it never widens the column, so the names don't move: where the
 /// column is the limit it is as wide as the column) and never bigger than
-/// the full row's 40 px. #808080 (5.0:1 on the row): the full row's
-/// near-black number would be unreadable this small.
-const SMALL_NUMBER_INK: Rgba = TEXT_LO;
+/// the full row's 40 px. #808080 (5.0:1 on the row), the same ink as the
+/// full row's number (AR-93: the full row's was near-black #222222, so in a
+/// view of mixed heights its number read as dimmed, as if it meant a state).
+const SMALL_NUMBER_INK: Rgba = NUMBER_INK;
 const SMALL_NUMBER_MARGIN: f32 = 4.0;
 
 /// The compact number's font size (logical px) for a row `h` tall: `cap_em`
@@ -1175,6 +1176,38 @@ pub fn vol_box_rect(l: &HeaderLayout) -> (f32, f32, f32, f32) {
     (l.col_b(), row::C_TOP, row::C_VOL_W, row::C_H)
 }
 
+/// The name's room when the row carries the checker's warning mark (AR-90):
+/// the name column less the mark's 12 px slot and the 4 px before it.
+fn name_room(l: &HeaderLayout, warn: bool) -> f32 {
+    if warn {
+        l.name_w() - row::C_WARN_SLOT - row::C_WARN_GAP
+    } else {
+        l.name_w()
+    }
+}
+
+/// The track's warning mark (AR-90, the owner 2026-12-06c-2: right after
+/// the track name, on compact and full rows alike), row-relative: 4 px
+/// after the name's drawn width `name_w` (its "…" where it was cut),
+/// centred on the name's capitals.
+pub fn warn_mark_rect(l: &HeaderLayout, h: f32, name_w: f32) -> (f32, f32, f32, f32) {
+    let x = l.name_x() + name_w.min(name_room(l, true)) + row::C_WARN_GAP;
+    (x, name_top(h) + NAME_INK_MID - WARN_H * 0.5, WARN_W, WARN_H)
+}
+
+/// The name's drawn width (logical px) on a row with the warning mark.
+fn warn_name_w(l: &HeaderLayout, name: &str) -> f32 {
+    gfx::fitted_width(name, name_room(l, true), &gfx::font(Face::SemiBold, NAME_PX))
+}
+
+/// Whether a point is on the warning mark's slot (12 px wide, 16 px tall
+/// on the mark: easier to find than the 9 px mark).
+pub fn on_warn_mark(l: &HeaderLayout, h: f32, name: &str, x: f32, y: f32) -> bool {
+    let (mx, my, _, mh) = warn_mark_rect(l, h, warn_name_w(l, name));
+    let mid = my + mh * 0.5;
+    x >= mx - 2.0 && x < mx + row::C_WARN_SLOT - 2.0 && y >= mid - 8.0 && y < mid + 8.0
+}
+
 /// A point exactly inside a box (no slop: the compact boxes are 4 px apart).
 fn on_box(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
     x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
@@ -1283,7 +1316,6 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
     canvas.clear(vg::Color::TRANSPARENT);
     let r = vg::Rect::from_xywh(0.0, 0.0, k.w as f32, k.h as f32);
     let at = |x: f32, y: f32| (r.left + x * s, r.top + y * s);
-    let selected = k.selected;
     // A compact row (BA17): a small number, the badge on line 2 where it
     // fits, the values in their boxes.
     let parts = row::parts(row_h);
@@ -1296,7 +1328,7 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
         let nw = gfx::tracked_width(&num, &nf, ntr);
         let (nx, ny) = at(l.number_x() + l.num_w * 0.5, NUMBER_TOP);
         let nb = gfx::css_baseline(&nf, ny, NUMBER_PX * s).round();
-        gfx::draw_text_tracked(canvas, &num, (nx - nw * 0.5).round(), nb, &nf, ntr, NUMBER_INK.lighten(if selected { 0.04 } else { 0.0 }));
+        gfx::draw_text_tracked(canvas, &num, (nx - nw * 0.5).round(), nb, &nf, ntr, NUMBER_INK);
     }
 
     // Name (left-aligned in its column, "…" where it doesn't fit).
@@ -1306,7 +1338,16 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
     let (_, m) = f.metrics();
     // Skia's hinting puts the ink a pixel higher than the browser's.
     let base = (y - m.ascent).round() + s.round();
-    gfx::draw_text_clipped(canvas, &k.name, x.round(), base, l.name_w() * s, &f, TEXT_HI);
+    // The checker's warning mark (AR-90, the owner 2026-12-06c-2): right
+    // after the name, at every row height; the name stops before its slot.
+    let warn = k.badge.2;
+    let drawn = gfx::draw_text_clipped_w(canvas, &k.name, x.round(), base, name_room(l, warn) * s, &f, TEXT_HI);
+    if warn {
+        let (_, wy, _, _) = warn_mark_rect(l, row_h, 0.0);
+        let (_, my) = at(0.0, wy);
+        let mx = x.round() + drawn + row::C_WARN_GAP * s;
+        draw_warn_mark(canvas, (mx.round(), my.round()), s);
+    }
     if !parts.full {
         // The number the size of the row, centred in the row and its column;
         // every row of a project the same size (the column's widest number).
@@ -1352,14 +1393,12 @@ fn draw_badge(canvas: &Canvas, k: &RowTextKey, l: &HeaderLayout, r: vg::Rect, up
     let name_right = l.name_x() + l.name_w();
     let badge = badge_rect(l, &k.badge, up, s);
     let badge = vg::Rect::from_xywh(r.left + badge.left, r.top + badge.top, badge.width(), badge.height());
-    gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(if k.badge.2 { WARN_INK } else { STROKE }));
+    // The warning mark sits after the name (AR-90); the badge keeps its
+    // plain ring (one amber sign per track, not two).
+    gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(STROKE));
     let bf = gfx::font(Face::SemiBold, BADGE_PX * s);
     let bb = (r.top + (BADGE_BASELINE - up) * s).round();
-    let mut tx = badge.left + hl + BADGE_PAD * s;
-    if k.badge.2 {
-        draw_warn_mark(canvas, (tx.round(), (badge.top + (BADGE_H - WARN_H) * 0.5 * s).round()), s);
-        tx += (WARN_W + BADGE_PAD) * s;
-    }
+    let tx = badge.left + hl + BADGE_PAD * s;
     gfx::draw_text(canvas, k.badge.0, tx.round(), bb, &bf, BADGE_INK);
     if let Some(text) = &k.inst {
         let fi = gfx::font(Face::Medium, PRESET_PX * s);
@@ -1542,6 +1581,13 @@ impl TrackRow {
         x >= b.left && x < b.right && y >= b.top && y < b.bottom
     }
 
+    /// What the checker's warning mark on this track means (the mark's and
+    /// the badge's hover line, AR-90): its findings in its words.
+    fn warning(&self) -> String {
+        let msgs: Vec<String> = self.s.checked.with_untracked(|c| c.track_marks(self.lane).map(|f| f.message.clone()).collect());
+        crate::help_words::track_warning(&msgs)
+    }
+
     fn on_edge(&self, cx: &EventContext) -> bool {
         let (_, y) = local_mouse(cx);
         y >= self.row_h() + crate::state::ROW_HAIRLINE - ROW_EDGE_GRAB
@@ -1618,7 +1664,15 @@ impl View for TrackRow {
                     let l = self.s.header.get_untracked();
                     let target = self.s.target.get_untracked();
                     let (channel, voice, console) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or((None, chip::voice::VoiceKind::Pulse, None), |t| (t.channel, t.voice, a.console(t, target))));
-                    let help = if self.badge_hover { crate::help_words::badge(channel, voice) } else { row_help(&l, self.row_h(), x, y, console) };
+                    let warn = badge_of(&self.s, self.lane).2;
+                    let help = if self.badge_hover {
+                        let badge = crate::help_words::badge(channel, voice);
+                        if warn { format!("{} \u{B7} {badge}", self.warning()) } else { badge }
+                    } else if warn && self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).is_some_and(|t| on_warn_mark(&l, self.row_h(), &t.name, x, y))) {
+                        self.warning()
+                    } else {
+                        row_help(&l, self.row_h(), x, y, console)
+                    };
                     // Over the row's plain part the line also says which track
                     // it is (the full name, kind and preset the row truncates;
                     // no tooltip, VISION.md principle 3).
@@ -1952,10 +2006,7 @@ fn badge_rect(l: &HeaderLayout, b: &(&'static str, bool, bool), up: f32, s: f32)
             }
         }
     });
-    let mut w = text_w + (2.0 + 2.0 * BADGE_PAD) * s;
-    if b.2 {
-        w += (WARN_W + BADGE_PAD) * s;
-    }
+    let w = text_w + (2.0 + 2.0 * BADGE_PAD) * s;
     vg::Rect::from_xywh((l.name_x() * s).round(), ((BADGE_Y - up) * s).round(), w.round(), BADGE_H * s)
 }
 
@@ -2748,6 +2799,133 @@ mod compact_row_tests {
         let ratio = |a: u8, b: u8| (lum(a.max(b)) + 0.05) / (lum(a.min(b)) + 0.05);
         assert!(ratio(0x9A, 0x2E) >= 4.5 && ratio(0x9A, 0x05) >= 4.5 && ratio(0x80, 0x0A) >= 4.5, "values and the small number");
         assert_eq!((VALUE_INK, BOX_FILL, BOX_WELL, SMALL_NUMBER_INK), (Rgba::hex(0x9A9A9A), Rgba::hex(0x2E2E2E), Rgba::hex(0x050505), Rgba::hex(0x808080)));
+    }
+
+    /// A row's text layer as RGBA pixels (`render_row_text`, scale 1).
+    fn row_pixels(l: &HeaderLayout, h: f32, warn: bool, name: &str) -> (Vec<u8>, usize) {
+        let w = l.row_w() as i32;
+        let k = RowTextKey {
+            selected: false,
+            name: name.into(),
+            badge: ("PULSE", false, warn),
+            inst: None,
+            pan: "C".into(),
+            db: "0.0 dB".into(),
+            layout: (l.w as i32, l.right, l.by_clips, l.num_w as i32),
+            w,
+            h: h as i32,
+            s: 100,
+        };
+        let img = render_row_text(15, &k, l, h, 1.0).expect("rendered");
+        let info = vg::ImageInfo::new((w, h as i32), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
+        let mut px = vec![0u8; (w * h as i32 * 4) as usize];
+        assert!(img.read_pixels(&info, &mut px, (w * 4) as usize, (0, 0), vg::image::CachingHint::Allow));
+        (px, w as usize)
+    }
+
+    /// The amber of the warning mark (#F0A23A), counted in a box.
+    fn amber_in(px: &[u8], w: usize, r: (f32, f32, f32, f32)) -> usize {
+        px.chunks(4)
+            .enumerate()
+            .filter(|(i, p)| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3 && p[3] > 0 && p[0] > 200 && (130..190).contains(&p[1]) && p[2] < 100
+            })
+            .count()
+    }
+
+    /// AR-90: at every row height, a marked track shows the amber mark on
+    /// its name's line (the basics check reads that line), and only there.
+    #[test]
+    fn a_marked_track_shows_its_mark_on_the_name_line() {
+        let l = HeaderLayout::default().with_tracks(22);
+        for h in [24.0, 40.0, 48.0, 56.0, 72.0, 96.0] {
+            let (marked, w) = row_pixels(&l, h, true, "Pulse 3");
+            let caps = name_top(h) + NAME_INK_MID;
+            let line = (0.0, caps - 12.0, l.row_w(), 24.0);
+            let all = (0.0, 0.0, l.row_w(), h);
+            let on_line = amber_in(&marked, w, line);
+            assert!(on_line >= 10, "{h} px: {on_line} amber px on the name's line");
+            assert_eq!(amber_in(&marked, w, all), on_line, "{h} px: amber elsewhere on the row (the badge's ring or mark)");
+        }
+    }
+
+    /// AR-90 (BA20, the owner 2026-12-06c-2): the checker's warning mark
+    /// sits right after the track name, on compact and full rows alike: 4 px
+    /// after the name (its "…" where cut), centred on the name's capitals,
+    /// inside the name column; the badge carries no amber (no ring, no mark:
+    /// one sign a track). Its hover line says what the checker found.
+    #[test]
+    fn the_warning_mark_sits_right_after_the_name() {
+        let face = gfx::font(Face::SemiBold, NAME_PX);
+        for (right, by_clips) in [(false, false), (false, true), (true, false), (true, true)] {
+            let l = HeaderLayout { right, by_clips, ..Default::default() }.with_tracks(22);
+            let (n0, n1) = (l.name_x(), l.name_x() + l.name_w());
+            for name in ["Pulse 3", "Pulse 16", "A very long track name that never fits the column"] {
+                let nw = gfx::fitted_width(name, name_room(&l, true), &face);
+                for h in [24.0, 28.0, 36.0, 44.0, 48.0, 56.0, 68.0, 72.0, 96.0] {
+                    let m = warn_mark_rect(&l, h, nw);
+                    assert_eq!(m.0 - (n0 + nw), row::C_WARN_GAP, "{h} {name}: 4 px after the name");
+                    assert!(m.0 + m.2 <= n1, "{right} {by_clips} {h} {name}: inside the name column: {m:?}");
+                    let caps = name_top(h) + NAME_INK_MID;
+                    assert_eq!(m.1 + m.3 * 0.5, caps, "{h}: centred on the name's capitals");
+                    let (plain, w) = row_pixels(&l, h, false, name);
+                    let (marked, _) = row_pixels(&l, h, true, name);
+                    let line = (0.0, caps - 12.0, l.row_w(), 24.0);
+                    assert_eq!(amber_in(&plain, w, line), 0, "{h}: no mark without a warning");
+                    let slot = (m.0 - 1.0, m.1 - 1.0, m.2 + 2.0, m.3 + 2.0);
+                    let found = amber_in(&marked, w, slot);
+                    assert!(found >= 10, "{right} {by_clips} {h} {name}: the mark: {found} amber px");
+                    assert_eq!(amber_in(&marked, w, line), found, "{h} {name}: only there on the name's line");
+                    // Nothing of the name in the 4 px before the mark.
+                    let gap = (m.0 - row::C_WARN_GAP + 1.0, m.1, row::C_WARN_GAP - 1.0, m.3);
+                    let ink = marked.chunks(4).enumerate().filter(|(i, p)| {
+                        let (x, y) = ((i % w) as f32, (i / w) as f32);
+                        x >= gap.0 && x < gap.0 + gap.2 && y >= gap.1 && y < gap.1 + gap.3 && p[3] > 40
+                    });
+                    assert_eq!(ink.count(), 0, "{right} {by_clips} {h} {name}: air between the name and the mark");
+                    assert!(on_warn_mark(&l, h, name, m.0 + 4.0, m.1 + 4.0) && !on_warn_mark(&l, h, name, m.0 - 8.0, m.1 + 4.0));
+                    if row::parts(h).badge {
+                        // The badge carries no amber at all: the ⚠ after the
+                        // name is the track's one sign.
+                        let b = badge_rect(&l, &("PULSE", false, true), row::badge_up(h), 1.0);
+                        let all = (b.left, b.top, b.width(), b.height());
+                        assert_eq!(amber_in(&marked, w, all), 0, "{h}: the badge has no amber ring or mark");
+                        assert_eq!(b.width(), badge_rect(&l, &("PULSE", false, false), row::badge_up(h), 1.0).width(), "{h}: the badge keeps its width");
+                    }
+                }
+            }
+        }
+        let t = crate::help_words::track_warning(&["\"Pulse 16\" has no channel.".into(), "two".into()]);
+        assert!(t.starts_with('\u{26A0}') && t.contains("\"Pulse 16\" has no channel.") && t.contains("(+1)") && t.contains("status bar"), "{t}");
+        assert!(crate::help_words::track_warning(&[]).contains("console"));
+    }
+
+    /// AR-93 (BA19 item 7, the owner 2026-12-06c-2): the track number has
+    /// one grey ink at every height (the full row's was near-black, so next
+    /// to compact rows it read as dimmed, a state it doesn't have), readable
+    /// on the row (4.5:1).
+    #[test]
+    fn the_track_number_has_one_ink() {
+        assert_eq!(NUMBER_INK, SMALL_NUMBER_INK);
+        let l = HeaderLayout::default();
+        // The number's brightest pixel at each of AR-93's heights.
+        let brightest = |h: f32| {
+            let (px, w) = row_pixels(&l, h, false, "");
+            let col = (l.number_x(), 0.0, l.num_w, h);
+            px.chunks(4)
+                .enumerate()
+                .filter(|(i, _)| {
+                    let (x, y) = ((i % w) as f32, (i / w) as f32);
+                    x >= col.0 && x < col.0 + col.2 && y < col.3
+                })
+                .map(|(_, p)| p[0])
+                .max()
+                .unwrap_or(0)
+        };
+        let inks: Vec<u8> = [24.0, 40.0, 56.0, 72.0, 96.0].map(brightest).to_vec();
+        assert!(inks.iter().all(|&i| i == inks[0]), "the same ink at every height: {inks:?}");
+        assert!(inks[0] >= 0x7E, "readable: {inks:?}");
     }
 }
 

@@ -519,22 +519,38 @@ pub fn draw_text_clipped(
     font: &vg::Font,
     color: Rgba,
 ) {
+    draw_text_clipped_w(canvas, s, x, baseline, max_w, font, color);
+}
+
+/// `draw_text_clipped`, returning the drawn text's width (0 if nothing fit).
+pub fn draw_text_clipped_w(canvas: &vg::Canvas, s: &str, x: f32, baseline: f32, max_w: f32, font: &vg::Font, color: Rgba) -> f32 {
+    match fitted(s, max_w, font) {
+        Some(t) => {
+            draw_text(canvas, &t, x, baseline, font, color);
+            text_width(font, &t)
+        }
+        None => 0.0,
+    }
+}
+
+/// The width `draw_text_clipped` would draw `s` at (0 if nothing fits).
+pub fn fitted_width(s: &str, max_w: f32, font: &vg::Font) -> f32 {
+    fitted(s, max_w, font).map_or(0.0, |t| text_width(font, &t))
+}
+
+/// `s` as it fits `max_w` ("…" where cut), cached per (text, size, width).
+fn fitted(s: &str, max_w: f32, font: &vg::Font) -> Option<std::rc::Rc<str>> {
     if max_w <= 4.0 {
-        return;
+        return None;
     }
     let key = (s.to_owned(), (font.size() * 4.0) as u32, max_w as u32);
-    let fitted = FITTED.with(|c| {
+    FITTED.with(|c| {
         let mut c = c.borrow_mut();
         if c.len() > MAX_FITTED_STRINGS {
             c.clear();
         }
-        c.entry(key)
-            .or_insert_with(|| fit_with_ellipsis(s, max_w.floor(), font))
-            .clone()
-    });
-    if let Some(t) = fitted {
-        draw_text(canvas, &t, x, baseline, font, color);
-    }
+        c.entry(key).or_insert_with(|| fit_with_ellipsis(s, max_w.floor(), font)).clone()
+    })
 }
 
 

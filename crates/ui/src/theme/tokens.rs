@@ -168,8 +168,10 @@ pub const ROW_B: Rgba = Rgba::hex(0x141414);
 /// Lane grid: bars and beats.
 pub const GRID_BAR: Rgba = Rgba::hex(0x262626);
 pub const GRID_BEAT: Rgba = Rgba::hex(0x1D1D1D);
-/// The big italic channel number in the track header.
-pub const NUMBER_INK: Rgba = Rgba::hex(0x222222);
+/// The track number in the track header, at every row height (AR-93, the
+/// owner 2026-12-06c-2: it was near-black #222222 on full rows and #808080
+/// on compact ones, so a full row's number read as dimmed: one ink now).
+pub const NUMBER_INK: Rgba = TEXT_LO;
 /// The profile badge's lock and chip name.
 pub const BADGE_INK: Rgba = Rgba::hex(0xA8A8A8);
 /// Clip header text.

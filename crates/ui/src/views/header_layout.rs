@@ -211,6 +211,10 @@ pub mod row {
     pub const C_PAN_W: f32 = 28.0;
     pub const C_VOL_W: f32 = 40.0;
     pub const C_BADGE_UP: f32 = 16.0;
+    /// The checker's warning mark after the track name (AR-90): a 12 px
+    /// slot, 4 px after the name.
+    pub const C_WARN_SLOT: f32 = 12.0;
+    pub const C_WARN_GAP: f32 = 4.0;
 
     /// How far the badge and preset sit above their band position.
     pub fn badge_up(h: f32) -> f32 {

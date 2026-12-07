@@ -123,6 +123,9 @@ pub struct Signals {
     /// keys; Batch 4b §7), and how far its strips are scrolled (logical px).
     pub view_mixer: Signal<bool>,
     pub mixer_scroll: Signal<f32>,
+    /// How far the mixer is scrolled up when its pane is shorter than the
+    /// strips (logical px; MX-14).
+    pub mixer_vscroll: Signal<f32>,
     /// The mixer view's Detail View (Batch 5 A1): hidden by default so the
     /// strips' PEAK / VOICES row shows; Shift+Tab shows or hides it there.
     /// Remembered for the session; the arrangement's pane is unaffected.
@@ -2861,6 +2864,7 @@ pub fn build_ui(cx: &mut Context) {
         midi_drag: Signal::new(None),
         view_mixer: Signal::new(false),
         mixer_scroll: Signal::new(0.0),
+        mixer_vscroll: Signal::new(0.0),
         mixer_detail: Signal::new(false),
         auto_arm: Signal::new(false),
         // Until the first tick reads the window's width, what any window fits.

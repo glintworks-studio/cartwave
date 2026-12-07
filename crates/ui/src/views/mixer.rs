@@ -1108,7 +1108,42 @@ pub fn budget_status(chip: crate::state::Target, over: bool) -> &'static str {
     }
 }
 
+/// The strips' full height inside the mixer: the strips' top and the strips.
+pub const CONTENT_H: f32 = STRIPS_TOP + STRIP_H;
+/// How far one wheel notch moves the mixer up or down (logical px).
+pub const VSCROLL_STEP: f32 = 48.0;
+
+/// How far a mixer pane of `pane_h` (logical px) can scroll up: 0 when the
+/// strips fit (MX-14).
+pub fn max_vscroll(pane_h: f32) -> f32 {
+    if pane_h.is_finite() { (CONTENT_H - pane_h).max(0.0) } else { 0.0 }
+}
+
+/// What a wheel turn (`x`, `y` in notches) over the strips does in a pane
+/// `pane_h` tall: a short pane moves the mixer up and down with the plain
+/// vertical wheel (MX-14: the strips must fit or scroll); Shift+wheel, a
+/// sideways swipe, or a tall enough pane scroll the strips sideways.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wheel {
+    /// The new vertical scroll (logical px).
+    Up(f32),
+    /// The sideways scroll's change (logical px).
+    Sideways(f32),
+}
+
+pub fn wheel(pane_h: f32, vscroll: f32, x: f32, y: f32, shift: bool) -> Wheel {
+    let max = max_vscroll(pane_h);
+    if max > 0.0 && !shift && x.abs() <= y.abs() {
+        Wheel::Up((vscroll - y * VSCROLL_STEP).clamp(0.0, max))
+    } else {
+        let d = if x.abs() > y.abs() { -x } else { -y };
+        Wheel::Sideways(d * (STRIP_W + STRIP_GAP) * 0.5)
+    }
+}
+
 thread_local! {
+    /// The mixer pane's height (logical px), as last laid out.
+    static PANE_H: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::INFINITY) };
     /// The strips viewport (physical x span): strips outside it skip drawing.
     static AREA: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
 }
@@ -1228,9 +1263,18 @@ impl View for StripsArea {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
             WindowEvent::MouseScroll(x, y) => {
-                let d = if x.abs() > y.abs() { -*x } else { -*y };
-                let cur = self.s.mixer_scroll.get_untracked();
-                self.set_scroll(cx, cur + d * (STRIP_W + STRIP_GAP) * 0.5);
+                let ph = PANE_H.with(|p| p.get());
+                match wheel(ph, self.s.mixer_vscroll.get_untracked(), *x, *y, cx.modifiers().shift()) {
+                    Wheel::Up(v) => {
+                        if v != self.s.mixer_vscroll.get_untracked() {
+                            self.s.mixer_vscroll.set(v);
+                        }
+                    }
+                    Wheel::Sideways(d) => {
+                        let cur = self.s.mixer_scroll.get_untracked();
+                        self.set_scroll(cx, cur + d);
+                    }
+                }
                 meta.consume();
             }
             WindowEvent::MouseDown(MouseButton::Left) => {
@@ -1274,6 +1318,18 @@ impl View for StripsArea {
         let s = cx.scale_factor();
         let b = cx.bounds();
         AREA.with(|a| a.set(Some((b.x, b.x + b.w))));
+        // A pane shorter than the strips: a thin bar at the right edge shows
+        // that the mixer scrolls up and down, and where it is (MX-14).
+        let ph = PANE_H.with(|p| p.get());
+        let max = max_vscroll(ph);
+        if max > 0.0 {
+            let v = self.s.mixer_vscroll.get_untracked();
+            let track = ph * s;
+            let th = (ph / CONTENT_H * track).max(24.0 * s);
+            let ty = b.y + v / max * (track - th);
+            let r = vg::Rect::from_xywh(b.x + b.w - (SCROLLBAR_H + 2.0) * s, ty, SCROLLBAR_H * s, th);
+            canvas.draw_rrect(gfx::rrect(r, 2.0 * s), &gfx::fill(Rgba::white(0.22)));
+        }
         // The scrollbar, only when the strips don't fit.
         let w = b.w / s;
         let total = self.content_w();
@@ -1289,15 +1345,46 @@ impl View for StripsArea {
     }
 }
 
+/// The mixer's pane: it knows how tall it is, and keeps the vertical scroll
+/// inside what a pane of that height needs (MX-14).
+pub struct MixerPane {
+    s: Signals,
+}
+
+impl MixerPane {
+    fn note_height(&self, h: f32) {
+        PANE_H.with(|p| p.set(h));
+        let v = self.s.mixer_vscroll.get_untracked();
+        let v2 = v.clamp(0.0, max_vscroll(h));
+        if v2 != v {
+            self.s.mixer_vscroll.set(v2);
+        }
+    }
+}
+
+impl View for MixerPane {
+    fn element(&self) -> Option<&'static str> {
+        Some("mixer-pane")
+    }
+
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|we, _| {
+            if let WindowEvent::GeometryChanged(_) = we {
+                self.note_height(cx.bounds().h / cx.scale_factor());
+            }
+        });
+    }
+}
+
 /// The mixer view: the budget bar, the strips (scrolling) and Main.
 pub fn build(cx: &mut Context, s: Signals) {
-    ZStack::new(cx, move |cx| {
+    MixerPane { s }.build(cx, move |cx| {
         BudgetBar { s }
             .build(cx, |_| {})
             .position_type(PositionType::Absolute)
             .left(Pixels(MARGIN))
             .right(Pixels(MARGIN))
-            .top(Pixels(BUDGET_TOP))
+            .top(s.mixer_vscroll.map(|v| Pixels(BUDGET_TOP - *v)))
             .height(Pixels(BUDGET_H))
             .bind(s.arrangement, |mut h| h.needs_redraw())
             .bind(s.target, |mut h| h.needs_redraw());
@@ -1315,7 +1402,7 @@ pub fn build(cx: &mut Context, s: Signals) {
                 .width(Auto)
                 .height(Pixels(STRIP_H))
                 .position_type(PositionType::Absolute)
-                .top(Pixels(STRIPS_TOP))
+                .top(s.mixer_vscroll.map(|v| Pixels(STRIPS_TOP - *v)))
                 .left(s.mixer_scroll.map(|v| Pixels(-*v)));
             })
             // The viewport starts at the margin, so a strip scrolled away
@@ -1327,9 +1414,11 @@ pub fn build(cx: &mut Context, s: Signals) {
             .bottom(Pixels(0.0))
             .overflow(Overflow::Hidden)
             .bind(s.mixer_scroll, |mut h| h.needs_redraw())
+            .bind(s.mixer_vscroll, |mut h| h.needs_redraw())
             .bind(s.arrangement, |mut h| h.needs_redraw());
-        Strip::new(cx, s, MAIN).position_type(PositionType::Absolute).right(Pixels(MARGIN)).top(Pixels(STRIPS_TOP));
+        Strip::new(cx, s, MAIN).position_type(PositionType::Absolute).right(Pixels(MARGIN)).top(s.mixer_vscroll.map(|v| Pixels(STRIPS_TOP - *v)));
     })
+    .overflow(Overflow::Hidden)
     .class("mixer")
     .width(Stretch(1.0))
     .height(Stretch(1.0));
@@ -1351,6 +1440,37 @@ impl View for MixerBg {
 mod tests {
     use super::*;
     use crate::state::{Arrangement, Target};
+
+    /// MX-14: a pane shorter than the strips (720 px window, or the bottom
+    /// pane open) scrolls up by exactly the part cut off; a tall enough one
+    /// doesn't scroll, and before the first layout nothing scrolls.
+    #[test]
+    fn a_short_pane_scrolls_by_what_is_cut_off() {
+        assert_eq!(CONTENT_H, 612.0);
+        assert_eq!(max_vscroll(CONTENT_H), 0.0);
+        assert_eq!(max_vscroll(CONTENT_H + 200.0), 0.0);
+        assert_eq!(max_vscroll(592.0), 20.0, "the 720 px window's 592 px pane");
+        assert_eq!(max_vscroll(236.0), 376.0);
+        assert_eq!(max_vscroll(f32::INFINITY), 0.0);
+    }
+
+    /// MX-14: in a short pane the plain wheel moves the mixer up and down
+    /// (down = the strips move up), clamped to what is cut off; Shift+wheel
+    /// and a sideways swipe still scroll the strips sideways, and in a tall
+    /// enough pane the wheel scrolls sideways as before.
+    #[test]
+    fn the_wheel_scrolls_a_short_mixer_up_and_down() {
+        let short = 400.0;
+        assert_eq!(wheel(short, 0.0, 0.0, -1.0, false), Wheel::Up(VSCROLL_STEP), "a notch down");
+        assert_eq!(wheel(short, 100.0, 0.0, 1.0, false), Wheel::Up(100.0 - VSCROLL_STEP), "a notch up");
+        assert_eq!(wheel(short, 0.0, 0.0, -99.0, false), Wheel::Up(212.0), "never past the strips' bottom");
+        assert_eq!(wheel(short, 10.0, 0.0, 5.0, false), Wheel::Up(0.0), "never past the top");
+        let side = (STRIP_W + STRIP_GAP) * 0.5;
+        assert_eq!(wheel(short, 0.0, 0.0, -1.0, true), Wheel::Sideways(side), "Shift: sideways");
+        assert_eq!(wheel(short, 0.0, -1.0, 0.0, false), Wheel::Sideways(side), "a sideways swipe");
+        assert_eq!(wheel(CONTENT_H, 0.0, 0.0, -1.0, false), Wheel::Sideways(side), "everything fits: sideways as before");
+        assert_eq!(wheel(f32::INFINITY, 0.0, 0.0, 1.0, false), Wheel::Sideways(-side));
+    }
 
     /// T58b: a console strip names its channel, never VOICES; VOICES is on
     /// studio tracks only (VISION "The mixer view"), including a track

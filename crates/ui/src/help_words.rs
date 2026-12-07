@@ -111,6 +111,15 @@ pub fn main_volume_typed() -> String {
 pub const MAIN_CLIP_MARK: &str = "Too-loud light: turns white when the whole mix goes over 0 dB, the most a sound file can hold · click to reset (PEAK too)";
 pub const MAIN_PEAK: &str = "PEAK: the loudest the whole mix has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
 
+/// The checker's warning mark on a track (after its name, and the badge's
+/// line, AR-90): what it found, in its words, and where the rest is.
+pub fn track_warning(messages: &[String]) -> String {
+    let more = messages.len().saturating_sub(1);
+    let first = messages.first().map_or("this track won't play on the console as it is.", |m| m.as_str());
+    let rest = if more > 0 { format!(" (+{more})") } else { String::new() };
+    format!("\u{26A0} {first}{rest} \u{B7} the status bar's \u{26A0} lists all")
+}
+
 /// What a voice sounds like, in plain words.
 fn voice_words(k: VoiceKind) -> &'static str {
     match k {
@@ -184,6 +193,7 @@ mod tests {
         // A clip's longest name (a name keeps MAX_NAME characters), wide letters.
         let name = "W".repeat(crate::user_presets::MAX_NAME);
         v.extend([clip(&name, false), clip(&name, true)]);
+        v.push(track_warning(&["\"Pulse 16\" has no channel: 16 Pulse tracks for the Famicom + VRC6's 2 Pulse channels. It isn't in the hardware export.".into(), "x".into()]));
         v.push(budget("Famicom + VRC6", "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1", true));
         v
     }
