@@ -1335,6 +1335,8 @@ pub struct Settings {
     // ── Look & Feel (polish 2 §5) ──
     /// The track headers' width, logical px (380 … 600; dragging the boundary).
     pub header_width: f32,
+    /// The browser's width, logical px (240 … 800; dragging its outer edge).
+    pub browser_width: f32,
     /// Track headers on the right of the lanes (default: left).
     pub headers_right: bool,
     /// The colour strip by the clips (default: at the window's edge).
@@ -1422,6 +1424,7 @@ impl Default for Settings {
             reduced_auto_colours: false,
             new_clip_colour: "track".into(),
             header_width: HEADER_W_MIN,
+            browser_width: crate::views::browser::BROWSER_W,
             headers_right: false,
             strip_by_clips: false,
             browser_right: false,
@@ -2336,6 +2339,17 @@ mod tests {
         // This session then crashes without new work: nothing to offer.
         assert!(r.start_session().is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// BR-17 (FX2): the browser's width is kept in the settings file; an
+    /// older file without it opens at the default 420 px.
+    #[test]
+    fn the_browser_width_is_kept_in_the_settings() {
+        let old: Settings = serde_json::from_str(r#"{"sample_rate":44100}"#).unwrap();
+        assert_eq!(old.browser_width, 420.0);
+        let st = Settings { browser_width: 500.0, ..Default::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+        assert_eq!(back.browser_width, 500.0);
     }
 
     #[test]

@@ -42,6 +42,96 @@ pub const BROWSER_W: f32 = 420.0;
 pub fn browser_w() -> f32 {
     crate::dev::var("CARTWAVE_BROWSER_W").and_then(|v| v.parse::<f32>().ok()).map_or(BROWSER_W, |w| w.clamp(160.0, 800.0))
 }
+
+/// The width range a drag of the browser's edge allows (logical px; BR-17).
+pub const BROWSER_W_MIN: f32 = 240.0;
+pub const BROWSER_W_MAX: f32 = 800.0;
+
+/// A width kept in range (a bad saved value gives the default).
+pub fn clamp_width(w: f32) -> f32 {
+    if w.is_finite() {
+        w.round().clamp(BROWSER_W_MIN, BROWSER_W_MAX)
+    } else {
+        BROWSER_W
+    }
+}
+
+/// The width the browser has: the dev hook when set, else the saved width.
+fn width_now(st: &crate::file::Settings) -> f32 {
+    if crate::dev::var("CARTWAVE_BROWSER_W").is_some() {
+        browser_w()
+    } else {
+        clamp_width(st.browser_width)
+    }
+}
+
+/// The width an edge drag gives: `dx` is how far the pointer moved right;
+/// the outer edge is the right one for a browser on the left, the left one
+/// for a browser on the right.
+pub fn dragged_width(w0: f32, dx: f32, browser_right: bool) -> f32 {
+    clamp_width(if browser_right { w0 - dx } else { w0 + dx })
+}
+
+/// How far a list can scroll (0 when it fits).
+fn max_scroll(content_h: f32, view_h: f32) -> f32 {
+    (content_h - view_h).max(0.0)
+}
+
+/// The scroll bar's thumb: (top, height) in a track `view_h` tall, or
+/// `None` when everything fits (BR-04).
+fn thumb(content_h: f32, view_h: f32, scroll: f32) -> Option<(f32, f32)> {
+    if view_h <= 0.0 || content_h <= view_h {
+        return None;
+    }
+    let h = (view_h * view_h / content_h).max(THUMB_MIN).min(view_h);
+    let top = (view_h - h) * (scroll / max_scroll(content_h, view_h)).clamp(0.0, 1.0);
+    Some((top, h))
+}
+
+/// The scroll after dragging the thumb `dy` px from where it was grabbed
+/// at scroll `s0`.
+fn scroll_for_thumb_drag(content_h: f32, view_h: f32, s0: f32, dy: f32) -> f32 {
+    let Some((_, h)) = thumb(content_h, view_h, s0) else { return 0.0 };
+    let max = max_scroll(content_h, view_h);
+    (s0 + dy * max / (view_h - h).max(1.0)).clamp(0.0, max)
+}
+
+/// ↑ / ↓: the row the selection moves to, folder or item (BR-08); `None`
+/// at either end.
+fn step(n: usize, cur: Option<usize>, down: bool) -> Option<usize> {
+    match (cur, down) {
+        (None, true) => (n > 0).then_some(0),
+        (None, false) => n.checked_sub(1),
+        (Some(i), true) => (i + 1 < n).then_some(i + 1),
+        (Some(i), false) => i.checked_sub(1),
+    }
+}
+
+/// ← / →: the selected folder row to close (←) or open (→), when it is a
+/// folder in the other state (BR-08).
+fn folder_to_toggle(rows: &[Row], cur: Option<usize>, open: bool) -> Option<usize> {
+    cur.filter(|&i| matches!(rows.get(i), Some(Row::Folder { open: o, .. }) if *o != open))
+}
+
+/// The browser's two panes, side by side: the wheel scrolls the one under
+/// the pointer (BR-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pane {
+    Sidebar,
+    List,
+}
+
+impl Pane {
+    /// The pane at a logical x inside the view.
+    fn at(x: f32) -> Pane {
+        if x < SIDEBAR_W {
+            Pane::Sidebar
+        } else {
+            Pane::List
+        }
+    }
+}
+
 const SIDEBAR_W: f32 = 150.0;
 const ROW_H: f32 = 24.0;
 const TITLE_H: f32 = 28.0;
@@ -50,6 +140,13 @@ const INDENT: f32 = 16.0;
 const PAD_X: f32 = 12.0;
 const DRAG_START_PX: f32 = 4.0;
 const WHEEL_PX: f32 = 48.0;
+/// The list's scroll bar: width, gap to the browser's right edge, the
+/// smallest thumb (logical px; BR-04).
+const BAR_W: f32 = 6.0;
+const BAR_GAP: f32 = 4.0;
+const THUMB_MIN: f32 = 24.0;
+/// The browser's outer edge a drag grabs (logical px, inside it; BR-17).
+const EDGE_W: f32 = 4.0;
 
 /// What is being dragged out of the browser, and where (physical window px).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -249,6 +346,13 @@ pub struct LibraryView {
     /// Open folders, by section and path ("Sounds/Leads/Square").
     open: HashSet<String>,
     scroll: f32,
+    /// The sidebar's own scroll (a short window cuts it off; BR-03).
+    side_scroll: f32,
+    /// A folder row as the selection (its key), instead of an item (BR-08).
+    sel_folder: Option<String>,
+    /// The scroll bar's thumb being dragged: pointer y (physical) and the
+    /// scroll at the grab (BR-04).
+    bar_drag: Option<(f32, f32)>,
     hover_side: Option<usize>,
     hover: Option<usize>,
     sel: Option<Item>,
@@ -305,7 +409,7 @@ fn item_help(s: &Signals, it: Item) -> String {
 impl LibraryView {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
         let section = Section::from_key(&s.settings.with_untracked(|st| st.browser_section.clone()));
-        let mut v = Self { s, section, side: Vec::new(), rows: Vec::new(), open: HashSet::new(), scroll: 0.0, hover_side: None, hover: None, sel: None, press: None, dragging: false, sample_held: false };
+        let mut v = Self { s, section, side: Vec::new(), rows: Vec::new(), open: HashSet::new(), scroll: 0.0, side_scroll: 0.0, sel_folder: None, bar_drag: None, hover_side: None, hover: None, sel: None, press: None, dragging: false, sample_held: false };
         v.refresh();
         v.build(cx, |_| {})
             .class("preset-list")
@@ -471,6 +575,35 @@ impl LibraryView {
         TITLE_H + self.rows.len() as f32 * ROW_H
     }
 
+    fn side_h(&self) -> f32 {
+        self.side.iter().map(|e| if matches!(e, Side::Title(_)) { SIDE_TITLE_H } else { ROW_H }).sum()
+    }
+
+    /// The selection's row: the selected folder's or the selected item's.
+    fn cur_row(&self) -> Option<usize> {
+        if let Some(k) = &self.sel_folder {
+            return self.rows.iter().position(|r| matches!(r, Row::Folder { path, .. } if path.join("/") == *k));
+        }
+        self.sel.and_then(|it| self.rows.iter().position(|r| matches!(r, Row::Item { item, .. } if *item == it)))
+    }
+
+    /// Selects a folder row: no preview (a folder makes no sound), and the
+    /// status line says what the arrows do with it (BR-08).
+    fn select_folder(&mut self, cx: &mut EventContext, i: usize) {
+        if let Some(Row::Folder { path, .. }) = self.rows.get(i) {
+            self.sel_folder = Some(path.join("/"));
+            self.sel = None;
+            cx.emit(AppEvent::Audition(None));
+            cx.emit(AppEvent::BrowserSelect(None));
+            cx.emit(AppEvent::HoverHelp(folder_help(path)));
+        }
+    }
+
+    /// The list's scroll bar track, logical px inside the view: (x, top, height).
+    fn bar_track(w: f32, h: f32) -> (f32, f32, f32) {
+        (w - BAR_W - BAR_GAP, TITLE_H, h - TITLE_H)
+    }
+
     fn local(cx: &EventContext) -> (f32, f32) {
         let b = cx.bounds();
         let s = cx.scale_factor();
@@ -487,7 +620,7 @@ impl LibraryView {
         if p.0 >= SIDEBAR_W {
             return None;
         }
-        let mut y = 0.0;
+        let mut y = -self.side_scroll;
         for (i, e) in self.side.iter().enumerate() {
             let h = if matches!(e, Side::Title(_)) { SIDE_TITLE_H } else { ROW_H };
             if p.1 >= y && p.1 < y + h {
@@ -526,6 +659,7 @@ impl LibraryView {
     /// Selects an item and previews it (the Preview key, while stopped).
     fn select(&mut self, cx: &mut EventContext, it: Item, brief: bool) {
         self.sel = Some(it);
+        self.sel_folder = None;
         let preset = match it {
             Item::Preset(i) => Some(i),
             Item::User(u) => Some(bank::len() + u),
@@ -619,23 +753,30 @@ impl View for LibraryView {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
             WindowEvent::KeyDown(code, _) if self.s.rename.with_untracked(|r| r.is_none()) && !self.rows.is_empty() && !self.s.menu_open() => {
-                let cur = self.sel.and_then(|it| self.rows.iter().position(|r| matches!(r, Row::Item { item, .. } if *item == it))).or(self.hover);
+                let cur = self.cur_row().or(self.hover);
                 let view_h = cx.bounds().h / cx.scale_factor();
                 match code {
                     Code::ArrowUp | Code::ArrowDown => {
-                        let down = *code == Code::ArrowDown;
-                        let n = self.rows.len();
-                        let from = cur.unwrap_or(if down { usize::MAX } else { n });
-                        let next = if down { (from.wrapping_add(1)..n).find(|i| matches!(self.rows[*i], Row::Item { .. })) } else { (0..from.min(n)).rev().find(|i| matches!(self.rows[*i], Row::Item { .. })) };
-                        if let Some(i) = next {
-                            if let Row::Item { item, .. } = self.rows[i] {
-                                self.select(cx, item, true);
-                                self.keep_visible(i, view_h);
+                        // Folders and items alike (BR-08), as in the reference's browser.
+                        if let Some(i) = step(self.rows.len(), cur, *code == Code::ArrowDown) {
+                            match self.rows[i].clone() {
+                                Row::Item { item, .. } => self.select(cx, item, true),
+                                Row::Folder { .. } => self.select_folder(cx, i),
                             }
+                            self.keep_visible(i, view_h);
+                        }
+                    }
+                    Code::ArrowLeft | Code::ArrowRight => {
+                        // → opens the selected folder, ← closes it (BR-08).
+                        let Some(i) = self.cur_row() else { return };
+                        if let Some(i) = folder_to_toggle(&self.rows, Some(i), *code == Code::ArrowRight) {
+                            self.toggle(i);
                         }
                     }
                     Code::Enter => {
-                        if let Some(it) = self.sel {
+                        if let Some(i) = self.cur_row().filter(|i| matches!(self.rows[*i], Row::Folder { .. })) {
+                            self.toggle(i);
+                        } else if let Some(it) = self.sel {
                             self.load(cx, it);
                         }
                     }
@@ -645,8 +786,12 @@ impl View for LibraryView {
                 meta.consume();
             }
             WindowEvent::MouseScroll(_, sy) => {
-                let max = (self.content_h() - cx.bounds().h / cx.scale_factor()).max(0.0);
-                self.scroll = (self.scroll - sy * WHEEL_PX).clamp(0.0, max);
+                // The pane under the pointer scrolls, never the one beside it (BR-03).
+                let view_h = cx.bounds().h / cx.scale_factor();
+                match Pane::at(Self::local(cx).0) {
+                    Pane::Sidebar => self.side_scroll = (self.side_scroll - sy * WHEEL_PX).clamp(0.0, max_scroll(self.side_h(), view_h)),
+                    Pane::List => self.scroll = (self.scroll - sy * WHEEL_PX).clamp(0.0, max_scroll(self.content_h(), view_h)),
+                }
                 self.hover = self.row_at(Self::local(cx));
                 cx.needs_redraw();
                 meta.consume();
@@ -654,10 +799,26 @@ impl View for LibraryView {
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let p = Self::local(cx);
                 cx.focus();
+                let k = cx.scale_factor();
+                let (bx, bt, bh) = Self::bar_track(cx.bounds().w / k, cx.bounds().h / k);
+                let list_h = self.content_h() - TITLE_H;
+                if let (true, Some((t, th))) = (p.0 >= bx - 2.0 && p.1 >= bt, thumb(list_h, bh, self.scroll)) {
+                    // The scroll bar (BR-04): grab the thumb, or move it to the click first.
+                    if p.1 < bt + t || p.1 > bt + t + th {
+                        let max = max_scroll(list_h, bh);
+                        self.scroll = ((p.1 - bt - th / 2.0) / (bh - th).max(1.0) * max).clamp(0.0, max);
+                    }
+                    self.bar_drag = Some((cx.mouse().cursor_y, self.scroll));
+                    cx.capture();
+                    cx.needs_redraw();
+                    meta.consume();
+                    return;
+                }
                 if let Some(i) = self.side_at(p) {
                     if let Side::Entry(sec) = self.side[i] {
                         self.section = sec;
                         self.scroll = 0.0;
+                        self.sel_folder = None;
                         self.s.browser_query.set(String::new());
                         self.refresh();
                         cx.emit(AppEvent::BrowserSection(sec.key()));
@@ -665,7 +826,11 @@ impl View for LibraryView {
                     }
                 } else if let Some(i) = self.row_at(p) {
                     match self.rows[i].clone() {
-                        Row::Folder { .. } => self.toggle(i),
+                        Row::Folder { .. } => {
+                            // A click selects the folder (BR-08) and opens or closes it (BR-11).
+                            self.select_folder(cx, i);
+                            self.toggle(i);
+                        }
                         Row::Item { item, .. } => {
                             if item == Item::ImportAudio {
                                 cx.emit(AppEvent::ImportAudio);
@@ -702,6 +867,20 @@ impl View for LibraryView {
                 }
                 meta.consume();
             }
+            WindowEvent::MouseMove(_, y) if self.bar_drag.is_some() => {
+                if let Some((y0, s0)) = self.bar_drag {
+                    let k = cx.scale_factor();
+                    let bh = cx.bounds().h / k - TITLE_H;
+                    self.scroll = scroll_for_thumb_drag(self.content_h() - TITLE_H, bh, s0, (y - y0) / k);
+                    cx.needs_redraw();
+                }
+            }
+            WindowEvent::MouseUp(MouseButton::Left) if self.bar_drag.is_some() => {
+                self.bar_drag = None;
+                cx.release();
+                cx.needs_redraw();
+                meta.consume();
+            }
             WindowEvent::MouseMove(x, y) => {
                 if let Some((i, px, py)) = self.press {
                     let s = cx.scale_factor();
@@ -732,7 +911,7 @@ impl View for LibraryView {
                         self.hover_side = hs;
                         let help = match h.map(|i| self.rows[i].clone()) {
                             Some(Row::Item { item, .. }) => item_help(&self.s, item),
-                            Some(Row::Folder { path, .. }) => format!("{}: click to open or close", path.last().cloned().unwrap_or_default()),
+                            Some(Row::Folder { path, .. }) => folder_help(&path),
                             None => match hs.map(|i| self.side[i].clone()) {
                                 Some(Side::Entry(Section::Hardware)) => "Hardware: authentic presets by target and channel; loading one puts the track on its channel".into(),
                                 Some(Side::Entry(Section::Collection(_))) => "A collection: right-click any item to add it".into(),
@@ -788,7 +967,7 @@ impl View for LibraryView {
             section: self.section.label().to_string(),
             scroll: self.scroll,
             rows: self.rows.len(),
-            selected_row: self.sel.as_ref().and_then(|sel| self.rows.iter().position(|r| matches!(r, Row::Item { item, .. } if item == sel))),
+            selected_row: self.cur_row(),
         });
         let b = cx.bounds();
         let s = cx.scale_factor();
@@ -801,7 +980,9 @@ impl View for LibraryView {
         // ── The sidebar.
         let side = vg::Rect::from_xywh(rect.left, rect.top, SIDEBAR_W * s, rect.height());
         canvas.draw_rect(vg::Rect::from_xywh(side.right - s, rect.top, s, rect.height()), &gfx::fill(Rgba::hex(0x1A1A1A)));
-        let mut y = rect.top;
+        canvas.save();
+        canvas.clip_rect(side, None, None);
+        let mut y = rect.top - self.side_scroll * s;
         for (i, e) in self.side.iter().enumerate() {
             match e {
                 Side::Title(t) => {
@@ -830,6 +1011,7 @@ impl View for LibraryView {
                 }
             }
         }
+        canvas.restore();
         // ── The content pane.
         let pane = vg::Rect::from_ltrb(side.right, rect.top, rect.right, rect.bottom);
         let searching = !self.query_words().is_empty();
@@ -850,15 +1032,24 @@ impl View for LibraryView {
             let x = r.left + (PAD_X + row.depth() as f32 * INDENT) * s;
             match row {
                 Row::Folder { path, open, .. } => {
-                    if self.hover == Some(i) {
+                    // A selected folder looks like a selected item (BR-08).
+                    let picked = self.sel_folder.as_deref() == Some(path.join("/").as_str());
+                    if picked {
+                        canvas.draw_rect(r, &gfx::fill(Rgba::hex(0xBDBDBD)));
+                    } else if self.hover == Some(i) {
                         canvas.draw_rect(r, &gfx::fill(Rgba::white(0.03)));
                     }
-                    let (d, ink) = if *open { ("M1 2L4 6L7 2", Rgba::hex(0x9A9A9A)) } else { ("M2 1L6 4L2 7", Rgba::hex(0x808080)) };
+                    let d = if *open { "M1 2L4 6L7 2" } else { "M2 1L6 4L2 7" };
+                    let ink = match (picked, *open) {
+                        (true, _) => Rgba::hex(0x111111),
+                        (false, true) => Rgba::hex(0x9A9A9A),
+                        (false, false) => Rgba::hex(0x808080),
+                    };
                     let mut st = gfx::stroke(ink, 1.4 * s);
                     st.set_stroke_cap(vg::PaintCap::Butt);
                     canvas.draw_path(&gfx::svg_path(d, (x.round(), (r.center_y() - 4.0 * s).round()), s), &st);
                     let name = path.last().map(String::as_str).unwrap_or("");
-                    gfx::draw_text(canvas, name, (x + 16.0 * s).round(), gfx::baseline_for_center(&ffold, r.center_y()).round(), &ffold, Rgba::hex(0xD0D0D0));
+                    gfx::draw_text(canvas, name, (x + 16.0 * s).round(), gfx::baseline_for_center(&ffold, r.center_y()).round(), &ffold, if picked { Rgba::hex(0x111111) } else { Rgba::hex(0xD0D0D0) });
                 }
                 Row::Item { item, .. } => {
                     let selected = sel == Some(*item);
@@ -881,8 +1072,20 @@ impl View for LibraryView {
             }
         }
         canvas.restore();
+        // The scroll bar, when the list is longer than its pane (BR-04).
+        let (bx, bt, bh) = Self::bar_track(rect.width() / s, rect.height() / s);
+        if let Some((t, th)) = thumb(self.content_h() - TITLE_H, bh, self.scroll) {
+            let r = vg::Rect::from_xywh(rect.left + bx * s, rect.top + (bt + t) * s, BAR_W * s, th * s);
+            let ink = if self.bar_drag.is_some() { Rgba::hex(0x9A9A9A) } else { Rgba::hex(0x5E5E5E) };
+            canvas.draw_rrect(gfx::rrect(r, BAR_W * 0.5 * s), &gfx::fill(ink));
+        }
         canvas.restore();
     }
+}
+
+/// A folder row's status-line help.
+fn folder_help(path: &[String]) -> String {
+    format!("{}: click to open or close; → opens it, ← closes it", path.last().cloned().unwrap_or_default())
 }
 
 /// The search field's class, for Ctrl/Cmd+F (BA21, BR-12).
@@ -920,6 +1123,8 @@ impl View for SearchGlyph {
 
 /// The browser.
 pub fn browser(cx: &mut Context, s: Signals) {
+    // The layout is rebuilt when the browser changes side, so reading it once here holds.
+    let right = s.settings.with_untracked(|st| st.browser_right);
     VStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
             Label::new(cx, "BROWSER").class("browser-title").help(format!("The browser ({} shows or hides it)", crate::shortcuts::label(crate::shortcuts::Action::ToggleBrowser)));
@@ -955,10 +1160,62 @@ pub fn browser(cx: &mut Context, s: Signals) {
         .class("field")
         .class("browser-search");
         LibraryView::new(cx, s).height(Stretch(1.0)).width(Stretch(1.0));
+        BrowserEdge { s, drag: None }
+            .build(cx, |_| {})
+            .position_type(PositionType::Absolute)
+            .width(Pixels(EDGE_W))
+            .height(Stretch(1.0))
+            .left(s.settings.map(move |st| Pixels(if right { 0.0 } else { width_now(st) - EDGE_W })))
+            .cursor(CursorIcon::EwResize);
     })
     .class("browser")
-    .width(Pixels(browser_w()))
+    .width(s.settings.map(|st| Pixels(width_now(st))))
     .display(s.browser_open.map(|o| if *o { Display::Flex } else { Display::None }));
+}
+
+/// The browser's outer edge (BR-17): drag it to make the browser wider or
+/// narrower; the width is kept in the settings file when the drag ends.
+pub struct BrowserEdge {
+    s: Signals,
+    /// Pointer x (logical) and the width at the grab.
+    drag: Option<(f32, f32)>,
+}
+
+impl View for BrowserEdge {
+    fn element(&self) -> Option<&'static str> {
+        Some("browser-edge")
+    }
+
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|we, meta| match we {
+            WindowEvent::MouseDown(MouseButton::Left) => {
+                let x = cx.mouse().cursor_x / cx.scale_factor();
+                self.drag = Some((x, self.s.settings.with_untracked(width_now)));
+                cx.capture();
+                meta.consume();
+            }
+            WindowEvent::MouseMove(_, _) => {
+                if let Some((x0, w0)) = self.drag {
+                    let x = cx.mouse().cursor_x / cx.scale_factor();
+                    let w = dragged_width(w0, x - x0, self.s.settings.with_untracked(|st| st.browser_right));
+                    // Live while dragging; saved once, on release.
+                    if self.s.settings.with_untracked(|st| st.browser_width) != w {
+                        self.s.settings.update(|st| st.browser_width = w);
+                    }
+                }
+                cx.emit(AppEvent::HoverHelp("The browser's edge: drag it to make the browser wider or narrower (240 to 800 px)".into()));
+            }
+            WindowEvent::MouseUp(MouseButton::Left) if self.drag.is_some() => {
+                self.drag = None;
+                cx.release();
+                let w = self.s.settings.with_untracked(|st| st.browser_width);
+                cx.emit(AppEvent::SetSetting(crate::views::modal::Set::BrowserWidth(w)));
+                meta.consume();
+            }
+            WindowEvent::MouseLeave if self.drag.is_none() => cx.emit(AppEvent::HoverHelp(String::new())),
+            _ => {}
+        });
+    }
 }
 
 /// The item following the pointer while dragging.
@@ -1099,6 +1356,71 @@ mod tests {
         for name in ["Audio Effects", "MIDI Effects", "Imported Projects"] {
             assert_eq!(Section::from_key(name), Section::Sounds, "{name}");
         }
+    }
+
+    fn folder(name: &str, open: bool) -> Row {
+        Row::Folder { path: vec!["Sounds".into(), name.into()], depth: 0, open }
+    }
+
+    fn item(i: usize) -> Row {
+        Row::Item { item: Item::Preset(i), depth: 1 }
+    }
+
+    /// BR-08 (FX2): ↑ / ↓ step onto folder rows too, so a folder can be
+    /// the selection; ← closes an open folder, → opens a closed one, and
+    /// neither does anything on an item or a folder already that way.
+    #[test]
+    fn arrows_step_onto_folders_and_left_right_close_and_open_them() {
+        let rows = vec![folder("Leads", true), item(0), item(1), folder("Bass", false)];
+        assert_eq!(step(rows.len(), Some(1), false), Some(0), "↑ from the first preset lands on its folder");
+        assert_eq!(step(rows.len(), Some(2), true), Some(3), "↓ from the last preset lands on the next folder");
+        assert_eq!(step(rows.len(), Some(3), true), None, "↓ stops at the end");
+        assert_eq!(step(rows.len(), Some(0), false), None, "↑ stops at the top");
+        assert_eq!(step(rows.len(), None, true), Some(0), "↓ with nothing selected: the first row");
+        assert_eq!(step(rows.len(), None, false), Some(3), "↑ with nothing selected: the last row");
+        assert_eq!(folder_to_toggle(&rows, Some(0), false), Some(0), "← closes the open folder");
+        assert_eq!(folder_to_toggle(&rows, Some(0), true), None, "→ on an open folder: nothing");
+        assert_eq!(folder_to_toggle(&rows, Some(3), true), Some(3), "→ opens the closed folder");
+        assert_eq!(folder_to_toggle(&rows, Some(3), false), None, "← on a closed folder: nothing");
+        assert_eq!(folder_to_toggle(&rows, Some(1), false), None, "← on a preset: nothing");
+        assert_eq!(folder_to_toggle(&rows, None, true), None);
+    }
+
+    /// BR-03 (FX2): the wheel scrolls the pane under the pointer.
+    #[test]
+    fn the_wheel_scrolls_the_pane_under_the_pointer() {
+        assert_eq!(Pane::at(10.0), Pane::Sidebar);
+        assert_eq!(Pane::at(SIDEBAR_W - 1.0), Pane::Sidebar);
+        assert_eq!(Pane::at(SIDEBAR_W), Pane::List);
+        assert_eq!(Pane::at(400.0), Pane::List);
+    }
+
+    /// BR-04 (FX2): a list longer than its pane shows a scroll bar whose
+    /// thumb tracks the scroll; a list that fits shows none.
+    #[test]
+    fn the_scroll_bar_shows_only_when_the_list_overflows() {
+        assert_eq!(thumb(100.0, 200.0, 0.0), None);
+        assert_eq!(thumb(200.0, 200.0, 0.0), None);
+        assert_eq!(thumb(400.0, 200.0, 0.0), Some((0.0, 100.0)));
+        let (t, h) = thumb(400.0, 200.0, max_scroll(400.0, 200.0)).unwrap();
+        assert!((t + h - 200.0).abs() < 0.01, "the thumb ends at the track's end at the last scroll");
+        assert_eq!(thumb(100_000.0, 200.0, 0.0).unwrap().1, THUMB_MIN, "a long list keeps a thumb big enough to grab");
+        // Dragging the thumb by its free travel scrolls the whole way.
+        let (_, h) = thumb(400.0, 200.0, 0.0).unwrap();
+        assert_eq!(scroll_for_thumb_drag(400.0, 200.0, 0.0, 200.0 - h), 200.0);
+        assert_eq!(scroll_for_thumb_drag(400.0, 200.0, 0.0, -50.0), 0.0);
+    }
+
+    /// BR-17 (FX2): dragging the browser's outer edge widens or narrows it,
+    /// within its range; a bad saved width gives the default.
+    #[test]
+    fn the_edge_drag_follows_the_side_and_keeps_the_range() {
+        assert_eq!(dragged_width(420.0, 80.0, false), 500.0);
+        assert_eq!(dragged_width(420.0, 80.0, true), 340.0, "on the right, the outer edge is the left one");
+        assert_eq!(dragged_width(420.0, -900.0, false), BROWSER_W_MIN);
+        assert_eq!(dragged_width(420.0, 900.0, false), BROWSER_W_MAX);
+        assert_eq!(clamp_width(f32::NAN), BROWSER_W);
+        assert_eq!(clamp_width(f32::INFINITY), BROWSER_W);
     }
 
     #[test]

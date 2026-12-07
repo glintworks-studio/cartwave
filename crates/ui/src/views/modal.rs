@@ -86,6 +86,8 @@ pub enum Set {
     LockEnvelopes(bool),
     /// The headers' width (the boundary drag; saved when the drag ends).
     HeaderWidth(f32),
+    /// The browser's width (its edge drag; saved when the drag ends; BR-17).
+    BrowserWidth(f32),
 }
 
 /// The output filter choice in Project Settings (`None`: follow the profile).

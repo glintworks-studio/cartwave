@@ -5085,6 +5085,7 @@ impl AppState {
             Set::ShowOverview(b) => st.show_overview = b,
             Set::LockEnvelopes(b) => st.lock_envelopes = b,
             Set::HeaderWidth(w) => st.header_width = views::header_layout::clamp_width(w),
+            Set::BrowserWidth(w) => st.browser_width = views::browser::clamp_width(w),
         }
         self.header_from_settings();
         if dev::enabled() {
