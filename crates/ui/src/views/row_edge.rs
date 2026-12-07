@@ -77,14 +77,10 @@ pub fn part_at(a: &Arrangement, l: &HeaderLayout, i: usize, x: f32, y: f32) -> P
 pub fn track_wheel(cx: &mut EventContext, s: &Signals, lane: usize, sy: f32, wheel: &mut crate::input::WheelSteps) -> bool {
     if cx.modifiers().alt() && sy != 0.0 {
         // ⌥+wheel in whole steps: a trackpad sends many small deltas per
-        // swipe (MAC-CATCHUP.md, MC-D14); a mouse notch is one step.
-        #[cfg(target_os = "macos")]
+        // swipe (MAC-CATCHUP.md, MC-D14); a mouse notch is one step. The
+        // deltas add up to a notch first on every platform (AR-28; Windows
+        // precision touchpads send fractions of a notch too).
         let steps = wheel.steps(sy) as f32;
-        #[cfg(not(target_os = "macos"))]
-        let steps = {
-            let _ = wheel;
-            sy.signum()
-        };
         if steps != 0.0 {
             let h = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(ROW_H_DEFAULT, |l| l.height));
             cx.emit(AppEvent::SetLaneHeight(lane, h + steps * super::chrome::ROW_WHEEL_STEP));

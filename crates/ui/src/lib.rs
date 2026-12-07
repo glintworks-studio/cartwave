@@ -74,6 +74,8 @@ mod quit_after_tests;
 #[cfg(test)]
 mod arr_view_tests;
 #[cfg(test)]
+mod swipe_tests;
+#[cfg(test)]
 mod song_grid_tests;
 #[cfg(test)]
 mod row_edge_tests;

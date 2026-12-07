@@ -208,7 +208,6 @@ pub struct Arrangement {
     /// pointer position, in logical px on screen.
     pan: Option<(f32, f32)>,
     /// Alt/Option + wheel over a lane: whole height steps from trackpad deltas.
-    #[cfg(target_os = "macos")]
     wheel: crate::input::WheelSteps,
     /// Batch 5: the automation lanes' editor (Automation Mode).
     auto: super::autolanes::Editor,
@@ -337,7 +336,6 @@ impl Arrangement {
             sb_hover: None,
             time_drag: None,
             pan: None,
-            #[cfg(target_os = "macos")]
             wheel: Default::default(),
             auto: Default::default(),
             edge_timer: None,
@@ -1343,10 +1341,9 @@ impl View for Arrangement {
                 // step taller or shorter, as over its header (Live).
                 if !crate::input::zoom_wheel(cx.modifiers()) && crate::input::height_wheel(cx.modifiers()) && sy != 0.0 {
                     let (_, my) = self.local_mouse(cx);
-                    #[cfg(target_os = "macos")]
+                    // Small deltas (a trackpad's swipe) add up to a notch
+                    // first, on every platform (AR-28).
                     let steps = self.wheel.steps(sy) as f32;
-                    #[cfg(not(target_os = "macos"))]
-                    let steps = sy.signum();
                     let lane = self.s.arrangement.with_untracked(|a| a.lane_at(my).map(|l| (l, a.lanes[l].height)));
                     if let Some((lane, h)) = lane {
                         if steps != 0.0 {
@@ -1978,6 +1975,11 @@ pub fn wheel(cx: &mut EventContext, s: &Signals, x: f64, (sx, sy): (f32, f32), r
     let overflow = s.lane_scroll_max.get_untracked() > 0.0;
     if rows && overflow && !zoom && !cx.modifiers().shift() && sy != 0.0 {
         cx.emit(crate::AppEvent::ScrollLanes(-sy * LANE_SCROLL_PER_NOTCH));
+        // A diagonal swipe moves time too (AR-07).
+        if sx != 0.0 {
+            s.arrangement.update(|a| scroll_view(&mut a.view, x, (sx, 0.0), false));
+            crate::pause_follow(s, crate::FollowWhy::Scroll);
+        }
         return;
     }
     if sx == 0.0 && sy == 0.0 {

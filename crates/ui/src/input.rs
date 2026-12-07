@@ -81,7 +81,9 @@ impl WheelSteps {
             self.acc = 0.0;
         }
         self.acc += delta;
-        let n = self.acc.trunc();
+        // Ten deltas of 0.1 add up to 0.99999994 in f32: within a hair of a
+        // whole notch counts as one (BA24).
+        let n = (self.acc + 1e-4 * self.acc.signum()).trunc();
         self.acc -= n;
         n as i32
     }
