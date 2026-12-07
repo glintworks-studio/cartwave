@@ -122,6 +122,9 @@ pub enum Action {
     FindInBrowser,
     Follow,
     Escape,
+    /// Shift+F10 or the Menu key (MN-13, FX3): the selection's context menu,
+    /// placed at it.
+    ContextMenu,
     OpenClip,
     LoopSelection,
     ZoomIn,
@@ -330,6 +333,7 @@ pub static TABLE: &[Shortcut] = &[
     sc!(GridTriplet, "grid.triplet", "Triplet Grid", "Grid", &[cmd(Code::Digit3)], &[cmd(Code::Digit3)], EDITORS),
     sc!(GridSnap, "grid.snap", "Snap to Grid", "Grid", &[cmd(Code::Digit4)], &[cmd(Code::Digit4)], EDITORS),
     sc!(GridAdaptive, "grid.adaptive", "Adaptive Grid", "Grid", &[cmd(Code::Digit5)], &[cmd(Code::Digit5)], EDITORS),
+    sc!(ContextMenu, "view.context_menu", "Open the selection's context menu", "View", &[shift(Code::F10), k(Code::ContextMenu)], &[shift(Code::F10)], EDITORS),
     sc!(Escape, "view.escape", "Close the menu or piano roll · clear the selection", "View", &[k(Code::Escape)], &[k(Code::Escape)], APP),
     // R50, R51: the insert marker, or the selected clips by the grid; up / down change the selected track.
     sc!(MarkerLeft, "arrangement.left", "Move the insert marker / selected clips left", "Arrangement", &[k(Code::ArrowLeft)], &[k(Code::ArrowLeft)], ARR),
@@ -426,6 +430,7 @@ fn key_name(code: Code, mac: bool) -> String {
         Code::ArrowDown => "↓",
         Code::ArrowLeft => "←",
         Code::ArrowRight => "→",
+        Code::ContextMenu => "Menu",
         other => {
             let d = format!("{other:?}");
             return d.strip_prefix("Key").or_else(|| d.strip_prefix("Digit")).unwrap_or(&d).to_string();

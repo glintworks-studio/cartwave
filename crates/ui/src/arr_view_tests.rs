@@ -768,3 +768,204 @@ fn clip_name_on_hover_in_its_own_process() {
     let after = app.state(|s| s.s.hover_help.get_untracked());
     assert!(!after.starts_with("Clip "), "{after}");
 }
+
+/// The open context menus, top level first: (submenu, highlighted row's label).
+fn menus(app: &mut App) -> Vec<(bool, Option<String>)> {
+    use crate::views::chrome::ContextMenu;
+    let c = app.cx.context();
+    let all: Vec<Entity> = (&c.tree).into_iter().collect();
+    let ecx = EventContext::new(c);
+    let mut v: Vec<(bool, Option<String>)> = all.iter().filter_map(|e| ecx.get_view_with::<ContextMenu>(*e)).map(|m| (m.nested(), m.hot_label())).collect();
+    v.sort_by_key(|m| m.0);
+    v
+}
+
+fn press(app: &mut App, code: Code, k: Key, mods: Modifiers) {
+    *app.cx.modifiers() = mods;
+    app.window(WindowEvent::KeyDown(code, Some(k.clone())));
+    app.window(WindowEvent::KeyUp(code, Some(k)));
+    *app.cx.modifiers() = Modifiers::empty();
+    app.flush();
+    app.lay_out();
+}
+
+#[test]
+fn a_context_menu_takes_the_arrows_tab_enter_and_esc() {
+    in_child("arr_view_tests::menu_keys_in_its_own_process");
+}
+
+/// MN-09 (FX3): ↑/↓ move the highlight over the enabled rows (a dimmed row
+/// and the separators are skipped) and wrap round; Tab is ↓ and Shift+Tab ↑;
+/// Enter runs the lit row. A pointer that hasn't moved doesn't take the
+/// highlight away (the toolkit re-sends its position after every relayout:
+/// that was the bug). → opens a submenu, ← and Esc close only the submenu.
+#[test]
+fn menu_keys_in_its_own_process() {
+    use crate::edit::MenuSite;
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1400.0, 1000.0);
+    let none = Modifiers::empty();
+    let hot = |app: &mut App| menus(app).first().and_then(|m| m.1.clone());
+    let lit = |s: &str| Some(s.to_string());
+    let id = app.state(|s| s.s.arrangement.with_untracked(|a| a.clips[0].id));
+    app.state(|s| s.s.arrangement.update(|a| a.selection = vec![id]));
+    // Near the arrangement's top-left, so the menu opens right and down of the point.
+    let ab = app.bounds_of::<crate::views::arrangement::Arrangement>();
+    let (x, y) = (ab.x + 40.0, ab.y + 40.0);
+    // A right-click: the menu opens at the pointer, which rests just inside it.
+    app.window(WindowEvent::MouseMove(x + 2.0, y + 2.0));
+    app.send(AppEvent::ContextMenu(MenuSite::Clip(id), x, y));
+    assert_eq!(app.state(|s| s.s.menu.with_untracked(|m| m.as_ref().map(|m| (m.x, m.y)))), Some((x, y)), "setup: the clip's menu, at the point");
+    assert_eq!(hot(&mut app), None, "nothing lit at first");
+    press(&mut app, Code::ArrowDown, Key::ArrowDown, none);
+    assert_eq!(hot(&mut app), lit("Cut"), "↓ lights the first row");
+    app.window(WindowEvent::MouseMove(x + 2.0, y + 2.0));
+    assert_eq!(hot(&mut app), lit("Cut"), "the pointer's position re-sent (it didn't move) keeps the highlight");
+    press(&mut app, Code::ArrowDown, Key::ArrowDown, none);
+    assert_eq!(hot(&mut app), lit("Copy"));
+    press(&mut app, Code::ArrowDown, Key::ArrowDown, none);
+    assert_eq!(hot(&mut app), lit("Duplicate"), "Paste is dimmed (nothing to paste): skipped");
+    press(&mut app, Code::ArrowUp, Key::ArrowUp, none);
+    press(&mut app, Code::ArrowUp, Key::ArrowUp, none);
+    assert_eq!(hot(&mut app), lit("Cut"));
+    press(&mut app, Code::ArrowUp, Key::ArrowUp, none);
+    assert_eq!(hot(&mut app), lit("Save Instrument as Preset"), "↑ from the first row wraps to the last");
+    press(&mut app, Code::Tab, Key::Tab, none);
+    assert_eq!(hot(&mut app), lit("Cut"), "Tab is ↓ (and wraps)");
+    press(&mut app, Code::Tab, Key::Tab, Modifiers::SHIFT);
+    assert_eq!(hot(&mut app), lit("Save Instrument as Preset"), "Shift+Tab is ↑");
+    assert!(app.state(|s| s.s.menu_open() && !s.s.view_mixer.get_untracked()), "Tab didn't switch the view");
+    let marker = |app: &mut App| app.state(|s| s.s.arrangement.with_untracked(|a| (a.insert, a.selection.clone())));
+    let before = marker(&mut app);
+    press(&mut app, Code::ArrowLeft, Key::ArrowLeft, none);
+    press(&mut app, Code::ArrowRight, Key::ArrowRight, none);
+    assert_eq!(marker(&mut app), before, "← / → stay in the menu: nothing behind it moved");
+    assert_eq!(hot(&mut app), lit("Save Instrument as Preset"), "and the highlight stayed");
+    press(&mut app, Code::Tab, Key::Tab, none);
+    // A nudge of the pointer in the padding (the checklist's own pointer
+    // does that) or off the menu keeps the keys' highlight; a pointer over
+    // a row takes it, and the keys go on from there.
+    app.window(WindowEvent::MouseMove(x + 3.0, y + 2.0));
+    assert_eq!(hot(&mut app), lit("Cut"), "a nudge in the padding keeps the highlight");
+    app.window(WindowEvent::MouseMove(x - 30.0, y - 30.0));
+    assert_eq!(hot(&mut app), lit("Cut"), "and so does a pointer off the menu");
+    app.window(WindowEvent::MouseMove(x + 40.0, y + 4.0 + 28.0 * 1.5));
+    assert_eq!(hot(&mut app), lit("Copy"), "a pointer over a row lights it");
+    press(&mut app, Code::ArrowUp, Key::ArrowUp, none);
+    assert_eq!(hot(&mut app), lit("Cut"), "↑ from the pointer's row");
+    let n = app.state(|s| s.s.arrangement.with_untracked(|a| a.clips.len()));
+    press(&mut app, Code::Enter, Key::Enter, none);
+    assert!(!app.state(|s| s.s.menu_open()), "Enter ran the row and closed the menu");
+    assert_eq!(app.state(|s| s.s.arrangement.with_untracked(|a| a.clips.len())), n - 1, "Cut took the clip out");
+
+    // A track's menu: → opens the lit submenu, its rows take the keys,
+    // ← closes it (the row stays lit), Esc closes one level at a time.
+    app.send(AppEvent::ContextMenu(MenuSite::Track(0), x, y));
+    for _ in 0..3 {
+        press(&mut app, Code::ArrowDown, Key::ArrowDown, none);
+    }
+    assert_eq!(hot(&mut app), lit("Insert Track"), "Rename, Color, Insert Track");
+    press(&mut app, Code::ArrowRight, Key::ArrowRight, none);
+    assert!(app.state(|s| s.s.menu.with_untracked(|m| m.as_ref().is_some_and(|m| m.sub.is_some()))), "→ opened the submenu");
+    press(&mut app, Code::ArrowDown, Key::ArrowDown, none);
+    let m = menus(&mut app);
+    assert_eq!(m.len(), 2, "{m:?}");
+    assert!(m[1].1.is_some(), "↓ lit the submenu's first row: {m:?}");
+    assert_eq!(m[0].1, lit("Insert Track"), "the parent row stays lit");
+    press(&mut app, Code::ArrowLeft, Key::ArrowLeft, none);
+    assert_eq!(menus(&mut app), vec![(false, lit("Insert Track"))], "← closed only the submenu");
+    press(&mut app, Code::Enter, Key::Enter, none);
+    assert_eq!(menus(&mut app).len(), 2, "Enter on a submenu's row opens it");
+    press(&mut app, Code::Escape, Key::Escape, none);
+    assert_eq!(menus(&mut app), vec![(false, lit("Insert Track"))], "Esc closed only the submenu");
+    press(&mut app, Code::Escape, Key::Escape, none);
+    assert!(!app.state(|s| s.s.menu_open()), "Esc again closes the menu");
+}
+
+#[test]
+fn shift_f10_and_the_menu_key_open_the_selection_s_menu_at_it() {
+    in_child("arr_view_tests::keyboard_menu_in_its_own_process");
+}
+
+/// MN-13 (FX3): Shift+F10 and the Menu key open the context menu of the
+/// selection, placed at it (not at the pointer): the selected clip's, else
+/// the selected track's, else the empty lane's at the insert marker; in the
+/// piano roll, the selected note's.
+#[test]
+fn keyboard_menu_in_its_own_process() {
+    use crate::views::arrangement::Arrangement;
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1400.0, 1000.0);
+    let none = Modifiers::empty();
+    let spec = |app: &mut App| app.state(|s| s.s.menu.get_untracked());
+    let labels = |m: &crate::state::ContextMenuSpec| m.items.iter().map(|i| i.label.clone()).collect::<Vec<_>>();
+    // The pointer is far from everything: the menu must not open there.
+    app.window(WindowEvent::MouseMove(2.0, 2.0));
+    let ab = app.bounds_of::<Arrangement>();
+    // The first clip in view on the first track (near the left: the menu
+    // opens right of its anchor).
+    let (id, lane, x0, x1) = app.state(|s| {
+        s.s.arrangement.with_untracked(|a| {
+            let c = a.clips.iter().filter(|c| c.lane == 0 && a.view.tick_to_x(c.start_ticks as f64) >= 0.0).min_by_key(|c| c.start_ticks).expect("a clip on track 1");
+            (c.id, c.lane, a.view.tick_to_x(c.start_ticks as f64) as f32, a.view.tick_to_x(c.end_ticks() as f64) as f32)
+        })
+    });
+    let (top, h) = app.state(|s| s.s.arrangement.with_untracked(|a| (a.lane_top(lane), a.lanes[lane].height)));
+    let scroll = app.state(|s| s.s.lane_scroll.get_untracked());
+    let (cx0, cx1) = (ab.x + x0, ab.x + x1.min(ab.w));
+    let (cy0, cy1) = (ab.y + top - scroll, ab.y + top - scroll + h);
+    app.state(|s| s.s.arrangement.update(|a| a.selection = vec![id]));
+    press(&mut app, Code::F10, Key::F10, Modifiers::SHIFT);
+    let m = spec(&mut app).expect("Shift+F10 opens the clip's menu");
+    assert!(labels(&m).contains(&"Make Instrument Unique".to_string()), "the clip's menu: {:?}", labels(&m));
+    assert!(m.x >= cx0 && m.x < cx1 && m.y >= cy0 && m.y < cy1, "at the clip ({cx0}..{cx1}, {cy0}..{cy1}): {},{}", m.x, m.y);
+    press(&mut app, Code::Escape, Key::Escape, none);
+    assert!(spec(&mut app).is_none(), "Esc closes it");
+    // As X11 sends it: the physical code unnamed (NonConvert), the logical key named.
+    press(&mut app, Code::NonConvert, Key::ContextMenu, none);
+    let m2 = spec(&mut app).expect("the Menu key opens it too");
+    assert_eq!((m2.x, m2.y), (m.x, m.y), "at the same place");
+    press(&mut app, Code::Escape, Key::Escape, none);
+    assert!(app.state(|s| s.s.arrangement.with_untracked(|a| a.selection == vec![id])), "the selection stays");
+
+    // No clip selected, a track selected: the track's menu, beside its row.
+    app.state(|s| s.s.arrangement.update(|a| a.selection.clear()));
+    app.send(AppEvent::SelectTrack(lane, crate::edit::TrackPick::Only));
+    app.state(|s| s.s.arrangement.update(|a| a.selection.clear()));
+    press(&mut app, Code::F10, Key::F10, Modifiers::SHIFT);
+    let m = spec(&mut app).expect("the track's menu");
+    assert!(labels(&m).contains(&"Insert Track".to_string()), "{:?}", labels(&m));
+    assert!(m.y >= cy0 && m.y < cy1, "on its row ({cy0}..{cy1}): {}", m.y);
+    press(&mut app, Code::Escape, Key::Escape, none);
+
+    // Nothing selected: the empty lane's menu, at the insert marker.
+    app.state(|s| s.s.arrangement.update(|a| {
+        a.selection.clear();
+        a.track_sel.clear();
+        a.insert = (2 * TICKS_PER_BAR, lane);
+    }));
+    let ix = app.state(|s| s.s.arrangement.with_untracked(|a| a.view.tick_to_x(2.0 * TICKS_PER_BAR as f64) as f32));
+    press(&mut app, Code::F10, Key::F10, Modifiers::SHIFT);
+    let m = spec(&mut app).expect("the empty lane's menu");
+    assert!(labels(&m).contains(&"Insert Silence".to_string()), "{:?}", labels(&m));
+    assert!((m.x - (ab.x + ix)).abs() <= 8.0 && m.y >= cy0 && m.y < cy1, "at the marker ({}, {cy0}..{cy1}): {},{}", ab.x + ix, m.x, m.y);
+    press(&mut app, Code::Escape, Key::Escape, none);
+
+    // The piano roll: the selected note's menu, at the note.
+    app.send(AppEvent::OpenPiano(id));
+    app.send(AppEvent::EditorFocus(crate::shortcuts::Ctx::PianoRoll));
+    app.lay_out();
+    let note = app.state(|s| s.s.arrangement.with_untracked(|a| a.clip(id).and_then(|c| c.notes.first().map(|n| n.id)))).expect("the clip has notes");
+    app.state(|s| s.s.piano.update(|p| p.sel = vec![note]));
+    let pb = app.bounds_of::<crate::views::piano_roll::PianoRoll>();
+    press(&mut app, Code::ContextMenu, Key::ContextMenu, none);
+    let m = spec(&mut app).expect("the note's menu");
+    assert!(labels(&m).contains(&"Quantize".to_string()), "{:?}", labels(&m));
+    assert!(m.items.iter().find(|i| i.label == "Delete").is_some_and(|i| i.enabled), "on a note: Delete is on");
+    assert!(m.x >= pb.x && m.x < pb.x + pb.w && m.y >= pb.y && m.y < pb.y + pb.h, "in the piano roll {pb:?}: {},{}", m.x, m.y);
+    press(&mut app, Code::Escape, Key::Escape, none);
+}

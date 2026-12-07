@@ -1072,6 +1072,26 @@ impl PianoRoll {
 
     /// Right-click on a note selects it (if it isn't already). Returns
     /// whether the click was on a note.
+    /// Shift+F10 or the Menu key (MN-13, FX3): the notes' menu at the first
+    /// selected note (a little inside it), else the grid's at its top-left.
+    fn key_menu(&mut self, cx: &mut EventContext) {
+        let Some((cid, lane, _, _, p)) = self.open() else { return };
+        let b = cx.bounds();
+        let s = cx.scale_factor();
+        if b.w <= 0.0 || b.h <= 0.0 {
+            return;
+        }
+        let m = self.map(cx, lane, &p);
+        let first = self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| c.notes.iter().filter(|n| p.sel.contains(&n.id)).min_by_key(|n| (n.start, n.pitch)).map(|n| (n.start, n.pitch))));
+        let (x, y) = match first {
+            Some((start, pitch)) => (m.x_of(start as f64) + SP_2, m.y_of_row(m.kind.row_of(pitch)) + m.row_h * 0.5),
+            None => (m.geo.grid_x0 + SP_2, m.geo.grid_y0 + SP_2),
+        };
+        let x = x.clamp(m.geo.grid_x0, m.geo.w.max(m.geo.grid_x0));
+        let y = y.clamp(m.geo.grid_y0, m.geo.grid_y1);
+        cx.emit(AppEvent::ContextMenu(crate::edit::MenuSite::Piano(first.is_some()), b.x / s + x, b.y / s + y));
+    }
+
     fn select_under(&mut self, cx: &mut EventContext) -> bool {
         let Some((cid, lane, _, _, p)) = self.open() else { return false };
         let (x, y) = Self::local(cx);
@@ -1372,6 +1392,11 @@ impl View for PianoRoll {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|k: &crate::edit::KeyMenu, _| {
+            if k.0 == Ctx::PianoRoll {
+                self.key_menu(cx);
+            }
+        });
         // A pending centring (a clip just opened) becomes the stored scroll
         // as soon as the view has its size, so what is stored is what shows.
         if self.s.piano.with_untracked(|p| p.centre_row.is_some()) && cx.bounds().h > 0.0 {

@@ -1464,17 +1464,33 @@ impl Model for AppState {
                     meta.consume();
                     return;
                 }
-                // An open context menu takes ↑/↓ and Enter (MN-09); Esc
-                // closes it (Action::Escape).
+                // An open context menu takes the keys (MN-09): ↑/↓ (Tab and
+                // Shift+Tab too: `chrome::menu_tab`) move the highlight,
+                // Enter runs it, → opens a submenu; ← and Esc close the
+                // submenu, Esc the menu (Action::Escape).
                 if self.s.menu_open() && !crate::input::command(&mods) && !mods.alt() {
-                    let dir = match code {
-                        Code::ArrowUp => Some(-1),
-                        Code::ArrowDown => Some(1),
-                        Code::Enter | Code::NumpadEnter => Some(0),
+                    use views::chrome::MenuNav;
+                    let sub = self.s.menu.with_untracked(|m| m.as_ref().is_some_and(|m| m.sub.is_some()));
+                    let nav = match code {
+                        Code::ArrowUp => Some(MenuNav::Up),
+                        Code::ArrowDown => Some(MenuNav::Down),
+                        Code::Enter | Code::NumpadEnter => Some(MenuNav::Run),
+                        Code::ArrowRight if !sub => Some(MenuNav::Open),
                         _ => None,
                     };
-                    if let Some(d) = dir {
-                        cx.emit_custom(Event::new(views::chrome::MenuKey(d)).target(Entity::root()).propagate(Propagation::Subtree));
+                    if let Some(nav) = nav {
+                        cx.emit_custom(Event::new(views::chrome::MenuKey { nav, sub }).target(Entity::root()).propagate(Propagation::Subtree));
+                        meta.consume();
+                        return;
+                    }
+                    if sub && matches!(code, Code::ArrowLeft | Code::Escape) {
+                        self.close_sub();
+                        meta.consume();
+                        return;
+                    }
+                    // ← / → with nothing to open or close stay in the menu (they
+                    // don't move the marker behind it).
+                    if matches!(code, Code::ArrowLeft | Code::ArrowRight) {
                         meta.consume();
                         return;
                     }
@@ -1482,6 +1498,10 @@ impl Model for AppState {
                 // The logical key too, as the editors do: the physical code can be
                 // unidentified or the numpad's (remote desktop, injected input).
                 let code = &if matches!(key, Some(vizia::prelude::Key::Delete | vizia::prelude::Key::Backspace)) && !crate::input::command(&mods) { Code::Delete } else { *code };
+                // The Menu key (MN-13): the toolkit names its physical code on
+                // Windows only (elsewhere it arrives as NonConvert); the
+                // logical key is named everywhere.
+                let code = &if matches!(key, Some(vizia::prelude::Key::ContextMenu)) { Code::ContextMenu } else { *code };
                 // F-03 / dialogs: while a dialog is open, or a text field is
                 // being edited, no shortcut reaches the document.
                 let ctx = if self.s.dialog_open() {
@@ -2901,6 +2921,7 @@ pub fn build_ui(cx: &mut Context) {
         project_format: Signal::new((file::DEFAULT_PROJECT_RATE, file::DEFAULT_BIT_DEPTH)),
         mem_mb: Signal::new(if dev::frozen_meters() { Some(100) } else { perf::process_memory().map(|b| (b / (1024 * 1024)) as u32) }),
     };
+    views::chrome::menu_tab(cx, s.menu);
 
     // Dev hook: a persistent problem shown from the start (also kept while
     // the engine reports its own; see `sync_engine`).
@@ -3304,12 +3325,18 @@ fn context_menu(cx: &mut Context, s: Signals) {
             .position_type(PositionType::Absolute)
             .width(Stretch(1.0))
             .height(Stretch(1.0));
-        Binding::new(cx, s.menu, move |cx| {
-            let Some(m) = s.menu.get() else { return };
-            let sub = m.sub.clone();
-            ContextMenu::new(cx, ContextMenuSpec { sub: None, ..m }, false);
-            if let Some(sb) = sub {
-                ContextMenu::new(cx, *sb, true);
+        // The menu and its submenu are built apart: opening or closing the
+        // submenu keeps the menu (and its lit row, FX3).
+        let top = Memo::new(move |_| s.menu.get().map(|m| ContextMenuSpec { sub: None, ..m }));
+        let sub = Memo::new(move |_| s.menu.get().and_then(|m| m.sub.map(|b| *b)));
+        Binding::new(cx, top, move |cx| {
+            if let Some(m) = top.get() {
+                ContextMenu::new(cx, m, false);
+            }
+        });
+        Binding::new(cx, sub, move |cx| {
+            if let Some(m) = sub.get() {
+                ContextMenu::new(cx, m, true);
             }
         });
     });
@@ -5161,6 +5188,7 @@ impl AppState {
                 }
             }
             Action::ToggleBrowser => cx.emit(AppEvent::ToggleBrowser),
+            Action::ContextMenu => self.keyboard_menu(cx, if piano { Ctx::PianoRoll } else { Ctx::Arrangement }),
             Action::FindInBrowser => {
                 if self.s.browser_open.get_untracked() {
                     views::browser::find(cx);

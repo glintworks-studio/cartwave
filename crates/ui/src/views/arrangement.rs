@@ -791,6 +791,49 @@ impl Arrangement {
         cx.emit(crate::AppEvent::ContextMenu(site, cx.mouse().cursor_x / s, cx.mouse().cursor_y / s));
     }
 
+    /// Shift+F10 or the Menu key (MN-13, FX3): the selection's menu, placed
+    /// at it: the selected clip's, else the time selection's, else the
+    /// selected track's (beside its header), else the empty lane's at the
+    /// insert marker. A place scrolled out of view is held at the view's edge.
+    fn key_menu(&mut self, cx: &mut EventContext) {
+        use crate::edit::MenuSite;
+        let b = cx.bounds();
+        let s = cx.scale_factor();
+        if b.w <= 0.0 || b.h <= 0.0 {
+            return;
+        }
+        let (bx, by, bw, bh) = (b.x / s, b.y / s, b.w / s, b.h / s);
+        let time = self.s.time_sel.get_untracked();
+        let scroll = self.s.lane_scroll.get_untracked();
+        let (site, tick, lane) = self.s.arrangement.with_untracked(|a| {
+            if let Some(c) = a.first_selected() {
+                (MenuSite::Clip(c.id), Some(c.start_ticks), c.lane)
+            } else if let Some(t) = time {
+                (MenuSite::Empty, Some(t.start), t.lane0)
+            } else if let Some(&l) = a.track_sel.first() {
+                (MenuSite::Track(l), None, l)
+            } else {
+                (MenuSite::Empty, Some(a.insert.0), a.insert.1)
+            }
+        });
+        let Some(mid) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| a.lane_top(lane) - scroll + l.height * 0.5)) else { return };
+        let y = by + mid.clamp(0.0, bh);
+        let x = match tick {
+            Some(t) => {
+                let x = self.s.arrangement.with_untracked(|a| a.view.tick_to_x(t as f64)) as f32;
+                // A clip's menu opens a little inside it; the marker's on it.
+                let inset = if matches!(site, MenuSite::Clip(_)) { SP_2 } else { 0.0 };
+                bx + (x + inset).clamp(0.0, bw)
+            }
+            // Beside the track's header (left or right of the lanes).
+            None => match super::browser::lane_row(lane) {
+                Some(r) => (r.x + r.w) / s - SP_2,
+                None => bx + SP_2,
+            },
+        };
+        cx.emit(crate::AppEvent::ContextMenu(site, x, y));
+    }
+
     /// Mouse position relative to the view, without the lane scroll.
     fn view_mouse(cx: &EventContext) -> (f32, f32) {
         let b = cx.bounds();
@@ -978,6 +1021,11 @@ impl View for Arrangement {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|k: &crate::edit::KeyMenu, _| {
+            if k.0 == crate::shortcuts::Ctx::Arrangement {
+                self.key_menu(cx);
+            }
+        });
         event.map(|we, meta| match we {
             WindowEvent::MouseDown(MouseButton::Left) => {
                 cx.emit(crate::AppEvent::EditorFocus(crate::shortcuts::Ctx::Arrangement));

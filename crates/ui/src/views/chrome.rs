@@ -573,13 +573,61 @@ pub struct ContextMenu {
     hover: Option<usize>,
     /// This is a submenu (no submenus of its own).
     nested: bool,
-    /// A submenu is open beside it: the keys go to that one.
-    covered: bool,
+    /// The keys lit the row (MN-09): only a pointer over a row takes it.
+    keyed: bool,
 }
 
-/// A key for the open context menu (BA21, MN-09), sent to every menu from
-/// the window: -1 ↑, 1 ↓, 0 Enter.
-pub struct MenuKey(pub i8);
+/// A key for the open context menus (BA21, MN-09; FX3), sent to every menu
+/// from the window; only the deepest open one (`sub`: the submenu) acts.
+pub struct MenuKey {
+    pub nav: MenuNav,
+    pub sub: bool,
+}
+
+/// What a key does in a context menu (Tab is ↓, Shift+Tab ↑).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuNav {
+    Up,
+    Down,
+    /// Enter: run the lit row, or open its submenu.
+    Run,
+    /// →: open the lit row's submenu.
+    Open,
+}
+
+/// Tab and Shift+Tab in an open context menu are ↓ and ↑ (KEYBOARD_FOCUS
+/// §3.9; FX3). Taken before the toolkit's own Tab handling, which would move
+/// the keyboard focus to a control behind the menu (and the app's, which
+/// switches the view).
+pub fn menu_tab(cx: &mut Context, menu: Signal<Option<crate::state::ContextMenuSpec>>) {
+    cx.add_global_listener(move |cx, event| {
+        let mut take = None;
+        event.map(|we: &WindowEvent, _| {
+            if let WindowEvent::KeyDown(Code::Tab, _) | WindowEvent::KeyUp(Code::Tab, _) = we {
+                let mods = cx.modifiers();
+                let sub = menu.with_untracked(|m| m.as_ref().map(|m| m.sub.is_some()));
+                if let (Some(sub), false, false) = (sub, crate::input::command(mods), mods.alt()) {
+                    let down = matches!(we, WindowEvent::KeyDown(..));
+                    take = Some(down.then(|| MenuKey { nav: if mods.shift() { MenuNav::Up } else { MenuNav::Down }, sub }));
+                }
+            }
+        });
+        if let Some(key) = take {
+            // Taken, not consumed: a global listener's consume doesn't stop
+            // the toolkit's own handling (as `hover.rs`).
+            event.take(|_: WindowEvent, _| {});
+            if let Some(k) = key {
+                cx.emit_custom(Event::new(k).target(Entity::root()).propagate(Propagation::Subtree));
+            }
+        }
+    });
+}
+
+/// The pointer really moved (not the toolkit's re-sent position).
+fn pointer_moved(cx: &EventContext) -> bool {
+    let m = cx.mouse();
+    m.cursor_x != m.previous_cursor_x || m.cursor_y != m.previous_cursor_y
+}
 
 /// The next row ↑/↓ lights from `from`: enabled rows only (no separators,
 /// grid cells or dimmed rows), wrapping round as menus do.
@@ -608,14 +656,25 @@ impl ContextMenu {
     pub fn new(cx: &mut Context, m: crate::state::ContextMenuSpec, nested: bool) -> Handle<'_, Self> {
         let (w, h) = menu_size_of(&m.items);
         let (x, y) = (m.x, m.y);
-        let covered = m.sub.is_some();
-        Self { items: m.items, hover: None, nested, covered }
+        Self { items: m.items, hover: None, nested, keyed: false }
             .build(cx, |_| {})
             .position_type(PositionType::Absolute)
             .left(Pixels(x))
             .top(Pixels(y))
             .width(Pixels(w))
             .height(Pixels(h))
+    }
+
+    /// A submenu (tests).
+    #[cfg(test)]
+    pub(crate) fn nested(&self) -> bool {
+        self.nested
+    }
+
+    /// The lit row's label (tests).
+    #[cfg(test)]
+    pub(crate) fn hot_label(&self) -> Option<String> {
+        self.hover.map(|i| self.items[i].label.clone())
     }
 
     /// The row (or grid cell) under the mouse and its top (logical px from
@@ -659,30 +718,45 @@ impl View for ContextMenu {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         use crate::state::MenuAction;
         event.map(|k: &MenuKey, _| {
-            if self.covered {
+            if k.sub != self.nested {
                 return;
             }
-            if k.0 != 0 {
-                self.hover = next_row(&self.items, self.hover, k.0);
+            let dir = match k.nav {
+                MenuNav::Up => -1,
+                MenuNav::Down => 1,
+                MenuNav::Run | MenuNav::Open => 0,
+            };
+            if dir != 0 {
+                self.keyed = true;
+                self.hover = next_row(&self.items, self.hover, dir);
                 cx.needs_redraw();
                 return;
             }
             let Some(i) = self.hover else { return };
             let it = &self.items[i];
             match it.action {
-                MenuAction::Sub(sub) if !self.nested => {
+                MenuAction::Sub(sub) if !self.nested && it.enabled => {
                     let top = MENU_PAD + self.items[..i].iter().map(row_h).sum::<f32>();
                     let b = cx.bounds();
                     let s = cx.scale_factor();
                     cx.emit(AppEvent::OpenSub(sub, b.right() / s - MENU_PAD, b.y / s + top - MENU_PAD));
                 }
                 MenuAction::Sub(_) => {}
-                a if it.enabled => cx.emit(AppEvent::Menu(a)),
+                a if it.enabled && k.nav == MenuNav::Run => cx.emit(AppEvent::Menu(a)),
                 _ => {}
             }
         });
         event.map(|we, meta| match we {
+            // The toolkit re-sends the pointer's position after every relayout
+            // (MN-09, FX3): only a pointer that moved takes the highlight, so
+            // the arrows' highlight stays while the mouse rests.
+            WindowEvent::MouseMove(_, _) if !pointer_moved(cx) => {}
+            // A highlight the keys put there stays until the pointer is over
+            // a row (as desktop menus): a nudge in the padding, over a
+            // separator or off the menu leaves it.
+            WindowEvent::MouseMove(_, _) if self.keyed && self.row_at(cx).is_none() => {}
             WindowEvent::MouseMove(_, _) => {
+                self.keyed = false;
                 let r = self.row_at(cx);
                 if r.map(|r| r.0) != self.hover {
                     let was_grid = self.hover.is_some_and(|h| self.items[h].grid);
@@ -704,6 +778,7 @@ impl View for ContextMenu {
                     }
                 }
             }
+            WindowEvent::MouseLeave if self.keyed => {}
             WindowEvent::MouseLeave => {
                 if self.hover.is_some_and(|h| self.items[h].grid) {
                     cx.emit(AppEvent::ColourPreview(None));

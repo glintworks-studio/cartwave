@@ -53,6 +53,10 @@ pub enum MenuSite {
     BrowserItem(crate::bank::Item),
 }
 
+/// Shift+F10 / the Menu key, sent to the editors: the one in this context
+/// opens the selection's menu at it (MN-13, FX3).
+pub struct KeyMenu(pub Ctx);
+
 /// What a right-click in an automation lane's time selection is on: the
 /// place's own menu stays, with the lane's command added.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -826,6 +830,32 @@ impl AppState {
     }
 
     // ───────────────────────────── Context menus ─────────────────────────────
+
+    /// Shift+F10 or the Menu key (MN-13, FX3): the selection's context menu,
+    /// at it. The editor in `ctx` places it (`KeyMenu`); the mixer here, at
+    /// the selected track's name.
+    pub(crate) fn keyboard_menu(&mut self, cx: &mut EventContext, ctx: Ctx) {
+        if ctx == Ctx::Arrangement && self.s.view_mixer.get_untracked() {
+            use crate::views::mixer::{field_rect, Field};
+            let lane = self.s.arrangement.with_untracked(|a| a.track_sel.first().copied().or_else(|| a.first_selected().map(|c| c.lane)));
+            match lane.and_then(|l| field_rect(l, Field::Name, self.scale).map(|r| (l, r))) {
+                Some((l, (x, y, _, h))) => self.open_context_menu(MenuSite::Track(l), x + crate::theme::tokens::SP_2, y + h),
+                None => self.set_status(format!("Select a track: {} opens its menu.", shortcuts::label(Action::ContextMenu))),
+            }
+            return;
+        }
+        cx.emit_custom(Event::new(KeyMenu(ctx)).target(Entity::root()).propagate(Propagation::Subtree));
+    }
+
+    /// Closes an open submenu only (← or Esc in it): its menu stays open.
+    pub(crate) fn close_sub(&mut self) {
+        self.restore_colours();
+        self.s.menu.update(|m| {
+            if let Some(m) = m {
+                m.sub = None;
+            }
+        });
+    }
 
     /// Builds the menu for a right-click at (x, y) (window logical px).
     pub(crate) fn open_context_menu(&mut self, site: MenuSite, x: f32, y: f32) {
