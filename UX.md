@@ -230,7 +230,7 @@ P2-R39). We copy the behaviour, not the look.
 | SB1 | Left, `role=status`: the latest non-urgent message with a small icon, 8 s, then the idle text ("Saved · name" / "Unsaved changes · name"). A click shows a long message whole. Every former toast moved here (docs/polish2/notices.md) | S | done |
 | SB2 | Persistent problems (no audio device, a device that won't open, dropouts until 10 s pass without one) put a warning icon on the bar until resolved; a click lists them. (In the reference, overloads show in the Control Bar, not the Status Bar: P2-R42, contradicted; our CEO's spec wins.) A hardware profile over its budget joins this list with Batch 4 | S | done |
 | SB3 | Right: one line of hover help for the control under the mouse: header controls, transport, display, TAP, ruler, Overview, spectrum, CPU/MEM (their tooltips converted). Inspector, browser and dialog tooltips stay tooltips | S | done |
-| SB4 | Dialogs stay for decisions only: save prompts, the MIDI-drop conflict, profile changes, anything destructive; the recovery offer stays in its capsule | M | done |
+| SB4 | Dialogs stay for decisions only: save prompts, the MIDI-drop conflict, profile changes, anything destructive, and the restore offer after a crash (a dialog at launch: Restore the default, Don't Restore beside it; owner, Run 16 §3.2) | M | done |
 
 ## 4d. Navigation: ruler and Overview (polish 2)
 

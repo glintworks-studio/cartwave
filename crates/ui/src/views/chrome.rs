@@ -43,8 +43,6 @@ fn glow_paint(color: Rgba, blur: f32) -> vg::Paint {
 pub enum KeyAction {
     Mute(usize),
     Solo(usize),
-    Recover,
-    Discard,
 }
 
 impl KeyAction {
@@ -52,8 +50,6 @@ impl KeyAction {
         match self {
             KeyAction::Mute(i) => AppEvent::ToggleMute(i),
             KeyAction::Solo(i) => AppEvent::ToggleSolo(i),
-            KeyAction::Recover => AppEvent::RecoverAccept,
-            KeyAction::Discard => AppEvent::RecoverDiscard,
         }
     }
 }
@@ -101,7 +97,6 @@ impl Key {
         match self.action {
             KeyAction::Mute(i) => self.s.arrangement.with_untracked(|a| a.lanes.get(i).is_some_and(|l| self.s.mute.with_untracked(|m| m.contains(l.id)))),
             KeyAction::Solo(i) => self.s.arrangement.with_untracked(|a| a.lanes.get(i).is_some_and(|l| self.s.solo.with_untracked(|m| m.contains(l.id)))),
-            _ => false,
         }
     }
 }

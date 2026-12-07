@@ -681,6 +681,27 @@ rename-box {
     color: #F07075;
 }
 
+/* ───────────── The restore offer at launch (BA22) ───────────── */
+
+.restore-dialog {
+    width: 440px;
+    gap: 16px;
+    padding-top: 16px;
+}
+
+.restore-text {
+    width: 1s;
+    height: auto;
+    font-size: 13;
+    color: var(--text-hi);
+    text-wrap: true;
+}
+
+.restore-buttons {
+    width: 1s;
+    alignment: right;
+}
+
 /* ───────────── Checker report panel (T58) ───────────── */
 
 .report-dialog {

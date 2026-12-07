@@ -1624,6 +1624,30 @@ const NOTE_UNSAVED: &str = "unsaved";
 /// The note's first line once the work was saved (nothing to offer).
 const NOTE_SAVED: &str = "saved";
 
+/// What the app does with the recovery file as its window closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnClose {
+    /// The restore offer is still open: keep the copy and offer it again
+    /// next time, for the same reason ([`Recovery::keep_offer`]).
+    KeepOffer(LastSession),
+    /// Don't Save with "Offer recovery after an unsaved quit" on: keep the
+    /// unsaved work to offer ([`Recovery::end_session_unsaved`]).
+    KeepUnsaved,
+    /// A clean quit: the copy, its note and the marker go.
+    Clean,
+}
+
+/// The keep-until-chosen rule (BA22, Run 16): an offer nobody answered is
+/// never removed by a quit; only Restore (then a save), Don't Restore or a
+/// later save end it.
+pub fn on_close(pending: Option<LastSession>, discarded: bool, offer_recovery: bool) -> OnClose {
+    match pending {
+        Some(why) => OnClose::KeepOffer(why),
+        None if discarded && offer_recovery => OnClose::KeepUnsaved,
+        None => OnClose::Clean,
+    }
+}
+
 /// Why the recovery file is offered at start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LastSession {
@@ -1732,6 +1756,19 @@ impl Recovery {
             let _ = std::fs::rename(self.file(), self.declined_file());
         }
         let _ = std::fs::remove_file(self.note_file());
+    }
+
+    /// The app closes while the restore offer is still open, unanswered
+    /// (BA22, Run 16): the recovery file and its note stay as they are, and
+    /// the marker says why it was offered, so the next start offers the same
+    /// work again for the same reason. The copy is kept until the person
+    /// chooses: Restore, Don't Restore, or a later save.
+    pub fn keep_offer(&self, why: LastSession) {
+        let mark = match why {
+            LastSession::UnsavedQuit => UNSAVED_QUIT.to_string(),
+            LastSession::Crashed => std::process::id().to_string(),
+        };
+        let _ = std::fs::write(self.marker(), mark);
     }
 
     /// Clean quit: the recovery file, its note and the marker go.
@@ -2106,6 +2143,76 @@ mod tests {
         // The project file itself is the usual save: it loads as any project.
         r.autosave(&sample_project()).unwrap();
         assert_eq!(to_string(&load(&r.file()).unwrap()), to_string(&sample_project()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn bytes(p: &Path) -> Vec<u8> {
+        std::fs::read(p).unwrap()
+    }
+
+    #[test]
+    fn a_crash_while_the_offer_is_open_offers_the_same_copy_again() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-open-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        r.start_session();
+        r.autosave(&sample_project()).unwrap();
+        r.note(true, "song.cartwave");
+        let (copy, note) = (bytes(&r.file()), bytes(&r.note_file()));
+        assert_eq!(r.start_session(), Some(LastSession::Crashed));
+        // The offer is open and this session is killed: nothing touched the copy.
+        assert_eq!(r.start_session(), Some(LastSession::Crashed), "offered again");
+        assert_eq!(r.start_session(), Some(LastSession::Crashed), "and again");
+        assert_eq!((bytes(&r.file()), bytes(&r.note_file())), (copy, note), "the same copy, the same note");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_quit_while_the_offer_is_open_keeps_it_for_the_same_reason() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-open-quit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        r.start_session();
+        r.end_session_unsaved(&sample_project(), "");
+        let copy = bytes(&r.file());
+        for why in [LastSession::UnsavedQuit, LastSession::Crashed, LastSession::UnsavedQuit] {
+            let offered = r.start_session().expect("offered");
+            // The window closes with the offer unanswered, however it was asked
+            // (Don't Save or not, recovery after an unsaved quit on or off).
+            for (discarded, offer_recovery) in [(false, false), (true, true), (true, false)] {
+                assert_eq!(on_close(Some(offered), discarded, offer_recovery), OnClose::KeepOffer(offered));
+            }
+            r.keep_offer(why);
+            assert_eq!(r.start_session(), Some(why), "offered again, for the same reason");
+            r.keep_offer(why);
+            assert_eq!(bytes(&r.file()), copy, "the copy is untouched");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn with_no_offer_open_a_quit_ends_as_before() {
+        assert_eq!(on_close(None, false, true), OnClose::Clean);
+        assert_eq!(on_close(None, true, false), OnClose::Clean);
+        assert_eq!(on_close(None, true, true), OnClose::KeepUnsaved);
+    }
+
+    #[test]
+    fn after_restore_the_copy_stays_until_a_save() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-restored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        r.start_session();
+        r.autosave(&sample_project()).unwrap();
+        r.note(true, "");
+        assert_eq!(r.start_session(), Some(LastSession::Crashed));
+        // Restore: the song opens unsaved; the copy isn't removed. A crash before
+        // any save offers it again.
+        assert!(r.file().exists());
+        assert_eq!(r.start_session(), Some(LastSession::Crashed));
+        // The restored song is saved: nothing left to offer.
+        r.note(false, "");
+        assert!(r.start_session().is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

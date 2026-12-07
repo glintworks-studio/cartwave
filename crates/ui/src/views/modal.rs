@@ -536,7 +536,8 @@ fn sheet(cx: &mut Context) {
 /// Dims the window and takes every click while a panel or dialog is open;
 /// a click on it sends `close`.
 pub struct Backdrop {
-    close: fn() -> AppEvent,
+    /// `None`: a click answers nothing (the restore offer has no Cancel).
+    close: Option<fn() -> AppEvent>,
 }
 
 impl Backdrop {
@@ -546,7 +547,12 @@ impl Backdrop {
             AppEvent::ReportClose => || AppEvent::ReportClose,
             _ => || AppEvent::CloseModal,
         };
-        Self { close }.build(cx, |_| {})
+        Self { close: Some(close) }.build(cx, |_| {})
+    }
+
+    /// Dims the window and takes every click, which closes nothing.
+    pub fn holding(cx: &mut Context) -> Handle<'_, Self> {
+        Self { close: None }.build(cx, |_| {})
     }
 }
 
@@ -558,7 +564,9 @@ impl View for Backdrop {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
             WindowEvent::MouseDown(_) => {
-                cx.emit((self.close)());
+                if let Some(close) = self.close {
+                    cx.emit(close());
+                }
                 meta.consume();
             }
             WindowEvent::MouseScroll(..) | WindowEvent::MouseUp(_) | WindowEvent::MouseDoubleClick(_) => meta.consume(),

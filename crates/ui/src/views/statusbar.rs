@@ -62,17 +62,12 @@ impl StatusBar {
             .bind(s.problems, |mut h| h.needs_redraw())
             .bind(s.dirty, |mut h| h.needs_redraw())
             .bind(s.file_path, |mut h| h.needs_redraw())
+            .bind(s.recovery_offer, |mut h| h.needs_redraw())
     }
 
     /// The idle text: "Saved · song.cartwave" or "Unsaved changes · …".
     pub fn idle_text(s: &Signals) -> String {
-        let path = s.file_path.get_untracked();
-        let name = std::path::Path::new(&path).file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| "Untitled".into());
-        if s.dirty.get_untracked() {
-            format!("Unsaved changes · {name}")
-        } else {
-            format!("Saved · {name}")
-        }
+        idle_line(&s.file_path.get_untracked(), s.dirty.get_untracked(), s.recovery_offer.get_untracked())
     }
 
     fn warn_rect(r: vg::Rect, s: f32) -> vg::Rect {
@@ -150,6 +145,21 @@ impl View for StatusBar {
     }
 }
 
+/// The idle line for the song at `path`. While the restore offer is open
+/// (BA22, Run 16) the empty song behind it is nobody's work, so the line
+/// doesn't say "Saved": it says what is being asked.
+pub fn idle_line(path: &str, dirty: bool, restore_offer: bool) -> String {
+    if restore_offer {
+        return "Restore the song from your last session, or start a new one".into();
+    }
+    let name = std::path::Path::new(path).file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| "Untitled".into());
+    if dirty {
+        format!("Unsaved changes · {name}")
+    } else {
+        format!("Saved · {name}")
+    }
+}
+
 /// The 10 × 8 check (the board's) or a 4 px dot for a message; returns its width.
 fn draw_icon(canvas: &Canvas, icon: Icon, x: f32, cy: f32, s: f32) -> f32 {
     match icon {
@@ -176,4 +186,20 @@ fn draw_warning(canvas: &Canvas, x: f32, cy: f32, s: f32) {
     canvas.draw_path(&tri, &gfx::fill(WARN_INK));
     canvas.draw_rect(vg::Rect::from_xywh(o.0 + 5.25 * s, o.1 + 3.5 * s, 1.5 * s, 4.0 * s), &gfx::fill(RULER_BG));
     canvas.draw_rect(vg::Rect::from_xywh(o.0 + 5.25 * s, o.1 + 8.25 * s, 1.5 * s, 1.25 * s), &gfx::fill(RULER_BG));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::idle_line;
+
+    #[test]
+    fn the_idle_line_never_says_saved_while_the_restore_offer_is_open() {
+        for dirty in [false, true] {
+            let line = idle_line("", dirty, true);
+            assert!(!line.contains("Saved") && !line.contains("Unsaved"), "{line}");
+            assert!(line.starts_with("Restore"), "{line}");
+        }
+        assert_eq!(idle_line("/songs/a.cartwave", false, false), "Saved · a.cartwave");
+        assert_eq!(idle_line("", true, false), "Unsaved changes · Untitled");
+    }
 }

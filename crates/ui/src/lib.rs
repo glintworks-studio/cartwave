@@ -83,7 +83,7 @@ use crate::state::*;
 use crate::views::{
     arrangement::{track_headers, Arrangement as ArrangementView},
     browser::{browser, DragGhost, PresetDrag},
-    chrome::{ContextMenu, Key, KeyAction, MenuBackdrop, SpectrumBox, SplitHandle},
+    chrome::{ContextMenu, MenuBackdrop, SpectrumBox, SplitHandle},
     topbar::{CpuMem, DisplayWell, TopKey, TopKeyView},
 
     piano_roll::PianoRoll,
@@ -252,7 +252,7 @@ impl Signals {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked()
+        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.recovery_offer.get_untracked()
     }
 }
 
@@ -383,6 +383,9 @@ pub struct AppState {
     structure: u64,
     /// What the recovery note last said: `Some(true)` unsaved work.
     noted_unsaved: Option<bool>,
+    /// Why the restore offer shown at launch was made (kept if the app
+    /// closes before it is answered).
+    recovery_why: Option<file::LastSession>,
     /// Compares the extras and the shown lanes, as `saved` does (the lanes
     /// are in the file, outside undo and the extras).
     autosave: autosave::Autosave<(Extras, std::collections::BTreeMap<automation::AutoOwner, Vec<String>>)>,
@@ -1377,6 +1380,7 @@ impl Model for AppState {
                 self.s.recovery_offer.set(false);
                 if let Some(r) = self.recovery.as_ref() {
                     r.decline();
+                    self.set_status("Not restored. The work is kept aside as recovery-declined.cartwave (File > Open)".into());
                 }
             }
         });
@@ -2944,6 +2948,7 @@ pub fn build_ui(cx: &mut Context) {
         last_autosave: Instant::now(),
         structure: 0,
         noted_unsaved: None,
+        recovery_why: None,
         autosave: Default::default(),
         status_until: None,
         loop_end_saved: (32 * TICKS_PER_BAR) as f64,
@@ -2999,7 +3004,8 @@ pub fn build_ui(cx: &mut Context) {
         auto_rec: Default::default(),
         state_out: state_out::Writer::from_env(),
     };
-    match state.recovery.as_ref().and_then(|r| r.start_session()) {
+    state.recovery_why = state.recovery.as_ref().and_then(|r| r.start_session());
+    match state.recovery_why {
         Some(file::LastSession::Crashed) => {
             state.s.recovery_msg.set(RESTORE_AFTER_CRASH);
             state.s.recovery_offer.set(true);
@@ -3111,6 +3117,7 @@ pub fn build_ui(cx: &mut Context) {
         views::rename::build(cx, s);
         views::export_dialog::build(cx, s);
         views::report::build(cx, s);
+        views::restore::build(cx, s);
         views::modal::build(cx, s);
         // The device's preset picker (§6).
         views::picker::build(cx, s);
@@ -3279,24 +3286,21 @@ const NOTICE_MARGIN: f32 = 16.0;
 const STATUS_SECS: u64 = 8;
 const REPORT_SECS: u64 = 30;
 
-/// Widths of the recovery prompt's keys (logical px).
-const NOTICE_KEY_W: f32 = 64.0;
-const NOTICE_WIDE_KEY_W: f32 = 96.0;
-
 /// The restore offer after a crash or a kill (BA22), and after a quit with
 /// Don't Save while "Offer recovery after an unsaved quit" is on.
 pub const RESTORE_AFTER_CRASH: &str = "Cartwave closed unexpectedly. Restore the song you were working on?";
 pub const RESTORE_AFTER_UNSAVED_QUIT: &str = "You quit without saving. Restore the song you were working on?";
 
-/// Messages of varying length (save status, audio device problems, the crash
-/// recovery prompt) float in a capsule under the transport instead of living
-/// in the top bar, where they would push the fixed-size controls around.
+/// Messages of varying length (save status, audio device problems) float in
+/// a capsule under the transport instead of living in the top bar, where they
+/// would push the fixed-size controls around. The restore offer is a dialog
+/// at launch (`views::restore`).
 fn notice(cx: &mut Context, s: Signals) {
     // Polish 2 §6: messages and problems live on the status bar; the capsule
     // is left to the recovery offer, a decision. With the status bar hidden
     // (the regression gate's dev hook) messages still show here.
     let bar = status_bar_shown();
-    let visible = Memo::new(move |_| s.recovery_offer.get() || (!bar && (!s.status.get().is_empty() || !s.audio_msg.get().is_empty())));
+    let visible = Memo::new(move |_| !bar && (!s.status.get().is_empty() || !s.audio_msg.get().is_empty()));
     Binding::new(cx, visible, move |cx| {
         if !visible.get() {
             return;
@@ -3311,19 +3315,6 @@ fn notice(cx: &mut Context, s: Signals) {
                     .toggle_class("long", s.status.map(|m| m.chars().count() > NOTICE_LONG))
                     .toggle_class("hidden", s.status.map(|m| m.is_empty()));
             }
-            Binding::new(cx, s.recovery_offer, move |cx| {
-                if s.recovery_offer.get() {
-                    Label::new(cx, s.recovery_msg).class("notice-text");
-                    Key::new(cx, s, "RESTORE", KeyAction::Recover)
-                        .id("restore-key")
-                        .width(Pixels(NOTICE_KEY_W))
-                        .height(Pixels(theme::tokens::KEY_SIZE));
-                    Key::new(cx, s, "DON'T RESTORE", KeyAction::Discard)
-                        .id("dont-restore-key")
-                        .width(Pixels(NOTICE_WIDE_KEY_W))
-                        .height(Pixels(theme::tokens::KEY_SIZE));
-                }
-            });
         })
         .class("notice")
         // F-37: docked bottom-right, clear of the ruler and the first bars;
@@ -4820,14 +4811,13 @@ impl AppState {
     /// recovery file stays and is offered at the next start.
     fn end_session(&mut self, discarded: bool) {
         let Some(r) = self.recovery.as_ref() else { return };
-        // A recovery still on offer (never answered) is kept as it is.
-        if self.s.recovery_offer.get_untracked() {
-            return;
-        }
-        if discarded && self.settings.offer_recovery {
-            r.end_session_unsaved(&self.project(), &self.s.file_path.get_untracked());
-        } else {
-            r.end_session();
+        // A restore still on offer (never answered) is kept, and offered
+        // again next time for the same reason (BA22, Run 16).
+        let pending = if self.s.recovery_offer.get_untracked() { self.recovery_why } else { None };
+        match file::on_close(pending, discarded, self.settings.offer_recovery) {
+            file::OnClose::KeepOffer(why) => r.keep_offer(why),
+            file::OnClose::KeepUnsaved => r.end_session_unsaved(&self.project(), &self.s.file_path.get_untracked()),
+            file::OnClose::Clean => r.end_session(),
         }
     }
 
@@ -5130,7 +5120,9 @@ impl AppState {
                 if !self.s.dialog_open() || views::dialog::enter(cx) {
                     return true;
                 }
-                if self.s.modal.with_untracked(|m| m.is_some()) {
+                if self.s.recovery_offer.get_untracked() {
+                    cx.emit(AppEvent::RecoverAccept);
+                } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
                 } else if self.s.report_open.get_untracked() {
                     self.s.report_open.set(false);
@@ -5148,7 +5140,10 @@ impl AppState {
             }
             Action::Shorten | Action::Lengthen | Action::PrevNote | Action::NextNote => return false,
             Action::CloseDialog => {
-                if self.s.modal.with_untracked(|m| m.is_some()) {
+                // The restore offer has no Cancel: Esc leaves it open, so the
+                // copy is never dropped by a stray key (BA22, Run 16).
+                if self.s.recovery_offer.get_untracked() {
+                } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
                 } else if self.s.report_open.get_untracked() {
                     self.s.report_open.set(false);
@@ -5625,6 +5620,8 @@ impl AppState {
             Some(so::Dialog { name: "export".into(), buttons, default: if !busy && can { "Export…".into() } else { String::new() }, ..Default::default() })
         } else if self.s.report_open.get_untracked() {
             Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], ..Default::default() })
+        } else if self.s.recovery_offer.get_untracked() {
+            Some(so::Dialog { name: "restore".into(), buttons: vec![views::restore::RESTORE.into(), views::restore::DONT_RESTORE.into()], default: views::restore::RESTORE.into(), ..Default::default() })
         } else {
             None
         };
@@ -5741,6 +5738,10 @@ impl AppState {
                     loop_end: tr.loop_end_ticks,
                 },
                 status: self.s.status.get_untracked(),
+                status_line: {
+                    let m = self.s.status.get_untracked();
+                    if m.is_empty() { views::statusbar::StatusBar::idle_text(&self.s) } else { m.lines().next().unwrap_or_default().to_string() }
+                },
                 guide: self.s.guide.get_untracked(),
                 recovery: if self.s.recovery_offer.get_untracked() { self.s.recovery_msg.get_untracked().to_string() } else { String::new() },
                 clip_panel: (!self.s.piano_open.get_untracked() && !(self.s.view_mixer.get_untracked() && !self.s.mixer_detail.get_untracked()) && self.s.inspector.get_untracked()).then(|| {

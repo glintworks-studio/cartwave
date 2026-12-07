@@ -1,21 +1,29 @@
-"""Crash recovery and the command line, proved like a person (BA22).
+"""Crash recovery and the command line, proved like a person (BA22; the launch dialog, Run 16 §3.2).
 
     factory display run --x11 -- python3 crash_restore.py --app <cartwave binary> --basics <factory cli/basics> --out <dir>
 
 Runs only inside the private display (the factory's `basics` library refuses anything else). It starts Cartwave itself,
-drives it with real input (XTEST), and stops or kills only the process it started.
+drives it with real input (XTEST), and stops or kills only the process it started, through its own process handle.
 
 1. The command line: `--help`, `--version` and an unknown flag print text and exit, with no window, no data folder and
    no state file.
-2. Crash recovery: open a saved song, add tracks with real keys (structural changes, autosaved at once), kill the app,
-   start it again, check the plain-words offer, click RESTORE, check the song (unsaved, its own file name), save with
-   Ctrl+S, compare the saved file with the recovery file taken just before the kill (bytes) and the song with what was
-   on screen before the kill (tracks, clips, tempo). Then quit cleanly from File > Exit: the recovery file and the session
-   marker are gone and the next start offers nothing.
+2. Restore: open a saved song, add tracks with real keys (structural changes, autosaved at once), kill the app, start
+   it again: the restore dialog (Restore the white default, Don't Restore beside it; the status line doesn't say
+   "Saved"). Enter presses Restore; check the song (unsaved, its own file name), save with Ctrl+S, compare the saved
+   file with the recovery file taken just before the kill (bytes) and the song with what was on screen before the kill
+   (tracks, clips, tempo). Then quit cleanly from File > Exit: the recovery file and the session marker are gone and
+   the next start offers nothing.
+3. Don't Restore: the same crash, then a real click on Don't Restore: the song isn't restored, the recovery copy and
+   its note are gone (the work kept aside as recovery-declined.cartwave), the song's own file is untouched, and a
+   crash after that offers nothing.
+4. The dialog left open: Esc and a click on the dimmed window answer nothing; the app is killed with the dialog open:
+   the copy is untouched and offered again; the window is closed (what a window manager sends for its close button)
+   with the dialog open: the copy is kept and offered again; then Restore brings the song back.
 
 Writes <out>/result.txt (one line per check, PASS/FAIL), <out>/restore-offer.png and the app logs.
 """
 import argparse
+import ctypes
 import filecmp
 import os
 import shutil
@@ -25,6 +33,40 @@ import time
 
 CRASH = "Cartwave closed unexpectedly. Restore the song you were working on?"
 SONG = "v7_studio_demo.cartwave"
+DIALOG = {"name": "restore", "buttons": ["Restore", "Don't Restore"], "default": "Restore"}
+
+
+class _ClientMessage(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+
+class _XEvent(ctypes.Union):
+    _fields_ = [("xclient", _ClientMessage), ("pad", ctypes.c_long * 24)]
+
+
+def close_window(x):
+    """What a window manager sends when a person clicks the window's close button (WM_DELETE_WINDOW): the private
+    display has no window manager, so this sends it to the app's top-level window itself."""
+    lib = x.x11
+    lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    lib.XInternAtom.restype = ctypes.c_ulong
+    lib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+    w = x.app_window()
+    ev = _XEvent()
+    ev.xclient.type = 33  # ClientMessage
+    ev.xclient.window = w
+    ev.xclient.message_type = lib.XInternAtom(x.d, b"WM_PROTOCOLS", 0)
+    ev.xclient.format = 32
+    ev.xclient.data[0] = lib.XInternAtom(x.d, b"WM_DELETE_WINDOW", 0)
+    lib.XSendEvent(x.d, w, 0, 0, ctypes.byref(ev))
+    lib.XFlush(x.d)
+
+
+def dialog_of(s):
+    d = s.get("dialog") or {}
+    return {k: d.get(k) for k in DIALOG}
 
 
 def main():
@@ -36,6 +78,7 @@ def main():
     sys.path.insert(0, a.basics)
     import basics  # noqa: E402
     import xin  # noqa: E402
+    import procs  # noqa: E402
     from screens.menus import pick  # noqa: E402
 
     out = os.path.abspath(a.out)
@@ -98,8 +141,9 @@ def main():
         shutil.copy(rec, snap)
         # Kill: only the process this script started, with SIGKILL (no chance to clean up).
         pid = app.p.pid
-        app.p.kill()
+        app.p.kill()  # its own child, by handle; never by name
         app.p.wait()
+        procs.forget(app.p.pid)
         check("killed the app it started", app.p.returncode == -9, f"pid {pid}, exit {app.p.returncode}")
         check("the session marker survived the kill", os.path.exists(lock))
         app.err.close()
@@ -109,12 +153,14 @@ def main():
         app.start(keep_data=True)
         s = app.wait(lambda s: s["recovery"], 5) or app.state()
         check("the restore offer shows in plain words", s.get("recovery") == CRASH, repr(s.get("recovery")))
+        s = app.settle()
         xin.shot(os.path.join(out, "restore-offer.png"))
-        r = s["regions"].get("restore-key")
-        check("the RESTORE key is on screen", r is not None, str(r))
-        if r:
-            app.x.glide(r[0] + r[2] // 2, r[1] + r[3] // 2, steps=6)
-            app.x.click(r[0] + r[2] // 2, r[1] + r[3] // 2)
+        check("it is a dialog: Restore the white default, Don't Restore beside it", dialog_of(s) == DIALOG
+              and "restore-key" in s["regions"] and "dont-restore-key" in s["regions"], f"{dialog_of(s)}")
+        check("the status line doesn't say Saved while it is open", "Saved" not in s.get("status_line", "Saved"),
+              repr(s.get("status_line")))
+        # Enter presses the default button (a real key).
+        app.x.key("Return", 0.3)
         s = app.wait(lambda s: not s["recovery"] and s["project"]["tracks"] == before[0], 3) or app.settle()
         after = (s["project"]["tracks"], s["project"]["clips"], s["arrangement"]["clips"], s["transport"]["bpm"])
         check("restored song equals the song before the kill", after == before, f"before {before[:2]} bpm {before[3]}; after {after[:2]} bpm {after[3]}")
@@ -147,6 +193,123 @@ def main():
         time.sleep(1.0)
         s = app.settle()
         check("the next start offers nothing", not s["recovery"] and "restore-key" not in s["regions"], repr(s["recovery"]))
+    finally:
+        app.stop()
+
+    def crash_after_edit(app, name):
+        """Open the song, add a track with real keys, wait for the recovery copy, kill the app (its own handle)."""
+        shutil.copy(os.path.join(repo, "docs", "songs", "v10", SONG), song)
+        app.project = song
+        app.start()
+        s = app.settle()
+        n0 = s["project"]["tracks"]
+        app.x.key("ctrl+shift+t", 0.3)
+        note = os.path.join(app.data, "recovery.txt")
+        t0 = time.time()
+        while time.time() - t0 < 10 and not (os.path.exists(note) and open(note).read().startswith("unsaved")):
+            time.sleep(0.1)
+        time.sleep(0.5)
+        s = app.settle()
+        snap = os.path.join(out, f"{name}-recovery-before-kill.cartwave")
+        shutil.copy(os.path.join(app.data, "recovery.cartwave"), snap)
+        app.p.kill()  # its own child, by handle; never by name
+        app.p.wait()
+        procs.forget(app.p.pid)
+        check(f"{name}: edited with real keys and killed the app it started", s["project"]["tracks"] == n0 + 1
+              and app.p.returncode == -9, f"tracks {n0} -> {s['project']['tracks']}, exit {app.p.returncode}")
+        app.err.close()
+        app.project = None
+        return n0, s["project"]["tracks"], snap
+
+    # 3. Don't Restore.
+    app = basics.App(a.app, out, name="decline")
+    try:
+        n0, n1, snap = crash_after_edit(app, "dont-restore")
+        app.start(keep_data=True)
+        s = app.wait(lambda s: s["recovery"], 5) or app.state()
+        check("dont-restore: the dialog shows", dialog_of(s) == DIALOG, f"{dialog_of(s)}")
+        r = s["regions"].get("dont-restore-key")
+        if r:
+            app.x.glide(r[0] + r[2] // 2, r[1] + r[3] // 2, steps=6)
+            app.x.click(r[0] + r[2] // 2, r[1] + r[3] // 2)
+        s = app.wait(lambda s: not s["recovery"], 3) or app.settle()
+        s = app.settle()
+        check("dont-restore: a real click on Don't Restore closes the dialog", r is not None and not s["recovery"]
+              and not s.get("dialog"), f"region {r}, dialog {s.get('dialog')}")
+        check("dont-restore: the song isn't restored", s["project"]["tracks"] != n1 and s["project"]["path"] == "",
+              f"tracks {s['project']['tracks']} (the edited song had {n1}), path {s['project']['path']!r}")
+        # The copy of the crashed work is gone from recovery.cartwave. The new session's own autosave may already
+        # have written its (clean, empty) song there; its note then says "saved", so nothing is offered for it.
+        rec = os.path.join(app.data, "recovery.cartwave")
+        note = os.path.join(app.data, "recovery.txt")
+        gone = not os.path.exists(rec) or not filecmp.cmp(rec, snap, shallow=False)
+        noted = open(note).read().splitlines()[:1] if os.path.exists(note) else []
+        check("dont-restore: the recovery copy is gone after the choice (nothing left to offer)",
+              gone and noted in ([], ["saved"]),
+              f"recovery.cartwave holds the crashed work: {not gone}; note {noted}")
+        check("dont-restore: the work is kept aside, the song's own file untouched",
+              filecmp.cmp(os.path.join(app.data, "recovery-declined.cartwave"), snap, shallow=False)
+              and open(song, "rb").read() == original)
+        check("dont-restore: the status line says so", "Not restored" in s["status_line"], repr(s["status_line"]))
+        app.p.kill()  # its own child, by handle; never by name
+        app.p.wait()
+        procs.forget(app.p.pid)
+        app.err.close()
+        app.start(keep_data=True)
+        time.sleep(1.0)
+        s = app.settle()
+        check("dont-restore: a crash after the choice offers nothing", not s["recovery"] and not s.get("dialog"),
+              repr(s["recovery"]))
+    finally:
+        app.stop()
+
+    # 4. The dialog left open: a crash, then a quit, with it open.
+    app = basics.App(a.app, out, name="open")
+    try:
+        n0, n1, snap = crash_after_edit(app, "left-open")
+        app.start(keep_data=True)
+        s = app.wait(lambda s: s["recovery"], 5) or app.state()
+        check("left-open: the dialog shows", dialog_of(s) == DIALOG and s["recovery"] == CRASH, f"{dialog_of(s)}")
+        app.x.key("Escape", 0.3)
+        app.x.click(8, s["window"]["h"] - 60)  # the dimmed window, away from the dialog
+        time.sleep(2.5)
+        s = app.settle()
+        check("left-open: Esc and a click on the dimmed window answer nothing", dialog_of(s) == DIALOG
+              and s["project"]["tracks"] != n1, f"{dialog_of(s)}, tracks {s['project']['tracks']}")
+        app.p.kill()  # its own child, by handle; never by name
+        app.p.wait()
+        procs.forget(app.p.pid)
+        app.err.close()
+        rec = os.path.join(app.data, "recovery.cartwave")
+        check("left-open: killed with the dialog open, the copy is untouched", os.path.exists(rec)
+              and filecmp.cmp(rec, snap, shallow=False))
+        app.start(keep_data=True)
+        s = app.wait(lambda s: s["recovery"], 5) or app.state()
+        check("left-open: offered again after the crash", dialog_of(s) == DIALOG and s["recovery"] == CRASH,
+              repr(s["recovery"]))
+        close_window(app.x)
+        t0 = time.time()
+        while time.time() - t0 < 5 and app.p.poll() is None:
+            time.sleep(0.1)
+        code = app.p.poll()
+        check("left-open: the window's close button quits with the dialog open", code == 0, f"exit {code}")
+        if code is None:
+            app.stop()
+        else:
+            procs.forget(app.p.pid)
+            app.err.close()
+            app.p = None
+        left = sorted(f for f in os.listdir(app.data) if f.startswith(("recovery", "session")))
+        check("left-open: the copy, its note and the marker are kept", left == ["recovery.cartwave", "recovery.txt", "session.lock"]
+              and filecmp.cmp(rec, snap, shallow=False), repr(left))
+        app.start(keep_data=True)
+        s = app.wait(lambda s: s["recovery"], 5) or app.state()
+        check("left-open: offered again after the quit", dialog_of(s) == DIALOG and s["recovery"] == CRASH,
+              repr(s["recovery"]))
+        app.x.key("Return", 0.3)
+        s = app.wait(lambda s: not s["recovery"] and s["project"]["tracks"] == n1, 3) or app.settle()
+        check("left-open: then Restore brings the song back", s["project"]["tracks"] == n1 and s["project"]["dirty"]
+              and s["project"]["path"] == song, f"tracks {s['project']['tracks']} (want {n1}), path {s['project']['path']!r}")
     finally:
         app.stop()
     with open(os.path.join(out, "result.txt"), "w") as f:

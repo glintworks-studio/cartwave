@@ -82,6 +82,9 @@ pub struct Snapshot {
     pub transport: Transport,
     /// The status line (saved, errors).
     pub status: String,
+    /// What the status line's left side shows now: the message, else the
+    /// idle line ("Saved · …"; BA22).
+    pub status_line: String,
     /// The getting-started guide shows.
     pub guide: bool,
     /// The restore offer's question while it shows ("" otherwise; BA22).
