@@ -618,7 +618,7 @@ impl View for LibraryView {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
-            WindowEvent::KeyDown(code, _) if self.s.rename.with_untracked(|r| r.is_none()) && !self.rows.is_empty() => {
+            WindowEvent::KeyDown(code, _) if self.s.rename.with_untracked(|r| r.is_none()) && !self.rows.is_empty() && !self.s.menu_open() => {
                 let cur = self.sel.and_then(|it| self.rows.iter().position(|r| matches!(r, Row::Item { item, .. } if *item == it))).or(self.hover);
                 let view_h = cx.bounds().h / cx.scale_factor();
                 match code {
@@ -885,6 +885,25 @@ impl View for LibraryView {
     }
 }
 
+/// The search field's class, for Ctrl/Cmd+F (BA21, BR-12).
+const SEARCH_FIELD: &str = "browser-search-field";
+
+thread_local! {
+    static FIND_ON_BUILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Ctrl/Cmd+F with the browser open: its search field starts editing.
+pub fn find(cx: &mut EventContext) {
+    if let Some(&e) = cx.get_entities_by_class(SEARCH_FIELD).first() {
+        cx.emit_custom(Event::new(TextEvent::StartEdit).target(e).origin(e).propagate(Propagation::Up));
+    }
+}
+
+/// Ctrl/Cmd+F with the browser closed: the field starts editing once built.
+pub fn find_on_build() {
+    FIND_ON_BUILD.with(|f| f.set(true));
+}
+
 /// The magnifier in the search field (the board's 12 px glyph).
 pub struct SearchGlyph;
 
@@ -925,6 +944,12 @@ pub fn browser(cx: &mut Context, s: Signals) {
                     s.browser_query.set(String::new());
                     cx.emit(TextEvent::EndEdit);
                 })
+                .on_build(|cx| {
+                    if FIND_ON_BUILD.with(|f| f.replace(false)) {
+                        cx.emit(TextEvent::StartEdit);
+                    }
+                })
+                .class(SEARCH_FIELD)
                 .width(Stretch(1.0));
         })
         .class("field")

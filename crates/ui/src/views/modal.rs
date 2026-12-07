@@ -199,6 +199,11 @@ fn settings(cx: &mut Context, s: Signals, tab: SettingsTab) {
     });
 }
 
+/// The output devices shown before the list scrolls, and a row's pitch
+/// (a 24 px button and the list's 4 px gap).
+const DEVICE_ROWS: usize = 8;
+const DEVICE_PITCH: f32 = 28.0;
+
 fn audio(cx: &mut Context, s: Signals, st: &Settings) {
     let rate = st.sample_rate;
     Binding::new(cx, s.audio_devices, {
@@ -207,14 +212,25 @@ fn audio(cx: &mut Context, s: Signals, st: &Settings) {
             dialog::scope(2 * dialog::ROWS);
             let devices = s.audio_devices.get();
             row(cx, "Output device", |cx| {
-                VStack::new(cx, |cx| {
-                    choice(cx, "System default", dev.is_none(), true, set(Set::Device(None)));
-                    for d in devices {
-                        let on = dev.as_deref() == Some(d.as_str());
-                        choice(cx, d.clone(), on, true, set(Set::Device(Some(d))));
-                    }
-                })
-                .class("modal-list");
+                // A long device list (Linux lists every ALSA plug-in) scrolls
+                // in its own box, so the panel fits the window (BA21, PF-02).
+                let n = devices.len() + 1;
+                let dev = dev.clone();
+                let list = move |cx: &mut Context| {
+                    VStack::new(cx, |cx| {
+                        choice(cx, "System default", dev.is_none(), true, set(Set::Device(None)));
+                        for d in devices {
+                            let on = dev.as_deref() == Some(d.as_str());
+                            choice(cx, d.clone(), on, true, set(Set::Device(Some(d))));
+                        }
+                    })
+                    .class("modal-list");
+                };
+                if n > DEVICE_ROWS {
+                    ScrollView::new(cx, list).width(Stretch(1.0)).height(Pixels(DEVICE_ROWS as f32 * DEVICE_PITCH - 4.0));
+                } else {
+                    list(cx);
+                }
             });
         }
     });

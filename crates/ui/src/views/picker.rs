@@ -50,6 +50,9 @@ impl View for PickerBackdrop {
     }
 }
 
+/// The row ↑/↓ lit: white at 16 % on the list (a hover is 4-6 %).
+const KEY_LIT: f32 = 0.16;
+
 pub struct PickerView {
     s: Signals,
     roots: Vec<(String, Folder)>,
@@ -58,6 +61,9 @@ pub struct PickerView {
     scroll: f32,
     hover: Option<usize>,
     hover_cmd: Option<usize>,
+    /// The lit row came from ↑/↓: drawn brighter than a hover, so the
+    /// keyboard's place is plain to see (BA21, DV-11).
+    key_lit: bool,
     current: Option<usize>,
 }
 
@@ -94,7 +100,7 @@ impl PickerView {
                 open.insert(key.clone());
             }
         }
-        let mut v = Self { s, roots, open, rows: Vec::new(), scroll: 0.0, hover: None, hover_cmd: None, current };
+        let mut v = Self { s, roots, open, rows: Vec::new(), scroll: 0.0, hover: None, hover_cmd: None, key_lit: false, current };
         v.refresh();
         if let Some(i) = v.current.and_then(|c| v.rows.iter().position(|r| matches!(r, Row::Item { item: Item::Preset(p), .. } if *p == c))) {
             v.scroll = (i as f32 * ROW_H - 4.0 * ROW_H).max(0.0);
@@ -147,6 +153,35 @@ impl PickerView {
         (i < self.rows.len()).then_some(i)
     }
 
+    /// The loaded preset's row, if its folder is open.
+    fn current_row(&self) -> Option<usize> {
+        let c = self.current?;
+        self.rows.iter().position(|r| matches!(r, Row::Item { item: Item::Preset(p), .. } if *p == c))
+    }
+
+    /// A click (or Enter) on row `i`: a folder opens or closes, an item loads.
+    fn activate(&mut self, cx: &mut EventContext, i: usize) {
+        let Some(row) = self.rows.get(i).cloned() else { return };
+        match row {
+            Row::Folder { key, .. } => {
+                if !self.open.remove(&key) {
+                    self.open.insert(key);
+                }
+                self.refresh();
+                cx.needs_redraw();
+            }
+            Row::Item { item, .. } => {
+                cx.emit(AppEvent::ClosePicker);
+                match item {
+                    Item::Preset(i) => cx.emit(AppEvent::AssignPreset { lane: None, preset: i }),
+                    Item::User(u) => cx.emit(AppEvent::AssignPreset { lane: None, preset: bank::len() + u }),
+                    Item::Band(i) => cx.emit(AppEvent::ApplyLayout(i)),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     fn cmd_at(&self, p: (f32, f32)) -> Option<usize> {
         let top = PAD + self.list_h() + 8.0;
         (p.1 >= top).then(|| ((p.1 - top) / ROW_H) as usize).filter(|i| *i < CMDS.len())
@@ -187,6 +222,35 @@ impl View for PickerView {
                 cx.emit(AppEvent::ClosePicker);
                 meta.consume();
             }
+            // ↑/↓ light a row (from the loaded preset's), Enter acts as a
+            // click on it (BA21, DV-11).
+            WindowEvent::KeyDown(code @ (Code::ArrowUp | Code::ArrowDown), _) if !self.rows.is_empty() => {
+                let n = self.rows.len();
+                let from = self.hover.or_else(|| self.current_row());
+                self.hover = Some(match (from, *code == Code::ArrowDown) {
+                    (None, _) => 0,
+                    (Some(i), true) => (i + 1).min(n - 1),
+                    (Some(i), false) => i.saturating_sub(1),
+                });
+                self.hover_cmd = None;
+                self.key_lit = true;
+                if let Some(i) = self.hover {
+                    let (top, bottom) = (i as f32 * ROW_H, (i + 1) as f32 * ROW_H);
+                    if top < self.scroll {
+                        self.scroll = top;
+                    } else if bottom > self.scroll + self.list_h() {
+                        self.scroll = bottom - self.list_h();
+                    }
+                }
+                cx.needs_redraw();
+                meta.consume();
+            }
+            WindowEvent::KeyDown(Code::Enter | Code::NumpadEnter, _) => {
+                if let Some(i) = self.hover {
+                    self.activate(cx, i);
+                }
+                meta.consume();
+            }
             WindowEvent::MouseScroll(_, sy) => {
                 let max = (self.rows.len() as f32 * ROW_H - self.list_h()).max(0.0);
                 self.scroll = (self.scroll - sy * WHEEL_PX).clamp(0.0, max);
@@ -197,6 +261,7 @@ impl View for PickerView {
                 let p = Self::local(cx);
                 let (h, hc) = (self.row_at(p), self.cmd_at(p));
                 if (h, hc) != (self.hover, self.hover_cmd) {
+                    self.key_lit = false;
                     self.hover = h;
                     self.hover_cmd = hc;
                     let help = match h.map(|i| self.rows[i].clone()) {
@@ -217,24 +282,7 @@ impl View for PickerView {
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let p = Self::local(cx);
                 if let Some(i) = self.row_at(p) {
-                    match self.rows[i].clone() {
-                        Row::Folder { key, .. } => {
-                            if !self.open.remove(&key) {
-                                self.open.insert(key);
-                            }
-                            self.refresh();
-                            cx.needs_redraw();
-                        }
-                        Row::Item { item, .. } => {
-                            cx.emit(AppEvent::ClosePicker);
-                            match item {
-                                Item::Preset(i) => cx.emit(AppEvent::AssignPreset { lane: None, preset: i }),
-                                Item::User(u) => cx.emit(AppEvent::AssignPreset { lane: None, preset: bank::len() + u }),
-                                Item::Band(i) => cx.emit(AppEvent::ApplyLayout(i)),
-                                _ => {}
-                            }
-                        }
-                    }
+                    self.activate(cx, i);
                 } else if let Some(c) = self.cmd_at(p) {
                     if c == 0 {
                         cx.emit(AppEvent::ShowInBrowser(self.current));
@@ -270,7 +318,7 @@ impl View for PickerView {
             match row {
                 Row::Folder { name, depth, open, .. } => {
                     if self.hover == Some(i) {
-                        canvas.draw_rrect(gfx::rrect(rw, 4.0 * s), &gfx::fill(Rgba::white(0.04)));
+                        canvas.draw_rrect(gfx::rrect(rw, 4.0 * s), &gfx::fill(Rgba::white(if self.key_lit { KEY_LIT } else { 0.04 })));
                     }
                     let x = rw.left + (8.0 + *depth as f32 * INDENT) * s;
                     let (d, ink) = if *open { ("M1 2L4 6L7 2", Rgba::hex(0x9A9A9A)) } else { ("M2 1L6 4L2 7", Rgba::hex(0x808080)) };
@@ -284,7 +332,7 @@ impl View for PickerView {
                     if cur {
                         canvas.draw_rrect(gfx::rrect(rw, 4.0 * s), &gfx::fill(Rgba::hex(0xBDBDBD)));
                     } else if self.hover == Some(i) {
-                        canvas.draw_rrect(gfx::rrect(rw, 4.0 * s), &gfx::fill(Rgba::white(0.06)));
+                        canvas.draw_rrect(gfx::rrect(rw, 4.0 * s), &gfx::fill(Rgba::white(if self.key_lit { KEY_LIT } else { 0.06 })));
                     }
                     let ink = if cur { Rgba::hex(0x111111) } else { Rgba::hex(0xB0B0B0) };
                     let x = rw.left + (8.0 + *depth as f32 * INDENT) * s;

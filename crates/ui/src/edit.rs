@@ -672,14 +672,16 @@ impl AppState {
                     _ => Field::Name,
                 };
                 let Some((x, y, w, h)) = field_rect(lane, what, self.scale) else { return };
-                let text = self.s.arrangement.with_untracked(|a| {
+                let text = if lane == crate::views::mixer::MAIN {
+                    crate::state::format_db(self.s.master_db.get_untracked())
+                } else { self.s.arrangement.with_untracked(|a| {
                     let t = &a.lanes[lane];
                     match what {
                         Field::Volume => crate::state::format_db(t.vol_db),
                         Field::Pan => crate::state::format_pan(t.pan),
                         Field::Name => t.name.clone(),
                     }
-                });
+                }) };
                 if what == Field::Name {
                     self.select_track(lane, TrackPick::Only);
                 }
@@ -763,6 +765,16 @@ impl AppState {
                     self.rename_next(l);
                 }
             }
+            // Main's readout in the mixer (BA21, MX-09).
+            RenameTarget::Volume(crate::views::mixer::MAIN) => match crate::state::parse_db(&text) {
+                Some(db) => {
+                    if self.s.master_db.get_untracked() != db {
+                        self.set_master_db(db);
+                        self.commit();
+                    }
+                }
+                None => self.set_status(format!("\"{text}\" isn't a volume. Type dB, like -3, +2.5 or -inf.")),
+            },
             RenameTarget::Volume(l) => match crate::state::parse_db(&text) {
                 Some(db) => {
                     let gain_was = self.s.arrangement.with_untracked(|a| a.lanes[l].vol_db);

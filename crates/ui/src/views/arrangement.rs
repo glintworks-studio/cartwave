@@ -1116,7 +1116,7 @@ impl View for Arrangement {
                 wheel(cx, &self.s, mx as f64, (sx, sy), true);
                 meta.consume();
             }
-            WindowEvent::KeyDown(..) if self.s.dialog_open() => {}
+            WindowEvent::KeyDown(..) if self.s.dialog_open() || self.s.menu_open() => {}
             WindowEvent::KeyDown(code, key) => {
                 use crate::shortcuts::{lookup, Action, Ctx};
                 let mods = *cx.modifiers();

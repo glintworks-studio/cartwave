@@ -247,7 +247,7 @@ fn knobs(d: &Dev) -> Vec<Knob> {
         let vib = d.inst.inst.vibrato;
         let mut row = vec![
             Knob { ctl: Ctl::Vib(0), label: "VIB DEPTH", c: (0.0, 0.0), d: KNOB_D, min: 0, max: 100, def: 0, value: vib.depth as i32, inert: None },
-            Knob { ctl: Ctl::Vib(1), label: "VIB RATE", c: (0.0, 0.0), d: KNOB_D, min: 1, max: 30, def: 6, value: vib.period.max(1) as i32, inert: None },
+            Knob { ctl: Ctl::Vib(1), label: "VIB RATE", c: (0.0, 0.0), d: KNOB_D, min: 1, max: 30, def: vib_rate(6), value: vib_rate(vib.period.max(1) as i32), inert: None },
             Knob { ctl: Ctl::ArpSpeed, label: "ARP SPEED", c: (0.0, 0.0), d: KNOB_D, min: 1, max: chip::instrument::ARP_SPEED_MAX as i32, def: 1, value: d.inst.inst.arp_speed.max(1) as i32, inert: None },
         ];
         place_row(&mut row, ENV.0 + PAD, ENV.1 - 2.0 * PAD, SEC_Y + KNOB_ROW_Y, KNOB_D, true);
@@ -301,6 +301,27 @@ fn place_row(row: &mut [Knob], x: f32, w: f32, y: f32, d: f32, around: bool) {
     }
 }
 
+/// VIB RATE's knob position from the vibrato's period in frames, and back
+/// (the same map both ways): a longer period is a slower wobble, so the
+/// knob runs the other way and turning it up speeds the vibrato up (BA21,
+/// DV-02: dragged up, 10.0 Hz fell to 4.3 Hz while the ring grew).
+fn vib_rate(v: i32) -> i32 {
+    1 + 30 - v
+}
+
+/// A knob's centre (device-local logical px) and value, by its label, for
+/// the selected track (tests).
+#[cfg(test)]
+pub(crate) fn knob_at(s: &Signals, label: &str) -> Option<((f32, f32), i32, i32)> {
+    let d = Dev::of(s)?;
+    knobs(&d).into_iter().find(|k| k.label == label).map(|k| (k.c, k.value, k.def))
+}
+
+/// Shift+↑/↓ on a pressed knob: a tenth of its range, at least 2 steps.
+fn key_step_big(k: &Knob) -> i32 {
+    ((k.max - k.min) / 10).max(2)
+}
+
 /// A value as the hover help and the drag readout show it.
 fn value_text(d: &Dev, ctl: Ctl, v: i32) -> String {
     match ctl {
@@ -312,7 +333,7 @@ fn value_text(d: &Dev, ctl: Ctl, v: i32) -> String {
         Ctl::Uni(_) => format!("{v} ct"),
         Ctl::Vib(0) if v == 0 => "off".into(),
         Ctl::Vib(0) => format!("{v} ct"),
-        Ctl::Vib(1) => format!("{:.1} Hz", 60.1 / v.max(1) as f32),
+        Ctl::Vib(1) => format!("{:.1} Hz", 60.1 / vib_rate(v).max(1) as f32),
         Ctl::Vib(_) => format!("{} ms", (v as f32 * 1000.0 / 60.1).round() as u32),
         Ctl::ArpSpeed if v <= 1 => "every frame".into(),
         Ctl::ArpSpeed => format!("{v} frames"),
@@ -324,12 +345,15 @@ fn ctl_help(d: &Dev, k: &Knob) -> String {
     let v = value_text(d, k.ctl, k.value);
     match k.inert {
         Some(why) => format!("{what}: {v} · no effect now ({why}): clear that envelope to use it"),
-        None => format!("{what}: {v} · {KNOB_HOW}"),
+        None => format!("{what}: {v} · {}", knob_how()),
     }
 }
 
-/// How to change a knob, after its words.
-const KNOB_HOW: &str = "drag up or down, or scroll (Shift: finer) · double-click to reset";
+/// How to change a knob, after its words: the BA18 rule for a pressed
+/// value (Delete resets) and the arrow keys (BA21, DV-05/06).
+fn knob_how() -> String {
+    format!("drag or scroll (Shift: finer), or click and ↑↓ · {}: default", crate::shortcuts::label(crate::shortcuts::Action::Delete))
+}
 
 /// Plain words for a newcomer (VISION rule #1; Run 13, BA6): what the knob
 /// does to the sound. Each full line fits the narrowest status bar (test below).
@@ -373,7 +397,7 @@ mod knob_words_tests {
         for c in ctls {
             for saw in [false, true] {
                 let what = knob_words(c, saw);
-                for line in [format!("{what}: looping decay · {KNOB_HOW}"),
+                for line in [format!("{what}: looping decay · {}", knob_how()),
                              format!("{what}: looping decay · no effect now (set by instrument): clear that envelope to use it")] {
                     let w = gfx::text_width(&f, &line);
                     assert!(w <= room, "{w:.0} > {room:.0}: {line}");
@@ -429,6 +453,9 @@ pub struct DeviceView {
     tab: usize,
     hover: Part,
     drag: Option<Drag>,
+    /// The knob the last press landed on, while the view keeps the focus:
+    /// Delete resets it and ↑/↓ step it (BA21; BA18's rule for values).
+    pressed: Option<Ctl>,
     wheel: crate::input::WheelSteps,
     cache: RefCell<Option<(u64, vg::Image)>>,
     /// Dev mode: the control set last reported (the scenario checks).
@@ -440,7 +467,7 @@ pub struct DeviceView {
 
 impl DeviceView {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
-        Self { s, tab: 0, hover: Part::None, drag: None, wheel: Default::default(), cache: RefCell::new(None), reported: RefCell::new(String::new()), said: String::new() }
+        Self { s, tab: 0, hover: Part::None, drag: None, pressed: None, wheel: Default::default(), cache: RefCell::new(None), reported: RefCell::new(String::new()), said: String::new() }
             .build(cx, |_| {})
             .class("device-view")
             .width(Pixels(DEVICE_W))
@@ -565,6 +592,7 @@ impl DeviceView {
                 let field = [super::dial::UniField::Voices, super::dial::UniField::Detune, super::dial::UniField::Drift][f.min(2)];
                 cx.emit(AppEvent::SetUnison(field, v.clamp(0, 255) as u8));
             }
+            Ctl::Vib(1) => cx.emit(AppEvent::EditVibrato { inst: d.inst_id, which: 1, value: vib_rate(v).clamp(1, 30) as u8 }),
             Ctl::Vib(which) => cx.emit(AppEvent::EditVibrato { inst: d.inst_id, which, value: v.clamp(0, 255) as u8 }),
             Ctl::ArpSpeed => cx.emit(AppEvent::EditArpSpeed { inst: d.inst_id, value: v.clamp(1, chip::instrument::ARP_SPEED_MAX as i32) as u8 }),
         }
@@ -715,6 +743,15 @@ impl View for DeviceView {
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let p = Self::local(cx);
                 let part = self.part_at(&d, p, s);
+                // A pressed knob takes the keys, so Delete can't reach the
+                // selected clip or track (DV-05).
+                self.pressed = match part {
+                    Part::Knob(ctl) if knobs(&d).iter().any(|k| k.ctl == ctl && k.inert.is_none()) => Some(ctl),
+                    _ => None,
+                };
+                if self.pressed.is_some() {
+                    cx.focus();
+                }
                 match part {
                     Part::Prev => cx.emit(AppEvent::StepPreset(-1)),
                     Part::Next => cx.emit(AppEvent::StepPreset(1)),
@@ -805,6 +842,27 @@ impl View for DeviceView {
                 cx.emit(AppEvent::GestureEnd);
                 cx.needs_redraw();
                 meta.consume();
+            }
+            WindowEvent::FocusOut => self.pressed = None,
+            WindowEvent::KeyDown(code, key) if self.pressed.is_some() && !self.s.menu_open() => {
+                let Some(k) = knobs(&d).into_iter().find(|k| Some(k.ctl) == self.pressed && k.inert.is_none()) else { return };
+                let m = *cx.modifiers();
+                let v = if super::chrome::reset_key(*code, key.as_ref(), &m) {
+                    Some(k.def)
+                } else if !crate::input::command(&m) && !m.alt() && matches!(code, Code::ArrowUp | Code::ArrowDown) {
+                    let step = if m.shift() { key_step_big(&k) } else { 1 };
+                    Some((k.value + if *code == Code::ArrowUp { step } else { -step }).clamp(k.min, k.max))
+                } else {
+                    None
+                };
+                if let Some(v) = v {
+                    if v != k.value {
+                        Self::set(cx, &d, k.ctl, v);
+                        cx.emit(AppEvent::Commit);
+                    }
+                    cx.emit(AppEvent::HoverHelp(ctl_help(&d, &Knob { value: v, ..k })));
+                    meta.consume();
+                }
             }
             WindowEvent::MouseScroll(_, sy) => {
                 if let Part::Knob(ctl) = self.part_at(&d, Self::local(cx), s) {
@@ -1392,6 +1450,22 @@ mod tests {
             marks: Vec::new(),
             marked: false,
         }
+    }
+
+    /// DV-02 (BA21): turning a knob up never shows a lower value; VIB RATE
+    /// (a period, where more is slower) runs reversed, so up is faster.
+    #[test]
+    fn a_knob_turned_up_shows_a_higher_value() {
+        let d = dev(VoiceKind::Pulse, None);
+        let k = knobs(&d).into_iter().find(|k| k.ctl == Ctl::Vib(1)).expect("VIB RATE");
+        let hz = |v: i32| value_text(&d, k.ctl, v).trim_end_matches(" Hz").parse::<f32>().unwrap();
+        for v in k.min..k.max {
+            assert!(vib_rate(v + 1) < vib_rate(v), "a shorter period is a faster wobble");
+            assert!(hz(v + 1) >= hz(v), "{} -> {}", value_text(&d, k.ctl, v), value_text(&d, k.ctl, v + 1));
+            assert_eq!(vib_rate(vib_rate(v)), v);
+        }
+        assert_eq!(value_text(&d, k.ctl, k.def), "10.0 Hz", "the default stays a period of 6 frames");
+        assert_eq!(value_text(&d, k.ctl, k.max), "60.1 Hz");
     }
 
     /// Each control's menu acts on the parameter that control moves (T27):

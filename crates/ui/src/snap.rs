@@ -32,9 +32,11 @@ impl Arrangement {
     }
 
     /// Another project replaces `cur`: what belongs to the view, not to the
-    /// project, stays (the zoom and the grid).
+    /// project, stays (the zoom and the grid). The scroll is the new
+    /// project's own (the file keeps no view, so its start): the old
+    /// session's place could open onto empty bars (BA21, FI-09).
     pub fn keep_view(&mut self, cur: &Arrangement) {
-        self.view = cur.view;
+        self.view.px_per_tick = cur.view.px_per_tick;
         self.snap = cur.snap;
         self.grid_opts = cur.grid_opts;
     }
@@ -80,7 +82,8 @@ mod tests {
         }
     }
 
-    /// Opening a project keeps the view's settings, Snap to Grid with them.
+    /// Opening a project keeps the view's settings, Snap to Grid with them;
+    /// it opens at its own start, not the old song's place (BA21, FI-09).
     #[test]
     fn opening_a_project_keeps_the_grid() {
         let mut cur = arr(false);
@@ -90,6 +93,7 @@ mod tests {
         let mut a = Arrangement::new_project();
         assert_eq!(a.grid_opts, GridOpts::default());
         a.keep_view(&cur);
-        assert_eq!((a.grid_opts, a.snap, a.view), (cur.grid_opts, cur.snap, cur.view));
+        assert_eq!((a.grid_opts, a.snap, a.view.px_per_tick), (cur.grid_opts, cur.snap, cur.view.px_per_tick));
+        assert_eq!(a.view.scroll_ticks, 0.0, "the new song's start, not bar 59 of the old one");
     }
 }

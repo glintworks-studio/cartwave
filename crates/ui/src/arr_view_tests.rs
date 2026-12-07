@@ -543,3 +543,57 @@ fn ba19_in_its_own_process() {
     app.flush();
     assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), "", "the line ends with the pointer gone");
 }
+
+#[test]
+fn a_pressed_device_knob_takes_delete_and_the_arrows() {
+    in_child("arr_view_tests::device_knob_keys_in_its_own_process");
+}
+
+/// BA21 (DV-05, DV-06): a pressed device knob takes Delete (its default) and
+/// ↑/↓ (Shift: a bigger step); the selected track and its clips stay.
+#[test]
+fn device_knob_keys_in_its_own_process() {
+    use crate::views::device::{knob_at, DeviceView};
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1400.0, 1000.0);
+    app.send(AppEvent::SelectTrack(0, crate::edit::TrackPick::Only));
+    app.state(|s| s.s.inspector.set(true));
+    app.lay_out();
+    let db = {
+        let c = app.cx.context();
+        let all: Vec<Entity> = (&c.tree).into_iter().collect();
+        let ecx = EventContext::new(c);
+        let e = all.into_iter().find(|e| ecx.get_view_with::<DeviceView>(*e).is_some()).expect("the device view");
+        app.cx.cache().get_bounds(e)
+    };
+    assert!(db.w > 0.0, "the device view shows: {db:?}");
+    let counts = |app: &mut App| app.state(|s| s.s.arrangement.with_untracked(|a| (a.lanes.len(), a.clips.len())));
+    let knob = |app: &mut App| app.state(|s| knob_at(&s.s, "VIB DEPTH")).expect("VIB DEPTH");
+    let key = |app: &mut App, code: Code, k: Key, shift: bool| {
+        *app.cx.modifiers() = if shift { Modifiers::SHIFT } else { Modifiers::empty() };
+        app.window(WindowEvent::KeyDown(code, Some(k.clone())));
+        app.window(WindowEvent::KeyUp(code, Some(k)));
+        *app.cx.modifiers() = Modifiers::empty();
+        app.flush();
+    };
+    let ((kx, ky), v0, def) = knob(&mut app);
+    let (x, y) = (db.x + kx, db.y + ky);
+    let n = counts(&mut app);
+    app.window(WindowEvent::MouseMove(x, y));
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    key(&mut app, Code::ArrowUp, Key::ArrowUp, false);
+    assert_eq!(knob(&mut app).1, v0 + 1, "Up steps it");
+    key(&mut app, Code::ArrowUp, Key::ArrowUp, true);
+    assert_eq!(knob(&mut app).1, v0 + 11, "Shift+Up: a tenth of 0..100");
+    key(&mut app, Code::ArrowDown, Key::ArrowDown, false);
+    assert_eq!(knob(&mut app).1, v0 + 10, "Down steps it back");
+    assert_eq!(counts(&mut app), n, "the arrows moved nothing else");
+    key(&mut app, Code::Delete, Key::Delete, false);
+    assert_eq!(knob(&mut app).1, def, "Delete: its default");
+    assert_eq!(counts(&mut app), n, "Delete on a pressed knob deletes no track or clip");
+    app.send(AppEvent::Undo);
+    assert_eq!(knob(&mut app).1, v0 + 10, "the reset is one undo step");
+}

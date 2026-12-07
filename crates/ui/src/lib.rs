@@ -243,6 +243,12 @@ impl Signals {
     /// `Ctx::Modal` rule. The editors' own key handlers return early, so no
     /// key (Return, Backspace, Delete…) reaches the song behind a dialog
     /// (MAC-CATCHUP.md §8, MC-D9).
+    /// A context menu is open: it takes ↑/↓ and Enter (MN-09), so the
+    /// editors leave those keys to the app.
+    pub fn menu_open(&self) -> bool {
+        self.menu.with_untracked(|m| m.is_some())
+    }
+
     pub fn dialog_open(&self) -> bool {
         self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked()
     }
@@ -1090,15 +1096,7 @@ impl Model for AppState {
             AppEvent::OpenRename(t) => self.open_rename(*t),
             AppEvent::SelectTrack(l, pick) => self.select_track(*l, *pick),
             AppEvent::MoveTrack(from, to) => self.move_track(*from, *to),
-            AppEvent::SetMasterDb(db) => {
-                let db = if *db == f32::NEG_INFINITY { *db } else { db.clamp(state::VOL_DB_MIN_TYPED, state::VOL_DB_MAX) };
-                if self.s.master_db.get_untracked() != db {
-                    self.s.master_db.set(db);
-                    self.sync_tracks();
-                    self.update_dirty();
-                    self.auto_touch(automation::AutoOwner::Main, "main.gain", if db.is_finite() { db } else { automation::DB_FLOOR });
-                }
-            }
+            AppEvent::SetMasterDb(db) => self.set_master_db(*db),
             AppEvent::ResetPeak => self.s.master_peak.set(0.0),
             AppEvent::ResetTrackPeak(lane) => {
                 if let Some(id) = self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).map(|l| l.id)) {
@@ -1426,6 +1424,21 @@ impl Model for AppState {
                 if menubar::SHOWN && self.menubar_key(code, key.as_ref(), &mods, cx) {
                     meta.consume();
                     return;
+                }
+                // An open context menu takes ↑/↓ and Enter (MN-09); Esc
+                // closes it (Action::Escape).
+                if self.s.menu_open() && !crate::input::command(&mods) && !mods.alt() {
+                    let dir = match code {
+                        Code::ArrowUp => Some(-1),
+                        Code::ArrowDown => Some(1),
+                        Code::Enter | Code::NumpadEnter => Some(0),
+                        _ => None,
+                    };
+                    if let Some(d) = dir {
+                        cx.emit_custom(Event::new(views::chrome::MenuKey(d)).target(Entity::root()).propagate(Propagation::Subtree));
+                        meta.consume();
+                        return;
+                    }
                 }
                 // The logical key too, as the editors do: the physical code can be
                 // unidentified or the numpad's (remote desktop, injected input).
@@ -2298,6 +2311,18 @@ impl AppState {
     /// and channel controls (locked tracks), each studio track's live
     /// controls, a new rack when a studio track was added, removed, reordered
     /// or needs a bigger pool, the Main gain. Sends only what changed.
+    /// Main's volume (dragged, reset or typed): clamped like a track's,
+    /// -inf kept; an automation touch while recording.
+    pub(crate) fn set_master_db(&mut self, db: f32) {
+        let db = if db == f32::NEG_INFINITY { db } else { db.clamp(state::VOL_DB_MIN_TYPED, state::VOL_DB_MAX) };
+        if self.s.master_db.get_untracked() != db {
+            self.s.master_db.set(db);
+            self.sync_tracks();
+            self.update_dirty();
+            self.auto_touch(automation::AutoOwner::Main, "main.gain", if db.is_finite() { db } else { automation::DB_FLOOR });
+        }
+    }
+
     fn sync_tracks(&mut self) {
         let (heard, mute, params) = self.s.arrangement.with_untracked(|a| {
             let heard = self.s.mute.with_untracked(|m| self.s.solo.with_untracked(|so| tracks::audible(a, m, so)));
@@ -3719,6 +3744,8 @@ impl AppState {
         let mut a = p.arrangement;
         self.s.arrangement.with_untracked(|cur| a.keep_view(cur));
         self.s.arrangement.set(a);
+        // Its first track at the top (FI-09).
+        self.s.lane_scroll.set(0.0);
         self.s.lane_heads.set(Default::default());
         self.s.stress.set(false);
         self.s.transport.update(|t| {
@@ -4966,6 +4993,15 @@ impl AppState {
                 }
             }
             Action::ToggleBrowser => cx.emit(AppEvent::ToggleBrowser),
+            Action::FindInBrowser => {
+                if self.s.browser_open.get_untracked() {
+                    views::browser::find(cx);
+                } else {
+                    // The field is built with the browser: it starts editing then.
+                    views::browser::find_on_build();
+                    cx.emit(AppEvent::ToggleBrowser);
+                }
+            }
             Action::ToggleMixer => cx.emit(AppEvent::ShowMixer(!self.s.view_mixer.get_untracked())),
             Action::ToggleDetail => self.toggle_detail(),
             Action::ShowOverview => {

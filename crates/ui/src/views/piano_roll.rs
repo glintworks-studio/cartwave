@@ -1498,7 +1498,7 @@ impl View for PianoRoll {
                 meta.consume();
             }
             WindowEvent::KeyDown(code, key)
-                if self.on_key(cx, *code, key.as_ref()) => {
+                if !self.s.menu_open() && self.on_key(cx, *code, key.as_ref()) => {
                     meta.consume();
                 }
             _ => {}

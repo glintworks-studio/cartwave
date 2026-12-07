@@ -104,6 +104,10 @@ pub const MAIN: &str = "Main: the whole mix, everything you hear · its fader se
 pub fn main_volume() -> String {
     format!("Main volume in dB (decibels), for the whole mix: 0 dB leaves it as it is, up to +6 dB \u{B7} drag or scroll \u{B7} {}: 0 dB", reset_key())
 }
+/// The mixer's Main strip, whose dB number types a value (BA21, MX-09).
+pub fn main_volume_typed() -> String {
+    format!("Main volume in dB (decibels), for the whole mix: 0 dB leaves it as it is, up to +6 dB \u{B7} drag or scroll \u{B7} double-click the number to type \u{B7} {}: 0 dB", reset_key())
+}
 pub const MAIN_CLIP_MARK: &str = "Too-loud light: turns white when the whole mix goes over 0 dB, the most a sound file can hold · click to reset (PEAK too)";
 pub const MAIN_PEAK: &str = "PEAK: the loudest the whole mix has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
 

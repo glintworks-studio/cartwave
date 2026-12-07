@@ -575,13 +575,43 @@ pub struct ContextMenu {
     hover: Option<usize>,
     /// This is a submenu (no submenus of its own).
     nested: bool,
+    /// A submenu is open beside it: the keys go to that one.
+    covered: bool,
+}
+
+/// A key for the open context menu (BA21, MN-09), sent to every menu from
+/// the window: -1 ↑, 1 ↓, 0 Enter.
+pub struct MenuKey(pub i8);
+
+/// The next row ↑/↓ lights from `from`: enabled rows only (no separators,
+/// grid cells or dimmed rows), wrapping round as menus do.
+fn next_row(items: &[crate::state::MenuItem], from: Option<usize>, dir: i8) -> Option<usize> {
+    let ok = |i: usize| {
+        let it = &items[i];
+        it.enabled && !it.grid && it.action != crate::state::MenuAction::Separator
+    };
+    let n = items.len();
+    let mut i = from.filter(|i| *i < n);
+    for _ in 0..n {
+        i = Some(match (i, dir < 0) {
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        });
+        if i.is_some_and(ok) {
+            return i;
+        }
+    }
+    None
 }
 
 impl ContextMenu {
     pub fn new(cx: &mut Context, m: crate::state::ContextMenuSpec, nested: bool) -> Handle<'_, Self> {
         let (w, h) = menu_size_of(&m.items);
         let (x, y) = (m.x, m.y);
-        Self { items: m.items, hover: None, nested }
+        let covered = m.sub.is_some();
+        Self { items: m.items, hover: None, nested, covered }
             .build(cx, |_| {})
             .position_type(PositionType::Absolute)
             .left(Pixels(x))
@@ -630,6 +660,29 @@ impl View for ContextMenu {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         use crate::state::MenuAction;
+        event.map(|k: &MenuKey, _| {
+            if self.covered {
+                return;
+            }
+            if k.0 != 0 {
+                self.hover = next_row(&self.items, self.hover, k.0);
+                cx.needs_redraw();
+                return;
+            }
+            let Some(i) = self.hover else { return };
+            let it = &self.items[i];
+            match it.action {
+                MenuAction::Sub(sub) if !self.nested => {
+                    let top = MENU_PAD + self.items[..i].iter().map(row_h).sum::<f32>();
+                    let b = cx.bounds();
+                    let s = cx.scale_factor();
+                    cx.emit(AppEvent::OpenSub(sub, b.right() / s - MENU_PAD, b.y / s + top - MENU_PAD));
+                }
+                MenuAction::Sub(_) => {}
+                a if it.enabled => cx.emit(AppEvent::Menu(a)),
+                _ => {}
+            }
+        });
         event.map(|we, meta| match we {
             WindowEvent::MouseMove(_, _) => {
                 let r = self.row_at(cx);
@@ -2618,5 +2671,25 @@ mod compact_row_tests {
         let ratio = |a: u8, b: u8| (lum(a.max(b)) + 0.05) / (lum(a.min(b)) + 0.05);
         assert!(ratio(0x9A, 0x2E) >= 4.5 && ratio(0x9A, 0x05) >= 4.5 && ratio(0x80, 0x0A) >= 4.5, "values and the small number");
         assert_eq!((VALUE_INK, BOX_FILL, BOX_WELL, SMALL_NUMBER_INK), (Rgba::hex(0x9A9A9A), Rgba::hex(0x2E2E2E), Rgba::hex(0x050505), Rgba::hex(0x808080)));
+    }
+}
+
+#[cfg(test)]
+mod menu_key_tests {
+    use super::next_row;
+    use crate::shortcuts::Action as A;
+    use crate::state::MenuItem;
+
+    /// MN-09 (BA21): ↓/↑ light the enabled rows in turn, past separators
+    /// and dimmed rows, and wrap round.
+    #[test]
+    fn the_arrows_skip_separators_and_dimmed_rows() {
+        let items = vec![MenuItem::cmd(A::Copy), MenuItem::sep(), MenuItem::cmd(A::Paste).off_if(true, "empty"), MenuItem::cmd(A::Delete)];
+        assert_eq!(next_row(&items, None, 1), Some(0));
+        assert_eq!(next_row(&items, Some(0), 1), Some(3));
+        assert_eq!(next_row(&items, Some(3), 1), Some(0), "wraps");
+        assert_eq!(next_row(&items, None, -1), Some(3));
+        assert_eq!(next_row(&items, Some(3), -1), Some(0));
+        assert_eq!(next_row(&[MenuItem::sep()], None, 1), None);
     }
 }

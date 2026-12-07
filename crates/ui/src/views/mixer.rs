@@ -128,9 +128,15 @@ thread_local! {
     /// Each strip's box (physical px) by lane, for typed values and renames
     /// (the rename field sits over the strip in the mixer).
     static STRIP_AT: RefCell<Vec<Option<BoundingBox>>> = const { RefCell::new(Vec::new()) };
+    /// Main's strip (its dB readout types a value too, BA21 MX-09).
+    static MAIN_AT: std::cell::Cell<Option<BoundingBox>> = const { std::cell::Cell::new(None) };
 }
 
 fn register(lane: usize, b: BoundingBox) {
+    if lane == MAIN {
+        MAIN_AT.with(|m| m.set(Some(b)));
+        return;
+    }
     STRIP_AT.with(|r| {
         let mut r = r.borrow_mut();
         if r.len() <= lane {
@@ -143,12 +149,12 @@ fn register(lane: usize, b: BoundingBox) {
 /// Where a typed value or rename opens over strip `lane` (logical px, window):
 /// (x, y, w, h) of the name plate, the pan value or the dB readout.
 pub fn field_rect(lane: usize, what: Field, scale: f32) -> Option<(f32, f32, f32, f32)> {
-    let b = STRIP_AT.with(|r| r.borrow().get(lane).copied().flatten())?;
+    let b = if lane == MAIN { MAIN_AT.with(|m| m.get())? } else { STRIP_AT.with(|r| r.borrow().get(lane).copied().flatten())? };
     let (x, y) = (b.x / scale + INSET, b.y / scale + INSET);
     Some(match what {
         Field::Name => (x + 8.0, y + 8.0, STRIP_W - 16.0, 40.0),
         Field::Pan => (x + 40.0, y + PAN_TEXT_Y - 2.0, 72.0, 16.0),
-        Field::Volume => (x + 12.0, y + READOUT.0, STRIP_W - 24.0, READOUT.1),
+        Field::Volume => (x + 12.0, y + READOUT.0, if lane == MAIN { MAIN_W } else { STRIP_W } - 24.0, READOUT.1),
     })
 }
 
@@ -773,7 +779,7 @@ impl Strip {
             Part::Clip => VolumeFader::CLIP_HELP.into(),
             Part::Peak if self.main() => crate::help_words::MAIN_PEAK.into(),
             Part::Peak => crate::help_words::PEAK.into(),
-            Part::Fader | Part::Readout if self.main() => VolumeFader::main_help(),
+            Part::Fader | Part::Readout if self.main() => crate::help_words::main_volume_typed(),
             Part::Fader | Part::Readout => self.channel().map_or_else(VolumeFader::help, crate::help_words::channel_volume),
             Part::Other => String::new(),
         }
@@ -897,12 +903,11 @@ impl View for Strip {
                 meta.consume();
             }
             WindowEvent::MouseDoubleClick(MouseButton::Left) => {
-                if self.main() {
-                    meta.consume();
-                    return;
-                }
                 let l = local(cx);
                 let target = match self.part_at((l.0 - INSET, l.1 - INSET)) {
+                    // Main: only its dB readout types a value (MX-09).
+                    Part::Readout if self.main() => Some(crate::edit::RenameTarget::Volume(MAIN)),
+                    _ if self.main() => None,
                     Part::Plate => Some(crate::edit::RenameTarget::Track(self.lane)),
                     Part::PanValue => Some(crate::edit::RenameTarget::Pan(self.lane)),
                     Part::Readout => Some(crate::edit::RenameTarget::Volume(self.lane)),
@@ -940,9 +945,7 @@ impl View for Strip {
     fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
         let _perf = crate::perf::scope(crate::perf::Span::Rows);
         let b = cx.bounds();
-        if !self.main() {
-            register(self.lane, b);
-        }
+        register(self.lane, b);
         // Off-screen strips (scrolled away) draw nothing (Main is never off).
         if self.lane != MAIN && !AREA.with(|a| a.get()).is_none_or(|(l, r)| b.x + b.w >= l && b.x <= r) {
             return;

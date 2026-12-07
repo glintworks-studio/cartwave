@@ -118,6 +118,8 @@ pub enum Action {
     /// TAP tempo (the top bar's TAP key; design pass, ours).
     Tap,
     ToggleBrowser,
+    /// Ctrl/Cmd+F: the browser's search field takes the keys (BA21, BR-12).
+    FindInBrowser,
     Follow,
     Escape,
     OpenClip,
@@ -291,6 +293,7 @@ pub static TABLE: &[Shortcut] = &[
     sc!(LoopSelection, "arrangement.loop_selection", "Loop Selection", "Arrangement", &[cmd(Code::KeyL)], &[cmd(Code::KeyL)], ARR),
     sc!(OpenClip, "arrangement.open_clip", "Open the clip in the piano roll", "Arrangement", &[k(Code::Enter), k(Code::NumpadEnter)], &[k(Code::Enter), k(Code::NumpadEnter)], ARR),
     sc!(ToggleBrowser, "view.browser", "Browser", "View", &[cmd_alt(Code::KeyB)], &[cmd_alt(Code::KeyB)], APP),
+    sc!(FindInBrowser, "view.find", "Search the Browser", "View", &[cmd(Code::KeyF)], &[cmd(Code::KeyF)], APP),
     sc!(Follow, "view.follow", "Follow", "View", &[cmd_shift(Code::KeyF)], &[alt_shift(Code::KeyF)], APP),
     sc!(ZoomIn, "view.zoom_in", "Zoom In", "View", &[k(Code::Equal), shift(Code::Equal), k(Code::NumpadAdd)], &[k(Code::Equal), shift(Code::Equal), k(Code::NumpadAdd)], EDITORS),
     sc!(ZoomOut, "view.zoom_out", "Zoom Out", "View", &[k(Code::Minus), k(Code::NumpadSubtract)], &[k(Code::Minus), k(Code::NumpadSubtract)], EDITORS),
