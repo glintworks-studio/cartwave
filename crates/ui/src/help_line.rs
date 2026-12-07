@@ -12,6 +12,14 @@
 //! events: when the pointer is no longer over the view that set it (as the
 //! toolkit's hover pass finds it), on leaving the window, on focus loss, on
 //! a dropped file and when a project opens or a new one starts.
+//!
+//! Its clear is an end of the text that view set ([`crate::AppEvent::HoverHelpEnd`]),
+//! never a blank line (FX1): the toolkit tells the listener the hover moved
+//! (`MouseOver`) before the next view's line, put up on its enter or move,
+//! is applied, so the clear is queued after that line. A blank would wipe
+//! the next view's help (Run 16 basics AR-64, CB-16); an end of the old
+//! text leaves it. For the same reason a view's own blank, arriving after
+//! another view has put up its line, is dropped.
 
 use vizia::prelude::*;
 
@@ -20,17 +28,20 @@ use std::rc::Rc;
 
 #[derive(Default)]
 struct Tips {
-    /// The view that set the hover line (null: none, or not a view).
-    help_from: Option<Entity>,
+    /// The view that set the hover line and its text (none: no line, or
+    /// one not tied to a view).
+    help_from: Option<(Entity, String)>,
 }
 
 impl Tips {
-    /// Clears the hover line unless `keep` says yes to the view that set it.
+    /// Ends the hover line unless `keep` says yes to the view that set it.
+    /// It ends that view's text only: a line another view has put up since
+    /// stays (FX1).
     fn clear_help(&mut self, cx: &mut EventContext, keep: impl Fn(&mut EventContext, Entity) -> bool) {
-        if let Some(e) = self.help_from {
-            if !keep(cx, e) {
-                self.help_from = None;
-                cx.emit(crate::AppEvent::HoverHelp(String::new()));
+        if let Some((e, _)) = &self.help_from {
+            if !keep(cx, *e) {
+                let (_, text) = self.help_from.take().expect("checked");
+                cx.emit(crate::AppEvent::HoverHelpEnd(text));
             }
         }
     }
@@ -48,12 +59,22 @@ pub fn install(cx: &mut Context) {
     let tips = Rc::new(RefCell::new(Tips::default()));
     cx.add_global_listener(move |cx, event| {
         let mut t = tips.borrow_mut();
+        let mut stale = false;
         event.map(|e: &crate::AppEvent, meta| match e {
+            // A view's blank (its leave) after another view has put up its
+            // line: the toolkit sends the new view's enter before the old
+            // view's leave, so it is late, and not this view's line to end
+            // (FX1, CB-16).
+            crate::AppEvent::HoverHelp(text) if text.is_empty() && from_a_view(meta.origin) && t.help_from.as_ref().is_some_and(|(e, _)| *e != meta.origin) => {
+                stale = true;
+            }
             // A view's line; the app's own (from no view, or the window) is
             // not tied to a place.
             crate::AppEvent::HoverHelp(text) => {
-                t.help_from = (!text.is_empty() && meta.origin != Entity::null() && meta.origin != Entity::root()).then_some(meta.origin);
+                t.help_from = (!text.is_empty() && from_a_view(meta.origin)).then(|| (meta.origin, text.clone()));
             }
+            // The line's own view ended it (its leave).
+            crate::AppEvent::HoverHelpEnd(text) if t.help_from.as_ref().is_some_and(|(_, h)| h == text) => t.help_from = None,
             crate::AppEvent::OpenProject | crate::AppEvent::OpenRecent(_) | crate::AppEvent::NewProject => {
                 t.clear_help(cx, |_, _| false);
             }
@@ -70,7 +91,16 @@ pub fn install(cx: &mut Context) {
             WindowEvent::WindowFocused(false) | WindowEvent::Drop(DropData::File(_)) => t.clear_help(cx, |_, _| false),
             _ => {}
         });
+        // Taken, so the app never sees it (as `hover.rs` drops a stale move).
+        if stale {
+            event.take(|_: crate::AppEvent, _| {});
+        }
     });
+}
+
+/// Whether an event came from a view (not from the app itself or the window).
+fn from_a_view(origin: Entity) -> bool {
+    origin != Entity::null() && origin != Entity::root()
 }
 
 #[cfg(test)]
@@ -81,6 +111,8 @@ mod tests {
     use vizia::backend::BackendContext;
     use vizia::events::EventManager;
     use vizia::prelude::*;
+
+    use crate::HelpExt;
 
     /// A row (`TrackRow`'s shape): its hover line is set by the moves that
     /// reach it, its own or a child's; its children are rebuilt when `gen`
@@ -115,14 +147,15 @@ mod tests {
             if fix {
                 super::install(&mut cx);
             }
-            // What the app does with the line: the last one wins.
+            // What the app does with the line (`AppState`): a line replaces
+            // it; an end clears it only while it still shows that text.
             let help = Rc::new(RefCell::new(String::new()));
             let h = help.clone();
             cx.add_global_listener(move |_, event| {
-                event.map(|e: &crate::AppEvent, _| {
-                    if let crate::AppEvent::HoverHelp(t) = e {
-                        *h.borrow_mut() = t.clone();
-                    }
+                event.map(|e: &crate::AppEvent, _| match e {
+                    crate::AppEvent::HoverHelp(t) => *h.borrow_mut() = t.clone(),
+                    crate::AppEvent::HoverHelpEnd(t) if *h.borrow() == *t => h.borrow_mut().clear(),
+                    _ => {}
                 })
             });
             let gen = Signal::new(0u32);
@@ -136,6 +169,25 @@ mod tests {
             .width(Pixels(200.0))
             .height(Pixels(40.0))
             .position_type(PositionType::Absolute);
+            // A control with its own line (`.help`, like the TAP key), at
+            // (210..250, 100..140): 10 px right of the row.
+            Element::new(&mut cx)
+                .help("Tap tempo")
+                .left(Pixels(210.0))
+                .top(Pixels(100.0))
+                .width(Pixels(40.0))
+                .height(Pixels(40.0))
+                .position_type(PositionType::Absolute);
+            // A view that puts its line up on moves and blanks it on its
+            // leave (the control bar's display well), at (280..380, 240..280).
+            Element::new(&mut cx)
+                .on_hover(|cx| cx.emit(crate::AppEvent::HoverHelp("Display".into())))
+                .on_hover_out(|cx| cx.emit(crate::AppEvent::HoverHelp(String::new())))
+                .left(Pixels(280.0))
+                .top(Pixels(240.0))
+                .width(Pixels(100.0))
+                .height(Pixels(40.0))
+                .position_type(PositionType::Absolute);
             let mut cx = BackendContext::new(cx);
             cx.set_scale_factor(1.0);
             cx.set_window_size(Entity::root(), W, H);
@@ -182,6 +234,39 @@ mod tests {
             w.relayout();
             w.send(WindowEvent::MouseMove(300.0, 20.0));
             assert_eq!(w.help().is_empty(), fix, "fix {fix}: the line");
+        }
+    }
+
+    /// FX1 (Run 16 basics AR-64): the pointer goes from the row straight
+    /// onto a control with its own line.
+    /// The control's line must stay: the listener's clear of the row's line
+    /// is queued after the control has put up its own, so it may only clear
+    /// the row's text, never whatever the line shows by then.
+    #[test]
+    fn the_next_views_line_survives_the_clear_of_the_one_before() {
+        let mut w = Win::new(true);
+        w.send(WindowEvent::MouseMove(170.0, 120.0));
+        assert_eq!(w.help(), "S (solo)");
+        w.send(WindowEvent::MouseMove(230.0, 120.0));
+        assert_eq!(w.help(), "Tap tempo");
+        // And back: the row's line replaces the control's.
+        w.send(WindowEvent::MouseMove(50.0, 120.0));
+        assert_eq!(w.help(), "S (solo)");
+    }
+
+    /// FX1 (CB-16): a view that blanks the line on its own leave (the
+    /// display well beside TAP) must not blank the next view's line, which
+    /// the toolkit puts up first (the new view's enter comes before the old
+    /// view's leave). The blank comes from a view that no longer owns the
+    /// line: dropped.
+    #[test]
+    fn a_left_views_blank_leaves_the_next_views_line() {
+        for fix in [true, false] {
+            let mut w = Win::new(fix);
+            w.send(WindowEvent::MouseMove(300.0, 260.0));
+            assert_eq!(w.help(), "Display");
+            w.send(WindowEvent::MouseMove(230.0, 120.0));
+            assert_eq!(w.help() == "Tap tempo", fix, "fix {fix}: the line '{}'", w.help());
         }
     }
 

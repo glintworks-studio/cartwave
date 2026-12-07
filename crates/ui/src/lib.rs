@@ -3442,27 +3442,37 @@ fn device_panel(cx: &mut Context, s: Signals) {
                     (none, unique, track)
                 })
             });
+            // Each button's line is on the button (hovered while it's
+            // enabled) and on its wrapper (hovered while it's disabled: the
+            // toolkit never hovers a disabled view). FX1, CL-03: on the
+            // wrapper only, an enabled button said nothing.
+            let unique_help = move || -> String {
+                let (none, unique, _) = st.get_untracked();
+                if none { "Select a clip: Make Unique gives it its own copy of the instrument." } else if unique { edit::WHY_NOT_UNIQUE } else { "Give the selected clip(s) their own copy of this instrument, so editing it changes only them." }.into()
+            };
+            let track_help = move || -> String {
+                let (none, _, track) = st.get_untracked();
+                if none { "Select a clip that has its own instrument." } else if track { edit::WHY_TRACK_INST } else { "The selected clip(s) go back to the track's instrument." }.into()
+            };
             VStack::new(cx, |cx| {
                 tip_wrap(cx, |cx| {
                     Button::new(cx, |cx| Label::new(cx, "Make Unique"))
                         .class("btn")
+                        .id("make-unique")
                         .disabled(st.map(|(none, unique, _)| *none || *unique))
-                        .on_press(|cx| cx.emit(AppEvent::MakeInstrumentUnique));
+                        .on_press(|cx| cx.emit(AppEvent::MakeInstrumentUnique))
+                        .help_fn(unique_help);
                 })
-                    .help_fn(move || {
-                        let (none, unique, _) = st.get_untracked();
-                        if none { "Select a clip: Make Unique gives it its own copy of the instrument." } else if unique { edit::WHY_NOT_UNIQUE } else { "Give the selected clip(s) their own copy of this instrument, so editing it changes only them." }.into()
-                    });
+                .help_fn(unique_help);
                 tip_wrap(cx, |cx| {
                     Button::new(cx, |cx| Label::new(cx, "Use Track Instrument"))
                         .class("btn")
+                        .id("use-track-instrument")
                         .disabled(st.map(|(none, _, track)| *none || *track))
-                        .on_press(|cx| cx.emit(AppEvent::UseLaneInstrument));
+                        .on_press(|cx| cx.emit(AppEvent::UseLaneInstrument))
+                        .help_fn(track_help);
                 })
-                    .help_fn(move || {
-                        let (none, _, track) = st.get_untracked();
-                        if none { "Select a clip that has its own instrument." } else if track { edit::WHY_TRACK_INST } else { "The selected clip(s) go back to the track's instrument." }.into()
-                    });
+                .help_fn(track_help);
             })
             .class("clip-actions")
             .id("clip-actions")

@@ -741,6 +741,19 @@ impl Arrangement {
         if hit.map(|h| h.0) != self.hover.map(|h| h.0) {
             cx.needs_redraw();
         }
+        // The clip's whole name in the status line (FX1, CL-07: the clip
+        // truncates it; no tooltip, VISION.md principle 3). Leaving a clip
+        // ends its line.
+        match hit {
+            Some((id, zone)) => {
+                let name = self.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.name.clone()));
+                if let Some(name) = name {
+                    cx.emit(crate::AppEvent::HoverHelp(crate::help_words::clip(&name, zone != Zone::Body)));
+                }
+            }
+            None if self.hover.is_some() => cx.emit(crate::AppEvent::HoverHelp(String::new())),
+            None => {}
+        }
         self.hover = hit;
         let icon = match hit {
             Some((_, Zone::LeftEdge | Zone::RightEdge)) => CursorIcon::EwResize,

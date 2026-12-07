@@ -672,3 +672,99 @@ fn track_row_help_in_its_own_process() {
     let ecx = EventContext::new(c);
     assert!(all.iter().all(|e| ecx.get_view_with::<Tooltip>(*e).is_none()), "no tooltip opens");
 }
+
+/// FX1 (Run 16 basics CL-03): hovering Make Unique or Use Track Instrument
+/// explains it in the status line, enabled or not. The line sat on the
+/// button's wrapper (there for a disabled button, which is never hovered),
+/// so an enabled button, hovered itself, said nothing.
+#[test]
+fn the_clip_buttons_explain_themselves_enabled_or_not() {
+    in_child("arr_view_tests::clip_buttons_help_in_its_own_process");
+}
+
+#[test]
+fn clip_buttons_help_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1440.0, 920.0);
+    let first = app.state(|s| s.s.arrangement.with_untracked(|a| a.clips.first().map(|c| c.id))).expect("the demo has clips");
+    app.state(|s| s.s.inspector.set(true));
+    app.state(|s| s.s.arrangement.update(|a| a.selection = vec![first]));
+    app.lay_out();
+    let mut enabled = vec![];
+    for (id, words) in [("make-unique", "Make Unique"), ("use-track-instrument", "track's instrument")] {
+        let b = {
+            let c = app.cx.context();
+            let e = EventContext::new(c).resolve_entity_identifier(id).expect("built");
+            app.cx.cache().get_bounds(e)
+        };
+        // The buttons' own rule (`device_panel`): Make Unique is off for a
+        // clip with an instrument of its own, Use Track Instrument for one
+        // that plays its track's.
+        let disabled = app.state(|s| {
+            let a = s.s.arrangement.get_untracked();
+            let c = a.clip(first).expect("the clip");
+            match id {
+                "make-unique" => c.instrument.is_some_and(|i| a.instruments.users(i, &a.clips) == 1),
+                _ => c.instrument.is_none(),
+            }
+        });
+        assert!(b.w > 0.0 && b.h > 0.0, "{id} laid out: {b:?}");
+        enabled.push(!disabled);
+        // From empty space onto the button's centre.
+        app.window(WindowEvent::MouseMove(1.0, 1.0));
+        app.window(WindowEvent::MouseMove(b.x + b.w * 0.5, b.y + b.h * 0.5));
+        let help = app.state(|s| s.s.hover_help.get_untracked());
+        let own = app.state(|s| {
+            let a = s.s.arrangement.get_untracked();
+            let c = a.clip(first).expect("the clip");
+            match id {
+                "make-unique" if c.instrument.is_some_and(|i| a.instruments.users(i, &a.clips) == 1) => crate::edit::WHY_NOT_UNIQUE.to_string(),
+                "make-unique" => "Give the selected clip(s) their own copy".into(),
+                _ if c.instrument.is_none() => crate::edit::WHY_TRACK_INST.to_string(),
+                _ => "go back to the track's instrument".into(),
+            }
+        });
+        assert!(help.contains(&own), "hovering {words} ({}): '{help}'", if disabled { "disabled" } else { "enabled" });
+    }
+    assert!(enabled.contains(&true) && enabled.contains(&false), "both kinds tested: {enabled:?}");
+}
+
+/// FX1 (Run 16 basics CL-07): a clip truncates a long name with "…";
+/// hovering it shows the whole name in the status line (no tooltip).
+#[test]
+fn hovering_a_clip_shows_its_whole_name() {
+    in_child("arr_view_tests::clip_name_on_hover_in_its_own_process");
+}
+
+#[test]
+fn clip_name_on_hover_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1440.0, 920.0);
+    // The longest name a clip keeps (`user_presets::MAX_NAME`), on every clip.
+    let name = "A very long clip name that goes on and on past s";
+    assert_eq!(name.chars().count(), crate::user_presets::MAX_NAME);
+    app.state(|s| s.s.arrangement.update(|a| a.clips.iter_mut().for_each(|c| std::sync::Arc::make_mut(c).name = name.into())));
+    app.lay_out();
+    let b = app.bounds_of::<crate::views::arrangement::Arrangement>();
+    let mut found = None;
+    'scan: for j in 0..(b.h / 12.0) as i32 {
+        for i in 0..(b.w / 24.0) as i32 {
+            app.window(WindowEvent::MouseMove(b.x + 4.0 + i as f32 * 24.0, b.y + 4.0 + j as f32 * 12.0));
+            let help = app.state(|s| s.s.hover_help.get_untracked());
+            if help.starts_with("Clip ") {
+                found = Some(help);
+                break 'scan;
+            }
+        }
+    }
+    let help = found.expect("some point over the lanes is over a clip and says so");
+    assert!(help.contains(name), "{help}");
+    // Off the clips (the lanes' bottom right corner): the clip's line ends.
+    app.window(WindowEvent::MouseMove(b.x + b.w - 2.0, b.y + b.h - 2.0));
+    let after = app.state(|s| s.s.hover_help.get_untracked());
+    assert!(!after.starts_with("Clip "), "{after}");
+}

@@ -150,6 +150,17 @@ pub fn budget(chip: &str, text: &str, over: bool) -> String {
     format!("Console channels in use on the {chip}, of those it has: {text}{}", if over { " · more than it has" } else { "" })
 }
 
+/// A clip under the pointer in the arrangement (FX1, CL-07): its whole name
+/// (the clip truncates it with "…"), then what the part under the pointer
+/// does: the body moves (A5) and opens (A7), an edge resizes (A5).
+pub fn clip(name: &str, edge: bool) -> String {
+    if edge {
+        format!("Clip \u{201C}{name}\u{201D} \u{B7} drag this edge to make it longer or shorter")
+    } else {
+        format!("Clip \u{201C}{name}\u{201D} \u{B7} drag to move \u{B7} double-click to edit its notes")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,6 +181,9 @@ mod tests {
         v.extend((0..8).map(channel_volume));
         v.extend((0..8).map(|c| badge(Some(c), VoiceKind::Pulse)));
         v.extend(VoiceKind::ALL.iter().map(|&k| badge(None, k)));
+        // A clip's longest name (a name keeps MAX_NAME characters), wide letters.
+        let name = "W".repeat(crate::user_presets::MAX_NAME);
+        v.extend([clip(&name, false), clip(&name, true)]);
         v.push(budget("Famicom + VRC6", "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1", true));
         v
     }
@@ -236,6 +250,14 @@ mod tests {
         assert_eq!(DisplayWell::help_at(mid(2)), DISPLAY_POSITION);
         assert_eq!(DisplayWell::help_at(mid(0)), DISPLAY_LIGHTS);
         assert_eq!(DisplayWell::help_at(0.0), DISPLAY_LIGHTS);
+    }
+
+    /// FX1 (CL-07): a clip's line names it whole, as typed.
+    #[test]
+    fn a_clips_line_names_it_whole() {
+        let name = "A very long clip name that goes on and on past s";
+        assert!(clip(name, false).contains(name) && clip(name, false).contains("drag to move"));
+        assert!(clip(name, true).contains(name) && clip(name, true).contains("edge"));
     }
 
     #[test]
