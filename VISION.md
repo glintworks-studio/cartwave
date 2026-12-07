@@ -625,7 +625,7 @@ The road to 1.0, in batches; each ends when its exit check passes:
 1. **Every prompt starts with VISION.md.** Claude reads it first.
 2. **New ideas go to IDEAS.md**, not straight into a build.
 3. **Next step:** a code-free **UX audit** of the current app, measured against this page,
-   which Sam turns into UX.md (must / should / later, marked by the CEO).
+   which Nadia turns into UX.md (must / should / later, marked by the CEO).
 4. Then build in batches, **with an automated test for every specified behaviour**. Then
    dogfood with real songs.
 
