@@ -487,7 +487,7 @@ fn version_4_names_and_colours_are_checked() {
     for bad in ["#12345", "#12345G", "123456", "#1234567", ""] {
         let t = text.replace("#123456", bad);
         let e = file::from_str(&t).err().unwrap_or_default();
-        assert!(e.contains("colour"), "{bad:?}: {e}");
+        assert!(e.contains("color"), "{bad:?}: {e}");
     }
     let long = "x".repeat(500);
     let t = text.replacen(r#""name": "Pulse 1""#, &format!(r#""name": "\u0007{long}""#), 1);

@@ -580,8 +580,8 @@ fn hex_text(c: u32) -> String {
 
 /// "#RRGGBB" → a colour; errors are user-facing.
 pub fn parse_hex(t: &str) -> Result<crate::theme::tokens::Rgba, String> {
-    let h = t.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())).ok_or_else(|| format!("Bad colour \"{t}\" (use #RRGGBB)."))?;
-    Ok(crate::theme::tokens::Rgba::hex(u32::from_str_radix(h, 16).map_err(|_| format!("Bad colour \"{t}\"."))?))
+    let h = t.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())).ok_or_else(|| format!("Bad color \"{t}\" (use #RRGGBB)."))?;
+    Ok(crate::theme::tokens::Rgba::hex(u32::from_str_radix(h, 16).map_err(|_| format!("Bad color \"{t}\"."))?))
 }
 
 // ───────────────────────────── Save / load ─────────────────────────────
