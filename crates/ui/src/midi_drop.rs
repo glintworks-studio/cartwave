@@ -93,7 +93,7 @@ impl AppState {
                 return Ok(plan.clone());
             }
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
+        let bytes = std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", crate::shown::file_name(path)))?;
         let song = crate::midi::parse(&bytes)?;
         let plan = midi_tracks::plan(&song);
         if plan.is_empty() {

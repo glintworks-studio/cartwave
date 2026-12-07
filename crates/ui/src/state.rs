@@ -2080,7 +2080,7 @@ pub enum Fmt {
     SawRate,
     /// Unison voices ("1 voice", "3 voices").
     Voices,
-    /// Cents ("0 ct", "15 ct").
+    /// Cents ("0 cents", "15 cents"; BA23: not "ct").
     Cents,
 }
 
@@ -2102,7 +2102,7 @@ impl DialSpec {
             Fmt::Int => format!("{i}"),
             Fmt::Voices if i == 1 => "1 voice".into(),
             Fmt::Voices => format!("{i} voices"),
-            Fmt::Cents => format!("{i} ct"),
+            Fmt::Cents => format!("{i} cents"),
             Fmt::PulseDuty => ["12.5%", "25%", "50%", "75%"][i.clamp(0, 3) as usize].into(),
             Fmt::Vrc6Duty if i >= 8 => "digi".into(),
             Fmt::Vrc6Duty => format!("{}/16", i + 1),

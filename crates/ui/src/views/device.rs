@@ -330,9 +330,9 @@ fn value_text(d: &Dev, ctl: Ctl, v: i32) -> String {
             spec.map_or(v.to_string(), |s| s.format(v as f32))
         }
         Ctl::Uni(0) => if v == 1 { "1 voice".into() } else { format!("{v} voices") },
-        Ctl::Uni(_) => format!("{v} ct"),
+        Ctl::Uni(_) => format!("{v} cents"),
         Ctl::Vib(0) if v == 0 => "off".into(),
-        Ctl::Vib(0) => format!("{v} ct"),
+        Ctl::Vib(0) => format!("{v} cents"),
         Ctl::Vib(1) => format!("{:.1} Hz", 60.1 / vib_rate(v).max(1) as f32),
         Ctl::Vib(_) => format!("{} ms", (v as f32 * 1000.0 / 60.1).round() as u32),
         Ctl::ArpSpeed if v <= 1 => "every frame".into(),
@@ -343,11 +343,24 @@ fn value_text(d: &Dev, ctl: Ctl, v: i32) -> String {
 fn ctl_help(d: &Dev, k: &Knob) -> String {
     let what = knob_words(k.ctl, d.voice == VoiceKind::Saw);
     let v = value_text(d, k.ctl, k.value);
+    let v = with_cent(v);
     match k.inert {
         Some(why) => format!("{what}: {v} · no effect now ({why}): clear that envelope to use it"),
         None => format!("{what}: {v} · {}", knob_how()),
     }
 }
+
+/// A value in cents, then what a cent is (BA23: "ct" was a word a newcomer
+/// doesn't know; VISION rule #1). Other values as they are.
+fn with_cent(v: String) -> String {
+    if v.ends_with(" cents") {
+        format!("{v}{CENT}")
+    } else {
+        v
+    }
+}
+
+const CENT: &str = " (hundredths of a semitone)";
 
 /// How to change a knob, after its words: the BA18 rule for a pressed
 /// value (Delete resets) and the arrow keys (BA21, DV-05/06).
@@ -370,8 +383,8 @@ fn knob_words(ctl: Ctl, saw: bool) -> &'static str {
         Ctl::Param(ParamId::SweepRate) => "Sweep rate: how fast that pitch slide moves",
         Ctl::Param(_) => "A sound chip control",
         Ctl::Uni(0) => "Unison: copies of each note, 1–4, for a thicker sound (Studio tracks only)",
-        Ctl::Uni(1) => "Detune: puts those copies slightly out of tune, for a wider sound (Studio tracks only)",
-        Ctl::Uni(_) => "Drift: each copy's pitch wanders slowly, like an old synth (Studio tracks only)",
+        Ctl::Uni(1) => "Detune: copies tuned apart, for a wider sound (Studio tracks only)",
+        Ctl::Uni(_) => "Drift: pitch wanders slowly, like an old synth (Studio tracks only)",
         Ctl::Vib(0) => "Vibrato depth: how far the pitch wobbles",
         Ctl::Vib(1) => "Vibrato rate: how fast the pitch wobbles",
         Ctl::Vib(_) => "Vibrato delay: how long a note stays steady before it starts to wobble",
@@ -397,8 +410,16 @@ mod knob_words_tests {
         for c in ctls {
             for saw in [false, true] {
                 let what = knob_words(c, saw);
-                for line in [format!("{what}: looping decay · {}", knob_how()),
-                             format!("{what}: looping decay · no effect now (set by instrument): clear that envelope to use it")] {
+                // Detune, Drift and Vibrato depth show cents, explained, at
+                // their longest ("50 cents (hundredths of a semitone)").
+                let v = match c {
+                    Ctl::Uni(1) => with_cent(format!("{} cents", engine::studio::DETUNE_MAX)),
+                    Ctl::Uni(2) => with_cent(format!("{} cents", engine::studio::DRIFT_MAX)),
+                    Ctl::Vib(0) => with_cent("100 cents".into()),
+                    _ => "looping decay".into(),
+                };
+                for line in [format!("{what}: {v} · {}", knob_how()),
+                             format!("{what}: {v} · no effect now (set by instrument): clear that envelope to use it")] {
                     let w = gfx::text_width(&f, &line);
                     assert!(w <= room, "{w:.0} > {room:.0}: {line}");
                     let l = line.to_lowercase();
@@ -408,6 +429,21 @@ mod knob_words_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cent_tests {
+    use super::*;
+
+    /// BA23: a value in cents says "cents" (never "ct") and, on hover, what
+    /// a cent is; other values are left alone.
+    #[test]
+    fn cents_are_a_plain_word_explained_on_hover() {
+        assert_eq!(with_cent("15 cents".into()), "15 cents (hundredths of a semitone)");
+        assert_eq!(with_cent("off".into()), "off");
+        assert_eq!(with_cent("2 voices".into()), "2 voices");
+        assert_eq!(crate::state::DialSpec { label: "DEPTH", min: 0.0, max: 100.0, default: 0.0, steps: 0, fmt: crate::state::Fmt::Cents }.format(15.0), "15 cents");
     }
 }
 

@@ -43,6 +43,7 @@ pub mod render;
 mod saved;
 pub mod snap;
 pub mod shortcuts;
+pub mod shown;
 pub mod simplify;
 pub mod songs;
 pub mod state;
@@ -54,6 +55,7 @@ pub mod tap;
 pub mod help_words;
 pub mod target;
 pub mod tempo;
+pub mod help_line;
 pub mod testing;
 #[cfg(test)]
 mod arr_view_tests;
@@ -2759,6 +2761,7 @@ pub fn build_ui(cx: &mut Context) {
     dev::log_mouse(cx);
     state_out::track_cursor(cx);
     hover::find_view_on_return(cx);
+    help_line::install(cx);
 
     // The default chip; the default output filter follows it.
     let chip = Target::FamicomVrc6;
@@ -3800,7 +3803,7 @@ impl AppState {
         };
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) => return self.set_status(format!("Can't open {}: {e}", path.display())),
+            Err(e) => return self.set_status(format!("Can't open {}: {e}", shown::file_name(path))),
         };
         let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Sample".into());
         let result = dpcm::read_wav(&bytes).and_then(|(pcm, sr)| dpcm::convert(&name, &pcm, sr, free));
@@ -3838,7 +3841,7 @@ impl AppState {
     fn import_midi(&mut self, path: &std::path::Path) {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) => return self.set_status(format!("Can't open {}: {e}", path.display())),
+            Err(e) => return self.set_status(format!("Can't open {}: {e}", shown::file_name(path))),
         };
         let song = match midi::parse(&bytes) {
             Ok(s) => s,
@@ -3919,9 +3922,9 @@ impl AppState {
             Ok(x) => match std::fs::write(&path, &x.bytes) {
                 Ok(()) => {
                     let marks = if x.marks.is_empty() { String::new() } else { format!(" · {} mark(s) play as the hardware does", x.marks.len()) };
-                    format!("Exported {} ({} bytes){marks}.", path.display(), x.bytes.len())
+                    format!("Exported {} ({} bytes){marks}.", shown::file_name(&path), x.bytes.len())
                 }
-                Err(e) => format!("Couldn't write {}: {e}", path.display()),
+                Err(e) => format!("Couldn't write {}: {e}", shown::file_name(&path)),
             },
             Err(why) => why,
         };
@@ -3968,10 +3971,13 @@ impl AppState {
         let handle = std::thread::Builder::new()
             .name("export".into())
             .spawn(move || {
-                game_export::export(&project, &opts, &dir, &base, &c2).map(|mut r| {
-                    r.notes.push(format!("{} file(s) in {:.1} s", r.files.len(), t0.elapsed().as_secs_f32()));
-                    r
-                })
+                game_export::export(&project, &opts, &dir, &base, &c2)
+                    .map(|mut r| {
+                        r.notes.push(format!("{} file(s) in {:.1} s", r.files.len(), t0.elapsed().as_secs_f32()));
+                        r
+                    })
+                    // The file names, not the folders (BA23).
+                    .map_err(|e| shown::without_folders(&e, &dir))
             })
             .expect("export thread");
         self.export_job = Some((ctl, handle));
@@ -4001,7 +4007,7 @@ impl AppState {
         let Some((_, h)) = self.export_job.take() else { return };
         let msg = match h.join() {
             Ok(Ok(r)) => {
-                let first = r.files.first().map(|f| f.display().to_string()).unwrap_or_default();
+                let first = r.files.first().map(|f| shown::file_name(f)).unwrap_or_default();
                 format!("Exported {} ({}). {}", first, r.files.len(), r.notes.join(" · "))
             }
             Ok(Err(e)) => e,
@@ -4063,15 +4069,15 @@ impl AppState {
         self.commit();
         match file::save(&self.project(), &path) {
             Ok(()) => {
-                let shown = path.display().to_string();
-                self.s.file_path.set(shown.clone());
+                let full = path.display().to_string();
+                self.s.file_path.set(full.clone());
                 self.mark_saved();
-                self.add_recent(&shown);
-                self.set_status(format!("Saved {shown}"));
+                self.add_recent(&full);
+                self.set_status(format!("Saved {}", shown::file_name(&path)));
                 true
             }
             Err(e) => {
-                self.set_status(e);
+                self.set_status(shown::about(&e, &path));
                 false
             }
         }
@@ -4093,13 +4099,13 @@ impl AppState {
         match file::load(path) {
             Ok(p) => {
                 self.load_project(p);
-                let shown = path.display().to_string();
-                self.s.file_path.set(shown.clone());
+                let full = path.display().to_string();
+                self.s.file_path.set(full.clone());
                 self.mark_saved();
-                self.add_recent(&shown);
-                self.set_status(format!("Opened {shown}"));
+                self.add_recent(&full);
+                self.set_status(format!("Opened {}", shown::file_name(path)));
             }
-            Err(e) => self.set_status(e),
+            Err(e) => self.set_status(shown::about(&e, path)),
         }
     }
 
@@ -4804,7 +4810,7 @@ impl AppState {
         if !std::path::Path::new(&path).is_file() {
             self.settings.recent.remove(i);
             self.save_settings();
-            self.set_status(format!("{path} was moved or deleted, so it was removed from Open Recent."));
+            self.set_status(format!("{} was moved or deleted, so it was removed from Open Recent.", shown::file_name(std::path::Path::new(&path))));
             return;
         }
         if self.ask_save(cx, "opening another project") == Proceed::Stop {

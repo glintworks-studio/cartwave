@@ -1415,9 +1415,20 @@ pub(crate) fn fit_song_words(end: Option<u32>) -> String {
     match end {
         Some(end) => {
             let bars = (end as f64 / state::TICKS_PER_BAR as f64).ceil().max(1.0) as u32;
-            format!("The whole song in view: bars 1 to {bars} \u{B7} {key} again goes back to the view before")
+            format!("The whole song in view: bars 1 to {bars} \u{B7} {key} again goes back to your view from before")
         }
-        None => format!("Back to the view before {key} (the whole song)"),
+        None => format!("Back to your view from before {key}"),
+    }
+}
+
+#[cfg(test)]
+mod fit_song_words_tests {
+    /// BA23 (Run 15 §3.3): the owner's words for W again.
+    #[test]
+    fn w_again_says_back_to_your_view() {
+        let key = crate::shortcuts::label(crate::shortcuts::Action::FitSong);
+        assert_eq!(super::fit_song_words(None), format!("Back to your view from before {key}"));
+        assert!(super::fit_song_words(Some(4 * crate::state::TICKS_PER_BAR)).ends_with("goes back to your view from before"));
     }
 }
 

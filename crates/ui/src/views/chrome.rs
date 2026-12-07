@@ -62,6 +62,9 @@ impl KeyAction {
 const KEY_LETTER_PX: f32 = 12.0;
 const KEY_WORD_PX: f32 = 9.0;
 
+/// What a plain track row's hover line starts with.
+const TRACK_HELP_LEAD: &str = "Track: ";
+
 /// A small hardware-style key: lit from below (dark top, lighter bottom),
 /// a plain stroke with a centre-bright sheen along the top edge. Lit keys
 /// (mute/solo on) get an accent glyph with a soft glow, like the loop light.
@@ -1433,22 +1436,19 @@ impl TrackRow {
                     h.needs_redraw();
                 }
             })
-            .tooltip(move |cx| {
-                // The full name, profile and preset (both texts truncate in the row).
-                let text = s.arrangement.map(move |a| {
-                    let inst = a.instruments.lane(lane).map(|i| i.label()).unwrap_or_default();
-                    let Some(l) = a.lanes.get(lane) else { return String::new() };
-                    let kind = match l.channel {
-                        Some(c) => format!("on the {}", crate::tracks::channel_name(c)),
-                        None => format!("studio {}", crate::tracks::kind_name(l.voice)),
-                    };
-                    format!("{} · {kind} · {inst}", l.name)
-                });
-                Tooltip::new(cx, move |cx| {
-                    Label::new(cx, text).class("tip-text").class("long");
-                })
-                .class("tip")
-            })
+    }
+
+    /// The track in words: its full name, what plays it, its preset.
+    fn who(&self) -> String {
+        self.s.arrangement.with_untracked(|a| {
+            let inst = a.instruments.lane(self.lane).map(|i| i.label()).unwrap_or_default();
+            let Some(l) = a.lanes.get(self.lane) else { return String::new() };
+            let kind = match l.channel {
+                Some(c) => format!("on the {}", crate::tracks::channel_name(c)),
+                None => format!("studio {}", crate::tracks::kind_name(l.voice)),
+            };
+            format!("{} \u{B7} {kind} \u{B7} {inst}", l.name)
+        })
     }
 
     fn row_h(&self) -> f32 {
@@ -1549,6 +1549,13 @@ impl View for TrackRow {
                     let target = self.s.target.get_untracked();
                     let (channel, voice, console) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or((None, chip::voice::VoiceKind::Pulse, None), |t| (t.channel, t.voice, a.console(t, target))));
                     let help = if self.badge_hover { crate::help_words::badge(channel, voice) } else { row_help(&l, self.row_h(), x, y, console) };
+                    // Over the row's plain part the line also says which track
+                    // it is (the full name, kind and preset the row truncates;
+                    // no tooltip, VISION.md principle 3).
+                    let help = match help.strip_prefix(TRACK_HELP_LEAD) {
+                        Some(rest) => format!("{} \u{B7} {rest}", self.who()),
+                        None => help,
+                    };
                     cx.emit(AppEvent::HoverHelp(help));
                 }
                 // §4.2: drag a track's bottom edge to change its height (one undo step).

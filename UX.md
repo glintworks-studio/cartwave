@@ -240,7 +240,7 @@ P2-R39). We copy the behaviour, not the look.
 | N2 | Drag the ruler **horizontally** | Scrolls (the grabbed bar follows the mouse) (P2-R7) | M | done |
 | N3 | Click the ruler | Places the playhead, as before (a press that moves under 3 px is a click; the manual doesn't say what a plain click does, P2-R11). **Shift+drag** scrubs (P2-R10, §6.3). The loop brace keeps its gestures | M | done |
 | N4 | Double-click the ruler | Zooms to the time selection, or the whole song (P2-R8, R32) | M | done (B3) |
-| N5 | W | Fits the whole song; again, back (P2-R13). The status line says what it did ("The whole song in view: bars 1 to N", "Back to the view before W"); a hand scroll or zoom that pauses Follow names which one it was ("you scrolled", "you zoomed"; BA19) | M | done |
+| N5 | W | Fits the whole song; again, back (P2-R13). The status line says what it did ("The whole song in view: bars 1 to N", "Back to your view from before W"); a hand scroll or zoom that pauses Follow names which one it was ("you scrolled", "you zoomed"; BA19) | M | done |
 | N6 | + / − | Zoom in / out (P2-R15) | M | done (B3) |
 | N7 | The Overview (32 px above the ruler) | The whole arrangement, one row per track (several per row past 14), the visible part outlined (P2-R1, P2-R2); drag sideways scrolls, up/down zooms where grabbed (P2-R3); a click outside the outline jumps there (ours: P2-R5 unverified); double-click as the ruler (P2-R4) | S | done |
 | N8 | View ▸ Show Overview, Ctrl+Alt+O (⌥⌘O) | Shows / hides it (P2-R6); on by default, saved per user; hidden, its 32 px go back to the lanes | S | done |

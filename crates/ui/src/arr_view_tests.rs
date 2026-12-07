@@ -93,13 +93,18 @@ impl App {
         self.state(|s| s.s.arrangement.with_untracked(|a| a.view))
     }
 
-    /// The centre of the first view of type `V` (logical px).
-    fn centre<V: View>(&mut self) -> (f32, f32) {
+    /// The bounds of the first view of type `V` (logical px).
+    fn bounds_of<V: View>(&mut self) -> BoundingBox {
         let c = self.cx.context();
         let all: Vec<Entity> = (&c.tree).into_iter().collect();
         let ecx = EventContext::new(c);
         let e = all.into_iter().find(|e| ecx.get_view_with::<V>(*e).is_some()).expect("the view is built");
-        let b = self.cx.cache().get_bounds(e);
+        self.cx.cache().get_bounds(e)
+    }
+
+    /// The centre of the first view of type `V` (logical px).
+    fn centre<V: View>(&mut self) -> (f32, f32) {
+        let b = self.bounds_of::<V>();
         assert!(b.w > 0.0 && b.h > 0.0, "laid out: {b:?}");
         (b.x + b.w * 0.5, b.y + b.h * 0.5)
     }
@@ -596,4 +601,74 @@ fn device_knob_keys_in_its_own_process() {
     assert_eq!(counts(&mut app), n, "Delete on a pressed knob deletes no track or clip");
     app.send(AppEvent::Undo);
     assert_eq!(knob(&mut app).1, v0 + 10, "the reset is one undo step");
+}
+
+/// BA23 (Run 15 §3.3): every status line about a project file names the
+/// file only, never its folders: Save, Open (Open Recent), a recent file
+/// that has gone.
+#[test]
+fn the_status_line_names_a_file_without_its_folders() {
+    in_child("arr_view_tests::file_names_in_its_own_process");
+}
+
+#[test]
+fn file_names_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("CARTWAVE_DATA_DIR").unwrap()).join("Music").join("Songs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ba23.cartwave");
+    let mut app = App::open(1440.0, 920.0);
+    let status = |app: &mut App| app.state(|s| s.s.status.get_untracked());
+    let folders = dir.display().to_string();
+
+    app.send(AppEvent::SetFilePath(path.display().to_string()));
+    app.send(AppEvent::SaveProject);
+    let st = status(&mut app);
+    assert_eq!(st, "Saved ba23.cartwave");
+    // The project still knows where it lives.
+    assert_eq!(app.state(|s| s.s.file_path.get_untracked()), path.display().to_string());
+
+    app.send(AppEvent::OpenRecent(0));
+    let st = status(&mut app);
+    assert_eq!(st, "Opened ba23.cartwave");
+
+    std::fs::remove_file(&path).unwrap();
+    app.send(AppEvent::OpenRecent(0));
+    let st = status(&mut app);
+    assert!(st.starts_with("ba23.cartwave was moved or deleted") && !st.contains(&folders), "{st}");
+}
+
+/// BA23 (Run 16, owner d-2026-12-07-5): no floating tooltips. Hovering a
+/// track row's name says which track it is in the status line (the full
+/// name, kind and preset the row truncates) and opens no tooltip.
+#[test]
+fn a_track_row_helps_in_the_status_line_and_opens_no_tooltip() {
+    in_child("arr_view_tests::track_row_help_in_its_own_process");
+}
+
+#[test]
+fn track_row_help_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1440.0, 920.0);
+    app.lay_out();
+    let (name, who) = app.state(|s| {
+        s.s.arrangement.with_untracked(|a| {
+            let l = &a.lanes[0];
+            (l.name.clone(), a.instruments.lane(0).map(|i| i.label()).unwrap_or_default())
+        })
+    });
+    let name_x = app.state(|s| s.s.header.get_untracked().name_x());
+    let b = app.bounds_of::<crate::views::chrome::TrackRow>();
+    let (x, y) = (b.x + name_x + 4.0, b.y + 12.0);
+    app.window(WindowEvent::MouseMove(x, y));
+    let help = app.state(|s| s.s.hover_help.get_untracked());
+    assert!(help.starts_with(&name) && help.contains(&who) && help.contains("click to select"), "{help}");
+    let c = app.cx.context();
+    let all: Vec<Entity> = (&c.tree).into_iter().collect();
+    let ecx = EventContext::new(c);
+    assert!(all.iter().all(|e| ecx.get_view_with::<Tooltip>(*e).is_none()), "no tooltip opens");
 }
