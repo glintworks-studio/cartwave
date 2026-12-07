@@ -232,7 +232,7 @@ impl Lane {
         } else if self.unison.drift > 0 && crate::params::has_drift(self.voice) {
             Some("Drift")
         } else if self.pan != 0 {
-            Some("pan off centre")
+            Some("pan off center")
         } else {
             None
         }
@@ -326,7 +326,8 @@ pub fn gain_to_db(g: f32) -> f32 {
     }
 }
 
-/// "−2.2 dB" (a real minus sign, one decimal), "0.0 dB", "2.5 dB", "−inf dB".
+/// "−2.2 dB" (a real minus sign, one decimal), "0.0 dB", "+2.5 dB" (a
+/// positive gain carries its sign, BA18), "−inf dB".
 pub fn format_db(db: f32) -> String {
     if db == f32::NEG_INFINITY {
         return "\u{2212}inf dB".into();
@@ -334,8 +335,10 @@ pub fn format_db(db: f32) -> String {
     let r = (db * 10.0).round() / 10.0;
     if r < 0.0 {
         format!("\u{2212}{:.1} dB", -r)
+    } else if r > 0.0 {
+        format!("+{r:.1} dB")
     } else {
-        format!("{:.1} dB", r.abs())
+        "0.0 dB".into()
     }
 }
 
@@ -2726,7 +2729,13 @@ mod fader_tests {
         assert_eq!(format_db(-2.2), "\u{2212}2.2 dB");
         assert_eq!(format_db(-0.04), "0.0 dB");
         assert_eq!(format_db(f32::NEG_INFINITY), "\u{2212}inf dB");
-        assert_eq!(format_db(2.5), "2.5 dB");
+        // A positive volume carries its "+" (BA18): "+2.0" next to "−6.0" and "0.0".
+        assert_eq!(format_db(2.5), "+2.5 dB");
+        assert_eq!(format_db(2.0), "+2.0 dB");
+        assert_eq!(format_db(0.04), "0.0 dB");
+        assert_eq!(format_db(0.0), "0.0 dB");
+        assert_eq!(format_db(6.0), "+6.0 dB");
+        assert_eq!(parse_db(&format_db(2.5)), Some(2.5), "the shown text types back");
         assert_eq!(parse_pan("C"), Some(0));
         assert_eq!(parse_pan("0"), Some(0));
         assert_eq!(parse_pan("25L"), Some(-25));

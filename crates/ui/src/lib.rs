@@ -5423,7 +5423,8 @@ impl AppState {
         let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
         let plain: Vec<(&str, [i32; 4])> = rects.iter().map(|(n, r, _)| (*n, *r)).collect();
         let focused = cx.focused();
-        let focus = if self.text_edit.is_some() {
+        // A field that closed without its end-of-edit event is no longer focused.
+        let focus = if self.text_edit.is_some_and(|e| e == focused) {
             "text".to_string()
         } else if focused == Entity::root() {
             "window".to_string()
@@ -5517,6 +5518,7 @@ impl AppState {
                     selected_tracks: a.track_sel.clone(),
                     time_sel: self.s.time_sel.get_untracked().map(|t| [t.start, t.end, t.lane0 as u32, t.lane1 as u32]),
                     track_tops: (0..=a.lanes.len()).map(|i| a.lane_top(i)).collect(),
+                    track_values: a.lanes.iter().map(|l| [state::format_db(l.vol_db), state::format_pan(l.pan)]).collect(),
                     clips: a.clips.iter().take(so::MAX_LISTED).map(|c| [c.id, c.lane as u32, c.start_ticks, c.len_ticks]).collect(),
                     ticks_per_bar: TICKS_PER_BAR,
                     insert: [a.insert.0, a.insert.1 as u32],

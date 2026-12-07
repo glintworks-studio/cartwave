@@ -793,11 +793,11 @@ fn controls(i: usize, t: &Track, out: &mut Vec<Finding>) {
         out.push(Finding::mark(Rule::K08, Place::Strip(i), format!("\"{}\": the fader {what}; the hardware export plays the channel at full level (0 dB).", t.name)));
     }
     if t.pan != 0 || t.automation.contains(&Automated::Pan) {
-        out.push(Finding::studio(Rule::K08, Place::Strip(i), format!("\"{}\": pan isn't centred; the console is mono.", t.name)));
+        out.push(Finding::studio(Rule::K08, Place::Strip(i), format!("\"{}\": pan isn't centered; the console is mono.", t.name)));
     }
     // K-09: control automation is quantised and lands on the frame tick.
     if t.automation.contains(&Automated::Control) {
-        out.push(Finding::info(Rule::K09, Place::Track(i), format!("\"{}\": automation is quantised to the register's steps and applied on the frame tick.", t.name)));
+        out.push(Finding::info(Rule::K09, Place::Track(i), format!("\"{}\": automation is quantized to the register's steps and applied on the frame tick.", t.name)));
     }
 }
 

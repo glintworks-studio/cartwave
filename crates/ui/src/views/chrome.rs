@@ -1075,9 +1075,9 @@ pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32, channel: Option<usize>
         } else if on_box(solo_key_rect(l), x, y) {
             w::solo().into()
         } else if on_box(pan_box_rect(l), x, y) {
-            w::PAN_BOX.into()
+            w::pan_box()
         } else if on_box(vol_box_rect(l), x, y) {
-            channel.map_or_else(|| w::VOLUME_BOX.into(), w::channel_volume)
+            channel.map_or_else(w::volume_box, w::channel_volume)
         } else {
             track.into()
         };
@@ -1086,9 +1086,9 @@ pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32, channel: Option<usize>
     if x >= l.col_b() && x < l.col_b() + COL_B_W && y < CLIP_HIT_H {
         VolumeFader::CLIP_HELP.into()
     } else if inside(db_value_rect(l, h), x, y) || (x >= l.col_b() && x < l.col_b() + COL_B_W) {
-        channel.map_or_else(|| VolumeFader::HELP.into(), w::channel_volume)
+        channel.map_or_else(VolumeFader::help, w::channel_volume)
     } else if inside(pan_value_rect(l), x, y) || (x >= l.col_a() - PanSlider::PAD && x < l.col_a() + COL_A_W + PanSlider::PAD && (row::PAN_WELL_Y - 6.0..row::PAN_WELL_Y + 10.0).contains(&y)) {
-        PanSlider::HELP.into()
+        PanSlider::help()
     } else if keys && x >= l.col_a() && x < l.col_a() + KEY_SIZE {
         w::MUTE.into()
     } else if keys && x >= l.col_a() + KEY_SIZE + row::KEY_GAP && x < l.col_a() + 2.0 * KEY_SIZE + row::KEY_GAP {
@@ -1117,6 +1117,9 @@ pub struct TrackRow {
     /// start of a header drag (T4).
     press: Option<(f32, bool)>,
     badge_hover: bool,
+    /// The value the last press landed on (`Some(true)`: the pan's number,
+    /// `Some(false)`: the dB number): Delete resets it (BA18, `reset_value`).
+    value_key: Option<bool>,
     /// ⌥+wheel row height in whole steps. A trackpad sends many small deltas
     /// per swipe, and one step per event took a short swipe from 72 to 300 px
     /// (MAC-CATCHUP.md, MC-D14); a mouse notch is still exactly one step.
@@ -1290,6 +1293,7 @@ impl TrackRow {
             edge_hover: false,
             press: None,
             badge_hover: false,
+            value_key: None,
             #[cfg(target_os = "macos")]
             wheel: Default::default(),
         }
@@ -1525,6 +1529,17 @@ impl View for TrackRow {
                 // drag moves it (T4, R88).
                 WindowEvent::MouseDown(MouseButton::Left) => {
                     let m = *cx.modifiers();
+                    // On a value's number: Delete resets it, not the track (BA18).
+                    let (x, y) = local_mouse(cx);
+                    let l = self.s.header.get_untracked();
+                    let full = row::parts(self.row_h()).full;
+                    self.value_key = if full && inside(db_value_rect(&l, self.row_h()), x, y) {
+                        Some(false)
+                    } else if full && inside(pan_value_rect(&l), x, y) {
+                        Some(true)
+                    } else {
+                        None
+                    };
                     cx.emit(AppEvent::EditorFocus(crate::shortcuts::Ctx::Arrangement));
                     cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::from_mods(m.shift(), crate::input::command(&m))));
                     // A click on a track header shows its Device view (PB §3.1).
@@ -1574,6 +1589,10 @@ impl View for TrackRow {
                         crate::edit::RenameTarget::Track(self.lane)
                     };
                     cx.emit(AppEvent::OpenRename(target));
+                    meta.consume();
+                }
+                WindowEvent::KeyDown(code, key) if self.value_key.is_some() && reset_key(*code, key.as_ref(), cx.modifiers()) => {
+                    reset_value(cx, self.lane, self.value_key == Some(true));
                     meta.consume();
                 }
                 // T3: its menu.
@@ -1875,10 +1894,14 @@ pub struct VolumeFader {
 pub const MAIN: usize = usize::MAX;
 
 impl VolumeFader {
-    pub const HELP: &'static str = crate::help_words::VOLUME;
+    pub fn help() -> String {
+        crate::help_words::volume()
+    }
     pub const CLIP_HELP: &'static str = crate::help_words::CLIP_MARK;
     pub const MAIN_CLIP_HELP: &'static str = crate::help_words::MAIN_CLIP_MARK;
-    pub const MAIN_HELP: &'static str = crate::help_words::MAIN_VOLUME;
+    pub fn main_help() -> String {
+        crate::help_words::main_volume()
+    }
     /// dB per wheel notch.
     pub(crate) const WHEEL_DB: f32 = 1.0;
 
@@ -1996,8 +2019,8 @@ impl View for VolumeFader {
             WindowEvent::MouseMove(..) if self.drag.is_none() && self.hover => {
                 let help = match lock {
                     Some(c) => crate::tracks::channel_help(c),
-                    None if self.lane == MAIN => Self::MAIN_HELP.into(),
-                    None => Self::HELP.into(),
+                    None if self.lane == MAIN => Self::main_help(),
+                    None => Self::help(),
                 };
                 cx.emit(AppEvent::HoverHelp(help));
             }
@@ -2007,7 +2030,13 @@ impl View for VolumeFader {
                 self.drag = Some((local_mouse(cx).1, self.db()));
                 cx.emit(AppEvent::GestureBegin);
                 cx.capture();
+                // Delete now resets it (BA18).
+                cx.focus();
                 self.set_from_y(cx);
+                meta.consume();
+            }
+            WindowEvent::KeyDown(code, key) if reset_key(*code, key.as_ref(), cx.modifiers()) => {
+                reset_value(cx, self.lane, false);
                 meta.consume();
             }
             WindowEvent::MouseMove(_, _) if self.drag.is_some() => self.set_from_y(cx),
@@ -2032,8 +2061,8 @@ impl View for VolumeFader {
                 self.hover = true;
                 cx.emit(AppEvent::HoverHelp(match lock {
                     Some(c) => crate::help_words::channel_volume(c),
-                    None if self.lane == MAIN => Self::MAIN_HELP.into(),
-                    None => Self::HELP.into(),
+                    None if self.lane == MAIN => Self::main_help(),
+                    None => Self::help(),
                 }));
                 cx.needs_redraw();
             }
@@ -2100,7 +2129,9 @@ pub struct PanSlider {
 }
 
 impl PanSlider {
-    pub const HELP: &'static str = crate::help_words::PAN;
+    pub fn help() -> String {
+        crate::help_words::pan()
+    }
     pub const PAD: f32 = 4.0;
 
     pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {
@@ -2132,7 +2163,12 @@ impl View for PanSlider {
                 self.drag = true;
                 cx.emit(AppEvent::GestureBegin);
                 cx.capture();
+                cx.focus();
                 self.set_from_x(cx);
+                meta.consume();
+            }
+            WindowEvent::KeyDown(code, key) if reset_key(*code, key.as_ref(), cx.modifiers()) => {
+                reset_value(cx, self.lane, true);
                 meta.consume();
             }
             WindowEvent::MouseMove(_, _) if self.drag => self.set_from_x(cx),
@@ -2152,7 +2188,7 @@ impl View for PanSlider {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseEnter => cx.emit(AppEvent::HoverHelp(Self::HELP.into())),
+            WindowEvent::MouseEnter => cx.emit(AppEvent::HoverHelp(Self::help())),
             _ => {}
         });
     }
@@ -2180,12 +2216,50 @@ fn draw_pan(canvas: &Canvas, x: f32, y: f32, pan: i8, s: f32) {
     slider_thumb(canvas, th, s, 0.0);
 }
 
+/// Delete or Backspace with no modifier: the key that puts a pressed value
+/// back to its default (BA18).
+pub(crate) fn reset_key(code: Code, key: Option<&vizia::prelude::Key>, m: &Modifiers) -> bool {
+    use vizia::prelude::Key as K;
+    let plain = !crate::input::command(m) && !m.shift() && !m.alt();
+    plain && (matches!(code, Code::Delete | Code::Backspace) || matches!(key, Some(K::Delete | K::Backspace)))
+}
+
+/// Puts a track's pan (C) or volume (0 dB), or Main's volume, back to its
+/// default, as one undo step (BA18). Where Live has it: a value is reset
+/// by pressing it, then Delete ("Return to Default", manual 42.6). The
+/// differences from Live: Live also resets its pan control on a
+/// double-click (manual 18.1) and starts typing a value with a digit key on
+/// the pressed control (42.6); here a double-click on the number opens the
+/// value field instead (the help line's promise, Run 14 §1.1), and
+/// Backspace resets too (Live's Mac Delete key is that key).
+pub(crate) fn reset_value(cx: &mut EventContext, lane: usize, pan: bool) {
+    if lane == MAIN {
+        cx.emit(AppEvent::SetMasterDb(0.0));
+    } else if pan {
+        cx.emit(AppEvent::SetLanePan(lane, 0));
+        cx.emit(AppEvent::SayValue(lane, true));
+    } else {
+        cx.emit(AppEvent::SetLaneVolume(lane, 0.0));
+        cx.emit(AppEvent::SayValue(lane, false));
+    }
+    cx.emit(AppEvent::Commit);
+}
+
 /// The compact row's value boxes (BA17): the well's black, a 1 px
 /// hairline, the value's fill (#2E2E2E, so the #9A9A9A value on it keeps
 /// 4.8:1) and, while automated, its mark in the top-right corner.
 const BOX_WELL: Rgba = Rgba::hex(0x050505);
 const BOX_FILL: Rgba = Rgba::hex(0x2E2E2E);
 const BOX_HOVER: Rgba = Rgba::hex(0x4A4A4A);
+/// The pan box's position mark (BA18): a 2 px bar under the number, inside
+/// the 1 px ring, from the centre to the value, so it never crosses the
+/// text (a full-height fill's edges cut "12L", "4R" in a 28 px box).
+const PAN_MARK_H: f32 = 2.0;
+
+/// The pan mark's top and bottom in a value box (logical px from its top).
+pub(crate) fn pan_mark_rows() -> (f32, f32) {
+    (row::C_H - 1.0 - PAN_MARK_H, row::C_H - 1.0)
+}
 
 /// What a value box's fill shows: the volume from the left (its fader
 /// position, 0..1), the pan from the centre (−1..1).
@@ -2216,7 +2290,10 @@ fn draw_value_box(canvas: &Canvas, b: vg::Rect, fill: BoxFill, mark: Option<bool
     let rr = gfx::rrect(b, RADIUS_KEY * s);
     canvas.draw_rrect(rr, &gfx::fill(BOX_WELL));
     let (a, z) = fill.span(b.width() / s);
-    if z > a {
+    if let (BoxFill::FromCentre(_), true) = (fill, z > a) {
+        let (t, u) = pan_mark_rows();
+        canvas.draw_rect(vg::Rect::from_ltrb((b.left + a * s).round(), (b.top + t * s).round(), (b.left + z * s).round(), (b.top + u * s).round()), &gfx::fill(PAN_FILL));
+    } else if z > a {
         canvas.save();
         canvas.clip_rrect(rr, None, Some(true));
         canvas.draw_rect(vg::Rect::from_ltrb((b.left + a * s).round(), b.top, (b.left + z * s).round(), b.bottom), &gfx::fill(BOX_FILL));
@@ -2269,12 +2346,12 @@ impl ValueBox {
 
     fn help(&self) -> String {
         match self.kind {
-            BoxKind::Pan => crate::help_words::PAN_BOX.into(),
+            BoxKind::Pan => crate::help_words::pan_box(),
             BoxKind::Volume => {
                 let target = self.s.target.get_untracked();
                 match self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| a.console(l, target))) {
                     Some(c) => crate::help_words::channel_volume(c),
-                    None => crate::help_words::VOLUME_BOX.into(),
+                    None => crate::help_words::volume_box(),
                 }
             }
         }
@@ -2338,7 +2415,12 @@ impl View for ValueBox {
                 self.drag = Some((self.along(cx), self.pos()));
                 cx.emit(AppEvent::GestureBegin);
                 cx.capture();
+                cx.focus();
                 cx.needs_redraw();
+                meta.consume();
+            }
+            WindowEvent::KeyDown(code, key) if reset_key(*code, key.as_ref(), cx.modifiers()) => {
+                reset_value(cx, self.lane, self.kind == BoxKind::Pan);
                 meta.consume();
             }
             WindowEvent::MouseMove(_, _) if self.drag.is_some() => {
@@ -2425,8 +2507,8 @@ mod compact_row_tests {
         let l = HeaderLayout::default();
         let mid = |r: (f32, f32, f32, f32)| (r.0 + r.2 * 0.5, r.1 + r.3 * 0.5);
         // The full row is as it was.
-        assert_eq!(row_help(&l, 72.0, l.col_b() + 20.0, 20.0, None), VolumeFader::HELP);
-        assert_eq!(row_help(&l, 72.0, l.col_a() + 20.0, row::PAN_WELL_Y, None), PanSlider::HELP);
+        assert_eq!(row_help(&l, 72.0, l.col_b() + 20.0, 20.0, None), VolumeFader::help());
+        assert_eq!(row_help(&l, 72.0, l.col_a() + 20.0, row::PAN_WELL_Y, None), PanSlider::help());
         assert_eq!(row_help(&l, 72.0, l.col_a() + 4.0, row::KEYS_Y + 4.0, None), w::MUTE);
         for h in [24.0, 40.0, 48.0, 68.0] {
             let at = |r| {
@@ -2435,8 +2517,8 @@ mod compact_row_tests {
             };
             assert_eq!(at(mute_key_rect(&l)), w::MUTE, "{h}");
             assert_eq!(at(solo_key_rect(&l)), w::solo(), "{h}");
-            assert_eq!(at(pan_box_rect(&l)), w::PAN_BOX, "{h}");
-            assert_eq!(at(vol_box_rect(&l)), w::VOLUME_BOX, "{h}");
+            assert_eq!(at(pan_box_rect(&l)), w::pan_box(), "{h}");
+            assert_eq!(at(vol_box_rect(&l)), w::volume_box(), "{h}");
             let (x, y) = mid(vol_box_rect(&l));
             assert_eq!(row_help(&l, h, x, y, Some(0)), w::channel_volume(0), "a console track's volume says what the export does");
             // Below the line, where the full row's pan and fader were: the track.
@@ -2447,7 +2529,7 @@ mod compact_row_tests {
             assert!(!row_help(&l, h, l.name_x() + 4.0, 12.0, None).contains("taller"), "BA16's pointer to a taller row is gone");
             assert!(row_help(&l, h, x, h - 1.0, None).starts_with("Track height"), "the bottom edge still resizes");
         }
-        for t in [w::PAN_BOX, w::VOLUME_BOX] {
+        for t in [w::pan_box(), w::volume_box()] {
             assert!(t.contains("drag") && t.contains("scroll") && t.contains("double-click to type"), "{t}");
         }
     }
@@ -2501,6 +2583,19 @@ mod compact_row_tests {
         }
         let (cap_em, widest_em) = number_ems(1);
         assert!(compact_number_px(24.0, cap_em, widest_em, 28.0) > NAME_PX, "bigger than the name");
+    }
+
+    /// BA18 (Run 14 §1.2): the pan box's mark sits under the number, so it
+    /// never crosses "12L", "25R" or "4R": its top is at or below the
+    /// text's baseline (digits and L / R have no descenders), its bottom
+    /// inside the ring.
+    #[test]
+    fn the_pan_mark_never_crosses_the_number() {
+        let vf = gfx::font(Face::SemiBold, VALUE_PX);
+        let base = gfx::css_baseline(&vf, (row::C_H - row::VALUE_LINE) * 0.5, row::VALUE_LINE).round();
+        let (top, bottom) = pan_mark_rows();
+        assert!(top >= base, "under the text: mark {top}, baseline {base}");
+        assert!(bottom <= row::C_H - 1.0 && bottom > top, "inside the ring: {top}..{bottom}");
     }
 
     /// The boxes' fill: the volume from the left by its fader position, the

@@ -268,7 +268,7 @@ fn compact_controls_in_its_own_process() {
 
     // The hover line says what the box is, in plain words.
     app.window(WindowEvent::MouseMove(mid(pb).0, mid(pb).1));
-    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), crate::help_words::PAN_BOX);
+    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), crate::help_words::pan_box());
 
     // A press alone changes nothing; a drag right pans right, 1 step a px;
     // one undo step takes it back.
@@ -287,7 +287,7 @@ fn compact_controls_in_its_own_process() {
 
     // The volume: up is louder (0.5 dB a px); the wheel steps 1 dB.
     app.window(WindowEvent::MouseMove(mid(vb).0, mid(vb).1));
-    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), crate::help_words::VOLUME_BOX);
+    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), crate::help_words::volume_box());
     app.window(WindowEvent::MouseDown(MouseButton::Left));
     app.window(WindowEvent::MouseMove(mid(vb).0 + 30.0, mid(vb).1 + 10.0));
     app.window(WindowEvent::MouseUp(MouseButton::Left));
@@ -329,4 +329,121 @@ fn compact_controls_in_its_own_process() {
     assert_eq!(spec.target, crate::edit::RenameTarget::Volume(lane));
     assert!(spec.y <= vb.y + 2.0 && spec.y + 20.0 >= vb.y + vb.h - 2.0, "over the box: {} vs {vb:?}", spec.y);
     assert!((-4.0..=-3.9).contains(&at(&mut app, lane).1), "a double-click doesn't move it");
+}
+
+#[test]
+fn a_double_click_types_a_value_and_delete_resets_it() {
+    in_child("arr_view_tests::values_in_its_own_process");
+}
+
+#[test]
+fn values_in_its_own_process() {
+    use crate::views::chrome::{db_value_rect, pan_value_rect, PanSlider, TrackRow, VolumeFader};
+    if !is_child() {
+        return;
+    }
+    // BA18 (Run 14 §1.1): the help says a double-click on a value types it.
+    // The demo song's tracks are console tracks, where the field didn't
+    // open (a status line instead). Reset is Delete on the pressed value,
+    // as Live's "Return to Default" (manual 42.6).
+    let mut app = App::open(1400.0, 1000.0);
+    let lane = 0;
+    assert!(app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes[lane].locked())), "a console track");
+    let at = |app: &mut App| app.state(|s| s.s.arrangement.with_untracked(|a| (a.lanes[lane].pan, a.lanes[lane].vol_db, a.lanes.len())));
+    let rb = {
+        let c = app.cx.context();
+        let all: Vec<Entity> = (&c.tree).into_iter().collect();
+        let ecx = EventContext::new(c);
+        let e = all.into_iter().find(|e| ecx.get_view_with::<TrackRow>(*e).is_some_and(|r| r.lane() == lane)).expect("a row");
+        app.cx.cache().get_bounds(e)
+    };
+    crate::views::browser::register_lane_row(lane, rb);
+    let l = app.state(|s| s.s.header.get_untracked());
+    let mid = |r: (f32, f32, f32, f32)| (rb.x + r.0 + r.2 * 0.5, rb.y + r.1 + r.3 * 0.5);
+    let dbl = |app: &mut App, (x, y): (f32, f32)| {
+        // Clear of the last click (a third click in time is a triple click).
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        app.window(WindowEvent::MouseMove(x, y));
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        app.flush();
+    };
+    let press = |app: &mut App, (x, y): (f32, f32)| {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        app.window(WindowEvent::MouseMove(x, y));
+        app.window(WindowEvent::MouseDown(MouseButton::Left));
+        app.window(WindowEvent::MouseUp(MouseButton::Left));
+        app.flush();
+    };
+    let key = |app: &mut App, code: Code, k: Key| {
+        app.window(WindowEvent::KeyDown(code, Some(k.clone())));
+        app.window(WindowEvent::KeyUp(code, Some(k)));
+        app.flush();
+    };
+
+    // The volume: a double-click on the number opens the field; Enter sets.
+    dbl(&mut app, mid(db_value_rect(&l, rb.h)));
+    let spec = app.state(|s| s.s.rename.get_untracked()).expect("the volume field opened on a console track");
+    assert_eq!(spec.target, crate::edit::RenameTarget::Volume(lane));
+    assert_eq!(at(&mut app).1, 0.0, "a double-click doesn't change it");
+    app.send(AppEvent::RenameText("2".into()));
+    app.send(AppEvent::RenameCommit(false));
+    assert_eq!(at(&mut app).1, 2.0, "typed");
+    // Esc cancels.
+    dbl(&mut app, mid(db_value_rect(&l, rb.h)));
+    assert!(app.state(|s| s.s.rename.get_untracked()).is_some());
+    app.send(AppEvent::RenameText("-9".into()));
+    app.send(AppEvent::RenameCancel);
+    assert_eq!(at(&mut app).1, 2.0, "Esc keeps it");
+
+    // The pan, the same.
+    dbl(&mut app, mid(pan_value_rect(&l)));
+    let spec = app.state(|s| s.s.rename.get_untracked()).expect("the pan field opened on a console track");
+    assert_eq!(spec.target, crate::edit::RenameTarget::Pan(lane));
+    app.send(AppEvent::RenameText("12L".into()));
+    app.send(AppEvent::RenameCommit(false));
+    assert_eq!(at(&mut app).0, -12, "typed");
+
+    // Delete on a pressed value resets it (one undo step); the track stays.
+    let n = at(&mut app).2;
+    press(&mut app, mid(db_value_rect(&l, rb.h)));
+    key(&mut app, Code::Delete, Key::Delete);
+    assert_eq!((at(&mut app).1, at(&mut app).2), (0.0, n), "Delete on the number: 0 dB, no track deleted");
+    app.send(AppEvent::Undo);
+    assert_eq!(at(&mut app).1, 2.0, "one undo step");
+    press(&mut app, mid(pan_value_rect(&l)));
+    key(&mut app, Code::Backspace, Key::Backspace);
+    assert_eq!((at(&mut app).0, at(&mut app).2), (0, n), "Backspace on the pan's number: C");
+    // The fader and the pan slider themselves.
+    app.send(AppEvent::SetLanePan(lane, 20));
+    // The row's own fader and pan (not Main's): the views inside the row.
+    fn inside<V: View>(app: &mut App, rb: BoundingBox) -> (f32, f32) {
+        let c = app.cx.context();
+        let all: Vec<Entity> = (&c.tree).into_iter().collect();
+        let ecx = EventContext::new(c);
+        let views: Vec<Entity> = all.into_iter().filter(|e| ecx.get_view_with::<V>(*e).is_some()).collect();
+        let b = views.into_iter().map(|e| app.cx.cache().get_bounds(e)).find(|b| b.w > 0.0 && b.y >= rb.y && b.y + b.h <= rb.y + rb.h);
+        let b = b.expect("in the row");
+        (b.x + b.w * 0.5, b.y + b.h * 0.5)
+    }
+    let pan = inside::<PanSlider>(&mut app, rb);
+    app.window(WindowEvent::MouseMove(pan.0, pan.1));
+    app.window(WindowEvent::MouseDown(MouseButton::Left));
+    app.window(WindowEvent::MouseUp(MouseButton::Left));
+    assert_ne!(at(&mut app).0, 20, "the press set it");
+    key(&mut app, Code::Delete, Key::Delete);
+    assert_eq!(at(&mut app).0, 0, "Delete on the pan slider: C");
+    let f = inside::<VolumeFader>(&mut app, rb);
+    press(&mut app, f);
+    assert_ne!(at(&mut app).1, 0.0, "the press set it");
+    key(&mut app, Code::Delete, Key::Delete);
+    assert_eq!((at(&mut app).1, at(&mut app).2), (0.0, n), "Delete on the fader: 0 dB");
+
+    // Elsewhere on the row, Delete still deletes the track (R86).
+    let name = (rb.x + l.name_x() + 8.0, rb.y + 16.0);
+    press(&mut app, name);
+    key(&mut app, Code::Delete, Key::Delete);
+    assert_eq!(at(&mut app).2, n - 1, "Delete on the selected track deletes it");
 }

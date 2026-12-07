@@ -602,6 +602,9 @@ pub struct Strip {
     drag: Option<Drag>,
     hover: Option<Part>,
     wheel: crate::input::WheelSteps,
+    /// The value the last press landed on (`Some(true)`: the pan): Delete
+    /// resets it (BA18, `chrome::reset_value`).
+    value_key: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -632,7 +635,7 @@ impl Strip {
     pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {
         let main = lane == MAIN;
         let shown = std::cell::Cell::new(Live::default());
-        Self { s, lane, stat: RefCell::new(None), drag: None, hover: None, wheel: Default::default() }
+        Self { s, lane, stat: RefCell::new(None), drag: None, hover: None, wheel: Default::default(), value_key: None }
             .build(cx, |_| {})
             .width(Pixels(if main { MAIN_W } else { STRIP_W }))
             .height(Pixels(STRIP_H))
@@ -761,15 +764,15 @@ impl Strip {
         match part {
             Part::Plate if self.main() => crate::help_words::MAIN.into(),
             Part::Plate => "Track: click to select · double-click the name to rename".into(),
-            Part::Knob | Part::PanValue => PanSlider::HELP.into(),
+            Part::Knob | Part::PanValue => PanSlider::help(),
             Part::Mute => crate::help_words::MUTE.into(),
             Part::Solo => crate::help_words::solo().into(),
             Part::Clip if self.main() => VolumeFader::MAIN_CLIP_HELP.into(),
             Part::Clip => VolumeFader::CLIP_HELP.into(),
             Part::Peak if self.main() => crate::help_words::MAIN_PEAK.into(),
             Part::Peak => crate::help_words::PEAK.into(),
-            Part::Fader | Part::Readout if self.main() => VolumeFader::MAIN_HELP.into(),
-            Part::Fader | Part::Readout => self.channel().map_or_else(|| VolumeFader::HELP.into(), crate::help_words::channel_volume),
+            Part::Fader | Part::Readout if self.main() => VolumeFader::main_help(),
+            Part::Fader | Part::Readout => self.channel().map_or_else(VolumeFader::help, crate::help_words::channel_volume),
             Part::Other => String::new(),
         }
     }
@@ -843,6 +846,14 @@ impl View for Strip {
                 if !self.main() {
                     cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
                 }
+                self.value_key = match self.part_at(p) {
+                    Part::Knob | Part::PanValue => Some(true),
+                    Part::Fader | Part::Readout => Some(false),
+                    _ => None,
+                };
+                if self.value_key.is_some() {
+                    cx.focus();
+                }
                 match self.part_at(p) {
                     Part::Knob => {
                         let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan));
@@ -875,6 +886,10 @@ impl View for Strip {
                 self.drag = None;
                 cx.release();
                 cx.emit(AppEvent::GestureEnd);
+                meta.consume();
+            }
+            WindowEvent::KeyDown(code, key) if self.value_key.is_some() && super::chrome::reset_key(*code, key.as_ref(), cx.modifiers()) => {
+                super::chrome::reset_value(cx, self.lane, self.value_key == Some(true));
                 meta.consume();
             }
             WindowEvent::MouseDoubleClick(MouseButton::Left) => {

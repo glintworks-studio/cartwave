@@ -207,7 +207,7 @@ impl AppState {
                 Choice::Studio => Mode::Studio,
                 Choice::Fit => Mode::Fit { arp: false },
                 Choice::FitArp => Mode::Fit { arp: true },
-                Choice::Cancel => return self.set_status(format!("Import of {name} cancelled")),
+                Choice::Cancel => return self.set_status(format!("Import of {name} canceled")),
             }
         } else if chip == HwTarget::None {
             Mode::Studio

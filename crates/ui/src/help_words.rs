@@ -38,12 +38,30 @@ pub fn solo() -> &'static str {
     }
 }
 
-pub const VOLUME: &str = "Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter · drag or scroll · double-click the number to type";
-pub const PAN: &str = "Pan: where the track sits between the left and right speakers (C is the centre; 25L, 30R) · drag or scroll · double-click the number to type";
+/// The key that puts a pressed value back to its default (BA18; Live's
+/// "Return to Default", manual 42.6), from the shortcut table.
+fn reset_key() -> String {
+    shortcuts::label(Action::Delete)
+}
+
+pub fn volume() -> String {
+    format!("Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter \u{B7} drag or scroll \u{B7} double-click the number to type \u{B7} {}: 0 dB", reset_key())
+}
+
+pub fn pan() -> String {
+    format!("Pan: where the track sits between the left and right speakers (C is the center; 25L, 30R) \u{B7} drag or scroll \u{B7} double-click the number to type \u{B7} {}: C", reset_key())
+}
+
 /// The compact row's value boxes (BA17): the same controls, dragged along
 /// their own axis.
-pub const VOLUME_BOX: &str = "Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter \u{B7} drag up or down, or scroll \u{B7} double-click to type a value";
-pub const PAN_BOX: &str = "Pan: where the track sits between the left and right speakers (C is the centre; 25L, 30R) \u{B7} drag left or right, or scroll \u{B7} double-click to type a value";
+pub fn volume_box() -> String {
+    format!("Volume in dB (decibels): 0 dB plays the track as it is, lower is quieter \u{B7} drag up or down, or scroll \u{B7} double-click to type a value \u{B7} {}: 0 dB", reset_key())
+}
+
+pub fn pan_box() -> String {
+    format!("Pan: where the track sits between the left and right speakers (C is the center; 25L, 30R) \u{B7} drag left or right, or scroll \u{B7} double-click to type a value \u{B7} {}: C", reset_key())
+}
+
 pub const CLIP_MARK: &str = "Too-loud light: turns white when this track goes over 0 dB, the most a sound file can hold, and stays lit · click to reset";
 pub const PEAK: &str = "PEAK: the loudest this track has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
 
@@ -57,7 +75,7 @@ pub fn volume_now(track: &str, db: f32) -> String {
 pub fn pan_now(track: &str, pan: i8) -> String {
     let v = crate::state::format_pan(pan);
     match pan {
-        0 => format!("{track} pan: {v}, the centre"),
+        0 => format!("{track} pan: {v}, the center"),
         p if p < 0 => format!("{track} pan: {v}, towards the left speaker"),
         _ => format!("{track} pan: {v}, towards the right speaker"),
     }
@@ -66,7 +84,7 @@ pub fn pan_now(track: &str, pan: i8) -> String {
 /// A console track's fader: it works while you edit; the hardware export
 /// plays the channel at 0 dB (phase A spec §2, §9 answer 2; the checker's K-08).
 pub fn channel_volume(c: usize) -> String {
-    format!("Volume in dB (decibels), lower is quieter \u{B7} drag or scroll \u{B7} the hardware export plays the {} at 0 dB (unchanged); the checker flags other levels", tracks::channel_name(c))
+    format!("Volume in dB (decibels), lower is quieter \u{B7} drag, scroll or double-click to type \u{B7} the hardware export plays the {} at 0 dB; the checker flags other levels", tracks::channel_name(c))
 }
 
 // The piano roll's header (PR-65).
@@ -83,7 +101,9 @@ pub fn piano_close() -> String {
 
 // The Main track.
 pub const MAIN: &str = "Main: the whole mix, everything you hear · its fader sets the overall volume · the output device is in Settings > Audio";
-pub const MAIN_VOLUME: &str = "Main volume in dB (decibels), for the whole mix: 0 dB leaves it as it is, up to +6 dB · drag or scroll";
+pub fn main_volume() -> String {
+    format!("Main volume in dB (decibels), for the whole mix: 0 dB leaves it as it is, up to +6 dB \u{B7} drag or scroll \u{B7} {}: 0 dB", reset_key())
+}
 pub const MAIN_CLIP_MARK: &str = "Too-loud light: turns white when the whole mix goes over 0 dB, the most a sound file can hold · click to reset (PEAK too)";
 pub const MAIN_PEAK: &str = "PEAK: the loudest the whole mix has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
 
@@ -134,12 +154,13 @@ mod tests {
     /// Every fixed line and the longest generated ones.
     fn all() -> Vec<String> {
         let mut v: Vec<String> = [
-            DISPLAY_LIGHTS, DISPLAY_TIME, DISPLAY_POSITION, DISPLAY_START, DISPLAY_LENGTH, BPM, RECORD, SPECTRUM, CPU_MEM, MUTE, VOLUME, PAN, CLIP_MARK, PEAK, MAIN, MAIN_VOLUME,
+            DISPLAY_LIGHTS, DISPLAY_TIME, DISPLAY_POSITION, DISPLAY_START, DISPLAY_LENGTH, BPM, RECORD, SPECTRUM, CPU_MEM, MUTE, CLIP_MARK, PEAK, MAIN,
             MAIN_CLIP_MARK, MAIN_PEAK,
         ]
         .map(String::from)
         .to_vec();
         v.push(tap());
+        v.extend([volume(), pan(), volume_box(), pan_box(), main_volume()]);
         v.push(solo().into());
         v.extend([PIANO_GRID.into(), PIANO_LOOP.into(), piano_follow(), piano_close()]);
         v.extend((0..8).map(channel_volume));
@@ -151,9 +172,9 @@ mod tests {
 
     #[test]
     fn the_fader_says_what_db_means_and_that_the_wheel_works() {
-        let h = VolumeFader::HELP;
+        let h = VolumeFader::help();
         assert!(h.contains("decibels") && h.contains("0 dB") && h.contains("scroll"), "{h}");
-        assert!(VolumeFader::MAIN_HELP.contains("decibels") && VolumeFader::MAIN_HELP.contains("scroll"));
+        assert!(VolumeFader::main_help().contains("decibels") && VolumeFader::main_help().contains("scroll"));
         // AR-64: a console track's fader too.
         let c = channel_volume(0);
         assert!(c.contains("decibels") && c.contains("quieter") && c.contains("scroll") && c.contains("0 dB"), "{c}");
@@ -175,14 +196,14 @@ mod tests {
     fn a_changed_value_names_the_track_and_the_value() {
         assert_eq!(volume_now("Lead", -1.0), "Lead volume: \u{2212}1.0 dB");
         assert_eq!(volume_now("Main", 0.0), "Main volume: 0.0 dB");
-        assert_eq!(pan_now("Bass", 0), "Bass pan: C, the centre");
+        assert_eq!(pan_now("Bass", 0), "Bass pan: C, the center");
         assert!(pan_now("Bass", -5).contains("5L") && pan_now("Bass", -5).contains("left"));
         assert!(pan_now("Bass", 12).contains("12R") && pan_now("Bass", 12).contains("right"));
     }
 
     #[test]
     fn pan_says_left_and_right() {
-        let h = PanSlider::HELP;
+        let h = PanSlider::help();
         assert!(h.contains("left") && h.contains("right") && h.contains("scroll"), "{h}");
     }
 

@@ -266,11 +266,11 @@ fn look_and_feel(cx: &mut Context, st: &Settings) {
         choice(cx, "Left", !st.headers_right, true, set(Set::HeadersRight(false)));
         choice(cx, "Right", st.headers_right, true, set(Set::HeadersRight(true)));
     });
-    row(cx, "Colour strip", |cx| {
+    row(cx, "Color strip", |cx| {
         choice(cx, "Outside", !st.strip_by_clips, true, set(Set::StripByClips(false)));
         choice(cx, "By the clips", st.strip_by_clips, true, set(Set::StripByClips(true)));
     });
-    note(cx, "Outside puts each track's colour strip at the window's edge; by the clips puts it next to the lanes.");
+    note(cx, "Outside puts each track's color strip at the window's edge; by the clips puts it next to the lanes.");
     row(cx, "Browser", |cx| {
         choice(cx, "Left", !st.browser_right, true, set(Set::BrowserRight(false)));
         choice(cx, "Right", st.browser_right, true, set(Set::BrowserRight(true)));
@@ -296,26 +296,26 @@ fn editing(cx: &mut Context, st: &Settings) {
     });
     // Track and Clip Colors (polish §3.5; the reference's Theme & Colors,
     // Live 12 manual §2.3.2): the behaviour, with our own palette.
-    Label::new(cx, "TRACK AND CLIP COLOURS").class("section-title").class("modal-subhead");
-    row(cx, "Auto-assign track colours", |cx| {
+    Label::new(cx, "TRACK AND CLIP COLORS").class("section-title").class("modal-subhead");
+    row(cx, "Auto-assign track colors", |cx| {
         choice(cx, "On", st.auto_track_colours, true, set(Set::AutoTrackColours(true)));
         choice(cx, "Off", !st.auto_track_colours, true, set(Set::AutoTrackColours(false)));
     });
     let auto = st.auto_track_colours;
     let def = crate::file::parse_hex(&st.default_track_colour).unwrap_or(crate::theme::tokens::LANE_TRI);
-    row(cx, "Default track colour", move |cx| {
-        let why = if auto { "Used when auto-assign is off." } else { "New tracks get this colour. Click to choose another." };
+    row(cx, "Default track color", move |cx| {
+        let why = if auto { "Used when auto-assign is off." } else { "New tracks get this color. Click to choose another." };
         SwatchKey::new(cx, def, !auto).help(why);
     });
-    row(cx, "Reduced automatic colours", |cx| {
+    row(cx, "Reduced automatic colors", |cx| {
         choice(cx, "On", st.reduced_auto_colours, true, set(Set::ReducedAutoColours(true)));
         choice(cx, "Off", !st.reduced_auto_colours, true, set(Set::ReducedAutoColours(false)));
     });
-    row(cx, "New clip colour", |cx| {
-        choice(cx, "Track colour", st.new_clip_colour != "random", true, set(Set::NewClipColour("track".into())));
+    row(cx, "New clip color", |cx| {
+        choice(cx, "Track color", st.new_clip_colour != "random", true, set(Set::NewClipColour("track".into())));
         choice(cx, "Random", st.new_clip_colour == "random", true, set(Set::NewClipColour("random".into())));
     });
-    note(cx, "Automatic colours come from the palette, each as far as possible from the tracks around it. Reduced uses its middle row only. Tracks can be added from Batch 4.");
+    note(cx, "Automatic colors come from the palette, each as far as possible from the tracks around it. Reduced uses its middle row only. Tracks can be added from Batch 4.");
 }
 
 /// The default track colour's key: a swatch in the plain hairline tier;
@@ -482,7 +482,7 @@ fn filter_name(m: FilterMode) -> &'static str {
 
 /// The licences and credits shown in About (from docs/ASSETS.md).
 pub const CREDITS: &[&str] = &[
-    "Licence: MIT OR Apache-2.0.",
+    "License: MIT OR Apache-2.0.",
     "Fonts: Inter 4.001, © 2016 The Inter Project Authors, and JetBrains Mono 2.304, © 2020 The JetBrains Mono Project Authors; both SIL Open Font License 1.1, embedded unmodified.",
     "Sounds, presets, the demo songs and the built-in drum samples are this project's own work, made by the code and scripts in the repository (docs/ASSETS.md). Nothing is taken from game ROMs.",
     "\"2A03\", \"VRC6\", \"NES\" and \"Famicom\" name the hardware this app emulates.",

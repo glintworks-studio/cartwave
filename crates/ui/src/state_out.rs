@@ -180,6 +180,8 @@ pub struct ArrangementView {
     /// Each track row's top in lane space (logical px from the first row's
     /// top, before the vertical scroll), and the bottom of the last.
     pub track_tops: Vec<f32>,
+    /// Each track's volume and pan as its row shows them ("+2.0 dB", "12L").
+    pub track_values: Vec<[String; 2]>,
     /// The first [`MAX_LISTED`] clips: [id, track, start tick, length].
     pub clips: Vec<[u32; 4]>,
     pub ticks_per_bar: u32,

@@ -8,13 +8,13 @@ use crate::theme::tokens::Rgba;
 
 /// The collections: (name, colour). Never the toggle lime.
 pub const COLLECTIONS: [(&str, Rgba); 7] = [
-    ("Favourites", Rgba::hex(0xE39A4C)),
+    ("Favorites", Rgba::hex(0xE39A4C)),
     ("Red", Rgba::hex(0xD9574F)),
     ("Yellow", Rgba::hex(0xD9B44A)),
     ("Green", Rgba::hex(0x5FAE6E)),
     ("Blue", Rgba::hex(0x4FA8E0)),
     ("Purple", Rgba::hex(0x9C7FE0)),
-    ("Grey", Rgba::hex(0x9A9A9A)),
+    ("Gray", Rgba::hex(0x9A9A9A)),
 ];
 
 /// An item's stable key (its name; a sample's slot).

@@ -90,7 +90,7 @@ fn place_menu(under: Under, f: &Facts) -> Vec<MenuItem> {
             MenuItem::cmd(A::Split).off_if(!f.marker_in, "Click inside the clip where it should split (that puts the insert marker there)."),
             MenuItem::cmd(A::Consolidate).off_if(!f.multi, WHY_ONE_CLIP),
             MenuItem::cmd(A::Rename).off_if(f.sel != 1, "Rename works on one clip at a time."),
-            MenuItem::new(MenuAction::Sub(SubMenu::ClipColor), "Colour"),
+            MenuItem::new(MenuAction::Sub(SubMenu::ClipColor), "Color"),
             MenuItem::sep(),
             MenuItem::new(MenuAction::LoopClips, "Loop Clip").key(shortcuts::label(A::LoopSelection)),
             MenuItem::sep(),
@@ -661,9 +661,7 @@ impl AppState {
                 RenameSpec { target, x: x0, y: row.y / s + RENAME_INSET, w: (x1 - x0).clamp(RENAME_MIN_W, RENAME_MAX_W), text: name }
             }
             // The mixer (Batch 4b §7): the field opens over the strip's value.
-            RenameTarget::Volume(lane) | RenameTarget::Pan(lane) | RenameTarget::Track(lane)
-                if self.s.view_mixer.get_untracked() && (matches!(target, RenameTarget::Track(_)) || !self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.locked()))) =>
-            {
+            RenameTarget::Volume(lane) | RenameTarget::Pan(lane) | RenameTarget::Track(lane) if self.s.view_mixer.get_untracked() => {
                 use crate::views::mixer::{field_rect, Field};
                 let what = match target {
                     RenameTarget::Volume(_) => Field::Volume,
@@ -695,11 +693,8 @@ impl AppState {
                 let x = if l.mirrored() { l.name_x() - RENAME_INSET } else { l.number_x() - (crate::views::header_layout::NUMBER_X - RENAME_TRACK_X) };
                 RenameSpec { target, x: row.x / s + x, y: row.y / s + RENAME_INSET, w: RENAME_TRACK_W, text: name }
             }
-            // A locked track's fader and pan don't take typed values (§5.3).
-            RenameTarget::Volume(lane) | RenameTarget::Pan(lane) if self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.locked())) => {
-                let help = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.channel)).map(crate::tracks::channel_help).unwrap_or_default();
-                return self.set_status(help);
-            }
+            // A console track's values type as they drag (BA18; B4A's lock is
+            // gone since phase A: every track's fader and pan work).
             RenameTarget::Volume(lane) | RenameTarget::Pan(lane) => {
                 let Some(row) = crate::views::browser::lane_row(lane) else { return };
                 let s = self.scale;
@@ -851,7 +846,7 @@ impl AppState {
                 let (n, locked) = self.s.arrangement.with_untracked(|a| (a.lanes.len(), a.lanes.get(lane).is_some_and(|l| l.locked())));
                 let mut v = vec![
                     MenuItem::new(MenuAction::RenameTrack(lane), "Rename").key(shortcuts::label(A::Rename)),
-                    MenuItem::new(MenuAction::Sub(SubMenu::TrackColor(lane)), "Colour"),
+                    MenuItem::new(MenuAction::Sub(SubMenu::TrackColor(lane)), "Color"),
                     MenuItem::sep(),
                     MenuItem::new(MenuAction::Sub(SubMenu::InsertTrack), "Insert Track"),
                     MenuItem::new(MenuAction::DuplicateTrack(lane), "Duplicate Track"),
@@ -984,7 +979,7 @@ impl AppState {
             // selected clip or track.
             SubMenu::ClipColor => {
                 let cur = self.s.arrangement.with_untracked(|a| a.first_selected().and_then(|c| c.color).map(state::rgb_hex));
-                let mut v = vec![MenuItem::new(MenuAction::ClipColor(None), "Track Colour").checked(cur.is_none())];
+                let mut v = vec![MenuItem::new(MenuAction::ClipColor(None), "Track Color").checked(cur.is_none())];
                 v.extend(colour_grid(cur, |c| MenuAction::ClipColor(Some(c))));
                 v
             }
@@ -1429,7 +1424,7 @@ mod lane_time_menu_tests {
     use super::*;
 
     const CLIP: [&str; 16] = [
-        "Cut", "Copy", "Paste", "Duplicate", "Delete", "", "Split", "Consolidate", "Rename", "Colour", "", "Loop Clip", "",
+        "Cut", "Copy", "Paste", "Duplicate", "Delete", "", "Split", "Consolidate", "Rename", "Color", "", "Loop Clip", "",
         "Make Instrument Unique", "Use Track Instrument", "Save Instrument as Preset",
     ];
     const EMPTY: [&str; 7] = ["Paste", "Insert MIDI Clip", "Loop Selection", "Insert Silence", "Delete Time", "", "Grid (1/16)"];

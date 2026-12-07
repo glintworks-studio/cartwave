@@ -126,7 +126,7 @@ pub struct Control {
     pub cancel: AtomicBool,
 }
 
-pub const CANCELLED: &str = "Export cancelled.";
+pub const CANCELLED: &str = "Export canceled.";
 
 /// Which tracks a render plays: `mask` (bit per console lane type: a
 /// track is in when its lane's bit is set; 0 = the project's own mute and
@@ -287,7 +287,7 @@ pub fn loudness_gain_ch(mix: &[f32], rate: u32, channels: u16, l: Loudness) -> R
         Loudness::Peak { dbfs } => {
             let peak = mix.iter().fold(0f32, |a, v| a.max(v.abs())).max(1e-9);
             let g = 10f64.powf(dbfs / 20.0) as f32 / peak;
-            Ok((g, format!("peak normalised to {dbfs:.1} dBFS (gain {:+.2} dB)", 20.0 * (g as f64).log10())))
+            Ok((g, format!("peak normalized to {dbfs:.1} dBFS (gain {:+.2} dB)", 20.0 * (g as f64).log10())))
         }
         Loudness::Lufs { lufs, ceiling_dbtp } => {
             let (l0, tp0, _) = measure_ch(mix, rate, channels)?;
