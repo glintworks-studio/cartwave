@@ -6,6 +6,11 @@
 //! `--render-demo DIR [SECONDS]` renders the demo arrangement offline through
 //! the chip engine (no audio device, no window) into `DIR/demo_excerpt_*.wav`
 //! (NES filter, Famicom filter and raw), for the listening pack.
+//!
+//! `--help`, `--version` and any unknown flag print text and exit before
+//! anything else happens (`cli.rs`).
+
+mod cli;
 
 use vizia::prelude::*;
 
@@ -19,23 +24,6 @@ static ALLOC: engine::alloc_check::CheckingAllocator = engine::alloc_check::Chec
 /// minimum made it; the polish pass lowered the minimum (lanes scroll) but
 /// keeps the start size.
 const DEFAULT_SIZE: (u32, u32) = (1440, 920);
-
-fn arg_after(flag: &str) -> Option<Vec<String>> {
-    let args: Vec<String> = std::env::args().collect();
-    args.iter()
-        .position(|a| a == flag)
-        .map(|i| args[i + 1..].to_vec())
-}
-
-fn parse_size() -> (u32, u32) {
-    arg_after("--size")
-        .and_then(|a| a.first().cloned())
-        .and_then(|s| {
-            let (w, h) = s.split_once('x')?;
-            Some((w.parse().ok()?, h.parse().ok()?))
-        })
-        .unwrap_or(DEFAULT_SIZE)
-}
 
 fn write_wav(path: &std::path::Path, x: &[f32], sr: u32) -> std::io::Result<()> {
     use std::io::Write;
@@ -117,14 +105,29 @@ fn no_window_tabbing() {
 }
 
 fn main() -> Result<(), ApplicationError> {
-    if let Some(a) = arg_after("--render-demo") {
-        let dir = a.first().map(String::as_str).unwrap_or("docs/audio");
-        let secs = a.get(1).and_then(|s| s.parse().ok()).unwrap_or(25.6);
-        render_demo(dir, secs);
-        return Ok(());
-    }
+    // Arguments that aren't Unicode can only be files (opened by the app).
+    let args: Vec<String> = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).collect();
+    let size = match cli::parse(&args) {
+        cli::Cli::Help => {
+            print!("{}", cli::usage());
+            return Ok(());
+        }
+        cli::Cli::Version => {
+            print!("{}", cli::version());
+            return Ok(());
+        }
+        cli::Cli::Error(m) => {
+            eprint!("cartwave: {m}\n\n{}", cli::usage());
+            std::process::exit(cli::USAGE_ERROR);
+        }
+        cli::Cli::RenderDemo { dir, secs } => {
+            render_demo(&dir, secs);
+            return Ok(());
+        }
+        cli::Cli::Run { size } => size,
+    };
     // winit only applies the minimum to user resizes, so clamp the start size too.
-    let (w, h) = parse_size();
+    let (w, h) = size.unwrap_or(DEFAULT_SIZE);
     // Linux: the in-window menu bar adds its height, so the content keeps its size.
     let bar = ui::menubar::height() as u32;
     let size = (w.max(ui::MIN_WINDOW_SIZE.0), h.max(ui::MIN_WINDOW_SIZE.1) + bar);

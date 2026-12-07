@@ -93,7 +93,20 @@ commits, no conflicts). On `main`: 153 tests pass, golden render included; `main
 - **Title:** `*name — Cartwave`, or `Untitled` when the project has no file.
 - **Recovery after an unsaved quit** (Settings > Files, on by default). Don't Save on quit writes
   the work to `recovery.cartwave` (`recovery.chipdaw` before the rename) and marks the session as `unsaved-quit`. The next start offers it
-  with "Unsaved changes from your last session" (`file::LastSession`, unit-tested).
+  with "You quit without saving. Restore the song you were working on?" (`file::LastSession`,
+  unit-tested).
+- **Crash recovery** (BA22). While there is unsaved work it is autosaved to `recovery.cartwave` in
+  the data folder: at once on a structural change (a track or clip added, deleted, moved or
+  resized) and on the first unsaved change, the rest at the autosave interval. `recovery.txt`
+  beside it says whether that work is still unsaved and which file it came from; the project file
+  is the usual save (the format is unchanged). A clean quit removes both and `session.lock`. After
+  a crash or a kill the next start asks "Cartwave closed unexpectedly. Restore the song you were
+  working on?" with RESTORE / DON'T RESTORE: Restore opens the work unsaved, under its own file
+  name (Save writes there; a song never saved stays Untitled); Don't Restore keeps it aside as
+  `recovery-declined.cartwave` (the last one only). The proof: `docs/qa/tools/crash_restore.py`.
+- **Command line:** `cartwave --help` / `--version` print text and exit; an unknown flag prints an
+  error and the usage and exits with 2. None of them opens a window or touches audio or the data
+  folder (`crates/app/src/cli.rs`).
 
 ### F-02 Debug keys only in dev mode (AT-02)
 - `dev::enabled()` is true in a debug build or with `CARTWAVE_DEV=1`. F3–F7 and every test hook

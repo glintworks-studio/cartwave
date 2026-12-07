@@ -378,6 +378,11 @@ pub struct AppState {
     clipboard: Vec<Note>,
     recovery: Option<Recovery>,
     last_autosave: Instant,
+    /// The song's structure at the last tick ([`structure_key`]): a change
+    /// autosaves at once (BA22).
+    structure: u64,
+    /// What the recovery note last said: `Some(true)` unsaved work.
+    noted_unsaved: Option<bool>,
     /// Compares the extras and the shown lanes, as `saved` does (the lanes
     /// are in the file, outside undo and the extras).
     autosave: autosave::Autosave<(Extras, std::collections::BTreeMap<automation::AutoOwner, Vec<String>>)>,
@@ -1353,19 +1358,27 @@ impl Model for AppState {
             AppEvent::PasteNotes => self.paste_notes(),
             AppEvent::RecoverAccept => {
                 self.s.recovery_offer.set(false);
-                if let Some(path) = self.recovery.as_ref().map(|r| r.file()) {
+                if let Some((path, origin)) = self.recovery.as_ref().map(|r| (r.file(), r.origin())) {
                     match file::load(&path) {
                         Ok(p) => {
                             self.load_project(p);
+                            // The song keeps its own file (Save writes there);
+                            // a song never saved stays untitled.
+                            self.s.file_path.set(origin.map(|o| o.display().to_string()).unwrap_or_default());
                             // Recovered work isn't saved anywhere yet.
                             self.mark_unsaved();
-                            self.set_status("Recovered the last session (unsaved: use Save)".into());
+                            self.set_status("Restored the song you were working on. It isn't saved yet: use Save".into());
                         }
                         Err(e) => self.set_status(e),
                     }
                 }
             }
-            AppEvent::RecoverDiscard => self.s.recovery_offer.set(false),
+            AppEvent::RecoverDiscard => {
+                self.s.recovery_offer.set(false);
+                if let Some(r) = self.recovery.as_ref() {
+                    r.decline();
+                }
+            }
         });
 
         event.map(|we, meta| {
@@ -2929,6 +2942,8 @@ pub fn build_ui(cx: &mut Context) {
         clipboard: Vec::new(),
         recovery: Recovery::new(),
         last_autosave: Instant::now(),
+        structure: 0,
+        noted_unsaved: None,
         autosave: Default::default(),
         status_until: None,
         loop_end_saved: (32 * TICKS_PER_BAR) as f64,
@@ -2986,11 +3001,11 @@ pub fn build_ui(cx: &mut Context) {
     };
     match state.recovery.as_ref().and_then(|r| r.start_session()) {
         Some(file::LastSession::Crashed) => {
-            state.s.recovery_msg.set("Last session didn't close cleanly");
+            state.s.recovery_msg.set(RESTORE_AFTER_CRASH);
             state.s.recovery_offer.set(true);
         }
         Some(file::LastSession::UnsavedQuit) => {
-            state.s.recovery_msg.set("Unsaved changes from your last session");
+            state.s.recovery_msg.set(RESTORE_AFTER_UNSAVED_QUIT);
             state.s.recovery_offer.set(true);
         }
         None => {}
@@ -3264,8 +3279,14 @@ const NOTICE_MARGIN: f32 = 16.0;
 const STATUS_SECS: u64 = 8;
 const REPORT_SECS: u64 = 30;
 
-/// Width of the recovery prompt's keys (logical px).
+/// Widths of the recovery prompt's keys (logical px).
 const NOTICE_KEY_W: f32 = 64.0;
+const NOTICE_WIDE_KEY_W: f32 = 96.0;
+
+/// The restore offer after a crash or a kill (BA22), and after a quit with
+/// Don't Save while "Offer recovery after an unsaved quit" is on.
+pub const RESTORE_AFTER_CRASH: &str = "Cartwave closed unexpectedly. Restore the song you were working on?";
+pub const RESTORE_AFTER_UNSAVED_QUIT: &str = "You quit without saving. Restore the song you were working on?";
 
 /// Messages of varying length (save status, audio device problems, the crash
 /// recovery prompt) float in a capsule under the transport instead of living
@@ -3293,11 +3314,13 @@ fn notice(cx: &mut Context, s: Signals) {
             Binding::new(cx, s.recovery_offer, move |cx| {
                 if s.recovery_offer.get() {
                     Label::new(cx, s.recovery_msg).class("notice-text");
-                    Key::new(cx, s, "RECOVER", KeyAction::Recover)
+                    Key::new(cx, s, "RESTORE", KeyAction::Recover)
+                        .id("restore-key")
                         .width(Pixels(NOTICE_KEY_W))
                         .height(Pixels(theme::tokens::KEY_SIZE));
-                    Key::new(cx, s, "DISCARD", KeyAction::Discard)
-                        .width(Pixels(NOTICE_KEY_W))
+                    Key::new(cx, s, "DON'T RESTORE", KeyAction::Discard)
+                        .id("dont-restore-key")
+                        .width(Pixels(NOTICE_WIDE_KEY_W))
                         .height(Pixels(theme::tokens::KEY_SIZE));
                 }
             });
@@ -3372,6 +3395,24 @@ fn top_bar(cx: &mut Context, s: Signals) {
     .class("topbar");
 }
 
+
+/// The song's structure: its tracks (in order) and each clip's track, start
+/// and length. A change to it (a track or clip added, deleted or moved;
+/// a clip resized) is a structural change, autosaved at once (BA22); notes
+/// and settings inside a clip or track are not.
+fn structure_key(d: &Doc, tracks: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tracks.hash(&mut h);
+    for l in &d.lanes {
+        l.id.hash(&mut h);
+    }
+    d.clips.len().hash(&mut h);
+    for c in &d.clips {
+        (c.id, c.lane, c.start_ticks, c.len_ticks).hash(&mut h);
+    }
+    h.finish()
+}
 
 /// The Clip section's line under its name: how to rename the clip, or with
 /// no clip selected only how to select one (BA19).
@@ -4523,15 +4564,44 @@ impl AppState {
             Some(ms) => Duration::from_millis(ms),
             None => Duration::from_secs(self.settings.autosave_secs as u64),
         };
-        if self.settings.autosave_secs > 0 && now - self.last_autosave >= every && !self.s.recovery_offer.get_untracked() {
+        // While a restore is on offer the recovery file and its note are
+        // the last session's: left alone until answered.
+        if self.settings.autosave_secs == 0 || self.s.recovery_offer.get_untracked() {
+            return;
+        }
+        let dirty = self.s.dirty.get_untracked();
+        if !dirty && self.noted_unsaved != Some(false) {
+            // Saved (or undone back to the saved song): nothing to restore.
+            if let Some(r) = self.recovery.as_ref() {
+                r.note(false, "");
+            }
+            self.noted_unsaved = Some(false);
+        }
+        let structure = self.s.arrangement.with_untracked(|a| structure_key(self.history.current(), a.lanes.len()));
+        let structural = structure != self.structure;
+        // A structural change (a track or clip added, deleted or moved), and
+        // the first unsaved change, are written at once; the rest at the
+        // interval.
+        let now_due = structural || (dirty && self.noted_unsaved != Some(true));
+        if now_due || now - self.last_autosave >= every {
             self.last_autosave = now;
             // The same parts `update_dirty` compares (B6), but `hides`:
             // not in the file, so the recovery file can't differ by it.
             let shown = self.s.arrangement.with_untracked(saved::shown_in_file);
             let (d, x, path) = (self.doc(), (self.extras(), shown), self.recovery.as_ref().map(|r| r.file()));
             let mut autosave = std::mem::take(&mut self.autosave);
-            autosave.due(d, x, path, || self.project());
+            let done = autosave.due(d, x, path, || self.project());
             self.autosave = autosave;
+            if done != autosave::Due::Busy {
+                // Retried next tick while a write is still in progress.
+                self.structure = structure;
+            }
+            if dirty && done != autosave::Due::Busy {
+                if let Some(r) = self.recovery.as_ref() {
+                    r.note(true, &self.s.file_path.get_untracked());
+                }
+                self.noted_unsaved = Some(true);
+            }
         }
     }
 
@@ -4755,9 +4825,9 @@ impl AppState {
             return;
         }
         if discarded && self.settings.offer_recovery {
-            r.end_session_unsaved(&self.project());
+            r.end_session_unsaved(&self.project(), &self.s.file_path.get_untracked());
         } else {
-            r.end_session(&self.project());
+            r.end_session();
         }
     }
 
@@ -5502,9 +5572,17 @@ impl AppState {
             }
         }
         // Controls found by their id (a lookup, not a walk); the piano
-        // roll's header only while it shows.
+        // roll's header only while it shows, the restore keys only while
+        // the offer does.
+        let mut ids: Vec<&'static str> = Vec::new();
         if self.s.piano_open.get_untracked() {
-            for name in so::ID_REGIONS {
+            ids.extend(so::ID_REGIONS);
+        }
+        if self.s.recovery_offer.get_untracked() {
+            ids.extend(so::RESTORE_REGIONS);
+        }
+        {
+            for name in ids {
                 if let Some(e) = cx.resolve_entity_identifier(name) {
                     let b = cx.cache.get_bounds(e);
                     if b.w > 0.0 && b.h > 0.0 {
@@ -5664,6 +5742,7 @@ impl AppState {
                 },
                 status: self.s.status.get_untracked(),
                 guide: self.s.guide.get_untracked(),
+                recovery: if self.s.recovery_offer.get_untracked() { self.s.recovery_msg.get_untracked().to_string() } else { String::new() },
                 clip_panel: (!self.s.piano_open.get_untracked() && !(self.s.view_mixer.get_untracked() && !self.s.mixer_detail.get_untracked()) && self.s.inspector.get_untracked()).then(|| {
                     let name = a.first_selected().map(|c| c.name.clone()).unwrap_or_default();
                     so::ClipPanel { hint: clip_hint(a.first_selected().is_some()), buttons: a.first_selected().is_some(), name }

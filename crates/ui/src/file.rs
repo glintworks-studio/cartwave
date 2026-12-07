@@ -1601,9 +1601,15 @@ pub fn confirm_dir(new: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Autosave every 2 minutes (and on quit) to `recovery.cartwave`. A session
-/// marker (`session.lock`) exists while the app runs and is removed on a clean
-/// quit; finding it at start means the last session didn't close cleanly.
+/// Crash recovery (BA22). While there is unsaved work, the app autosaves it to
+/// `recovery.cartwave` in the data folder (never beside the user's file), at
+/// the autosave interval and at once after a structural change. A small note
+/// beside it, `recovery.txt`, says whether that work was still unsaved and
+/// which file it came from: the project file itself is written by the usual
+/// save code and its format doesn't change. A session marker (`session.lock`)
+/// exists while the app runs and is removed on a clean quit, with the
+/// recovery file; finding the marker at start means the last session didn't
+/// close cleanly.
 pub struct Recovery {
     dir: PathBuf,
 }
@@ -1612,6 +1618,11 @@ pub const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_sec
 
 /// The session marker's content after an unsaved quit (else the process id).
 const UNSAVED_QUIT: &str = "unsaved-quit";
+
+/// The note's first line while the recovery file holds unsaved work.
+const NOTE_UNSAVED: &str = "unsaved";
+/// The note's first line once the work was saved (nothing to offer).
+const NOTE_SAVED: &str = "saved";
 
 /// Why the recovery file is offered at start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1623,6 +1634,11 @@ pub enum LastSession {
 impl Recovery {
     pub fn new() -> Option<Self> {
         let dir = data_dir()?;
+        Self::in_dir(dir)
+    }
+
+    /// The recovery in a given folder (created if needed).
+    pub fn in_dir(dir: PathBuf) -> Option<Self> {
         std::fs::create_dir_all(&dir).ok()?;
         let r = Self { dir };
         r.adopt_legacy_file();
@@ -1631,6 +1647,18 @@ impl Recovery {
 
     pub fn file(&self) -> PathBuf {
         self.dir.join(format!("recovery.{EXTENSION}"))
+    }
+
+    /// The note beside the recovery file: `unsaved` or `saved`, then the
+    /// project's own file (empty for a song never saved).
+    pub fn note_file(&self) -> PathBuf {
+        self.dir.join("recovery.txt")
+    }
+
+    /// Where a declined recovery is kept (the last one only), so the work
+    /// isn't lost to a wrong click: it opens like any project.
+    pub fn declined_file(&self) -> PathBuf {
+        self.dir.join(format!("recovery-declined.{EXTENSION}"))
     }
 
     /// A recovery file a pre-rename build left in this folder (an explicit
@@ -1646,23 +1674,45 @@ impl Recovery {
         self.dir.join("session.lock")
     }
 
-    /// Call at start: whether the previous session left a recovery file to
+    /// Whether the note says the recovery file's work was saved since (no
+    /// note: a file from before the note existed, offered as it was).
+    fn noted_saved(&self) -> bool {
+        std::fs::read_to_string(self.note_file()).is_ok_and(|t| t.lines().next().map(str::trim) == Some(NOTE_SAVED))
+    }
+
+    /// Call at start: whether the previous session left unsaved work to
     /// offer (it crashed, or quit with Don't Save while "Offer recovery after
     /// an unsaved quit" was on), then marks this session as running.
     pub fn start_session(&self) -> Option<LastSession> {
         let marker = std::fs::read_to_string(self.marker()).ok();
         let offer = match marker {
-            Some(m) if self.file().exists() => Some(if m.trim() == UNSAVED_QUIT { LastSession::UnsavedQuit } else { LastSession::Crashed }),
+            Some(m) if self.file().exists() && !self.noted_saved() => Some(if m.trim() == UNSAVED_QUIT { LastSession::UnsavedQuit } else { LastSession::Crashed }),
             _ => None,
         };
         let _ = std::fs::write(self.marker(), std::process::id().to_string());
         offer
     }
 
+    /// The project's own file the recovered work came from (`None`: a song
+    /// never saved, or no note).
+    pub fn origin(&self) -> Option<PathBuf> {
+        let t = std::fs::read_to_string(self.note_file()).ok()?;
+        let path = t.lines().nth(1)?.trim_end_matches(['\r', '\n']);
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+
+    /// Writes the note: whether the recovery file's work is unsaved, and the
+    /// project's own file ("" for none).
+    pub fn note(&self, unsaved: bool, origin: &str) {
+        let state = if unsaved { NOTE_UNSAVED } else { NOTE_SAVED };
+        let _ = std::fs::write(self.note_file(), format!("{state}\n{origin}\n"));
+    }
+
     /// Quit with Don't Save, recovery offered: save the unsaved work to the
     /// recovery file and leave a marker that says so.
-    pub fn end_session_unsaved(&self, p: &Project) {
+    pub fn end_session_unsaved(&self, p: &Project, origin: &str) {
         if self.autosave(p).is_ok() {
+            self.note(true, origin);
             let _ = std::fs::write(self.marker(), UNSAVED_QUIT);
         } else {
             let _ = std::fs::remove_file(self.marker());
@@ -1673,9 +1723,21 @@ impl Recovery {
         save(p, &self.file())
     }
 
-    /// Clean quit: save once more and remove the marker.
-    pub fn end_session(&self, p: &Project) {
-        let _ = self.autosave(p);
+    /// The person said Don't Restore: the work moves aside to
+    /// [`Self::declined_file`] (replacing an older one), and nothing is
+    /// offered again.
+    pub fn decline(&self) {
+        if self.file().exists() {
+            let _ = std::fs::remove_file(self.declined_file());
+            let _ = std::fs::rename(self.file(), self.declined_file());
+        }
+        let _ = std::fs::remove_file(self.note_file());
+    }
+
+    /// Clean quit: the recovery file, its note and the marker go.
+    pub fn end_session(&self) {
+        let _ = std::fs::remove_file(self.file());
+        let _ = std::fs::remove_file(self.note_file());
         let _ = std::fs::remove_file(self.marker());
     }
 }
@@ -1989,12 +2051,77 @@ mod tests {
         r.autosave(&Project::new_empty()).unwrap();
         // Simulated crash: the marker is still there.
         assert_eq!(r.start_session(), Some(LastSession::Crashed));
-        r.end_session(&Project::new_empty());
+        r.end_session();
         assert!(r.start_session().is_none(), "clean quit");
         // Quit with Don't Save, recovery offered: offered next time, as such.
-        r.end_session_unsaved(&Project::new_empty());
+        r.end_session_unsaved(&Project::new_empty(), "");
         assert_eq!(r.start_session(), Some(LastSession::UnsavedQuit));
-        r.end_session(&Project::new_empty());
+        r.end_session();
+        assert!(r.start_session().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_clean_quit_removes_the_recovery_file_and_its_note() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        assert!(r.start_session().is_none());
+        r.autosave(&sample_project()).unwrap();
+        r.note(true, "");
+        r.end_session();
+        assert!(!r.file().exists() && !r.note_file().exists(), "nothing left in the data folder");
+        assert!(r.start_session().is_none(), "nothing offered after a clean quit");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn work_saved_since_the_autosave_is_not_offered() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        r.start_session();
+        r.autosave(&sample_project()).unwrap();
+        r.note(true, "");
+        // Saved, then a crash: the recovery file only repeats the saved file.
+        r.note(false, "");
+        assert!(r.start_session().is_none(), "saved work: no offer");
+        // Unsaved again, then a crash: offered.
+        r.note(true, "");
+        assert_eq!(r.start_session(), Some(LastSession::Crashed));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_note_keeps_the_project_file_the_work_came_from() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        assert_eq!(r.origin(), None, "no note");
+        let song = dir.join("My Song (2).cartwave");
+        r.note(true, &song.to_string_lossy());
+        assert_eq!(r.origin(), Some(song));
+        r.note(true, "");
+        assert_eq!(r.origin(), None, "a song never saved has no file");
+        // The project file itself is the usual save: it loads as any project.
+        r.autosave(&sample_project()).unwrap();
+        assert_eq!(to_string(&load(&r.file()).unwrap()), to_string(&sample_project()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn declining_moves_the_work_aside_and_offers_nothing() {
+        let dir = std::env::temp_dir().join(format!("cartwave-rec-decline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = Recovery::in_dir(dir.clone()).unwrap();
+        r.start_session();
+        r.autosave(&sample_project()).unwrap();
+        r.note(true, "");
+        assert_eq!(r.start_session(), Some(LastSession::Crashed));
+        r.decline();
+        assert!(!r.file().exists() && !r.note_file().exists());
+        assert_eq!(to_string(&load(&r.declined_file()).unwrap()), to_string(&sample_project()), "the declined work is kept aside");
+        // This session then crashes without new work: nothing to offer.
         assert!(r.start_session().is_none());
         let _ = std::fs::remove_dir_all(dir);
     }

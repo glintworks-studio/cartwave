@@ -291,7 +291,7 @@ fn files_crash_recovery_round_trip() {
     assert_eq!(r2.start_session(), Some(file::LastSession::Crashed));
     let back = file::load(&r2.file()).unwrap();
     assert_eq!(file::to_string(&back), file::to_string(&p));
-    r2.end_session(&back);
+    r2.end_session();
     assert!(file::Recovery::new().unwrap().start_session().is_none(), "clean quit: no prompt");
     std::env::remove_var("CARTWAVE_DATA_DIR");
     let _ = std::fs::remove_dir_all(&dir);

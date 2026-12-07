@@ -28,6 +28,9 @@ pub const VERSION: u32 = 1;
 /// Controls listed by their id (`.id(..)`), while the piano roll shows.
 pub const ID_REGIONS: [&str; 6] = ["piano-draw", "piano-grid", "piano-follow", "piano-loop", "piano-readout", "piano-close"];
 
+/// The restore offer's keys, listed by their id while the offer shows (BA22).
+pub const RESTORE_REGIONS: [&str; 2] = ["restore-key", "dont-restore-key"];
+
 /// The named views whose rectangles the snapshot lists (their `element`
 /// names); the hovered and focused element are found among them.
 pub const REGIONS: [&str; 23] = [
@@ -81,6 +84,8 @@ pub struct Snapshot {
     pub status: String,
     /// The getting-started guide shows.
     pub guide: bool,
+    /// The restore offer's question while it shows ("" otherwise; BA22).
+    pub recovery: String,
     /// The Device view's Clip section, while it shows (BA19): the clip's
     /// name ("" with none), the line under it, and whether its buttons show.
     pub clip_panel: Option<ClipPanel>,

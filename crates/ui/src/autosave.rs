@@ -10,6 +10,17 @@ use crate::history::Doc;
 
 type Writing = JoinHandle<Result<(), String>>;
 
+/// What [`Autosave::due`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Due {
+    /// A write of the given document began.
+    Began,
+    /// The recovery file has that document already.
+    Current,
+    /// Nothing: a write is still in progress (or there is no file to write).
+    Busy,
+}
+
 /// `X`: the project's fields outside undo (mute, solo, Main gain, filter,
 /// format …, the lanes each track shows), compared with the document (B6).
 pub(crate) struct Autosave<X> {
@@ -31,9 +42,9 @@ impl<X: PartialEq> Autosave<X> {
     /// on a thread, unless the recovery file has them already. A write that
     /// failed left the file as it was, so they are tried again here. A write
     /// still in progress is left to end (two would share the temporary file).
-    pub(crate) fn due(&mut self, d: Doc, x: X, path: Option<PathBuf>, project: impl FnOnce() -> Project) {
+    pub(crate) fn due(&mut self, d: Doc, x: X, path: Option<PathBuf>, project: impl FnOnce() -> Project) -> Due {
         if self.writing.as_ref().is_some_and(|(_, w)| !w.is_finished()) {
-            return;
+            return Due::Busy;
         }
         if let Some((doc, w)) = self.writing.take() {
             // A write that panicked failed too.
@@ -42,12 +53,13 @@ impl<X: PartialEq> Autosave<X> {
             }
         }
         if self.written.as_ref().is_some_and(|(w, wx)| w.same_as(&d) && *wx == x) {
-            return;
+            return Due::Current;
         }
-        let Some(path) = path else { return };
+        let Some(path) = path else { return Due::Busy };
         // Serialising a big song takes milliseconds: off the UI thread.
         let p = project();
         self.begin((d, x), move || file::save(&p, &path));
+        Due::Began
     }
 
     /// Starts the write of `d`.
