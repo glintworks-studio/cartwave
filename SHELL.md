@@ -103,12 +103,17 @@ commits, no conflicts). On `main`: 153 tests pass, golden render included; `main
   a crash or a kill the next start asks "Cartwave closed unexpectedly. Restore the song you were
   working on?" in a **dialog at launch** (Run 16 §3.2; `views/restore.rs`): **Restore** is the
   white default button (Enter), **Don't Restore** beside it; Tab / Shift+Tab and Space as in every
-  dialog; no Cancel, so Esc and a click on the dimmed window do nothing. While it is open the status
+  dialog; Esc is Don't Restore (owner, Run 17); a click on the dimmed window does nothing. While it is open the status
   line says what is asked, never "Saved". Restore opens the work unsaved, under its own file name
   (Save writes there; a song never saved stays Untitled); Don't Restore keeps it aside as
   `recovery-declined.cartwave` (the last one only). **The copy is kept until the person chooses**
   (Restore then a save, Don't Restore): a crash or a quit with the dialog still open offers it
-  again at the next start, for the same reason (`file::on_close`, unit-tested). The proof:
+  again at the next start, for the same reason (`file::on_close`, unit-tested). **A second
+  Cartwave** started while one runs on the same data folder sees that the marker is a live session,
+  not a crash: a running Cartwave holds an OS lock on `session.running` for its whole life (the OS
+  drops it however the process ends), so the second one offers nothing and leaves the first one's
+  copy, note and marker alone (it runs without crash recovery of its own); a marker whose lock is
+  free is a crash, as before (`file::Recovery::claim`, tested with a stand-in process). The proof:
   `docs/qa/tools/crash_restore.py`.
 - **Command line:** `cartwave --help` / `--version` print text and exit; an unknown flag prints an
   error and the usage and exits with 2. None of them opens a window or touches audio or the data

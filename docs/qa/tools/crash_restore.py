@@ -16,7 +16,8 @@ drives it with real input (XTEST), and stops or kills only the process it starte
 3. Don't Restore: the same crash, then a real click on Don't Restore: the song isn't restored, the recovery copy and
    its note are gone (the work kept aside as recovery-declined.cartwave), the song's own file is untouched, and a
    crash after that offers nothing.
-4. The dialog left open: Esc and a click on the dimmed window answer nothing; the app is killed with the dialog open:
+   Then Esc (the owner, Run 17): the same crash, Esc is Don't Restore, with the same results.
+4. The dialog left open: a click on the dimmed window answers nothing; the app is killed with the dialog open:
    the copy is untouched and offered again; the window is closed (what a window manager sends for its close button)
    with the dialog open: the copy is kept and offered again; then Restore brings the song back.
 
@@ -263,6 +264,25 @@ def main():
     finally:
         app.stop()
 
+    # 3b. Esc is Don't Restore (the owner, Run 17).
+    app = basics.App(a.app, out, name="esc")
+    try:
+        n0, n1, snap = crash_after_edit(app, "esc")
+        app.start(keep_data=True)
+        s = app.wait(lambda s: s["recovery"], 5) or app.state()
+        check("esc: the dialog shows", dialog_of(s) == DIALOG, f"{dialog_of(s)}")
+        app.x.key("Escape", 0.3)
+        s = app.wait(lambda s: not s["recovery"], 3) or app.settle()
+        s = app.settle()
+        check("esc: Esc closes the dialog", not s["recovery"] and not s.get("dialog"), f"dialog {s.get('dialog')}")
+        check("esc: the song isn't restored", s["project"]["tracks"] != n1 and s["project"]["path"] == "",
+              f"tracks {s['project']['tracks']} (the edited song had {n1}), path {s['project']['path']!r}")
+        check("esc: the work is kept aside as recovery-declined.cartwave",
+              filecmp.cmp(os.path.join(app.data, "recovery-declined.cartwave"), snap, shallow=False))
+        check("esc: the status line says so", "Not restored" in s["status_line"], repr(s["status_line"]))
+    finally:
+        app.stop()
+
     # 4. The dialog left open: a crash, then a quit, with it open.
     app = basics.App(a.app, out, name="open")
     try:
@@ -270,11 +290,10 @@ def main():
         app.start(keep_data=True)
         s = app.wait(lambda s: s["recovery"], 5) or app.state()
         check("left-open: the dialog shows", dialog_of(s) == DIALOG and s["recovery"] == CRASH, f"{dialog_of(s)}")
-        app.x.key("Escape", 0.3)
         app.x.click(8, s["window"]["h"] - 60)  # the dimmed window, away from the dialog
         time.sleep(2.5)
         s = app.settle()
-        check("left-open: Esc and a click on the dimmed window answer nothing", dialog_of(s) == DIALOG
+        check("left-open: a click on the dimmed window answers nothing", dialog_of(s) == DIALOG
               and s["project"]["tracks"] != n1, f"{dialog_of(s)}, tracks {s['project']['tracks']}")
         app.p.kill()  # its own child, by handle; never by name
         app.p.wait()

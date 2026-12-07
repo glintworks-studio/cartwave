@@ -65,6 +65,8 @@ mod audition_tests;
 mod barfit_tests;
 #[cfg(test)]
 mod piano_scroll_tests;
+#[cfg(test)]
+mod session_tests;
 pub mod theme;
 pub mod views;
 
@@ -377,6 +379,10 @@ pub struct AppState {
     /// Notes copied in the piano roll (starts relative to the first note).
     clipboard: Vec<Note>,
     recovery: Option<Recovery>,
+    /// This session's hold on the data folder's recovery (FX5): while it is
+    /// held, another Cartwave started on the same folder knows this one is
+    /// running, not crashed.
+    session_lock: Option<file::SessionLock>,
     last_autosave: Instant,
     /// The song's structure at the last tick ([`structure_key`]): a change
     /// autosaves at once (BA22).
@@ -422,6 +428,12 @@ pub struct AppState {
     #[cfg(feature = "menus")]
     menus: Option<menus::NativeMenus>,
     menus_tried: bool,
+    /// WN-07 (FX5): the window's last place as the system reported it, the
+    /// moment its size or place first differed from the settings' (saved
+    /// once it has held still), and whether the first window was checked.
+    window_place_seen: Option<file::WindowPlace>,
+    window_geometry_since: Option<Instant>,
+    window_checked: bool,
     /// When the audio settings last changed (its gap is read a moment later).
     audio_switch: Option<Instant>,
     /// Clips copied in the arrangement (A9; notes have `clipboard`).
@@ -1425,8 +1437,16 @@ impl Model for AppState {
                 }
                 self.open_dropped(&path);
             }
+            if let WindowEvent::WindowMoved(p) = we {
+                // Minimized on Windows: parked far off every screen; not a place.
+                if p.x > -16_000 && p.y > -16_000 {
+                    let scale = cx.scale_factor() as f64 / self.settings.ui_scale_factor();
+                    self.window_place_seen = Some(file::WindowPlace { x: p.x, y: p.y, scale });
+                }
+            }
             if let WindowEvent::WindowClose = we {
                 if !self.quitting {
+                    self.keep_window_geometry(true);
                     let choice = self.ask_save(cx, "closing");
                     if choice == Proceed::Stop {
                         // Cancel: the window stays (models see the event
@@ -1534,6 +1554,8 @@ impl AppState {
         }
         self.idle_housekeeping();
         self.install_menus(cx);
+        self.bring_window_on_screen(cx);
+        self.keep_window_geometry(false);
         self.sync_shell(cx);
         self.sync_header_layout();
         self.midi_drag_tick();
@@ -2705,6 +2727,10 @@ const ANIMATION_PUMP: Duration = Duration::from_millis(4);
 pub(crate) const AUDITION_BRIEF: Duration = Duration::from_millis(600);
 /// Pump interval while nothing animates (meter decay etc. still settles).
 const IDLE_PUMP: Duration = Duration::from_millis(50);
+/// How long the window's size and place hold still before they are saved
+/// (WN-07): a drag saves a few times a second at most, and a kill soon
+/// after a resize still finds the new size.
+const WINDOW_SETTLE: Duration = Duration::from_millis(250);
 
 /// A wrapper that carries a control's tooltip: vizia never hovers a
 /// disabled view, so a disabled button's "why" goes on this instead (I4).
@@ -2945,6 +2971,7 @@ pub fn build_ui(cx: &mut Context) {
         gesture_depth: 0,
         clipboard: Vec::new(),
         recovery: Recovery::new(),
+        session_lock: None,
         last_autosave: Instant::now(),
         structure: 0,
         noted_unsaved: None,
@@ -2979,6 +3006,9 @@ pub fn build_ui(cx: &mut Context) {
         #[cfg(feature = "menus")]
         menus: None,
         menus_tried: false,
+        window_place_seen: None,
+        window_geometry_since: None,
+        window_checked: false,
         audio_switch: None,
         clip_board: None,
         zoom_back: Vec::new(),
@@ -3004,6 +3034,14 @@ pub fn build_ui(cx: &mut Context) {
         auto_rec: Default::default(),
         state_out: state_out::Writer::from_env(),
     };
+    // Another Cartwave running on this data folder (FX5): its marker is a
+    // live session, not a crash, and its copy is not this one's to offer,
+    // replace or remove. This one then runs without crash recovery.
+    match state.recovery.as_ref().map(|r| r.claim()) {
+        Some(file::Claim::Ours(lock)) => state.session_lock = lock,
+        Some(file::Claim::InUse) => state.recovery = None,
+        None => {}
+    }
     state.recovery_why = state.recovery.as_ref().and_then(|r| r.start_session());
     match state.recovery_why {
         Some(file::LastSession::Crashed) => {
@@ -4816,6 +4854,57 @@ impl AppState {
         }
     }
 
+    /// WN-07 (FX5): the window's size and place go to the settings once they
+    /// have held still for [`WINDOW_SETTLE`] (`now`: at once, as the window
+    /// closes), so the next start opens there, after a crash or a kill too.
+    /// A size under the minimum (a minimized window) is never kept.
+    fn keep_window_geometry(&mut self, now: bool) {
+        let (w, h) = (self.window_logical.0.round() as u32, self.window_logical.1.round() as u32);
+        let size = (w >= MIN_WINDOW_SIZE.0 && h >= MIN_WINDOW_SIZE.1).then_some([w, h]).or(self.settings.window_size);
+        let place = self.window_place_seen.or(self.settings.window_place);
+        if (size, place) == (self.settings.window_size, self.settings.window_place) {
+            self.window_geometry_since = None;
+            return;
+        }
+        let t = Instant::now();
+        let since = *self.window_geometry_since.get_or_insert(t);
+        if now || t - since >= WINDOW_SETTLE {
+            self.settings.window_size = size;
+            self.settings.window_place = place;
+            // Not through `save_settings`: nothing on screen shows these, so
+            // the settings signal (and what binds to it) is left alone.
+            file::save_settings(&self.settings);
+            self.window_geometry_since = None;
+        }
+    }
+
+    /// Once, on the first tick with a window: a place restored on a screen
+    /// that has gone since (a monitor unplugged) moves to the main screen's
+    /// top-left corner, so the window is never out of reach (FX5).
+    fn bring_window_on_screen(&mut self, cx: &mut EventContext) {
+        if self.window_checked {
+            return;
+        }
+        let Some(win) = cx.window() else { return };
+        self.window_checked = true;
+        if self.settings.window_place.is_none() {
+            return;
+        }
+        let Ok(mut at) = win.outer_position() else { return };
+        let size = win.outer_size();
+        let rect = |x: i32, y: i32, w: u32, h: u32| [x, y, w as i32, h as i32];
+        let screens: Vec<[i32; 4]> = win.available_monitors().map(|m| rect(m.position().x, m.position().y, m.size().width, m.size().height)).collect();
+        if screens.is_empty() || file::reachable(rect(at.x, at.y, size.width, size.height), &screens) {
+            return;
+        }
+        if let Some(m) = win.primary_monitor().or_else(|| win.available_monitors().next()) {
+            let k = m.scale_factor();
+            at.x = m.position().x + (48.0 * k) as i32;
+            at.y = m.position().y + (48.0 * k) as i32;
+            win.set_outer_position(at);
+        }
+    }
+
     /// The window is closing: autosave once more and end the session. After
     /// Don't Save with "Offer recovery after an unsaved quit" on, the
     /// recovery file stays and is offered at the next start.
@@ -4828,6 +4917,9 @@ impl AppState {
             file::OnClose::KeepOffer(why) => r.keep_offer(why),
             file::OnClose::KeepUnsaved => r.end_session_unsaved(&self.project(), &self.s.file_path.get_untracked()),
             file::OnClose::Clean => r.end_session(),
+        }
+        if let Some(lock) = self.session_lock.take() {
+            r.release(lock);
         }
     }
 
@@ -5150,9 +5242,11 @@ impl AppState {
             }
             Action::Shorten | Action::Lengthen | Action::PrevNote | Action::NextNote => return false,
             Action::CloseDialog => {
-                // The restore offer has no Cancel: Esc leaves it open, so the
-                // copy is never dropped by a stray key (BA22, Run 16).
+                // Esc in the restore offer is Don't Restore (the owner, Run 17):
+                // the copy is kept aside as recovery-declined.cartwave, so no
+                // work is lost to the key.
                 if self.s.recovery_offer.get_untracked() {
+                    cx.emit(AppEvent::RecoverDiscard);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
                 } else if self.s.report_open.get_untracked() {

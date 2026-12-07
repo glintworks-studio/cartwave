@@ -1353,6 +1353,44 @@ pub struct Settings {
     /// automation stays at its song position when clips move. Off by default
     /// (manual 26.9.2).
     pub lock_envelopes: bool,
+    // ── The window (FX5, BASICS WN-07) ──
+    /// The window's last size, logical px, the in-window menu bar included
+    /// (`None`: the default size).
+    pub window_size: Option<[u32; 2]>,
+    /// The window's last place (`None`: where the system puts it).
+    pub window_place: Option<WindowPlace>,
+}
+
+/// Where the window was: its outer top-left corner in the system's own
+/// (physical) px, and the system's display scale there, to turn it back into
+/// the logical place a new window is given (FX5).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub x: i32,
+    pub y: i32,
+    pub scale: f64,
+}
+
+impl WindowPlace {
+    /// The place in logical px (the system's scale only: the interface
+    /// scale doesn't move windows).
+    pub fn logical(&self) -> (i32, i32) {
+        let k = if self.scale.is_finite() && self.scale > 0.0 { self.scale } else { 1.0 };
+        ((self.x as f64 / k).round() as i32, (self.y as f64 / k).round() as i32)
+    }
+}
+
+/// Whether a window at `window` (x, y, w, h; physical px) can be reached on
+/// one of `screens` (the same): its title strip (the top 32 px) shows at
+/// least 64 px wide on a screen, enough to grab and move it. A place saved
+/// on a screen that is gone fails (FX5).
+pub fn reachable(window: [i32; 4], screens: &[[i32; 4]]) -> bool {
+    let [x, y, w, _] = window;
+    screens.iter().any(|&[sx, sy, sw, sh]| {
+        let across = (x + w).min(sx + sw) - x.max(sx);
+        let down = (y + 32).min(sy + sh) - y.max(sy);
+        across >= 64 && down > 0
+    })
 }
 
 /// Open Recent keeps this many projects.
@@ -1391,6 +1429,8 @@ impl Default for Settings {
             collections: Vec::new(),
             browser_section: "Sounds".into(),
             lock_envelopes: false,
+            window_size: None,
+            window_place: None,
         }
     }
 }
@@ -1410,6 +1450,20 @@ impl Settings {
         } else {
             1.0
         }
+    }
+
+    /// The window's start size (logical px, the in-window menu bar
+    /// included) and place (logical px), as `main` opens it (FX5, WN-07).
+    /// `--size` (`cli`, the content's size; the bar is added) wins over the
+    /// last size; then the last size; then `default` (plus the bar). Never
+    /// under the minimum (`min`, plus the bar). The place is the last one.
+    pub fn start_window(&self, cli: Option<(u32, u32)>, default: (u32, u32), min: (u32, u32), bar: u32) -> ((u32, u32), Option<(i32, i32)>) {
+        let (w, h) = match (cli, self.window_size) {
+            (Some((w, h)), _) => (w, h + bar),
+            (None, Some([w, h])) => (w, h),
+            (None, None) => (default.0, default.1 + bar),
+        };
+        ((w.max(min.0), h.max(min.1 + bar)), self.window_place.map(|p| p.logical()))
     }
 
     /// Puts `path` first in Open Recent (no duplicates, at most `MAX_RECENT`).
@@ -1648,6 +1702,24 @@ pub fn on_close(pending: Option<LastSession>, discarded: bool, offer_recovery: b
     }
 }
 
+/// Whose the data folder's recovery is ([`Recovery::claim`]).
+#[derive(Debug)]
+pub enum Claim {
+    /// This session's: no other Cartwave runs on this folder. The lock
+    /// (`None` where the file system has none) is held until it drops.
+    Ours(Option<SessionLock>),
+    /// Another Cartwave is running on this folder: its marker is a live
+    /// session, not a crash.
+    InUse,
+}
+
+/// The OS lock a running session holds ([`Recovery::claim`]); released when
+/// dropped or when the process ends, however it ends.
+#[derive(Debug)]
+pub struct SessionLock {
+    _file: std::fs::File,
+}
+
 /// Why the recovery file is offered at start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LastSession {
@@ -1696,6 +1768,30 @@ impl Recovery {
 
     fn marker(&self) -> PathBuf {
         self.dir.join("session.lock")
+    }
+
+    /// The file a running Cartwave holds an OS lock on for its whole life
+    /// (FX5). The lock goes with the process however it ends, a crash
+    /// included, so a held lock means a live Cartwave and a free one a marker
+    /// left by a session that has ended.
+    fn running_file(&self) -> PathBuf {
+        self.dir.join("session.running")
+    }
+
+    /// Call at start, before [`Self::start_session`]: whether this folder's
+    /// recovery is this session's, or another Cartwave's that is still
+    /// running (its marker is then not a crash, and its copy not ours to
+    /// offer, replace or remove). Keep the returned lock for the session.
+    pub fn claim(&self) -> Claim {
+        let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.running_file()) else {
+            // No lock to be had (a read-only folder): as before the lock existed.
+            return Claim::Ours(None);
+        };
+        match f.try_lock() {
+            Ok(()) => Claim::Ours(Some(SessionLock { _file: f })),
+            Err(std::fs::TryLockError::WouldBlock) => Claim::InUse,
+            Err(std::fs::TryLockError::Error(_)) => Claim::Ours(None),
+        }
     }
 
     /// Whether the note says the recovery file's work was saved since (no
@@ -1769,6 +1865,15 @@ impl Recovery {
             LastSession::Crashed => std::process::id().to_string(),
         };
         let _ = std::fs::write(self.marker(), mark);
+    }
+
+    /// The session is over (the window closes, after [`Self::end_session`]
+    /// or the like): the running file goes, then the lock. Removed while
+    /// still locked, so a Cartwave starting meanwhile never takes a lock on
+    /// a file that is about to go.
+    pub fn release(&self, lock: SessionLock) {
+        let _ = std::fs::remove_file(self.running_file());
+        drop(lock);
     }
 
     /// Clean quit: the recovery file, its note and the marker go.

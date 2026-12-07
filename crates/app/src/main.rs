@@ -20,9 +20,9 @@ use vizia::prelude::*;
 #[global_allocator]
 static ALLOC: engine::alloc_check::CheckingAllocator = engine::alloc_check::CheckingAllocator;
 
-/// The window's starting size (logical px). 920 tall: what the design pass's
-/// minimum made it; the polish pass lowered the minimum (lanes scroll) but
-/// keeps the start size.
+/// The window's first starting size (logical px); later starts use the last
+/// size (WN-07). 920 tall: what the design pass's minimum made it; the polish
+/// pass lowered the minimum (lanes scroll) but keeps the start size.
 const DEFAULT_SIZE: (u32, u32) = (1440, 920);
 
 fn write_wav(path: &std::path::Path, x: &[f32], sr: u32) -> std::io::Result<()> {
@@ -126,21 +126,22 @@ fn main() -> Result<(), ApplicationError> {
         }
         cli::Cli::Run { size } => size,
     };
-    // winit only applies the minimum to user resizes, so clamp the start size too.
-    let (w, h) = size.unwrap_or(DEFAULT_SIZE);
-    // Linux: the in-window menu bar adds its height, so the content keeps its size.
-    let bar = ui::menubar::height() as u32;
-    let size = (w.max(ui::MIN_WINDOW_SIZE.0), h.max(ui::MIN_WINDOW_SIZE.1) + bar);
-    // Settings > Display > Interface scale, on top of the OS scale.
     // The pre-rename app-data folder moves over before anything reads it.
     if let ui::file::DataMove::Failed(e) = ui::file::migrate_data_dir() {
         eprintln!("{e}");
     }
     ui::identity::set_app_id();
-    let scale = ui::file::load_settings().ui_scale_factor();
+    let settings = ui::file::load_settings();
+    // Settings > Display > Interface scale, on top of the OS scale.
+    let scale = settings.ui_scale_factor();
+    // Linux: the in-window menu bar adds its height, so the content keeps its size.
+    let bar = ui::menubar::height() as u32;
+    // The last size and place (WN-07), unless `--size` says otherwise; winit
+    // only applies the minimum to user resizes, so the start size is clamped too.
+    let (size, place) = settings.start_window(size, DEFAULT_SIZE, ui::MIN_WINDOW_SIZE, bar);
     #[cfg(target_os = "macos")]
     no_window_tabbing();
-    Application::new(|cx| {
+    let app = Application::new(|cx| {
         ui::build_ui(cx);
     })
     .user_scale_factor(scale)
@@ -150,6 +151,10 @@ fn main() -> Result<(), ApplicationError> {
     .min_inner_size(Some((ui::MIN_WINDOW_SIZE.0, ui::MIN_WINDOW_SIZE.1 + bar)))
     // Present on vblank; the UI advances its model once per presented frame.
     // `CARTWAVE_VSYNC=0` turns it off (an experiment knob for PERF measurements).
-    .vsync(engine::env::var("CARTWAVE_VSYNC").is_none_or(|v| v != "0"))
-    .run()
+    .vsync(engine::env::var("CARTWAVE_VSYNC").is_none_or(|v| v != "0"));
+    // A place on a screen that has gone is moved back on the first tick (`ui`).
+    match place {
+        Some(p) => app.position(p).run(),
+        None => app.run(),
+    }
 }

@@ -3,8 +3,9 @@
 //! dialog at launch asks whether to restore the song. **Restore** is the one
 //! white default button (Enter presses it), **Don't Restore** sits beside it;
 //! Tab / Shift+Tab move between them and Space presses the focused one, as in
-//! every in-app dialog (`dialog.rs`). There is no Cancel: Esc and a click on
-//! the dimmed window do nothing, so the copy is kept until the person
+//! every in-app dialog (`dialog.rs`). Esc is Don't Restore (the owner, Run
+//! 17), which keeps the work aside as recovery-declined.cartwave; a click on
+//! the dimmed window answers nothing, so the copy is kept until the person
 //! chooses. Help for each button goes to the status line (no tooltips).
 
 use vizia::prelude::*;
@@ -33,7 +34,7 @@ pub fn build(cx: &mut Context, s: Signals) {
                     .class("btn")
                     .id("dont-restore-key")
                     .on_press(|cx| cx.emit(AppEvent::RecoverDiscard))
-                    .help("Don't restore: start with a new song. The work is kept aside as recovery-declined.cartwave (File > Open).");
+                    .help("Don't restore: start with a new song (Esc). The work is kept aside as recovery-declined.cartwave (File > Open).");
                 super::dialog::place(no);
                 super::dialog::default_button(cx, RESTORE, Some(|cx| cx.emit(AppEvent::RecoverAccept)))
                     .id("restore-key")
