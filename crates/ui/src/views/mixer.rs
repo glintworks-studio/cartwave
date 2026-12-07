@@ -600,6 +600,8 @@ pub struct Strip {
     lane: usize,
     stat: RefCell<Option<(StaticKey, vg::Image)>>,
     drag: Option<Drag>,
+    /// The hover line this strip last sent (BA19: leaving ends only it).
+    said: String,
     hover: Option<Part>,
     wheel: crate::input::WheelSteps,
     /// The value the last press landed on (`Some(true)`: the pan): Delete
@@ -635,7 +637,7 @@ impl Strip {
     pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {
         let main = lane == MAIN;
         let shown = std::cell::Cell::new(Live::default());
-        Self { s, lane, stat: RefCell::new(None), drag: None, hover: None, wheel: Default::default(), value_key: None }
+        Self { s, lane, stat: RefCell::new(None), drag: None, hover: None, wheel: Default::default(), value_key: None, said: String::new() }
             .build(cx, |_| {})
             .width(Pixels(if main { MAIN_W } else { STRIP_W }))
             .height(Pixels(STRIP_H))
@@ -819,14 +821,16 @@ impl View for Strip {
                         let part = self.part_at(p);
                         if self.hover != Some(part) {
                             self.hover = Some(part);
-                            cx.emit(AppEvent::HoverHelp(self.help(part)));
+                            let t = self.help(part);
+                            self.said = t.clone();
+                            cx.emit(AppEvent::HoverHelp(t));
                         }
                     }
                 }
             }
             WindowEvent::MouseLeave => {
                 self.hover = None;
-                cx.emit(AppEvent::HoverHelp(String::new()));
+                cx.emit(AppEvent::HoverHelpEnd(std::mem::take(&mut self.said)));
             }
             // A control's own menu, while its parameter is overridden (manual 26.4).
             WindowEvent::MouseDown(MouseButton::Right) => {

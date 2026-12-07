@@ -160,6 +160,8 @@ pub struct Signals {
     /// stays where it was put until playback starts or stops, or Follow is
     /// switched (as Live does).
     pub follow_paused: Signal<bool>,
+    /// What paused Follow (BA19): the status line names it.
+    pub follow_why: Signal<FollowWhy>,
     /// Arrangement time selection (drag across empty lane space).
     pub time_sel: Signal<Option<TimeSel>>,
     /// The open context menu, if any.
@@ -1549,7 +1551,7 @@ impl AppState {
         if paused != self.follow_pause_told {
             self.follow_pause_told = paused;
             if paused {
-                self.set_status(follow_paused_words());
+                self.set_status(follow_paused_words(self.s.follow_why.get_untracked()));
             }
         }
         if tr.playing {
@@ -2791,6 +2793,7 @@ pub fn build_ui(cx: &mut Context) {
         lane_scroll: Signal::new(0.0),
         lane_scroll_max: Signal::new(0.0),
         follow_paused: Signal::new(false),
+        follow_why: Signal::new(FollowWhy::Scroll),
         time_sel: Signal::new(None),
         menu: Signal::new(None),
         menubar: Signal::new(menubar::Nav::default()),
@@ -3342,6 +3345,16 @@ fn top_bar(cx: &mut Context, s: Signals) {
 }
 
 
+/// The Clip section's line under its name: how to rename the clip, or with
+/// no clip selected only how to select one (BA19).
+pub fn clip_hint(any: bool) -> String {
+    if any {
+        format!("Rename it in place: {} or right-click > Rename.", shortcuts::label(Action::Rename))
+    } else {
+        "No clip selected: click a clip in the arrangement to select it.".into()
+    }
+}
+
 /// The bottom pane's Device view (PRESETS_PROMPT.md §3; Live's Detail
 /// View, Live 12 manual §42.1, R78): the inspector's CLIP section (what
 /// isn't the instrument) in the board's first 200 px, then the selected
@@ -3353,9 +3366,13 @@ fn device_panel(cx: &mut Context, s: Signals) {
         // instrument commands as visible buttons (I3; disabled ones say why).
         VStack::new(cx, |cx| {
             Label::new(cx, "CLIP").class("section-title");
-            let name = s.arrangement.map(|a| a.first_selected().map(|c| c.name.clone()).unwrap_or_else(|| "No clip selected".into()));
-            Label::new(cx, name).class("clip-name");
-            Label::new(cx, format!("Rename it in place: {} or right-click > Rename.", shortcuts::label(Action::Rename))).class("field-label").class("clip-hint");
+            // With no clip, the section says how to select one and nothing
+            // else: no rename line, no greyed buttons (BA19).
+            let shown = |on: bool| if on { Display::Flex } else { Display::None };
+            let any = Memo::new(move |_| s.arrangement.with(|a| a.first_selected().is_some()));
+            let name = s.arrangement.map(|a| a.first_selected().map(|c| c.name.clone()).unwrap_or_default());
+            Label::new(cx, name).class("clip-name").id("clip-name").display(any.map(move |a| shown(*a)));
+            Label::new(cx, any.map(|a| clip_hint(*a))).class("field-label").class("clip-hint").id("clip-hint");
             let st = Memo::new(move |_| {
                 s.arrangement.with(|a| {
                     let clips: Vec<&state::Clip> = a.selection.iter().filter_map(|id| a.clip(*id)).collect();
@@ -3387,7 +3404,9 @@ fn device_panel(cx: &mut Context, s: Signals) {
                         if none { "Select a clip that has its own instrument." } else if track { edit::WHY_TRACK_INST } else { "The selected clip(s) go back to the track's instrument." }.into()
                     });
             })
-            .class("clip-actions");
+            .class("clip-actions")
+            .id("clip-actions")
+            .display(any.map(move |a| shown(*a)));
         })
         .class("device-section")
         .width(Pixels(theme::tokens::CLIP_SECTION_W))
@@ -3408,9 +3427,41 @@ fn piano_hint() -> String {
     )
 }
 
-/// What a hand scroll that paused Follow means, in the status bar (BA16).
-fn follow_paused_words() -> String {
-    format!("Follow paused: you scrolled, so the view stays where you put it. It follows the playhead again when playback stops or starts, or press {}.", shortcuts::label(Action::Follow))
+/// What the person did that paused Follow (BA19): a hand scroll, or a hand
+/// zoom (Ctrl+wheel, the ruler or the Overview dragged up or down).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FollowWhy {
+    #[default]
+    Scroll,
+    Zoom,
+}
+
+/// A hand scroll or zoom of the arrangement pauses Follow (AR-65); the
+/// first one names the pause (`follow_paused_words`).
+pub fn pause_follow(s: &Signals, why: FollowWhy) {
+    if !s.follow_paused.get_untracked() {
+        s.follow_why.set_if_changed(why);
+    }
+    s.follow_paused.set_if_changed(true);
+}
+
+/// A view change by hand from `before` to `after`: a zoom when the scale
+/// changed, else a scroll.
+pub fn follow_why_of(before: &state::Viewport, after: &state::Viewport) -> FollowWhy {
+    if (before.px_per_tick - after.px_per_tick).abs() > 1e-12 {
+        FollowWhy::Zoom
+    } else {
+        FollowWhy::Scroll
+    }
+}
+
+/// What paused Follow, in the status bar (BA16; BA19: named).
+fn follow_paused_words(why: FollowWhy) -> String {
+    let did = match why {
+        FollowWhy::Scroll => "you scrolled",
+        FollowWhy::Zoom => "you zoomed",
+    };
+    format!("Follow paused: {did}, so the view stays where you put it. It follows the playhead again when playback stops or starts, or press {}.", shortcuts::label(Action::Follow))
 }
 
 /// The Follow switch's hover line: on, off, or paused by a hand scroll (BA16).
@@ -5571,6 +5622,10 @@ impl AppState {
                 },
                 status: self.s.status.get_untracked(),
                 guide: self.s.guide.get_untracked(),
+                clip_panel: (!self.s.piano_open.get_untracked() && !(self.s.view_mixer.get_untracked() && !self.s.mixer_detail.get_untracked()) && self.s.inspector.get_untracked()).then(|| {
+                    let name = a.first_selected().map(|c| c.name.clone()).unwrap_or_default();
+                    so::ClipPanel { hint: clip_hint(a.first_selected().is_some()), buttons: a.first_selected().is_some(), name }
+                }),
                 piano_pane_h: self.s.piano_pane_h.get_untracked(),
                 regions: rects.iter().map(|(n, r, _)| (*n, *r)).collect(),
             }

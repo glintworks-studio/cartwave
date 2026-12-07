@@ -81,11 +81,21 @@ pub struct Snapshot {
     pub status: String,
     /// The getting-started guide shows.
     pub guide: bool,
+    /// The Device view's Clip section, while it shows (BA19): the clip's
+    /// name ("" with none), the line under it, and whether its buttons show.
+    pub clip_panel: Option<ClipPanel>,
     /// The lanes' pane height while the piano roll is open (logical px).
     pub piano_pane_h: f32,
     /// Rectangles of the named views (physical px: x, y, w, h); views not
     /// shown are left out.
     pub regions: std::collections::BTreeMap<&'static str, [i32; 4]>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ClipPanel {
+    pub name: String,
+    pub hint: String,
+    pub buttons: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

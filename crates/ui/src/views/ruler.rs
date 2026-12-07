@@ -198,8 +198,9 @@ impl View for Ruler {
                     // The grabbed bar stays under the mouse: content follows
                     // it sideways; up and down zoom around it.
                     let v = d.view(win.1 - d.press.1, win.0 - b.x / s);
+                    let before = self.s.arrangement.with_untracked(|a| a.view);
                     self.s.arrangement.update(|a| a.view = v);
-                    self.s.follow_paused.set_if_changed(true);
+                    crate::pause_follow(&self.s, crate::follow_why_of(&before, &v));
                     cx.emit(WindowEvent::SetCursor(CursorIcon::ZoomIn));
                 }
             }

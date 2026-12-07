@@ -898,7 +898,7 @@ impl Arrangement {
         let v = (d.start + (pos - d.press) as f64 * d.units_per_px).max(0.0);
         self.set_scroll(cx, d.axis, v);
         if d.axis == Axis::H {
-            self.s.follow_paused.set_if_changed(true);
+            crate::pause_follow(&self.s, crate::FollowWhy::Scroll);
         }
     }
 
@@ -1656,7 +1656,7 @@ pub fn wheel(cx: &mut EventContext, s: &Signals, x: f64, (sx, sy): (f32, f32), r
         return;
     }
     s.arrangement.update(|a| scroll_view(&mut a.view, x, (sx, sy), zoom));
-    s.follow_paused.set_if_changed(true);
+    crate::pause_follow(s, if zoom { crate::FollowWhy::Zoom } else { crate::FollowWhy::Scroll });
 }
 
 /// What one wheel event does to the arrangement's view (see `wheel`).

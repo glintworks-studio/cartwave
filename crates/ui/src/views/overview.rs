@@ -213,8 +213,9 @@ impl View for Overview {
                         let (dy, d) = (win.1 - d.press.1, *d);
                         let mut v = d.view(dy, d.anchor_x);
                         v.scroll_ticks = (d.anchor_tick + dx_ticks - d.anchor_x as f64 / v.px_per_tick).max(0.0);
+                        let before = self.s.arrangement.with_untracked(|a| a.view);
                         self.s.arrangement.update(|a| a.view = v);
-                        self.s.follow_paused.set_if_changed(true);
+                        crate::pause_follow(&self.s, crate::follow_why_of(&before, &v));
                         cx.emit(WindowEvent::SetCursor(CursorIcon::AllScroll));
                     }
                 } else {

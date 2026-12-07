@@ -494,6 +494,8 @@ impl AppState {
                 let end = self.song_fit_end();
                 let v = state::view_for(0, end, w);
                 if v == view && !self.zoom_back.is_empty() {
+                    // BA19: the status line says what W did, not what came before.
+                    self.set_status(fit_song_words(None));
                     return self.zoom(Action::ZoomBack);
                 }
                 self.zoom_back.push(view);
@@ -501,6 +503,7 @@ impl AppState {
                     self.zoom_back.remove(0);
                 }
                 self.s.arrangement.update(|a| a.view = v);
+                self.set_status(fit_song_words(Some(end)));
                 if crate::dev::enabled() {
                     eprintln!("dev: zoom FitSong range {:?} px_per_bar {:.2} scroll {:.0}", (0, end), v.px_per_bar(), v.scroll_ticks);
                 }
@@ -1388,6 +1391,21 @@ pub(crate) fn pick_tracks(sel: &[usize], lane: usize, pick: TrackPick) -> Vec<us
             }
             v
         }
+    }
+}
+
+
+/// What W did, in the status bar (BA19: a W press said "Follow paused: you
+/// scrolled", the line a hand zoom before it had left). `Some(end)`: the
+/// whole song is in view, up to tick `end`; `None`: W again went back.
+pub(crate) fn fit_song_words(end: Option<u32>) -> String {
+    let key = crate::shortcuts::label(Action::FitSong);
+    match end {
+        Some(end) => {
+            let bars = (end as f64 / state::TICKS_PER_BAR as f64).ceil().max(1.0) as u32;
+            format!("The whole song in view: bars 1 to {bars} \u{B7} {key} again goes back to the view before")
+        }
+        None => format!("Back to the view before {key} (the whole song)"),
     }
 }
 

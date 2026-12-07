@@ -447,3 +447,99 @@ fn values_in_its_own_process() {
     key(&mut app, Code::Delete, Key::Delete);
     assert_eq!(at(&mut app).2, n - 1, "Delete on the selected track deletes it");
 }
+
+#[test]
+fn the_status_line_names_what_paused_follow_and_what_w_did_and_the_empty_clip_panel_asks_for_a_clip() {
+    in_child("arr_view_tests::ba19_in_its_own_process");
+}
+
+#[test]
+fn ba19_in_its_own_process() {
+    use crate::views::ruler::Ruler;
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1440.0, 920.0);
+    let status = |app: &mut App| app.state(|s| s.s.status.get_untracked());
+    // The model's tick runs at most every 50 ms when no frame was presented.
+    let tick = |app: &mut App| {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        app.send(AppEvent::Tick);
+    };
+
+    // BA19 item 5: a hand zoom (Ctrl+wheel) pauses Follow and says "zoomed",
+    // not "scrolled" ...
+    app.state(|s| s.s.piano.update(|p| p.follow = true));
+    let at = app.centre::<Ruler>();
+    app.cx.modifiers().set(Modifiers::CTRL, true);
+    app.wheel_at(at, 2.0);
+    app.cx.modifiers().set(Modifiers::CTRL, false);
+    tick(&mut app);
+    assert!(app.paused(), "a hand zoom pauses Follow");
+    let st = status(&mut app);
+    assert!(st.starts_with("Follow paused: you zoomed"), "{st}");
+    // ... and W then says what W did (the line a person read after W was the
+    // zoom's, "you scrolled").
+    let end = app.state(|s| s.song_fit_end());
+    app.send(AppEvent::Run(Action::FitSong));
+    tick(&mut app);
+    assert_eq!(status(&mut app), crate::edit::fit_song_words(Some(end)));
+    assert!(status(&mut app).starts_with("The whole song in view: bars 1 to "));
+    app.send(AppEvent::Run(Action::FitSong));
+    tick(&mut app);
+    assert_eq!(status(&mut app), crate::edit::fit_song_words(None), "W again: back");
+    // A plain wheel after Follow came back says "scrolled".
+    app.send(AppEvent::TogglePianoFollow);
+    tick(&mut app);
+    assert!(!app.paused());
+    app.wheel_at(at, -2.0);
+    tick(&mut app);
+    assert!(status(&mut app).starts_with("Follow paused: you scrolled"), "{}", status(&mut app));
+
+    // Item 6: the Clip panel with no clip says how to select one, and shows
+    // no name, rename line or buttons; with a clip, all of them.
+    let shown = |app: &mut App, id: &str| {
+        let c = app.cx.context();
+        let e = EventContext::new(c).resolve_entity_identifier(id).expect("built");
+        let b = app.cx.cache().get_bounds(e);
+        b.w > 0.0 && b.h > 0.0
+    };
+    let first = app.state(|s| s.s.arrangement.with_untracked(|a| a.clips.first().map(|c| c.id))).expect("the demo has clips");
+    app.state(|s| s.s.inspector.set(true));
+    app.state(|s| s.s.arrangement.update(|a| a.selection.clear()));
+    app.lay_out();
+    assert!(!shown(&mut app, "clip-actions") && !shown(&mut app, "clip-name"), "no buttons, no name with no clip");
+    assert!(shown(&mut app, "clip-hint"));
+    app.state(|s| s.s.arrangement.update(|a| a.selection = vec![first]));
+    app.lay_out();
+    assert!(shown(&mut app, "clip-actions") && shown(&mut app, "clip-name"), "a clip: its name and buttons");
+    let buttons = {
+        let c = app.cx.context();
+        EventContext::new(c).resolve_entity_identifier("clip-actions").unwrap()
+    };
+    let b = app.cx.cache().get_bounds(buttons);
+    let over = |app: &mut App| {
+        app.window(WindowEvent::MouseMove(b.x + 8.0, b.y + 8.0));
+        let c = app.cx.context();
+        let h = EventContext::new(c).hovered();
+        h == buttons || h.is_descendant_of(&c.tree, buttons)
+    };
+    assert!(over(&mut app), "setup: the pointer finds the buttons");
+    app.state(|s| s.s.arrangement.update(|a| a.selection.clear()));
+    app.lay_out();
+    // (A hidden view keeps its last bounds; the pointer no longer finds it.)
+    assert!(!over(&mut app), "gone again: the pointer finds no button there");
+    let none = crate::clip_hint(false);
+    assert!(none.contains("click a clip") && !none.contains("Rename"), "{none}");
+    assert!(crate::clip_hint(true).contains("Rename"));
+
+    // Item 8: a row's hover line ends when the pointer leaves the window
+    // over it (the faithful wheel's notches leave and come back; so does a
+    // person leaving by the headers' edge).
+    let row = app.centre::<crate::views::chrome::TrackRow>();
+    app.window(WindowEvent::MouseMove(row.0, row.1));
+    assert!(!app.state(|s| s.s.hover_help.get_untracked()).is_empty(), "setup: the row explains itself");
+    app.window(WindowEvent::MouseLeave);
+    app.flush();
+    assert_eq!(app.state(|s| s.s.hover_help.get_untracked()), "", "the line ends with the pointer gone");
+}

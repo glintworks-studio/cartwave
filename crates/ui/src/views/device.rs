@@ -433,11 +433,14 @@ pub struct DeviceView {
     cache: RefCell<Option<(u64, vg::Image)>>,
     /// Dev mode: the control set last reported (the scenario checks).
     reported: RefCell<String>,
+    /// The hover line this view last sent: on leaving, it ends only that
+    /// line (BA19), not the one the view under the pointer has just sent.
+    said: String,
 }
 
 impl DeviceView {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
-        Self { s, tab: 0, hover: Part::None, drag: None, wheel: Default::default(), cache: RefCell::new(None), reported: RefCell::new(String::new()) }
+        Self { s, tab: 0, hover: Part::None, drag: None, wheel: Default::default(), cache: RefCell::new(None), reported: RefCell::new(String::new()), said: String::new() }
             .build(cx, |_| {})
             .class("device-view")
             .width(Pixels(DEVICE_W))
@@ -674,7 +677,7 @@ impl View for DeviceView {
                             if v != k.value {
                                 Self::set(cx, &d, ctl, v);
                             }
-                            cx.emit(AppEvent::HoverHelp(ctl_help(&d, &Knob { value: v, ..k })));
+                            { let t = ctl_help(&d, &Knob { value: v, ..k }); self.said = t.clone(); cx.emit(AppEvent::HoverHelp(t)); }
                         }
                     }
                     Some(Drag::Draw { .. }) => self.paint(cx, &d, p),
@@ -689,7 +692,7 @@ impl View for DeviceView {
                         let h = self.part_at(&d, p, s);
                         if h != self.hover {
                             self.hover = h;
-                            cx.emit(AppEvent::HoverHelp(self.help(&d, h)));
+                            { let t = self.help(&d, h); self.said = t.clone(); cx.emit(AppEvent::HoverHelp(t)); }
                             cx.needs_redraw();
                         }
                     }
@@ -698,7 +701,7 @@ impl View for DeviceView {
             WindowEvent::MouseLeave => {
                 if self.drag.is_none() && self.hover != Part::None {
                     self.hover = Part::None;
-                    cx.emit(AppEvent::HoverHelp(String::new()));
+                    cx.emit(AppEvent::HoverHelpEnd(std::mem::take(&mut self.said)));
                     cx.needs_redraw();
                 }
             }
@@ -722,7 +725,7 @@ impl View for DeviceView {
                     }
                     Part::Voice => {
                         if d.on_channel() {
-                            cx.emit(AppEvent::HoverHelp(self.help(&d, part)));
+                            { let t = self.help(&d, part); self.said = t.clone(); cx.emit(AppEvent::HoverHelp(t)); }
                         } else {
                             let b = cx.bounds();
                             let (vx, vy, _, vh) = Self::voice_rect(&d, s);
@@ -811,7 +814,7 @@ impl View for DeviceView {
                             let v = (k.value + steps).clamp(k.min, k.max);
                             Self::set(cx, &d, ctl, v);
                             cx.emit(AppEvent::Commit);
-                            cx.emit(AppEvent::HoverHelp(ctl_help(&d, &Knob { value: v, ..k })));
+                            { let t = ctl_help(&d, &Knob { value: v, ..k }); self.said = t.clone(); cx.emit(AppEvent::HoverHelp(t)); }
                         }
                     }
                     meta.consume();
