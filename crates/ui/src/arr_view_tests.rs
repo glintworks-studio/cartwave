@@ -927,7 +927,13 @@ fn keyboard_menu_in_its_own_process() {
     assert!(spec(&mut app).is_none(), "Esc closes it");
     // As X11 sends it: the physical code unnamed (NonConvert), the logical key named.
     press(&mut app, Code::NonConvert, Key::ContextMenu, none);
-    let m2 = spec(&mut app).expect("the Menu key opens it too");
+    if crate::shortcuts::MACOS {
+        // The Mac has no Menu key binding (KEYBOARD_FOCUS §1: Shift+F10 or
+        // Ctrl-click): it opens nothing, and Shift+F10 again is the same menu.
+        assert!(spec(&mut app).is_none(), "the Menu key isn't a Mac key");
+        press(&mut app, Code::F10, Key::F10, Modifiers::SHIFT);
+    }
+    let m2 = spec(&mut app).expect("the Menu key opens it too (the Mac: Shift+F10 again)");
     assert_eq!((m2.x, m2.y), (m.x, m.y), "at the same place");
     press(&mut app, Code::Escape, Key::Escape, none);
     assert!(app.state(|s| s.s.arrangement.with_untracked(|a| a.selection == vec![id])), "the selection stays");
@@ -962,7 +968,11 @@ fn keyboard_menu_in_its_own_process() {
     let note = app.state(|s| s.s.arrangement.with_untracked(|a| a.clip(id).and_then(|c| c.notes.first().map(|n| n.id)))).expect("the clip has notes");
     app.state(|s| s.s.piano.update(|p| p.sel = vec![note]));
     let pb = app.bounds_of::<crate::views::piano_roll::PianoRoll>();
-    press(&mut app, Code::ContextMenu, Key::ContextMenu, none);
+    if crate::shortcuts::MACOS {
+        press(&mut app, Code::F10, Key::F10, Modifiers::SHIFT);
+    } else {
+        press(&mut app, Code::ContextMenu, Key::ContextMenu, none);
+    }
     let m = spec(&mut app).expect("the note's menu");
     assert!(labels(&m).contains(&"Quantize".to_string()), "{:?}", labels(&m));
     assert!(m.items.iter().find(|i| i.label == "Delete").is_some_and(|i| i.enabled), "on a note: Delete is on");
