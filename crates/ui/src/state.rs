@@ -644,6 +644,8 @@ pub enum MenuAction {
     ForgetOriginal(usize),
     /// The badge's lock menu: lock track to a channel, or `None`: studio.
     SetChannel(usize, Option<usize>),
+    /// The MIDI import's voice table: row's choice (Studio | NES spec §3).
+    VoiceChoice(usize, crate::voices::Choice),
     /// A studio track's Voices setting (0 = unlimited).
     SetVoices(usize, u16),
     /// A user preset in the browser (its browser index).

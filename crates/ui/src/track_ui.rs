@@ -308,33 +308,6 @@ impl AppState {
         true
     }
 
-    /// Fit to hardware for `these` (all of one kind).
-    pub(crate) fn fit_conflicts(&mut self, kind: WarnKind, these: &[Conflict]) {
-        let mut clips: Vec<u32> = these.iter().map(|c| c.clip).collect();
-        clips.dedup();
-        self.s.arrangement.update(|a| {
-            for id in &clips {
-                let chan = a.clip(*id).and_then(|c| a.channel_of(TrackIx(c.lane))).unwrap_or(Chan(0));
-                let Some(c) = a.clip_mut(*id) else { continue };
-                let mut next = c.next_note_id;
-                match kind {
-                    // The tracker rule: each note is cut at the next one's start.
-                    WarnKind::Chord => crate::notes::resolve_mono(&mut c.notes, &[], &mut next),
-                    WarnKind::Range => {
-                        for n in c.notes.iter_mut() {
-                            if these.iter().any(|x| x.clip == *id && x.note == n.id) {
-                                n.pitch = fold_into_range(chan, n.pitch);
-                            }
-                        }
-                        crate::notes::resolve_mono(&mut c.notes, &[], &mut next);
-                    }
-                    _ => c.notes.retain(|n| !these.iter().any(|x| x.clip == *id && x.note == n.id)),
-                }
-                c.next_note_id = next;
-            }
-        });
-    }
-
     /// The report panel's Go to (T58): selects where finding `index` is. A
     /// note opens its clip in the piano roll with the note selected and in
     /// view; a device or studio control shows the track's device panel; a

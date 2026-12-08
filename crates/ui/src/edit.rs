@@ -51,6 +51,8 @@ pub enum MenuSite {
     /// An item in the browser: its collections (and a user preset's Rename,
     /// Delete, Show in Explorer).
     BrowserItem(crate::bank::Item),
+    /// The MIDI import's voice table: a Studio only row's menu (screen 6).
+    VoiceRow(usize),
 }
 
 /// Shift+F10 / the Menu key, sent to the editors: the one in this context
@@ -910,6 +912,7 @@ impl AppState {
                 v
             }
             MenuSite::Badge(lane) => self.channel_menu_items(lane),
+            MenuSite::VoiceRow(row) => self.voice_menu_items(row),
             MenuSite::Piano(_) => {
                 let notes = self.s.piano.with_untracked(|p| !p.sel.is_empty());
                 vec![
@@ -1121,6 +1124,7 @@ impl AppState {
             MenuAction::GoBackOriginal(l) => self.go_back_original(l),
             MenuAction::ForgetOriginal(l) => self.forget_original(l),
             MenuAction::SetChannel(l, c) => self.set_channel_cmd(cx, l, c),
+            MenuAction::VoiceChoice(row, ch) => self.voice_choose(row, ch),
             MenuAction::SetVoices(l, n) => {
                 self.s.arrangement.update(|a| {
                     if let Some(t) = a.lanes.get_mut(l) {
@@ -1330,7 +1334,7 @@ fn colour_grid(cur: Option<u32>, action: impl Fn(Rgba) -> MenuAction) -> Vec<Men
 }
 
 /// A status message shown whole wraps at about this many characters per row.
-const MESSAGE_WRAP: usize = 34;
+pub(crate) const MESSAGE_WRAP: usize = 34;
 
 /// Splits text into rows of at most `width` characters at spaces (and at its
 /// own line breaks).

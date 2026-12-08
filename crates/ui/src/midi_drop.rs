@@ -1,6 +1,11 @@
 //! The app side of MIDI import as tracks (BATCH4B_PROMPT.md §6): the drag
-//! preview, the drop, File ▸ Import ▸ MIDI File…, and the conflict dialog.
-//! The import itself is `midi_tracks`.
+//! preview, the drop, File ▸ Import ▸ MIDI File…, and the voice table.
+//! The parts are `midi_tracks::plan`; each part's role and voice is
+//! `voices` (Studio | NES spec §3, SN3): every note comes in as written, and
+//! the only question is the voice table (screen 6), asked only when a part
+//! gets no voice. The conflict dialog (Import as studio tracks · Fit to
+//! hardware · Fit, chords as arpeggios; UX.md S5) is gone: its fixes move to
+//! the fix list (spec §4).
 //!
 //! **Tracking the cursor during an OS file drag (VISION.md's "to verify").**
 //! On Windows the file comes through OLE drag and drop: while it lasts the
@@ -17,10 +22,21 @@ use std::path::{Path, PathBuf};
 
 use vizia::prelude::*;
 
-use crate::midi_tracks::{self, Conflict, Mode, PlannedPart, Target};
-use crate::state::{Target as HwTarget, TICKS_PER_BAR};
-use crate::warn::{Choice, WarnKind};
+use crate::midi_tracks::{self, PlannedPart, Target};
+use crate::state::{MenuAction, MenuItem, TICKS_PER_BAR};
+use crate::views::voice_table::VoiceTable;
+use crate::voices::{Assignment, Choice};
 use crate::AppState;
+
+/// A MIDI import waiting on the voice table.
+#[derive(Clone, Debug)]
+pub struct Pending {
+    /// The file's name (no folders).
+    pub name: String,
+    pub plan: Vec<PlannedPart>,
+    pub target: Target,
+    pub at: u32,
+}
 
 /// One part in the drag preview.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,8 +45,8 @@ pub struct Ghost {
     pub count: usize,
     pub first: u32,
     pub len: u32,
-    /// What it would break under the profile ("chords", "no free channel"…);
-    /// empty when it fits.
+    /// "Studio only" when it would get no voice under the project's console;
+    /// empty otherwise (a chord is kept and marked, never asked about).
     pub warn: String,
 }
 
@@ -82,10 +98,6 @@ pub fn target_at(a: &crate::state::Arrangement, pos: Option<(f32, f32)>) -> (Tar
     (lane.map_or(Target::End, Target::Onto), tick)
 }
 
-fn warn_text(c: &[Conflict]) -> String {
-    c.iter().map(|x| x.text()).collect::<Vec<_>>().join(", ")
-}
-
 impl AppState {
     fn midi_plan_for(&mut self, path: &Path) -> Result<Vec<PlannedPart>, String> {
         if let Some((p, plan)) = &self.midi_plan {
@@ -110,11 +122,17 @@ impl AppState {
         }
         let Ok(plan) = self.midi_plan_for(path) else { return };
         let chip = self.s.target.get_untracked();
-        let conflicts = self.s.arrangement.with_untracked(|a| midi_tracks::conflicts(&plan, a, chip));
+        let assign = self.s.arrangement.with_untracked(|a| Assignment::for_song(&plan, chip, a));
         let ghosts = plan
             .iter()
-            .zip(conflicts)
-            .map(|(p, c)| Ghost { name: p.name.clone(), count: p.count(), first: p.first, len: p.len, warn: warn_text(&c) })
+            .zip(&assign.rows)
+            .map(|(p, r)| Ghost {
+                name: p.name.clone(),
+                count: p.count(),
+                first: p.first,
+                len: p.len,
+                warn: if assign.asks() && r.voice.is_none() { "Studio only".into() } else { String::new() },
+            })
             .collect();
         if crate::dev::enabled() {
             eprintln!("dev: midi hover {} ({} parts)", path.display(), plan.len());
@@ -176,8 +194,9 @@ impl AppState {
         self.import_midi_parts(&path, Target::End, at);
     }
 
-    /// Adds `path`'s parts as tracks; asks only if something conflicts with
-    /// the hardware profile (VISION principle 6). One undo step.
+    /// Adds `path`'s parts as tracks, each with its role and voice
+    /// (`voices`); the voice table asks first only when a part gets no voice.
+    /// One undo step.
     pub(crate) fn import_midi_parts(&mut self, path: &Path, target: Target, at: u32) {
         let plan = match self.midi_plan_for(path) {
             Ok(p) => p,
@@ -185,37 +204,67 @@ impl AppState {
         };
         self.midi_plan = None;
         let chip = self.s.target.get_untracked();
-        let conflicts = self.s.arrangement.with_untracked(|a| midi_tracks::conflicts(&plan, a, chip));
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let mode = if midi_tracks::any_conflict(&conflicts) {
-            let lines: Vec<String> = plan.iter().zip(&conflicts).filter(|(_, c)| !c.is_empty()).map(|(p, c)| format!("• {}: {}", p.name, warn_text(c))).collect();
-            let text = format!(
-                "{} parts of {name} don't fit {}:\n\n{}\n\nImport them as studio tracks to play everything as written, or fit them to the hardware: free channels, notes folded into range, chords reduced (or played as fast arpeggios).",
-                lines.len(),
-                chip.label(),
-                lines.join("\n")
-            );
-            let q = crate::warn::Ask {
-                title: "Import this MIDI file?",
-                text: &text,
-                unlock: Some("Import as studio tracks (recommended)"),
-                fit: Some("Fit to hardware"),
-                fit_arp: Some("Fit to hardware, chords as arpeggios"),
-                default: Some(Choice::Studio),
-            };
-            match self.warn(WarnKind::MidiImport, &q) {
-                Choice::Studio => Mode::Studio,
-                Choice::Fit => Mode::Fit { arp: false },
-                Choice::FitArp => Mode::Fit { arp: true },
-                Choice::Cancel => return self.set_status(format!("Import of {name} canceled")),
+        let assign = self.s.arrangement.with_untracked(|a| Assignment::for_song(&plan, chip, a));
+        if assign.asks() {
+            if crate::dev::enabled() {
+                eprintln!("dev: midi import {name}: the voice table asks ({} parts, {} voices)", assign.rows.len(), assign.voice_count());
             }
-        } else if chip == HwTarget::None {
-            Mode::Studio
-        } else {
-            // Everything fits the profile: locked tracks, no question.
-            Mode::Fit { arp: false }
-        };
-        let bpm = self.s.transport.with_untracked(|t| t.bpm);
+            self.s.voice_table.set(Some(VoiceTable { name: name.clone(), assign }));
+            self.midi_pending = Some(Pending { name, plan, target, at });
+            return;
+        }
+        self.finish_midi_import(&name, &plan, target, at, &assign);
+    }
+
+    /// The voice table's Import (Enter): the parts arrive as the table says.
+    pub(crate) fn voice_table_import(&mut self) {
+        let Some(t) = self.s.voice_table.get_untracked() else { return };
+        self.s.voice_table.set(None);
+        let Some(p) = self.midi_pending.take() else { return };
+        self.finish_midi_import(&p.name, &p.plan, p.target, p.at, &t.assign);
+    }
+
+    /// The voice table's Cancel (Esc): nothing is imported.
+    pub(crate) fn voice_table_cancel(&mut self) {
+        self.s.voice_table.set(None);
+        if let Some(p) = self.midi_pending.take() {
+            self.set_status(format!("Import of {} canceled", p.name));
+        }
+    }
+
+    /// A Studio only row's menu: Studio only, then Take <voice> from <part>,
+    /// each with its line (spec §3).
+    pub(crate) fn voice_menu_items(&self, row: usize) -> Vec<MenuItem> {
+        self.s.voice_table.with_untracked(|t| {
+            let Some(t) = t else { return Vec::new() };
+            let mut v = Vec::new();
+            for ch in t.assign.choices(row) {
+                let (label, line) = t.assign.words(ch);
+                if ch != Choice::StudioOnly {
+                    v.push(MenuItem::sep());
+                }
+                v.push(MenuItem::new(MenuAction::VoiceChoice(row, ch), label).checked(ch == Choice::StudioOnly && t.assign.rows.get(row).is_some_and(|r| r.voice.is_none())));
+                // The grey line under it, wrapped as the status line's menu wraps (the menu is one width).
+                v.extend(crate::edit::wrap_lines(&line, crate::edit::MESSAGE_WRAP).into_iter().map(|l| MenuItem::new(MenuAction::Info, l)));
+            }
+            v
+        })
+    }
+
+    /// A choice in a row's menu.
+    pub(crate) fn voice_choose(&mut self, row: usize, ch: Choice) {
+        self.s.voice_table.update(|t| {
+            if let Some(t) = t {
+                t.assign.choose(row, ch);
+            }
+        });
+        if crate::dev::enabled() {
+            eprintln!("dev: voice table row {row}: {ch:?}");
+        }
+    }
+
+    fn finish_midi_import(&mut self, name: &str, plan: &[PlannedPart], target: Target, at: u32, assign: &Assignment) {
         // Each new track's colour: automatic (distinct from the last tracks
         // and the earlier picks), or the default colour (Settings).
         let auto = self.settings.auto_track_colours;
@@ -232,19 +281,7 @@ impl AppState {
             c
         };
         let mut out = (String::new(), Vec::new());
-        self.s.arrangement.update(|a| out = midi_tracks::import(a, &plan, at, target, mode, chip, bpm, &mut pick));
-        // Fit: whatever the hardware still can't play on the new locked
-        // tracks (a DPCM row with no sample loaded) is fitted too, as the
-        // profile warnings' Fit does, so the commit has nothing to ask.
-        if let Mode::Fit { .. } = mode {
-            let mine: Vec<crate::track_ui::Conflict> = self.s.arrangement.with_untracked(|a| crate::track_ui::conflicts(a, chip)).into_iter().filter(|c| out.1.contains(&c.track)).collect();
-            for kind in [WarnKind::Chord, WarnKind::Range, WarnKind::Dpcm] {
-                let these: Vec<crate::track_ui::Conflict> = mine.iter().copied().filter(|c| c.kind == crate::track_ui::kind_code(kind)).collect();
-                if !these.is_empty() {
-                    self.fit_conflicts(kind, &these);
-                }
-            }
-        }
+        self.s.arrangement.update(|a| out = crate::voices::import(a, plan, assign, at, target, &mut pick));
         // The song grows to hold the new clips.
         let end = self.s.arrangement.with_untracked(|a| a.clips.iter().map(|c| c.start_ticks + c.len_ticks).max().unwrap_or(0));
         let x = self.extras();
@@ -254,7 +291,7 @@ impl AppState {
         self.sync_tracks();
         self.commit();
         if crate::dev::enabled() {
-            eprintln!("dev: midi import {name}: {:?} at bar {} {:?}: {}", target, at / TICKS_PER_BAR + 1, mode, out.0);
+            eprintln!("dev: midi import {name}: {:?} at bar {}: {}", target, at / TICKS_PER_BAR + 1, out.0);
         }
         self.set_status_for(format!("Imported {name} as {} tracks: {}", out.1.len(), out.0), crate::REPORT_SECS);
     }

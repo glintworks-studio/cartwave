@@ -41,6 +41,16 @@ pub struct MidiSong {
     pub track_names: Vec<String>,
     /// Tempo events in the file. Only the first is used (one song tempo).
     pub tempo_events: usize,
+    /// Each (track index, channel)'s first program change (0..128): the
+    /// voice rule reads a percussion program as a drum part (`voices.rs`).
+    pub programs: Vec<(usize, u8, u8)>,
+}
+
+impl MidiSong {
+    /// The first program of track `t`'s channel `ch`, if the file sets one.
+    pub fn program(&self, t: usize, ch: u8) -> Option<u8> {
+        self.programs.iter().find(|p| p.0 == t && p.1 == ch).map(|p| p.2)
+    }
 }
 
 impl MidiSong {
@@ -180,7 +190,13 @@ pub fn parse(bytes: &[u8]) -> Result<MidiSong, String> {
                         0xA0 | 0xB0 | 0xE0 => {
                             r.take(2)?;
                         }
-                        0xC0 | 0xD0 => {
+                        0xC0 => {
+                            let prog = r.u8()? & 0x7F;
+                            if song.program(t, ch).is_none() {
+                                song.programs.push((t, ch, prog));
+                            }
+                        }
+                        0xD0 => {
                             r.take(1)?;
                         }
                         _ => return Err("Unknown MIDI event.".into()),

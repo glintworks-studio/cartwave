@@ -26,6 +26,7 @@ pub mod menus;
 pub mod midi;
 pub mod midi_tracks;
 pub mod midi_drop;
+pub mod voices;
 pub mod instruments;
 pub mod user_presets;
 pub mod input;
@@ -199,6 +200,9 @@ pub struct Signals {
     pub status: Signal<String>,
     /// The last session crashed and left a recovery file.
     pub recovery_offer: Signal<bool>,
+    /// The MIDI import's voice table (Studio | NES spec §3, screen 6): open
+    /// while a part of the file has no voice.
+    pub voice_table: Signal<Option<views::voice_table::VoiceTable>>,
     /// (audio callback load %, output sample rate Hz) for the CPU / kHz pills.
     /// Refreshed at most once a second so an idle app stays idle.
     pub audio_load: Signal<(u32, u32)>,
@@ -273,7 +277,7 @@ impl Signals {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.recovery_offer.get_untracked()
+        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.recovery_offer.get_untracked() || self.voice_table.with_untracked(|v| v.is_some())
     }
 }
 
@@ -349,6 +353,8 @@ pub struct AppState {
     midi_plan: Option<(std::path::PathBuf, Vec<midi_tracks::PlannedPart>)>,
     /// The last drop target logged (dev).
     last_drag_log: Option<(midi_tracks::Target, u32)>,
+    /// A MIDI import waiting on the voice table (screen 6).
+    midi_pending: Option<midi_drop::Pending>,
     rack_key: u64,
     /// The content key computed once for this pump tick (hashing the clips,
     /// the instruments and the samples isn't free): `sync_tracks` and the
@@ -631,6 +637,11 @@ pub enum AppEvent {
     PasteNotes,
     RecoverAccept,
     RecoverDiscard,
+    /// The voice table (screen 6): a Studio only row's menu, at its button
+    /// (row, window logical px), Import, and Cancel.
+    VoiceMenu(usize, f32, f32),
+    VoiceImport,
+    VoiceCancel,
     /// Draw on an instrument macro: lane, macro (0 volume, 1 arpeggio,
     /// 2 pitch, 3 duty), step, value. Undo groups a whole drag.
     EditMacro { inst: instruments::InstId, which: usize, step: usize, value: i8 },
@@ -1481,6 +1492,9 @@ impl Model for AppState {
             AppEvent::SetFilePath(p) => self.s.file_path.set_if_changed(p.clone()),
             AppEvent::CopyNotes { cut } => self.copy_notes(*cut),
             AppEvent::PasteNotes => self.paste_notes(),
+            AppEvent::VoiceMenu(row, x, y) => self.open_context_menu(crate::edit::MenuSite::VoiceRow(*row), *x, *y),
+            AppEvent::VoiceImport => self.voice_table_import(),
+            AppEvent::VoiceCancel => self.voice_table_cancel(),
             AppEvent::RecoverAccept => {
                 self.s.recovery_offer.set(false);
                 if let Some((path, origin)) = self.recovery.as_ref().map(|r| (r.file(), r.origin())) {
@@ -3015,6 +3029,7 @@ pub fn build_ui(cx: &mut Context) {
         file_path: Signal::new(String::new()),
         status: Signal::new(String::new()),
         recovery_offer: Signal::new(false),
+        voice_table: Signal::new(None),
         audio_load: Signal::new((0, 0)),
         filter_label: Signal::new(""),
         loop_on: Signal::new(true),
@@ -3085,6 +3100,7 @@ pub fn build_ui(cx: &mut Context) {
         rack_ctls: Vec::new(),
         midi_plan: None,
         last_drag_log: None,
+        midi_pending: None,
         rack_key: 0,
         pump_key: None,
         sent_master: None,
@@ -3304,6 +3320,7 @@ pub fn build_ui(cx: &mut Context) {
         views::export_dialog::build(cx, s);
         views::report::build(cx, s);
         views::restore::build(cx, s);
+        views::voice_table::build(cx, s);
         views::modal::build(cx, s);
         // The device's preset picker (§6).
         views::picker::build(cx, s);
@@ -5459,6 +5476,8 @@ impl AppState {
                 }
                 if self.s.recovery_offer.get_untracked() {
                     cx.emit(AppEvent::RecoverAccept);
+                } else if self.s.voice_table.with_untracked(|v| v.is_some()) {
+                    cx.emit(AppEvent::VoiceImport);
                 } else if self.new_project_choice().is_some() {
                     cx.emit(AppEvent::NewProjectCreate);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
@@ -5484,6 +5503,8 @@ impl AppState {
                 // work is lost to the key.
                 if self.s.recovery_offer.get_untracked() {
                     cx.emit(AppEvent::RecoverDiscard);
+                } else if self.s.voice_table.with_untracked(|v| v.is_some()) {
+                    cx.emit(AppEvent::VoiceCancel);
                 } else if self.new_project_choice().is_some() {
                     self.close_new_project(false);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
@@ -5920,6 +5941,9 @@ impl AppState {
         if self.s.recovery_offer.get_untracked() {
             ids.extend(so::RESTORE_REGIONS);
         }
+        if self.s.voice_table.with_untracked(|v| v.is_some()) {
+            ids.extend(so::VOICE_REGIONS);
+        }
         match self.s.modal.get_untracked() {
             Some(Modal::NewProject(_)) => ids.extend(so::NEW_PROJECT_REGIONS),
             Some(Modal::ProjectSettings) => ids.extend(so::PROJECT_SETTINGS_REGIONS),
@@ -5976,6 +6000,14 @@ impl AppState {
             Some(so::Dialog { name: "export".into(), buttons, default: if !busy && can { "Export…".into() } else { String::new() }, lines, ..Default::default() })
         } else if self.s.report_open.get_untracked() {
             Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], ..Default::default() })
+        } else if let Some(v) = self.s.voice_table.get_untracked() {
+            Some(so::Dialog {
+                name: "voices".into(),
+                buttons: vec![views::voice_table::CANCEL.into(), views::voice_table::IMPORT.into()],
+                default: views::voice_table::IMPORT.into(),
+                lines: v.lines(),
+                ..Default::default()
+            })
         } else if self.s.recovery_offer.get_untracked() {
             Some(so::Dialog { name: "restore".into(), buttons: vec![views::restore::RESTORE.into(), views::restore::DONT_RESTORE.into()], default: views::restore::RESTORE.into(), ..Default::default() })
         } else {

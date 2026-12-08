@@ -38,6 +38,25 @@ pub const NEW_PROJECT_REGIONS: [&str; 7] = ["np-just-music", "np-nes", "np-nes-e
 /// Project Settings' console (read-only), listed by its id while it shows (SN2).
 pub const PROJECT_SETTINGS_REGIONS: [&str; 1] = ["project-console"];
 
+/// The MIDI import's voice table: its keys and the first rows' Studio only
+/// menus (`voice-menu-<row>`), listed by their id while it shows (SN3).
+pub const VOICE_REGIONS: [&str; 14] = [
+    "voice-import-key",
+    "voice-cancel-key",
+    "voice-menu-0",
+    "voice-menu-1",
+    "voice-menu-2",
+    "voice-menu-3",
+    "voice-menu-4",
+    "voice-menu-5",
+    "voice-menu-6",
+    "voice-menu-7",
+    "voice-menu-8",
+    "voice-menu-9",
+    "voice-menu-10",
+    "voice-menu-11",
+];
+
 /// The named views whose rectangles the snapshot lists (their `element`
 /// names); the hovered and focused element are found among them.
 pub const REGIONS: [&str; 24] = [
@@ -161,7 +180,7 @@ pub struct MenuItem {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Dialog {
     /// "settings", "project-settings", "about", "shortcuts", "export",
-    /// "report"; a native one: "save-changes", "open-file", "save-file".
+    /// "report", "voices" (the MIDI import's voice table); a native one: "save-changes", "open-file", "save-file".
     pub name: String,
     /// Settings: the tab shown ("Audio", "Display", …).
     pub tab: String,
@@ -173,7 +192,8 @@ pub struct Dialog {
     /// The button with keyboard focus ("" when none).
     pub focused: String,
     /// The export dialog's details for a hardware target (the checker's
-    /// lines: size, loop, CPU, INIT, marks), as shown; empty otherwise.
+    /// lines: size, loop, CPU, INIT, marks), as shown; the voice table's
+    /// rows ("Lead · 412 · Melody · Pulse 1"); empty otherwise.
     pub lines: Vec<String>,
 }
 

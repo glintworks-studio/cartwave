@@ -27,6 +27,7 @@ pub mod rename;
 pub mod row_edge;
 pub mod report;
 pub mod restore;
+pub mod voice_table;
 pub mod statusbar;
 pub mod ruler;
 pub mod topbar;

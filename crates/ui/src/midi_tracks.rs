@@ -21,6 +21,11 @@
 //!   the parts arrive as studio tracks; under a profile, if every part fits
 //!   they arrive locked with no question; otherwise the caller asks (Import as
 //!   studio tracks · Fit to hardware · Fit, chords as arpeggios · Cancel).
+//!
+//! SN3 (Studio | NES spec §3): the app no longer asks that question. Each
+//! part's role and voice come from `voices.rs`, which imports through
+//! `Mode::Studio` (every note as written) and then puts each part on its
+//! voice; `Mode::Fit`, `reduce` and `arpeggiate` stay for the fix list (SN4).
 
 use std::sync::Arc;
 
@@ -44,6 +49,8 @@ pub struct PlannedPart {
     /// From the part's first bar to the end of its last note (ticks).
     pub first: u32,
     pub len: u32,
+    /// A drum part: MIDI channel 10, or a percussion program (`voices.rs`).
+    pub drum: bool,
 }
 
 impl PlannedPart {
@@ -100,46 +107,57 @@ fn max_poly(notes: &[Span]) -> usize {
     best
 }
 
-/// The file's parts as tracks (file order; drums merged into one part).
+/// The file's parts as tracks: the melodic parts in file order, then the
+/// drum parts in file order (SN3: each drum part on its own, so a second
+/// one can become Samples; they were merged into one "Drums" part before).
+/// A channel-10 part's keys go to the noise kit's rows; a part on another
+/// channel with a percussion program (`voices::is_percussion_program`) is a
+/// drum part with its notes as written.
 pub fn plan(song: &MidiSong) -> Vec<PlannedPart> {
     let parts = song.parts();
     let name_of = |t: usize, ch: u8| song.track_names.get(t).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Track {} ch {}", t + 1, ch + 1));
     let is_dpcm = |t: usize| song.track_names.get(t).map(|n| n.to_lowercase()).is_some_and(|n| n.contains("dpcm") || n.contains("sample"));
-    let mut out: Vec<(usize, PlannedPart)> = Vec::new();
-    let mut drums: Vec<Span> = parts.iter().filter(|p| p.1 == 9).flat_map(|p| p.2.iter().map(|n| (n.0, n.1, crate::midi::drum_pitch(n.2), n.3))).collect();
-    let mut order = 0;
+    let mut out: Vec<PlannedPart> = Vec::new();
+    let mut drums: Vec<PlannedPart> = Vec::new();
     for p in parts.iter() {
         if p.1 == 9 {
+            let notes: Vec<Span> = p.2.iter().map(|n| (n.0, n.1, crate::midi::drum_pitch(n.2), n.3)).collect();
+            let name = song.track_names.get(p.0).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| "Drums".into());
+            let mut d = part(name, VoiceKind::Noise, notes);
+            d.drum = true;
+            drums.push(d);
+            continue;
+        }
+        if song.program(p.0, p.1).is_some_and(crate::voices::is_percussion_program) {
+            let mut d = part(name_of(p.0, p.1), VoiceKind::Noise, p.2.clone());
+            d.drum = true;
+            drums.push(d);
             continue;
         }
         let kind = if is_dpcm(p.0) { VoiceKind::Dpcm } else { VoiceKind::Pulse };
-        out.push((order, part(name_of(p.0, p.1), kind, p.2.clone())));
-        order += 1;
+        out.push(part(name_of(p.0, p.1), kind, p.2.clone()));
     }
     // With two or more melodic parts, the lowest is the bass (triangle).
-    let melodic: Vec<usize> = out.iter().enumerate().filter(|(_, p)| p.1.kind == VoiceKind::Pulse).map(|(i, _)| i).collect();
+    let melodic: Vec<usize> = out.iter().enumerate().filter(|(_, p)| p.kind == VoiceKind::Pulse).map(|(i, _)| i).collect();
     if melodic.len() >= 2 {
         let avg = |p: &PlannedPart| p.notes.iter().map(|n| n.2 as f32).sum::<f32>() / p.notes.len().max(1) as f32;
-        if let Some(&b) = melodic.iter().min_by(|a, b| avg(&out[**a].1).total_cmp(&avg(&out[**b].1))) {
-            out[b].1.kind = VoiceKind::Triangle;
+        if let Some(&b) = melodic.iter().min_by(|a, b| avg(&out[**a]).total_cmp(&avg(&out[**b]))) {
+            out[b].kind = VoiceKind::Triangle;
         }
     }
-    let mut v: Vec<PlannedPart> = out.into_iter().map(|(_, p)| p).collect();
-    if !drums.is_empty() {
-        drums.sort_by_key(|n| (n.0, std::cmp::Reverse(n.2)));
-        v.push(part("Drums".into(), VoiceKind::Noise, drums));
-    }
-    v.retain(|p| !p.notes.is_empty());
-    v
+    out.extend(drums);
+    out.retain(|p| !p.notes.is_empty());
+    out
 }
 
-fn part(name: String, kind: VoiceKind, mut notes: Vec<Span>) -> PlannedPart {
+/// One part from its notes (sorted; the clip's first bar and length).
+pub fn part(name: String, kind: VoiceKind, mut notes: Vec<Span>) -> PlannedPart {
     notes.retain(|n| n.1 <= MAX_SONG_TICKS);
     notes.sort_by_key(|n| (n.0, n.2));
     let first = notes.first().map_or(0, |n| n.0 / TICKS_PER_BAR * TICKS_PER_BAR);
     let last = notes.iter().map(|n| n.1).max().unwrap_or(first);
     let len = (last.div_ceil(TICKS_PER_BAR) * TICKS_PER_BAR).saturating_sub(first).max(TICKS_PER_BAR);
-    PlannedPart { name, kind, poly: max_poly(&notes), notes, first, len }
+    PlannedPart { name, kind, poly: max_poly(&notes), notes, first, len, drum: false }
 }
 
 /// The playable range of console channel `c`'s rows (melodic channels).
