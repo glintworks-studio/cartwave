@@ -39,6 +39,7 @@ pub mod offline;
 pub mod params;
 pub mod perf;
 pub mod reenable;
+pub mod reopen;
 pub mod render;
 mod saved;
 pub mod snap;
@@ -67,6 +68,8 @@ mod audition_tests;
 mod barfit_tests;
 #[cfg(test)]
 mod piano_scroll_tests;
+#[cfg(test)]
+mod reopen_tests;
 #[cfg(test)]
 mod session_tests;
 pub mod theme;
@@ -4211,12 +4214,14 @@ impl AppState {
     fn open_project_file(&mut self, path: &std::path::Path) {
         match file::load(path) {
             Ok(p) => {
+                // What the NES plays differently is kept and marked (SN6).
+                let opened = reopen::opened(&shown::file_name(path), &p);
                 self.load_project(p);
                 let full = path.display().to_string();
                 self.s.file_path.set(full.clone());
                 self.mark_saved();
                 self.add_recent(&full);
-                self.set_status(format!("Opened {}", shown::file_name(path)));
+                self.set_status(opened);
             }
             Err(e) => self.set_status(shown::about(&e, path)),
         }
