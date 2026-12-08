@@ -33,7 +33,7 @@ pub const RESTORE_REGIONS: [&str; 2] = ["restore-key", "dont-restore-key"];
 
 /// The named views whose rectangles the snapshot lists (their `element`
 /// names); the hovered and focused element are found among them.
-pub const REGIONS: [&str; 23] = [
+pub const REGIONS: [&str; 24] = [
     "arrangement",
     "fader",
     "pan",
@@ -57,6 +57,7 @@ pub const REGIONS: [&str; 23] = [
     "auto-lane-headers",
     "header-edge",
     "spectrum-box",
+    "cpu-mem",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -92,6 +93,9 @@ pub struct Snapshot {
     /// The Device view's Clip section, while it shows (BA19): the clip's
     /// name ("" with none), the line under it, and whether its buttons show.
     pub clip_panel: Option<ClipPanel>,
+    /// The top bar's CPU / MEMORY read-out as drawn: [label, value] per row
+    /// ("–" for no value), shown or not (`regions` has "cpu-mem" when shown).
+    pub cpu_mem: Vec<[String; 2]>,
     /// The lanes' pane height while the piano roll is open (logical px).
     pub piano_pane_h: f32,
     /// Rectangles of the named views (physical px: x, y, w, h); views not

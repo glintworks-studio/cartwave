@@ -25,7 +25,7 @@ pub fn tap() -> String {
 
 pub const RECORD: &str = "Record: not available yet (it arrives with MIDI keyboard input)";
 pub const SPECTRUM: &str = "Spectrum: how loud the mix is from low pitches (left) to high (right) · right-click for its styles";
-pub const CPU_MEM: &str = "CPU: how busy the sound engine is (OFF: no sound output running) · MEM: the memory Cartwave uses";
+pub const CPU_MEM: &str = "CPU: how busy the sound engine is (\u{2013}: no sound output is running) · MEMORY: how much of the computer's memory Cartwave uses";
 
 // A track's controls (the header row and the mixer strip).
 pub const MUTE: &str = "M (mute): silences this track · click again to hear it";

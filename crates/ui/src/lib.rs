@@ -68,6 +68,8 @@ mod audition_tests;
 #[cfg(test)]
 mod barfit_tests;
 #[cfg(test)]
+mod cpu_mem_tests;
+#[cfg(test)]
 mod piano_scroll_tests;
 #[cfg(test)]
 mod reopen_tests;
@@ -5947,6 +5949,7 @@ impl AppState {
                     let name = a.first_selected().map(|c| c.name.clone()).unwrap_or_default();
                     so::ClipPanel { hint: clip_hint(a.first_selected().is_some()), buttons: a.first_selected().is_some(), name }
                 }),
+                cpu_mem: views::topbar::CpuMem::rows(&self.s).into_iter().map(|(l, v)| [l.to_string(), v]).collect(),
                 piano_pane_h: self.s.piano_pane_h.get_untracked(),
                 regions: rects.iter().map(|(n, r, _)| (*n, *r)).collect(),
             }

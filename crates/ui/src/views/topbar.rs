@@ -806,17 +806,19 @@ fn draw_tabular(canvas: &Canvas, text: &str, x: f32, base: f32, f: &vg::Font, ce
     }
 }
 
-// ─────────────────────────────── CPU / MEM ───────────────────────────────
+// ─────────────────────────────── CPU / MEMORY ───────────────────────────────
 
-/// The read-out's width (the mockup's grid, 83.44 px, on the 4 px grid).
-pub const CPU_MEM_W: f32 = 84.0;
+/// The read-out's width: "MEMORY" in full and a four-digit "MB" value, on the
+/// 4 px grid (SN11; the mockup's 84 px held "MEM").
+pub const CPU_MEM_W: f32 = 112.0;
 const STAT_PX: f32 = 11.0;
 const STAT_TRACKING: f32 = 0.06;
 const STAT_ROW_GAP: f32 = 8.0;
 const STAT_LINE: f32 = 12.0;
 
-/// CPU (the audio callback's load) and MEM (the process's private memory),
-/// a 2×2 grid: labels `#808080`, values `#E6E6E6` right-aligned.
+/// CPU (the audio callback's load) and MEMORY (the process's private memory),
+/// a 2×2 grid: labels `#808080`, values `#E6E6E6` right-aligned. A value
+/// there is none of reads "–", as the display's empty cells do.
 pub struct CpuMem {
     s: Signals,
 }
@@ -843,12 +845,29 @@ impl CpuMem {
 
     fn values(s: &Signals) -> (String, String) {
         let (pct, hz) = s.audio_load.get_untracked();
-        // F-38: no running output says so instead of "0%".
-        let cpu = if hz == 0 { "OFF".to_string() } else { format!("{pct}%") };
-        let mem = s.mem_mb.get_untracked().map_or("--".to_string(), |mb| format!("{mb} MB"));
+        Self::texts(pct, hz, s.mem_mb.get_untracked())
+    }
+
+    /// The two values from the load (%, the output's rate: 0 when none runs)
+    /// and the memory (MB, if known). F-38: with no output running the load
+    /// isn't 0 %, it is not there: "–".
+    pub fn texts(pct: u32, hz: u32, mem_mb: Option<u32>) -> (String, String) {
+        let cpu = if hz == 0 { NONE.to_string() } else { format!("{pct}%") };
+        let mem = mem_mb.map_or(NONE.to_string(), |mb| format!("{mb} MB"));
         (cpu, mem)
     }
+
+    /// The rows as drawn, label and value (the state file's `cpu_mem`).
+    pub fn rows(s: &Signals) -> [(&'static str, String); 2] {
+        let (cpu, mem) = Self::values(s);
+        [(LABELS[0], cpu), (LABELS[1], mem)]
+    }
 }
+
+/// The read-out's labels, in full words (SN11: "MEM" read as an abbreviation).
+pub const LABELS: [&str; 2] = ["CPU", "MEMORY"];
+/// No value (an en dash, as the display's empty START and LENGTH).
+pub const NONE: &str = "\u{2013}";
 
 impl View for CpuMem {
     fn element(&self) -> Option<&'static str> {
@@ -861,8 +880,7 @@ impl View for CpuMem {
         let r = gfx::snap(cx.bounds().into());
         let f = gfx::font(Face::SemiBold, STAT_PX * s);
         let tr = STAT_TRACKING * STAT_PX * s;
-        let (cpu, mem) = Self::values(&self.s);
-        for (row, (label, value)) in [("CPU", cpu), ("MEM", mem)].into_iter().enumerate() {
+        for (row, (label, value)) in Self::rows(&self.s).into_iter().enumerate() {
             let top = r.top + row as f32 * (STAT_LINE + STAT_ROW_GAP) * s;
             let base = gfx::css_baseline(&f, top, STAT_LINE * s).round();
             gfx::draw_text_tracked(canvas, label, r.left, base, &f, tr, TEXT_LO);

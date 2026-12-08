@@ -2,7 +2,7 @@
 //! is the owner's (2026-12-02): the right-hand utilities collapse first, then
 //! labels shorten; the transport never hides. The read-outs are the
 //! utilities (Live 12 manual, ch. 38, 38.1.1: the CPU meter is one the user
-//! may switch off): the spectrum loses bars, then CPU / MEM goes, then the
+//! may switch off): the spectrum loses bars, then CPU / MEMORY goes, then the
 //! spectrum goes. The keys, the display and TAP keep one size, and the
 //! window's minimum is where the utilities have all gone, so no label ever
 //! has to shorten. The manual gives no order for a narrow window.
@@ -24,7 +24,7 @@ pub const STEP: f32 = 8.0;
 pub const SPECTRUM_PAD_X: f32 = 12.0;
 pub const SPECTRUM_BAR_W: f32 = 4.0;
 pub const SPECTRUM_BARS: usize = 24;
-/// The narrowest spectrum beside CPU / MEM (12 bars), and alone (4 bars).
+/// The narrowest spectrum beside CPU / MEMORY (12 bars), and alone (4 bars).
 const SPECTRUM_BESIDE: f32 = 120.0;
 const SPECTRUM_ALONE: f32 = 56.0;
 
