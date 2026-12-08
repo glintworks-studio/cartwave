@@ -14,10 +14,10 @@ fn main() {
     std::fs::create_dir_all(&dir).expect("out dir");
     let bench = dir.join("piano_bench.chipdaw");
     ui::file::save(&ui::songs::piano_bench(), &bench).expect("save bench");
-    println!("{}", bench.display());
+    println!("{}", ui::shown::for_report(&bench.display().to_string()));
     if args.iter().any(|a| a == "--scale-test") {
         let test = dir.join("scale_test.chipdaw");
         ui::file::save(&ui::songs::scale_test(), &test).expect("save scale test");
-        println!("{}", test.display());
+        println!("{}", ui::shown::for_report(&test.display().to_string()));
     }
 }

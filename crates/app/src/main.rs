@@ -70,7 +70,7 @@ fn render_demo(dir: &str, secs: f64) {
         write_wav(&path, &out, 48_000).expect("write wav");
         println!(
             "{} ({secs} s, peak {peak:.3}, note-ons {:?})",
-            path.display(),
+            ui::shown::path(&path),
             p.driver.note_ons
         );
     }
@@ -128,7 +128,7 @@ fn main() -> Result<(), ApplicationError> {
     };
     // The pre-rename app-data folder moves over before anything reads it.
     if let ui::file::DataMove::Failed(e) = ui::file::migrate_data_dir() {
-        eprintln!("{e}");
+        eprintln!("{}", ui::shown::without_home(&e));
     }
     ui::identity::set_app_id();
     // No settings file yet: the first start opens the new-project screen (SN2).

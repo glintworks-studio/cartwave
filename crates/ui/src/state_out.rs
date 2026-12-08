@@ -212,6 +212,7 @@ pub struct Dialog {
     /// report panel: the NES file's details from the export dialog's last
     /// check (size, loop, CPU, INIT, marks). The voice table: its rows
     /// ("Lead · 412 · Melody · Pulse 1").
+    /// Settings ▸ Files: its data-folder line, as shown (PV1).
     pub lines: Vec<String>,
     /// The export dialog's chosen card ("audio", "nsf", "rom", "midi").
     pub choice: String,
@@ -448,7 +449,7 @@ impl Writer {
             }
             Err(e) => {
                 if !self.failed {
-                    eprintln!("dev: state out: can't write {}: {e}", self.path.display());
+                    eprintln!("dev: state out: can't write {}: {e}", crate::shown::path(&self.path));
                     self.failed = true;
                 }
                 false

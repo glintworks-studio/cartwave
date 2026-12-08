@@ -432,8 +432,14 @@ fn files(cx: &mut Context, st: &Settings) {
         choice(cx, "On", st.open_last, true, set(Set::OpenLast(true)));
         choice(cx, "Off", !st.open_last, true, set(Set::OpenLast(false)));
     });
-    let dir = crate::file::data_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "(none)".into());
-    note(cx, format!("Settings, recovery and presets live in {dir}"));
+    note(cx, data_dir_note());
+}
+
+/// Settings ▸ Files' last line: where the app's data lives, the home
+/// folder as `~` (PV1).
+pub fn data_dir_note() -> String {
+    let dir = crate::file::data_dir().map(|d| crate::shown::path(&d)).unwrap_or_else(|| "(none)".into());
+    format!("Settings, recovery and presets live in {dir}")
 }
 
 fn warnings(cx: &mut Context, st: &Settings) {

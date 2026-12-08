@@ -77,7 +77,7 @@ fn main() -> Result<(), String> {
     let t0 = std::time::Instant::now();
     let r = gx::export(&p, &o, Path::new(out), &base, &gx::Control::default())?;
     for f in &r.files {
-        println!("{}", f.display());
+        println!("{}", ui::shown::for_report(&f.display().to_string()));
     }
     if let Some(l) = r.layout {
         println!("layout: {l:?}");

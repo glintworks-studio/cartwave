@@ -594,7 +594,7 @@ fn patterns(dir: &Path) {
     both.extend([(0xB002, 0), (0x9000, 7 << 4 | 15), (0x9001, (tv & 0xFF) as u8), (0x9002, 0x80 | (tv >> 8) as u8)]);
     p.seg("level", "rel 2A03 p1 + VRC6 v1".into(), &both, 30);
     p.save(dir, "vrc6");
-    println!("patterns written to {}", dir.display());
+    println!("patterns written to {}", ui::shown::for_report(&dir.display().to_string()));
 }
 
 fn main() {

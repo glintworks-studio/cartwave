@@ -140,7 +140,7 @@ impl AppState {
             })
             .collect();
         if crate::dev::enabled() {
-            eprintln!("dev: midi hover {} ({} parts)", path.display(), plan.len());
+            eprintln!("dev: midi hover {} ({} parts)", crate::shown::path(path), plan.len());
         }
         self.s.midi_drag.set(Some(DragView { ghosts, pos: cursor_client(self.hwnd) }));
     }

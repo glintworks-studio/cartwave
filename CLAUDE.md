@@ -86,6 +86,7 @@ hardware profiles (VISION.md roadmap).
 ## 4. Working rules
 
 - Commit on a branch; don't merge to `main` or push `main` without the owner's go-ahead.
+- Enable the commit check once per clone: `git config core.hooksPath .githooks`. It refuses a commit with a home-folder path, a `*.log` or a name listed in the clone's own `.git/private-names` (never committed); write `<home>` or `<repo>` instead.
 - Keep app-driving shell steps small (launch; send input; read a log; stop the process).
 - Out of scope unless a prompt says otherwise: audio recording tracks, third-party plugin
   hosting, exporting to hardware music formats (VISION.md "Not in the first build").

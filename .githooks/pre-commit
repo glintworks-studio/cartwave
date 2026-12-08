@@ -1,0 +1,41 @@
+#!/bin/sh
+# Refuses a commit that would publish where it was made: a home-folder path, a user or machine name, or a log file.
+# Home paths: C:\Users\<name>, C:/Users/<name>, JSON's C:\\Users\\<name>, /Users/<name>, /home/<name> (placeholders such as
+# <home>, <repo>, %USERPROFILE% and ~ pass). Names: one per line in the clone's own .git/private-names, never committed
+# (this file must not hold them). Files: any *.log. Text in UTF-16 files is checked too.
+# Paths where such text belongs (a private repo's run records, say) are listed, one prefix per line, in .githooks/private-ok.
+# Enable once per clone: git config core.hooksPath .githooks
+ok="$(git rev-parse --show-toplevel)/.githooks/private-ok"
+allowed() { [ -f "$ok" ] || return 1; while IFS= read -r p; do case "$p" in ''|'#'*) continue;; esac; case "$1" in "$p"*) return 0;; esac; done < "$ok"; return 1; }
+names="$(git rev-parse --git-common-dir)/private-names"
+out="$(git rev-parse --git-dir)/pc-found"
+: > "$out"
+say() { echo "pre-commit: $*" >> "$out"; }
+home='([A-Za-z]:)?([\\/]+)(Users|home)([\\/]+)[A-Za-z0-9._-]+'
+words=''
+[ -f "$names" ] && words=$(grep -v '^\s*$' "$names" | tr '\n' '|' | sed 's/|$//')
+check() { # $1 = where, stdin = text
+  t=$(cat)
+  h=$(printf '%s\n' "$t" | sed -E 's#(Users|home)[\\/]+(<|%)#placeholder#g' | grep -nE "$home" | head -3)
+  [ -n "$h" ] && say "a home-folder path in $1: $h"
+  if [ -n "$words" ]; then
+    w=$(printf '%s\n' "$t" | grep -niwE "$words" | head -3)
+    [ -n "$w" ] && say "a private name in $1 (line: $w)"
+  fi
+}
+git diff --cached --name-only --diff-filter=ACMR -z | tr '\0' '\n' > "$(git rev-parse --git-dir)/pc-files"
+while IFS= read -r f; do
+  allowed "$f" && continue
+  case "$f" in *.log|*.LOG) say "a log file: $f (logs stay out of the repo)";; esac
+  printf '%s\n' "$f" | check "the file name '$f'"
+  # Added lines only; binary files (UTF-16 text, for one) are read whole with the NUL bytes dropped.
+  if git diff --cached --numstat -- "$f" | grep -q '^-'; then
+    git show ":$f" 2>/dev/null | tr -d '\000' | check "$f"
+  else
+    git diff --cached -U0 --no-color -- "$f" | grep '^+' | grep -v '^+++' | check "$f"
+  fi
+done < "$(git rev-parse --git-dir)/pc-files"
+rm -f "$(git rev-parse --git-dir)/pc-files"
+if [ -s "$out" ]; then cat "$out" >&2; rm -f "$out"; echo "pre-commit: refused. Use a placeholder (<home>, <repo>) and keep logs out." >&2; exit 1; fi
+rm -f "$out"
+exit 0

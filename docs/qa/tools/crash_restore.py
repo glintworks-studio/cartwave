@@ -92,9 +92,18 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     lines = []
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+    def scrub(text):
+        """The report names no one's folders (PV1): the output folder <out>, the repository <repo>, home ~."""
+        for d, label in ((out, "<out>"), (repo, "<repo>"), (os.path.expanduser("~"), "~")):
+            for v in {d, d.replace("\\", "\\\\"), d.replace("\\", "/")}:
+                if v and v not in ("/", "~"):
+                    text = text.replace(v, label)
+        return text
 
     def check(name, ok, detail=""):
-        lines.append(f"{'PASS' if ok else 'FAIL'}\t{name}\t{detail}")
+        lines.append(scrub(f"{'PASS' if ok else 'FAIL'}\t{name}\t{detail}"))
         print(lines[-1], flush=True)
         return ok
 
@@ -113,14 +122,13 @@ def main():
             dt = time.time() - t0
             text = r.stdout if stream == "stdout" else r.stderr
             with open(os.path.join(out, f"cli{flags[0]}.txt"), "w") as f:
-                f.write(f"$ cartwave {' '.join(flags)}\nexit {r.returncode} in {dt:.2f} s\n--- stdout\n{r.stdout}--- stderr\n{r.stderr}")
+                f.write(scrub(f"$ cartwave {' '.join(flags)}\nexit {r.returncode} in {dt:.2f} s\n--- stdout\n{r.stdout}--- stderr\n{r.stderr}"))
             check(f"cli {flags[0]}", r.returncode == code and text.startswith(starts) and not os.path.exists(data)
                   and not os.path.exists(state),
                   f"exit {r.returncode} in {dt:.2f} s; {stream} starts {text[:40]!r}; data folder made: {os.path.exists(data)}; "
                   f"state file (a window) made: {os.path.exists(state)}")
 
         # 2. Crash recovery.
-        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
         song = os.path.join(out, "my song.cartwave")
         shutil.copy(os.path.join(repo, "docs", "songs", "v10", SONG), song)
         original = open(song, "rb").read()

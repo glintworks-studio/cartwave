@@ -42,3 +42,6 @@ __pycache__/
 /docs/batch5/identity/**/b5/
 /private/
 /reference-private/
+
+# Logs never go into the repo (PV1: they carried home paths); .githooks/pre-commit refuses them too
+*.log

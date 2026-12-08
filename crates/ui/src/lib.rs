@@ -79,6 +79,8 @@ mod cpu_mem_tests;
 #[cfg(test)]
 mod piano_scroll_tests;
 #[cfg(test)]
+mod home_path_tests;
+#[cfg(test)]
 mod reopen_tests;
 #[cfg(test)]
 mod session_tests;
@@ -3365,7 +3367,7 @@ pub fn build_ui(cx: &mut Context) {
     // The app is up: the pre-rename app-data folder kept as a backup goes
     // after the launch following its move (RENAME.md, `file::migrate_data_dir`).
     if let Some(old) = file::confirm_data_migration() {
-        eprintln!("Removed the old app-data folder {} (moved to {})", old.display(), file::data_dir().map(|d| d.display().to_string()).unwrap_or_default());
+        eprintln!("Removed the old app-data folder {} (moved to {})", shown::path(&old), file::data_dir().map(|d| shown::path(&d)).unwrap_or_default());
     }
 }
 
@@ -4448,7 +4450,8 @@ impl AppState {
     }
 
     fn set_status_for(&mut self, msg: String, secs: u64) {
-        self.s.status.set(msg);
+        // The home folder never shows in full (PV1).
+        self.s.status.set(shown::without_home(&msg));
         self.status_until = Some(Instant::now() + Duration::from_secs(secs));
     }
 
@@ -4921,7 +4924,7 @@ impl AppState {
                     let n = p.arrangement.clips.len();
                     self.load_project(p);
                     self.older_format = file::asks_save_as(version);
-                    eprintln!("dev: CARTWAVE_PROJECT {path} ({n} clips)");
+                    eprintln!("dev: CARTWAVE_PROJECT {} ({n} clips)", shown::without_home(&path));
                     self.s.file_path.set(path);
                     self.mark_saved();
                     // Loading stops the transport: the test hooks that play start
@@ -4931,7 +4934,7 @@ impl AppState {
                         self.s.transport.update(|t| t.playing = true);
                     }
                 }
-                Err(e) => eprintln!("CARTWAVE_PROJECT: {e}"),
+                Err(e) => eprintln!("CARTWAVE_PROJECT: {}", shown::without_home(&e)),
             }
         }
         // `CARTWAVE_OPEN_EXPORT=wav|nsf|nsfe|rom` opens the export dialog on
@@ -5879,16 +5882,7 @@ impl AppState {
                 .settings
                 .recent
                 .iter()
-                .map(|p| {
-                    let path = std::path::Path::new(p);
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(p);
-                    let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
-                    if shortcuts::MACOS {
-                        format!("{name} — {dir}")
-                    } else {
-                        format!("{name}\t{dir}")
-                    }
-                })
+                .map(|p| shown::recent_row(p, shortcuts::MACOS))
                 .collect(),
         }
     }
@@ -6058,7 +6052,12 @@ impl AppState {
                 Some(so::Dialog { name: name.into(), tab, buttons, default: new_project::CREATE.into(), lines, ..Default::default() })
             } else {
                 // Settings ▸ Editing: the automatic colours' label, as shown (d-2026-12-08-17).
-                let lines = if m == Modal::Settings(views::modal::SettingsTab::Editing) { vec![views::modal::AUTO_COLOURS_LABEL.to_string()] } else { Vec::new() };
+                // Settings ▸ Files: its line about the data folder, as shown (PV1).
+                let lines = match m {
+                    Modal::Settings(views::modal::SettingsTab::Editing) => vec![views::modal::AUTO_COLOURS_LABEL.to_string()],
+                    Modal::Settings(views::modal::SettingsTab::Files) => vec![views::modal::data_dir_note()],
+                    _ => Vec::new(),
+                };
                 Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], lines, ..Default::default() })
             }
         } else if let Some(d) = self.s.export_dlg.get_untracked() {

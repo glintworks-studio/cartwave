@@ -92,5 +92,5 @@ fn main() {
     ui::export::write_wav_ch(&x, ch, output).expect("write the WAV");
     let secs = x.len() as f64 / ch as f64 / 48_000.0;
     let lufs = ui::game_export::measure_ch(&x, 48_000, ch).map_or(f64::NEG_INFINITY, |m| m.0);
-    println!("wrote {} ({secs:.1} s, {ch} ch, {lufs:.1} LUFS)", output.display());
+    println!("wrote {} ({secs:.1} s, {ch} ch, {lufs:.1} LUFS)", ui::shown::for_report(&output.display().to_string()));
 }
