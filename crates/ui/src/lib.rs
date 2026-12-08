@@ -368,6 +368,10 @@ pub struct AppState {
     /// Listen to my original (SN5): the track (by id) whose kept original
     /// plays instead of its fixed notes, until the transport stops.
     listening: Option<u32>,
+    /// The open file was saved by an older format (d-2026-12-07c-13): its
+    /// next Save asks for Save As first, so the original stays openable in
+    /// the older Cartwave. Cleared by a save.
+    older_format: bool,
     /// The last note-on counts seen: per console channel, and per studio
     /// track id.
     note_ons: [u32; 8],
@@ -1272,7 +1276,7 @@ impl Model for AppState {
                 self.set_status("New project".into());
             }
             AppEvent::SaveProject => {
-                self.save_project();
+                self.save_cmd(cx);
             }
             // File > New from MIDI File: replaces the song (until the model
             // change adds tracks instead), so it asks to save first.
@@ -1395,7 +1399,9 @@ impl Model for AppState {
                             self.load_project(p);
                             // The song keeps its own file (Save writes there);
                             // a song never saved stays untitled.
-                            self.s.file_path.set(origin.map(|o| o.display().to_string()).unwrap_or_default());
+                            self.s.file_path.set(origin.as_ref().map(|o| o.display().to_string()).unwrap_or_default());
+                            // Its own file may be from an older format.
+                            self.older_format = origin.and_then(|o| std::fs::read_to_string(o).ok()).and_then(|t| file::version_of(&t)).is_some_and(file::asks_save_as);
                             // Recovered work isn't saved anywhere yet.
                             self.mark_unsaved();
                             self.set_status("Restored the song you were working on. It isn't saved yet: use Save".into());
@@ -3008,6 +3014,7 @@ pub fn build_ui(cx: &mut Context) {
         filter_manual: tests.filter.is_some(),
         side: parts::Side::default(),
         listening: None,
+        older_format: false,
         note_ons: [0; 8],
         studio_note_ons: Vec::new(),
         meters_next: state::Meters::default(),
@@ -3915,6 +3922,8 @@ impl AppState {
         self.filter = p.filter;
         self.filter_manual = !p.filter_auto;
         self.side = p.side;
+        // New and Open set it again; a new project is current.
+        self.older_format = false;
         self.send(Command::Filter(self.filter));
         self.s.filter_label.set(self.filter.label());
         self.s.filter_state.set((self.filter, p.filter_auto));
@@ -4210,6 +4219,7 @@ impl AppState {
         self.commit();
         match file::save(&self.project(), &path) {
             Ok(()) => {
+                self.older_format = false;
                 let full = path.display().to_string();
                 self.s.file_path.set(full.clone());
                 self.mark_saved();
@@ -4222,6 +4232,24 @@ impl AppState {
                 false
             }
         }
+    }
+
+    /// File > Save (and Save in "Save changes?"): a file from an older
+    /// format asks for Save As first (d-2026-12-07c-13, like Live's manual
+    /// 5.5.1), so the original stays openable in the older Cartwave. Cancel
+    /// saves nothing (the next Save asks again).
+    fn save_cmd(&mut self, cx: &mut EventContext) -> bool {
+        if self.older_format && !self.s.file_path.get_untracked().trim().is_empty() {
+            let name = self.project_name();
+            return match self.ask(cx, &file::older_format_question(&name), file::SAVE_AS_BUTTON, None) {
+                Some(true) => self.save_project_as(),
+                _ => {
+                    self.set_status(format!("Not saved: \"{name}\" is from an older Cartwave. Use Save As to keep the original."));
+                    false
+                }
+            };
+        }
+        self.save_project()
     }
 
     /// Save As: a native save dialog, then save there.
@@ -4237,11 +4265,12 @@ impl AppState {
 
     /// Opens a project file (the caller already asked to save).
     fn open_project_file(&mut self, path: &std::path::Path) {
-        match file::load(path) {
-            Ok(p) => {
+        match file::load_with_version(path) {
+            Ok((p, version)) => {
                 // What the NES plays differently is kept and marked (SN6).
                 let opened = reopen::opened(&shown::file_name(path), &p);
                 self.load_project(p);
+                self.older_format = file::asks_save_as(version);
                 let full = path.display().to_string();
                 self.s.file_path.set(full.clone());
                 self.mark_saved();
@@ -4725,10 +4754,11 @@ impl AppState {
             }
         }
         if let Some(path) = crate::dev::var("CARTWAVE_PROJECT") {
-            match file::load(std::path::Path::new(&path)) {
-                Ok(p) => {
+            match file::load_with_version(std::path::Path::new(&path)) {
+                Ok((p, version)) => {
                     let n = p.arrangement.clips.len();
                     self.load_project(p);
+                    self.older_format = file::asks_save_as(version);
                     eprintln!("dev: CARTWAVE_PROJECT {path} ({n} clips)");
                     self.s.file_path.set(path);
                     self.mark_saved();
@@ -4906,7 +4936,7 @@ impl AppState {
         let text = format!("Do you want to save the changes to \"{name}\" before {doing}?\n\nIf you don't save, your changes will be lost.");
         match self.ask(cx, &text, "Save", Some("Don't Save")) {
             Some(true) => {
-                if self.save_project() {
+                if self.save_cmd(cx) {
                     Proceed::Clean
                 } else {
                     Proceed::Stop
@@ -5158,7 +5188,7 @@ impl AppState {
             Action::New => cx.emit(AppEvent::NewProject),
             Action::Open => cx.emit(AppEvent::OpenProject),
             Action::Save => {
-                self.save_project();
+                self.save_cmd(cx);
             }
             Action::SaveAs => {
                 self.save_project_as();

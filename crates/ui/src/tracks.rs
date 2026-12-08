@@ -429,6 +429,10 @@ impl Arrangement {
     /// caller has checked the channel is free and of the track's type.
     pub fn set_channel(&mut self, i: usize, c: usize) {
         let Some(t) = self.lanes.get_mut(i) else { return };
+        // A part with no voice type is Studio only (SN5, d-2026-12-07c-12).
+        if t.voiceless {
+            return;
+        }
         t.channel = Some(c);
         t.short = short_for(t);
     }
@@ -458,9 +462,11 @@ impl Arrangement {
     /// channel's: `false`, nothing changes.
     pub fn set_voice(&mut self, i: usize, k: VoiceKind) -> bool {
         let Some(t) = self.lanes.get_mut(i) else { return false };
-        if t.channel.is_some() || t.voice == k {
+        if t.channel.is_some() || (t.voice == k && !t.voiceless) {
             return false;
         }
+        // A part with no voice type gets one.
+        t.voiceless = false;
         t.voice = k;
         t.params = engine::Params::default().values[k.lane()];
         t.short = short_for(t);

@@ -29,7 +29,8 @@
 //! exactly as before), 13 (Studio | NES, SN5: **every fix keeps the
 //! original**. A track may have a `role` and an `original` (the kept notes
 //! of each fixed clip, its settings at the first fix, and what was fixed);
-//! the project may have `side: "studio"` (missing: the NES side). The
+//! the project may have `side: "studio"` (missing: the NES side); a part
+//! may have no `voice` (a "Just music" part: Studio only). The
 //! channel assignment is read as saved, never worked out again. A version
 //! 12 file is a version 13 file with none of these, so it opens unchanged
 //! and saves as version 13 with only its version number changed. Every
@@ -117,6 +118,25 @@ pub struct Project {
     /// What loading changed (migration notes); empty for a current file.
     pub load_report: Vec<String>,
 }
+
+/// d-2026-12-07c-13, like Live (manual 5.5.1): saving over a file from an
+/// older format would make it open only in this version, so its first save
+/// asks for Save As instead.
+pub fn asks_save_as(format_version: u32) -> bool {
+    format_version < VERSION
+}
+
+/// The question before saving over a file from an older format (`name`: the
+/// project's name).
+pub fn older_format_question(name: &str) -> String {
+    format!(
+        "\"{name}\" was made by an older version of Cartwave. If you save over it, it will open only in this \
+         version.\n\nSave a copy with Save As, and the original still opens in the older version."
+    )
+}
+
+/// The first button of that question.
+pub const SAVE_AS_BUTTON: &str = "Save As…";
 
 impl Project {
     /// The project File > New made before the model change: the legacy eight
@@ -319,7 +339,10 @@ struct TrackV7 {
     id: u32,
     name: String,
     /// "pulse", "triangle", "noise", "dpcm", "vrc6_pulse" or "saw".
-    voice: String,
+    /// Version 13: missing for a part with no voice type (Studio only;
+    /// d-2026-12-07c-12). Every older file has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice: Option<String>,
     /// Versions 7–11: a locked track's channel: "2a03_p1", "2a03_p2",
     /// "2a03_tri", "2a03_noise", "2a03_dpcm", "vrc6_p1", "vrc6_p2",
     /// "vrc6_saw" (`target::CHANNEL_KEYS`).
@@ -673,7 +696,7 @@ pub fn to_string(p: &Project) -> String {
         .map(|(i, l)| TrackV7 {
             id: l.id,
             name: l.name.clone(),
-            voice: voice_key(l.voice).into(),
+            voice: l.voice_type().map(|v| voice_key(v).into()),
             lock: None,
             channel: l.channel.map(|c| crate::target::channel_key(c).into()),
             voices: (l.voices > 0).then_some(l.voices),
@@ -1200,7 +1223,19 @@ fn from_v7(text: &str) -> Result<Project, String> {
     let mut lanes_inst = Vec::with_capacity(f.tracks.len());
     let mut taken = [false; LANES];
     for (n, t) in f.tracks.iter().enumerate() {
-        let voice = VOICE_KEYS.iter().find(|v| v.1 == t.voice).map(|v| v.0).ok_or_else(|| format!("Track {} has an unknown voice type \"{}\".", n + 1, t.voice))?;
+        // Version 13: a part may have no voice type; it plays with the
+        // pulse's sound in the editor and is never on a channel.
+        let voiceless = t.voice.is_none();
+        if voiceless && !v13 {
+            return Err(damaged(&format!("track {} has no voice type (only version 13 parts may have none).", n + 1)));
+        }
+        if voiceless && (t.channel.is_some() || t.lock.is_some()) {
+            return Err(format!("Track {} has no voice type, so it can't be on a channel.", n + 1));
+        }
+        let voice = match &t.voice {
+            None => VoiceKind::Pulse,
+            Some(k) => VOICE_KEYS.iter().find(|v| v.1 == k).map(|v| v.0).ok_or_else(|| format!("Track {} has an unknown voice type \"{k}\".", n + 1))?,
+        };
         if t.id == 0 || t.id >= crate::state::MAX_ID || arrangement.lanes.iter().any(|l| l.id == t.id) {
             return Err(format!("Track {} has a bad or repeated id {}.", n + 1, t.id));
         }
@@ -1224,9 +1259,11 @@ fn from_v7(text: &str) -> Result<Project, String> {
         // An empty name: a locked track's channel name ("Pulse 1"), else the type's.
         let fallback = match lock {
             Some(c) => default_lanes()[c].name.clone(),
+            None if voiceless => crate::parts::Role::Part.name().into(),
             None => crate::tracks::kind_name(voice).into(),
         };
         let mut l = crate::state::Lane::studio(t.id, voice, if name.is_empty() { fallback } else { name }, parse_hex(&t.color)?);
+        l.voiceless = voiceless;
         l.channel = lock;
         l.short = crate::tracks::short_for(&l);
         l.voices = t.voices.unwrap_or(0);
@@ -1427,8 +1464,19 @@ pub fn save(p: &Project, path: &Path) -> Result<(), String> {
 }
 
 pub fn load(path: &Path) -> Result<Project, String> {
+    load_with_version(path).map(|(p, _)| p)
+}
+
+/// `load`, and the format version the file was saved in (`asks_save_as`).
+pub fn load_with_version(path: &Path) -> Result<(Project, u32), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
-    from_str(&text)
+    let p = from_str(&text)?;
+    Ok((p, version_of(&text).unwrap_or(VERSION)))
+}
+
+/// The format version of project text (`None`: not a project).
+pub fn version_of(text: &str) -> Option<u32> {
+    serde_json::from_str::<Header>(text).ok()?.version
 }
 
 /// Adds `.cartwave` when the path has no extension.

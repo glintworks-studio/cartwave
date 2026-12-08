@@ -139,6 +139,11 @@ pub struct Lane {
     /// The part as it was written, kept by its first fix (spec §4; format
     /// 13): part of the document, so undo covers it.
     pub original: Option<crate::parts::Kept>,
+    /// A part with no voice type (a "Just music" part; format 13, the owner
+    /// d-2026-12-07c-12). `voice` is then only the sound it plays with in
+    /// the editor; it is never on a channel (Studio only) and the checker
+    /// never marks it.
+    pub voiceless: bool,
 }
 
 /// A studio track's unison voices per note (1–4), their detune spread
@@ -187,6 +192,7 @@ impl Lane {
             unison: Unison::default(),
             role: None,
             original: None,
+            voiceless: false,
         }
     }
 
@@ -207,7 +213,13 @@ impl Lane {
             unison: Unison::default(),
             role: None,
             original: None,
+            voiceless: false,
         }
+    }
+
+    /// The part's voice type; `None`: a part with none (Studio only).
+    pub fn voice_type(&self) -> Option<chip::voice::VoiceKind> {
+        (!self.voiceless).then_some(self.voice)
     }
 
     /// The console lane whose controls and register layout this track uses:

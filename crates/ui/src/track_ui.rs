@@ -171,6 +171,9 @@ impl AppState {
                 self.set_status(format!("\"{name}\" is a studio track now: heard in the editor, not in the hardware export."));
             }
             Some(c) => {
+                if self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.voiceless)) {
+                    return self.set_status(format!("\"{name}\" has no voice type: it plays in Studio only."));
+                }
                 if now == Some(c) || VoiceKind::of_lane(c) != voice || !self.s.target.get_untracked().has_channel(c) {
                     return;
                 }

@@ -254,7 +254,13 @@ pub fn project_song(p: &Project) -> Song {
 /// Checks `a` under `target`: the report, the note map and the marks.
 pub fn check_project(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> Checked {
     let (song, notes) = song_of(a, target, main_db, filter);
-    Checked::new(check(&song), notes)
+    let mut report = check(&song);
+    // A part with no voice type is Studio only: never marked (SN5,
+    // d-2026-12-07c-12).
+    if a.lanes.iter().any(|l| l.voiceless) {
+        report.findings.retain(|f| track_of(f.place).is_none_or(|t| a.lanes.get(t).is_none_or(|l| !l.voiceless)));
+    }
+    Checked::new(report, notes)
 }
 
 /// Changes whenever anything the checker reads changes: the notes, the
@@ -265,7 +271,7 @@ pub fn key(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (a.content_key(target), a.automation.content_hash(), target, main_db.to_bits(), filter).hash(&mut h);
     for l in &a.lanes {
-        (&l.name, l.channel, l.vol_db.to_bits(), l.pan, l.unison.voices, l.unison.detune, l.unison.drift, l.params).hash(&mut h);
+        (&l.name, l.channel, l.vol_db.to_bits(), l.pan, l.unison.voices, l.unison.detune, l.unison.drift, l.params, l.voiceless).hash(&mut h);
     }
     a.samples.len().hash(&mut h);
     for s in &a.samples {

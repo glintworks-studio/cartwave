@@ -314,3 +314,94 @@ fn a_duplicated_part_keeps_its_own_original() {
     assert_eq!((notes_of(a, copy), notes_of(a, chord)), (written, fixed));
     assert!(a.lanes[0].original.is_some());
 }
+
+// ──────────────── A part with no voice type (d-2026-12-07c-12) ────────────────
+
+/// A "Just music" part has no voice type: saved with no `voice`, reloaded
+/// as one, saved the same bytes again; Studio only (no channel, never
+/// marked); a v12 file with a part missing its voice is damaged.
+#[test]
+fn a_part_with_no_voice_type_round_trips_and_is_studio_only() {
+    let mut p = Project::new_legacy();
+    let a = &mut p.arrangement;
+    let i = a.insert_track(8, chip::voice::VoiceKind::Pulse, ui::theme::tokens::Rgba::hex(0x808080));
+    a.lanes[i].voiceless = true;
+    a.lanes[i].role = Some(Role::Part);
+    // A chord and a note far below any range: marks on a voiced part, none here.
+    let id = a.add_clip(i, 0, TICKS_PER_BAR);
+    let c = a.clip_mut(id).unwrap();
+    c.notes = vec![note(1, 0, 480, 60), note(2, 0, 480, 64), note(3, 960, 240, 5)];
+    c.next_note_id = 4;
+    assert_eq!(a.lanes[i].voice_type(), None);
+    let mut voiced = a.clone();
+    voiced.lanes[i].voiceless = false;
+    let on_it = |k: &ui::checker::adapter::Checked| k.report.findings.iter().filter(|f| ui::checker::adapter::track_of(f.place) == Some(i)).count();
+    assert!(on_it(&check_project(&voiced, Target::FamicomVrc6, 0.0, false)) > 0, "setup: the same part with a voice has findings");
+    let k = check_project(a, Target::FamicomVrc6, 0.0, false);
+    assert!(k.report.findings.iter().all(|f| ui::checker::adapter::track_of(f.place) != Some(i)), "never marked");
+    // No channel, ever.
+    a.set_channel(i, 1);
+    assert_eq!(a.lanes[i].channel, None);
+
+    let text = file::to_string(&p);
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(v["tracks"][i].get("voice").is_none() && v["tracks"][0]["voice"] == "pulse", "only the voiceless part has no voice");
+    let q = file::from_str(&text).unwrap();
+    assert_eq!(q.arrangement.lanes, p.arrangement.lanes);
+    assert!(q.arrangement.lanes[i].voiceless && q.arrangement.lanes[i].channel.is_none());
+    assert_eq!(file::to_string(&q), text, "save, reopen, save: byte-identical");
+
+    // Refused: no voice in an older file, or no voice on a channel.
+    let v12 = text.replacen("\n  \"version\": 13,\n", "\n  \"version\": 12,\n", 1);
+    assert!(file::from_str(&v12).is_err());
+    let mut w = v.clone();
+    w["tracks"][i]["channel"] = "2a03_p2".into();
+    w["tracks"][1].as_object_mut().unwrap().remove("channel");
+    assert!(file::from_str(&serde_json::to_string(&w).unwrap()).is_err());
+
+    // Choosing a voice gives it one.
+    let mut b = q.arrangement.clone();
+    assert!(b.set_voice(i, chip::voice::VoiceKind::Pulse));
+    assert_eq!(b.lanes[i].voice_type(), Some(chip::voice::VoiceKind::Pulse));
+}
+
+/// Every part of every version 12 file has a voice type, and keeps it.
+#[test]
+fn version_12_parts_all_keep_their_voice() {
+    for e in std::fs::read_dir(songs().join("v12")).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_some_and(|x| x == "cartwave") {
+            let p = file::load(&path).unwrap();
+            assert!(p.arrangement.lanes.iter().all(|l| l.voice_type().is_some()), "{path:?}");
+        }
+    }
+}
+
+// ──────────── Save As before overwriting an older file (d-2026-12-07c-13) ────────────
+
+/// A file from an older format asks for Save As before its first save; a
+/// file saved by this build (and a new project) doesn't. The question says
+/// where the file came from and what saving would do.
+#[test]
+fn an_older_file_asks_for_save_as_and_a_current_one_does_not() {
+    let dir = std::env::temp_dir().join(format!("cw-sn5-saveas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("old.cartwave");
+    std::fs::copy(songs().join("v12/demo_band.cartwave"), &old).unwrap();
+    let (p, v) = file::load_with_version(&old).unwrap();
+    assert_eq!(v, 12);
+    assert!(file::asks_save_as(v));
+    let new = dir.join("new.cartwave");
+    file::save(&p, &new).unwrap();
+    let (_, v2) = file::load_with_version(&new).unwrap();
+    assert_eq!(v2, file::VERSION);
+    assert!(!file::asks_save_as(v2), "after Save As, Save saves normally");
+    assert!(!file::asks_save_as(file::VERSION));
+    for old_v in 1..file::VERSION {
+        assert!(file::asks_save_as(old_v), "version {old_v}");
+    }
+    let q = file::older_format_question("My song");
+    assert!(q.contains("\"My song\"") && q.contains("older version of Cartwave") && q.contains("open only in this version") && q.contains("Save As"), "{q}");
+    assert_eq!(file::SAVE_AS_BUTTON, "Save As…");
+    let _ = std::fs::remove_dir_all(&dir);
+}
