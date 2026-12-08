@@ -22,11 +22,10 @@ use ui::checker::panel::rows;
 use ui::checker::{self, CpuProfile, Rule};
 use ui::file::{self, Project};
 use ui::hw_export;
-use ui::menus::Cmd;
 use ui::notes::{self, RowKind};
 use ui::nsf::{self, Format, Mode};
 use ui::shortcuts::Action;
-use ui::state::{MenuAction, Target, TimeSel, PPQ, TICKS_PER_BAR};
+use ui::state::{TimeSel, PPQ, TICKS_PER_BAR};
 use ui::{rom, AppEvent, AppState, Signals};
 use vizia::events::EventManager;
 use vizia::prelude::*;
@@ -98,17 +97,8 @@ fn e2e_nes_song() -> Project {
     let mut app = App::new("e2e_nes");
     app.send(AppEvent::Tick);
     app.send(AppEvent::Run(Action::New));
-    app.send(AppEvent::SetProfile(Target::Nes2A03));
-    for (lane, chan) in [0, 1, 2, 3].into_iter().enumerate() {
-        app.send(AppEvent::Menu(MenuAction::SetChannel(lane, Some(chan))));
-    }
-    let last = app.lanes().len() - 1;
-    app.send(AppEvent::SelectTrack(last, ui::edit::TrackPick::Only));
-    let ki = VoiceKind::ALL
-        .iter()
-        .position(|x| *x == VoiceKind::Dpcm)
-        .unwrap() as u8;
-    app.send(AppEvent::MenuCmd(Cmd::InsertTrackKind(ki)));
+    app.send(AppEvent::OpenModal(ui::views::modal::Modal::NewProject(ui::new_project::Choice::Nes)));
+    app.send(AppEvent::NewProjectCreate);
     let channels: Vec<usize> = (0..5).collect();
     assert_eq!(
         app.lanes().iter().map(|l| l.1).collect::<Vec<_>>(),

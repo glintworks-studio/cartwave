@@ -38,7 +38,7 @@ pub fn build(cx: &mut Context, choice: Choice) {
             Label::new(cx, np::PARTS_HEAD).class("np-head");
             for p in np::parts(choice) {
                 HStack::new(cx, |cx| {
-                    let h = crate::state::rgb_hex(p.colour);
+                    let h = crate::state::rgb_hex(p.colour());
                     Element::new(cx).class("np-swatch").background_color(Color::rgb((h >> 16) as u8, (h >> 8) as u8, h as u8));
                     Label::new(cx, p.role.name()).class("np-part");
                     // "Just music": no voices, so nothing beside the name.

@@ -1331,7 +1331,7 @@ impl Model for AppState {
                     self.close_new_project(true);
                     self.start_new_project(c);
                     // Today's import, under the chosen console (SN3 replaces its voice rule).
-                    self.import_midi(path);
+                    self.import_midi_as(path, true);
                 }
             }
             AppEvent::NewProjectExample => {
@@ -4073,6 +4073,13 @@ impl AppState {
     }
 
     fn import_midi(&mut self, path: &std::path::Path) {
+        self.import_midi_as(path, false);
+    }
+
+    /// The import; `by_role`: the tracks take the colours of the parts
+    /// their voices start with (Start from a MIDI file on the new-project
+    /// screen, one colour set: d-2026-12-08-2).
+    fn import_midi_as(&mut self, path: &std::path::Path, by_role: bool) {
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => return self.set_status(format!("Can't open {}: {e}", shown::file_name(path))),
@@ -4096,6 +4103,9 @@ impl AppState {
         // Batch 4a: the parts land on the eight channel lanes; under the
         // current profile they are locked tracks, or studio tracks.
         p.arrangement.fit_to_profile(profile);
+        if by_role {
+            new_project::colour_by_voice(&mut p.arrangement);
+        }
         if let Some(bpm) = imp.bpm {
             p.bpm = bpm.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
         }

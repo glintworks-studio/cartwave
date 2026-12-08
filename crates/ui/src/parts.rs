@@ -71,6 +71,30 @@ impl Role {
             Role::Part => "Part",
         }
     }
+
+    /// The role's colour: the one set used everywhere (the owner,
+    /// d-2026-12-08-2). The new-project screen's list shows it, and the
+    /// part's track and its clips get it in the song. Spec §1's table:
+    /// Melody Sky, Bass, Drums, Samples, Lead 2 and Brass their voices'
+    /// lane colours. The spec leaves Harmony ("a teal") and Pad ("a palette
+    /// pink") open; the palette's Teal is Brass's and its one pink (Rose)
+    /// Lead 2's, so they get the palette's Mint and Violet: no two starting
+    /// parts share a colour. `Part` fits no role: no colour of its own (the
+    /// automatic track colours).
+    pub fn colour(self) -> Option<crate::theme::tokens::Rgba> {
+        use crate::theme::tokens;
+        Some(match self {
+            Role::Melody => tokens::NEW_PULSE,
+            Role::Harmony => tokens::PART_HARMONY,
+            Role::Bass => tokens::LANE_TRI,
+            Role::Drums => tokens::LANE_NOISE,
+            Role::Samples => tokens::LANE_DPCM,
+            Role::Lead2 => tokens::LANE_VRC6_PULSE,
+            Role::Pad => tokens::PART_PAD,
+            Role::Brass => tokens::LANE_VRC6_SAW,
+            Role::Part => return None,
+        })
+    }
 }
 
 /// The side of the Studio | NES switch (spec §2). A project opens on the

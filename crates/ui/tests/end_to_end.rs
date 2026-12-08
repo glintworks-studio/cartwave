@@ -48,11 +48,10 @@ use chip::voice::VoiceKind;
 use ui::checker::panel::rows;
 use ui::file::{self, Project};
 use ui::hw_export;
-use ui::menus::Cmd;
 use ui::notes::{self, RowKind};
 use ui::offline::{self, Span, Start, Stop};
 use ui::shortcuts::Action;
-use ui::state::{MenuAction, Target, TimeSel, PPQ, TICKS_PER_BAR};
+use ui::state::{Target, TimeSel, PPQ, TICKS_PER_BAR};
 use ui::views::export_dialog::Pick;
 use ui::{nsf, rom};
 use ui::{AppEvent, AppState, Signals};
@@ -240,32 +239,15 @@ fn end_to_end(target: Target, name: &str) -> Hashes {
     let mut app = App::new(name);
     let vrc6 = target == Target::FamicomVrc6;
 
-    // 1. File > New, then the hardware target (Project Settings).
+    // 1. File > New: the console is chosen on the new-project screen (SN2).
     app.tick();
     app.send(AppEvent::Run(Action::New));
-    assert_eq!(app.s.target.get_untracked(), Target::None, "a new project has no target");
-    app.send(AppEvent::SetProfile(target));
+    let choice = if vrc6 { ui::new_project::Choice::NesExtra } else { ui::new_project::Choice::Nes };
+    app.send(AppEvent::OpenModal(ui::views::modal::Modal::NewProject(choice)));
+    app.send(AppEvent::NewProjectCreate);
     assert_eq!(app.s.target.get_untracked(), target);
 
-    // 2. A track on every channel. The new project's tracks are studio
-    // tracks: each goes onto its channel from the header's channel menu.
-    let start = app.lanes();
-    assert_eq!(start.iter().map(|l| l.0).collect::<Vec<_>>(), [VoiceKind::Pulse, VoiceKind::Pulse, VoiceKind::Triangle, VoiceKind::Noise]);
-    for (lane, chan) in [0, 1, 2, 3].into_iter().enumerate() {
-        app.send(AppEvent::Menu(MenuAction::SetChannel(lane, Some(chan))));
-    }
-    // Create > DPCM (and the VRC6 types) below the last track: each takes the
-    // first free channel of its type.
-    let mut more = vec![VoiceKind::Dpcm];
-    if vrc6 {
-        more.extend([VoiceKind::Vrc6Pulse, VoiceKind::Vrc6Pulse, VoiceKind::Saw]);
-    }
-    for k in more {
-        let last = app.lanes().len() - 1;
-        app.send(AppEvent::SelectTrack(last, ui::edit::TrackPick::Only));
-        let ki = VoiceKind::ALL.iter().position(|x| *x == k).unwrap() as u8;
-        app.send(AppEvent::MenuCmd(Cmd::InsertTrackKind(ki)));
-    }
+    // 2. A part on every voice: the new project starts with one on each.
     let channels: Vec<usize> = (0..if vrc6 { 8 } else { 5 }).collect();
     assert_eq!(app.lanes().iter().map(|l| l.1).collect::<Vec<_>>(), channels.iter().map(|c| Some(*c)).collect::<Vec<_>>(), "every channel has its track, in order");
 
@@ -322,6 +304,7 @@ fn end_to_end(target: Target, name: &str) -> Hashes {
     };
     let written = notes_now(&app);
     app.send(AppEvent::Run(Action::New));
+    app.send(AppEvent::NewProjectCreate);
     assert!(notes_now(&app).is_empty(), "File > New empties the song");
     app.send(AppEvent::OpenRecent(0));
     assert!(app.s.file_path.get_untracked().ends_with(&format!("{name}_marked.cartwave")), "reopened the marked file");

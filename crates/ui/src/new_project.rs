@@ -117,22 +117,29 @@ pub struct PartSpec {
     pub kind: VoiceKind,
     /// The console channel (`chip::driver::LANE_*`); `None`: no voice.
     pub channel: Option<usize>,
-    pub colour: Rgba,
     /// The starting sound, a preset of the bank (Mika's pick later; spec §1).
     pub sound: &'static str,
+}
+
+impl PartSpec {
+    /// Its colour in the list, on its track and on its clips: its role's
+    /// (`Role::colour`, one set).
+    pub fn colour(&self) -> Rgba {
+        self.role.colour().unwrap_or(tokens::NEW_PULSE)
+    }
 }
 
 /// The starting parts in order: the five on the NES's voices, then the
 /// extra chip's three.
 const ALL_PARTS: [PartSpec; 8] = [
-    PartSpec { role: Role::Melody, kind: VoiceKind::Pulse, channel: Some(chip::driver::LANE_P1), colour: tokens::NEW_PULSE, sound: "Square Lead" },
-    PartSpec { role: Role::Harmony, kind: VoiceKind::Pulse, channel: Some(chip::driver::LANE_P2), colour: tokens::PART_HARMONY, sound: "Clarinet" },
-    PartSpec { role: Role::Bass, kind: VoiceKind::Triangle, channel: Some(chip::driver::LANE_TRI), colour: tokens::LANE_TRI, sound: "Triangle Bass" },
-    PartSpec { role: Role::Drums, kind: VoiceKind::Noise, channel: Some(chip::driver::LANE_NOISE), colour: tokens::LANE_NOISE, sound: "Standard Kit" },
-    PartSpec { role: Role::Samples, kind: VoiceKind::Dpcm, channel: Some(chip::driver::LANE_DMC), colour: tokens::LANE_DPCM, sound: "Sample Kit" },
-    PartSpec { role: Role::Lead2, kind: VoiceKind::Vrc6Pulse, channel: Some(chip::driver::LANE_V1), colour: tokens::LANE_VRC6_PULSE, sound: "Bright Lead" },
-    PartSpec { role: Role::Pad, kind: VoiceKind::Vrc6Pulse, channel: Some(chip::driver::LANE_V2), colour: tokens::PART_PAD, sound: "String Pad" },
-    PartSpec { role: Role::Brass, kind: VoiceKind::Saw, channel: Some(chip::driver::LANE_SAW), colour: tokens::LANE_VRC6_SAW, sound: "Brass" },
+    PartSpec { role: Role::Melody, kind: VoiceKind::Pulse, channel: Some(chip::driver::LANE_P1), sound: "Square Lead" },
+    PartSpec { role: Role::Harmony, kind: VoiceKind::Pulse, channel: Some(chip::driver::LANE_P2), sound: "Clarinet" },
+    PartSpec { role: Role::Bass, kind: VoiceKind::Triangle, channel: Some(chip::driver::LANE_TRI), sound: "Triangle Bass" },
+    PartSpec { role: Role::Drums, kind: VoiceKind::Noise, channel: Some(chip::driver::LANE_NOISE), sound: "Standard Kit" },
+    PartSpec { role: Role::Samples, kind: VoiceKind::Dpcm, channel: Some(chip::driver::LANE_DMC), sound: "Sample Kit" },
+    PartSpec { role: Role::Lead2, kind: VoiceKind::Vrc6Pulse, channel: Some(chip::driver::LANE_V1), sound: "Bright Lead" },
+    PartSpec { role: Role::Pad, kind: VoiceKind::Vrc6Pulse, channel: Some(chip::driver::LANE_V2), sound: "String Pad" },
+    PartSpec { role: Role::Brass, kind: VoiceKind::Saw, channel: Some(chip::driver::LANE_SAW), sound: "Brass" },
 ];
 
 /// The parts a choice starts with ("It starts with these parts").
@@ -141,6 +148,20 @@ pub fn parts(c: Choice) -> Vec<PartSpec> {
         Choice::JustMusic => ALL_PARTS[..5].iter().map(|p| PartSpec { channel: None, ..*p }).collect(),
         Choice::Nes => ALL_PARTS[..5].to_vec(),
         Choice::NesExtra => ALL_PARTS.to_vec(),
+    }
+}
+
+/// Start from a MIDI file: today's import puts the parts on the eight
+/// voices' tracks, in voice order (`Arrangement::empty`'s layout). Each
+/// track gets the colour of the part that voice starts with, so an imported
+/// lead is Melody's colour, as in a created project (one set, d-2026-12-08-2).
+/// Its clips have no colour of their own: they show their track's.
+pub fn colour_by_voice(a: &mut Arrangement) {
+    if a.lanes.len() != ALL_PARTS.len() {
+        return;
+    }
+    for (l, p) in a.lanes.iter_mut().zip(ALL_PARTS) {
+        l.color = p.colour();
     }
 }
 
@@ -156,7 +177,7 @@ pub fn arrangement(c: Choice) -> Arrangement {
     a.lanes.clear();
     a.instruments.lanes.clear();
     for (i, p) in parts(c).into_iter().enumerate() {
-        let at = a.insert_track(i, p.kind, p.colour);
+        let at = a.insert_track(i, p.kind, p.colour());
         let inst = LaneInstrument::named(p.sound);
         let l = &mut a.lanes[at];
         l.name = p.role.name().to_string();

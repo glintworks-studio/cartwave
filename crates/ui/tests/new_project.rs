@@ -178,7 +178,7 @@ fn each_part_starts_with_a_sound_of_the_bank_that_fits_its_voice() {
             assert_eq!(inst.name, spec.sound, "{c:?} {}", l.name);
             let pr = chip::presets::find(spec.sound).unwrap_or_else(|| panic!("{} is in the bank", spec.sound));
             assert!(pr.kinds & kind_bit(spec.kind) != 0, "{} plays on {:?}", spec.sound, spec.kind);
-            assert_eq!(l.color, spec.colour, "{c:?} {}: its colour", l.name);
+            assert_eq!(l.color, spec.colour(), "{c:?} {}: its colour", l.name);
         }
     }
     // The spec's table (§1): the bank's sounds, Mika's pick later.

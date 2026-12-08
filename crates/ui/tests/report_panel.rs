@@ -225,6 +225,7 @@ fn a_reopened_chord_is_kept_marked_and_fits() {
     app.send(AppEvent::SetFilePath(path.display().to_string()));
     app.send(AppEvent::Run(ui::shortcuts::Action::Save));
     app.send(AppEvent::Run(ui::shortcuts::Action::New));
+    app.send(AppEvent::NewProjectCreate);
     assert!(app.s.arrangement.with_untracked(|a| a.clips.is_empty()), "File > New empties the song");
     app.send(AppEvent::OpenRecent(0));
     assert_eq!(app.s.file_path.get_untracked(), path.display().to_string(), "reopened the saved file");
