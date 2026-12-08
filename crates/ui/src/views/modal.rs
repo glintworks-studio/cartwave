@@ -107,6 +107,10 @@ const PANEL_W: f32 = 640.0;
 /// The shortcut sheet's scrolling height.
 const SHEET_H: f32 = 480.0;
 
+/// Settings ▸ Editing ▸ Track and Clip Colors: the automatic colours' row
+/// (the owner, d-2026-12-08-17: exactly these words).
+pub const AUTO_COLOURS_LABEL: &str = "Automatic colors for tracks without a role. Parts with a role always use their role's color.";
+
 fn row(cx: &mut Context, label: &str, content: impl FnOnce(&mut Context)) {
     HStack::new(cx, |cx| {
         Label::new(cx, label.to_string()).class("modal-label");
@@ -331,14 +335,21 @@ fn editing(cx: &mut Context, st: &Settings) {
     // Track and Clip Colors (polish §3.5; the reference's Theme & Colors,
     // Live 12 manual §2.3.2): the behaviour, with our own palette.
     Label::new(cx, "TRACK AND CLIP COLORS").class("section-title").class("modal-subhead");
-    row(cx, "Auto-assign track colors", |cx| {
-        choice(cx, "On", st.auto_track_colours, true, set(Set::AutoTrackColours(true)));
-        choice(cx, "Off", !st.auto_track_colours, true, set(Set::AutoTrackColours(false)));
-    });
+    // The owner, d-2026-12-08-17: a role's colour always wins; the label
+    // says so in full, wrapped over its lines (never shortened).
+    HStack::new(cx, |cx| {
+        Label::new(cx, AUTO_COLOURS_LABEL).class("modal-label").class("modal-label-wrap");
+        HStack::new(cx, |cx| {
+            choice(cx, "On", st.auto_track_colours, true, set(Set::AutoTrackColours(true)));
+            choice(cx, "Off", !st.auto_track_colours, true, set(Set::AutoTrackColours(false)));
+        })
+        .class("modal-choices");
+    })
+    .class("modal-row");
     let auto = st.auto_track_colours;
     let def = crate::file::parse_hex(&st.default_track_colour).unwrap_or(crate::theme::tokens::LANE_TRI);
     row(cx, "Default track color", move |cx| {
-        let why = if auto { "Used when auto-assign is off." } else { "New tracks get this color. Click to choose another." };
+        let why = if auto { "Used for tracks without a role when automatic colors are off." } else { "New tracks get this color. Click to choose another." };
         SwatchKey::new(cx, def, !auto).help(why);
     });
     row(cx, "Reduced automatic colors", |cx| {

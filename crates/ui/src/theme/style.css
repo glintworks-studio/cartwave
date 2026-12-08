@@ -578,6 +578,16 @@ modal-backdrop {
     gap: 4px;
 }
 
+/* A label too long for one line (Settings' automatic colours, d-2026-12-08-17):
+   wrapped over as many lines as it needs, its first line level with the
+   row's buttons. */
+.modal-label-wrap {
+    height: auto;
+    min-height: 24px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+}
+
 .modal-note {
     width: 1s;
     height: auto;

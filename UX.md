@@ -142,7 +142,7 @@ Support/Cartwave`; the pre-rename `ChipDAW` folder moves over on the first launc
 | Editing | Default arrangement grid | 1/16 | S | ✓ |
 | | Default piano-roll grid | 1/16 | S | ✓ |
 | | Follow playhead | On | S | ✓ |
-| | **Track and Clip Colors:** Auto-assign track colours | On (off: the **Default track colour**, #7F86E0) | S | polish pass · **done** (used by Batch 4's Create Track) |
+| | **Track and Clip Colors:** "Automatic colors for tracks without a role. Parts with a role always use their role's color." (d-2026-12-08-17) | On (off: the **Default track colour**, #7F86E0, for tracks without a role) | S | polish pass · **done** (used by Batch 4's Create Track) |
 | | Reduced automatic colours | Off (on: the palette's middle row, 14 colours) | S | polish pass · **done** |
 | | New clip colour | **Track colour** (or Random: distinct from the clips beside it) | S | polish pass · **done** |
 | Files | Autosave interval | 2 min | S | ✓ |

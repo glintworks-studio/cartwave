@@ -5940,7 +5940,9 @@ impl AppState {
                 let buttons = [new_project::FROM_MIDI, new_project::EXAMPLE, new_project::CANCEL, new_project::CREATE].map(String::from).to_vec();
                 Some(so::Dialog { name: name.into(), tab, buttons, default: new_project::CREATE.into(), lines, ..Default::default() })
             } else {
-                Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], ..Default::default() })
+                // Settings ▸ Editing: the automatic colours' label, as shown (d-2026-12-08-17).
+                let lines = if m == Modal::Settings(views::modal::SettingsTab::Editing) { vec![views::modal::AUTO_COLOURS_LABEL.to_string()] } else { Vec::new() };
+                Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], lines, ..Default::default() })
             }
         } else if let Some(d) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.running.is_some(), d.blocked().is_none(), d.check.as_ref().map(|c| c.lines.clone()).unwrap_or_default()))) {
             let (busy, can, lines) = d;
