@@ -1208,6 +1208,13 @@ pub fn on_warn_mark(l: &HeaderLayout, h: f32, name: &str, x: f32, y: f32) -> boo
     x >= mx - 2.0 && x < mx + row::C_WARN_SLOT - 2.0 && y >= mid - 8.0 && y < mid + 8.0
 }
 
+/// The compact row's level meter (BA19, BA20), row-relative: 4 px wide,
+/// 4 px after the volume box, from the line's control top to 4 px above the
+/// row's bottom (it grows with the row, as Live's track meters do).
+pub fn compact_meter_rect(l: &HeaderLayout, h: f32) -> (f32, f32, f32, f32) {
+    (l.col_b() + row::C_VOL_W + row::C_METER_GAP, row::C_TOP, row::C_METER_W, row::compact_meter_len(h))
+}
+
 /// A point exactly inside a box (no slop: the compact boxes are 4 px apart).
 fn on_box(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool {
     x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
@@ -1237,6 +1244,8 @@ pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32, channel: Option<usize>
             w::pan_box()
         } else if on_box(vol_box_rect(l), x, y) {
             channel.map_or_else(w::volume_box, w::channel_volume)
+        } else if inside(compact_meter_rect(l, h), x, y) {
+            w::COMPACT_METER.into()
         } else {
             track.into()
         };
@@ -1906,6 +1915,11 @@ impl View for TrackRow {
             let at = |b: (f32, f32, f32, f32)| vg::Rect::from_ltrb((r.left + b.0 * s).round(), (r.top + b.1 * s).round(), (r.left + (b.0 + b.2) * s).round(), (r.top + (b.1 + b.3) * s).round());
             draw_value_box(canvas, at(pan_box_rect(&lay)), BoxFill::FromCentre(pan as f32 / crate::state::PAN_MAX as f32), pan_mark, s);
             draw_value_box(canvas, at(vol_box_rect(&lay)), BoxFill::FromLeft(crate::state::db_to_pos(vol)), gain_mark, s);
+            // The level meter (BA20): the full row's (post-fader, never past
+            // the fader's position), upright beside the volume box.
+            let well = at(compact_meter_rect(&lay, row_h));
+            let fill = VolumeFader::state_parts(&self.s, self.lane).0 as f32 / 4.0;
+            draw_compact_meter(canvas, well, fill, color, s);
         }
         {
             let mut text = self.text.borrow_mut();
@@ -2038,6 +2052,24 @@ pub(crate) fn draw_warn_mark(canvas: &Canvas, o: (f32, f32), s: f32) {
     canvas.draw_rect(vg::Rect::from_xywh(o.0 + 4.0 * s, o.1 + 5.8 * s, s, s), &gfx::fill(Rgba::hex(0x0A0A0A)));
 }
 
+/// The compact row's level meter (the owner, Run 16 §3.5): the value
+/// boxes' dark well and ring, so at rest it reads as an empty meter and
+/// never as a scroll bar; the level (`fill`, logical px) rises from the
+/// bottom in the track's colour, over the ring's sides.
+fn draw_compact_meter(canvas: &Canvas, well: vg::Rect, fill: f32, color: Rgba, s: f32) {
+    canvas.draw_rect(well, &gfx::fill(BOX_WELL));
+    gfx::ring(canvas, &gfx::rrect(well, 0.0), gfx::hairline(s), &gfx::fill(STROKE));
+    if let Some(f) = compact_meter_fill(well, fill, s) {
+        canvas.draw_rect(f, &gfx::fill(color));
+    }
+}
+
+/// The lit part of a compact meter's `well` (device px) for a level of
+/// `fill` logical px: from the bottom, never past the well; none at rest.
+fn compact_meter_fill(well: vg::Rect, fill: f32, s: f32) -> Option<vg::Rect> {
+    let fh = (fill * s).round().min(well.height());
+    (fh > 0.0).then(|| vg::Rect::from_ltrb(well.left, well.bottom - fh, well.right, well.bottom))
+}
 
 /// The slider well: `#050505` with `inset 0 1px 0 #000` and `0 1px 0 #262626` below.
 fn slider_track(canvas: &Canvas, t: vg::Rect, s: f32) {
@@ -2144,7 +2176,8 @@ impl VolumeFader {
             return ((fill * 4.0).round() as u16, (crate::state::fader_y(db, len) * 4.0).round() as u16);
         }
         let (db, h) = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or((0.0, crate::state::ROW_H_DEFAULT), |l| (l.vol_db, l.height)));
-        let len = row::fader_len(h);
+        // A compact row's meter is shorter than a fader (BA20).
+        let len = if row::parts(h).full { row::fader_len(h) } else { row::compact_meter_len(h) };
         let muted = s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| s.mute.with_untracked(|m| m.contains(l.id))));
         let level = if muted { 0.0 } else { s.meters.with_untracked(|m| m.level_of(lane)) };
         let fill = crate::state::meter_fill(level, db, len);
@@ -2899,6 +2932,79 @@ mod compact_row_tests {
         let t = crate::help_words::track_warning(&["\"Pulse 16\" has no channel.".into(), "two".into()]);
         assert!(t.starts_with('\u{26A0}') && t.contains("\"Pulse 16\" has no channel.") && t.contains("(+1)") && t.contains("status bar"), "{t}");
         assert!(crate::help_words::track_warning(&[]).contains("console"));
+    }
+
+    /// BA19 item 8: a compact row's level meter, 4 px after the volume box,
+    /// 4 px from the row's top and bottom, inside the row and clear of the
+    /// name in every order; on the 4 px grid; its hover line says what it is.
+    #[test]
+    fn compact_rows_have_a_level_meter() {
+        for (right, by_clips) in [(false, false), (false, true), (true, false), (true, true)] {
+            for w in [crate::file::HEADER_W_MIN, crate::file::HEADER_W_MAX] {
+                let l = HeaderLayout { w, right, by_clips, ..Default::default() }.with_tracks(64);
+                for h in [24.0, 40.0, 68.0] {
+                    let m = compact_meter_rect(&l, h);
+                    let v = vol_box_rect(&l);
+                    assert_eq!(m.0 - (v.0 + v.2), 4.0, "4 px after the volume box");
+                    assert_eq!((m.1, m.2, m.1 + m.3), (4.0, 4.0, h - 4.0), "{h}");
+                    assert!(m.0 >= 0.0 && m.0 + m.2 <= l.row_w(), "{right} {by_clips} {w}: inside the row");
+                    let (n0, n1) = (l.name_x(), l.name_x() + l.name_w());
+                    assert!(m.0 >= n1 + 4.0 || m.0 + m.2 + 4.0 <= n0, "{right} {by_clips} {w}: clear of the name");
+                    let (x, y) = (m.0 + 2.0, m.1 + m.3 * 0.5);
+                    assert_eq!(row_help(&l, h, x, y, None), crate::help_words::COMPACT_METER);
+                }
+            }
+        }
+        // The full row's meter rule on the shorter well: post-fader, never
+        // past the fader's position.
+        let len = row::compact_meter_len(24.0);
+        assert_eq!(len, 16.0);
+        assert!(crate::state::meter_fill(0.5, 0.0, len) > 0.0);
+        assert!(crate::state::meter_fill(1.0, -24.0, len) <= len - crate::state::fader_y(-24.0, len));
+        assert_eq!(crate::state::meter_fill(0.0, 0.0, len), 0.0);
+    }
+
+    /// The owner's call (Run 16 §3.5): the compact meter fills from the
+    /// bottom in the track's colour inside a dark well (the value boxes'
+    /// `BOX_WELL` and `STROKE` ring), and at rest shows the empty well.
+    #[test]
+    fn the_compact_meter_fills_in_the_track_colour_inside_a_dark_well() {
+        let colour = Rgba::hex(0x4FA8E0);
+        let is = |p: &[u8], c: u32| p[0] as u32 == c >> 16 & 0xFF && p[1] as u32 == c >> 8 & 0xFF && p[2] as u32 == c & 0xFF;
+        for s in [1.0f32, 1.5, 2.0] {
+            let (w, h) = ((12.0 * s).round() as i32, (24.0 * s).round() as i32);
+            let well = vg::Rect::from_ltrb((4.0 * s).round(), (4.0 * s).round(), (8.0 * s).round(), (20.0 * s).round());
+            let (cx, wh) = ((well.center_x()) as usize, well.height() as usize);
+            for fill in [0.0f32, 1.0, 4.0, 8.0, 16.0, 40.0] {
+                let mut surface = vg::surfaces::raster_n32_premul((w, h)).expect("surface");
+                surface.canvas().draw_rect(vg::Rect::from_wh(w as f32, h as f32), &gfx::fill(BG_0));
+                draw_compact_meter(surface.canvas(), well, fill, colour, s);
+                let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
+                let mut px = vec![0u8; (w * h * 4) as usize];
+                assert!(surface.image_snapshot().read_pixels(&info, &mut px, (w * 4) as usize, (0, 0), vg::image::CachingHint::Allow));
+                let at = |x: usize, y: usize| &px[(y * w as usize + x) * 4..][..4];
+                // The column through the well's centre, top to bottom.
+                let lit = (well.top as usize..well.bottom as usize).filter(|&y| is(at(cx, y), 0x4FA8E0)).count();
+                let want = ((fill * s).round() as usize).min(wh);
+                assert_eq!(lit, want, "{s} {fill}: the lit height");
+                // Lit from the bottom up, contiguous.
+                assert!((0..lit).all(|i| is(at(cx, well.bottom as usize - 1 - i), 0x4FA8E0)), "{s} {fill}: from the bottom");
+                if lit < wh {
+                    // The rest is the dark well inside its ring.
+                    let top_inside = well.top as usize + gfx::hairline(s) as usize;
+                    assert!(is(at(cx, top_inside), 0x050505), "{s} {fill}: a dark well");
+                    assert!(is(at(cx, well.top as usize), 0x323232), "{s} {fill}: its ring");
+                }
+                // Nothing outside the well.
+                assert!(is(at(well.left as usize - 1, well.bottom as usize - 1), 0x0A0A0A) && is(at(well.right as usize, well.bottom as usize - 1), 0x0A0A0A));
+            }
+        }
+        // The fill rect itself: none at rest, never past the well.
+        let well = vg::Rect::from_ltrb(0.0, 0.0, 4.0, 16.0);
+        assert!(compact_meter_fill(well, 0.0, 1.0).is_none());
+        assert!(compact_meter_fill(well, 0.2, 1.0).is_none());
+        assert_eq!(compact_meter_fill(well, 4.0, 1.0), Some(vg::Rect::from_ltrb(0.0, 12.0, 4.0, 16.0)));
+        assert_eq!(compact_meter_fill(well, 99.0, 1.0), Some(well));
     }
 
     /// AR-93 (BA19 item 7, the owner 2026-12-06c-2): the track number has

@@ -1791,7 +1791,8 @@ impl View for TracksCell {
         // like "24 BARS"; a type over budget in the record red (not lime).
         let chip = self.s.target.get_untracked();
         let b = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
-        let parts = b.parts(true);
+        // BA20: every part of each type, studio tracks included ("P 10/2").
+        let parts = b.part_counts();
         if !parts.is_empty() {
             let f2 = gfx::font(Face::SemiBold, 10.0 * s);
             let tr = 0.1 * 10.0 * s;
@@ -1819,7 +1820,7 @@ impl View for TracksCell {
                 let help = if b.rows.is_empty() {
                     "Tracks · no hardware target: every track is a studio track (File > Project Settings…)".to_string()
                 } else {
-                    crate::help_words::budget(chip.label(), &b.text(false), b.over())
+                    crate::help_words::part_budget(chip.label(), &b.part_text(), b.over())
                 };
                 cx.emit(crate::AppEvent::HoverHelp(help));
             }

@@ -106,6 +106,9 @@ pub struct BudgetRow {
     pub kind: VoiceKind,
     pub used: usize,
     pub avail: usize,
+    /// Every track of the type, on a channel or not (BA20: the TRACKS
+    /// cell counts the parts, so ten pulse parts read "P 10/2").
+    pub parts: usize,
 }
 
 impl BudgetRow {
@@ -150,6 +153,24 @@ impl Budget {
         self.rows.iter().map(|r| (format!("{} {}/{}", Self::label(r.kind, compact), r.used, r.avail), r.over())).collect()
     }
 
+    /// The TRACKS cell's form (BA20, the owner: it counts every part or
+    /// says nothing): "P 10/2" when ten pulse tracks sit over two pulse
+    /// channels, studio tracks included; red as the budget's (a type with
+    /// more tracks on channels than it has).
+    pub fn part_counts(&self) -> Vec<(String, bool)> {
+        self.rows.iter().map(|r| (format!("{} {}/{}", Self::label(r.kind, true), r.parts, r.avail), r.over())).collect()
+    }
+
+    /// The TRACKS cell's hover line in full: "Pulse 10/2 (8 studio) · …".
+    pub fn part_text(&self) -> String {
+        let row = |r: &BudgetRow| {
+            let studio = r.parts.saturating_sub(r.used);
+            let extra = if studio > 0 { format!(" ({studio} studio)") } else { String::new() };
+            format!("{} {}/{}{extra}", Self::label(r.kind, false), r.parts, r.avail)
+        };
+        self.rows.iter().map(row).collect::<Vec<_>>().join(" · ")
+    }
+
     /// `Pulse 2/2 · Triangle 1/1 · …` (`P 2/2 · T 1/1 · …` compact).
     pub fn text(&self, compact: bool) -> String {
         self.parts(compact).into_iter().map(|p| p.0).collect::<Vec<_>>().join(" · ")
@@ -169,6 +190,7 @@ pub fn budget(a: &Arrangement, p: Target) -> Budget {
             kind,
             used: a.lanes.iter().filter(|l| l.channel.is_some() && l.voice == kind).count(),
             avail: channels_of(kind).iter().filter(|&&c| p.has_channel(c)).count(),
+            parts: a.lanes.iter().filter(|l| l.voice == kind).count(),
         })
         .collect();
     let stray = a.lanes.iter().filter(|l| l.channel.is_some_and(|c| !p.has_channel(c))).count();
@@ -870,6 +892,28 @@ mod tests {
         a.insert_track(0, VoiceKind::Pulse, Rgba::hex(0x123456));
         assert_eq!(budget(&a, Target::FamicomVrc6).rows[0].used, 2);
         assert!(budget(&a, Target::None).rows.is_empty());
+    }
+
+    /// BA20 (the owner, 2026-12-06c-2): the TRACKS cell counts every part,
+    /// studio tracks included: ten pulse parts over two pulse channels
+    /// read "P 10/2", never "P 2/2"; the channel budget itself is unchanged.
+    #[test]
+    fn the_tracks_cell_counts_every_part() {
+        let mut a = Arrangement::empty();
+        assert_eq!(budget(&a, Target::Nes2A03).part_counts().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["P 2/2", "T 1/1", "N 1/1", "D 1/1"]);
+        for _ in 0..8 {
+            a.insert_track(0, VoiceKind::Pulse, Rgba::hex(0x123456));
+        }
+        let pulses = a.lanes.iter().filter(|l| l.voice == VoiceKind::Pulse).count();
+        assert_eq!(pulses, 10);
+        let b = budget(&a, Target::Nes2A03);
+        assert_eq!(b.part_counts()[0], ("P 10/2".to_string(), false), "every part; not over: studio tracks are never limited");
+        assert_eq!(b.rows[0].used, 2, "the channel budget still counts the channels");
+        assert_eq!(b.text(true).split(" · ").next(), Some("P 2/2"));
+        assert!(b.part_text().starts_with("Pulse 10/2 (8 studio) · Triangle 1/1 · "), "{}", b.part_text());
+        let v = budget(&a, Target::FamicomVrc6);
+        assert_eq!(v.part_counts().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["P 10/2", "T 1/1", "N 1/1", "D 1/1", "V 2/2", "S 1/1"]);
+        assert!(budget(&a, Target::None).part_counts().is_empty(), "no target: says nothing");
     }
 
     #[test]

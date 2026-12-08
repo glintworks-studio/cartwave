@@ -110,6 +110,8 @@ pub fn main_volume_typed() -> String {
 }
 pub const MAIN_CLIP_MARK: &str = "Too-loud light: turns white when the whole mix goes over 0 dB, the most a sound file can hold · click to reset (PEAK too)";
 pub const MAIN_PEAK: &str = "PEAK: the loudest the whole mix has been since the last reset, in dB (over 0 dB is too loud) · click to reset";
+/// The compact row's level meter (BA20, AR-95).
+pub const COMPACT_METER: &str = "Level: how loud this track plays now, after its volume (the box beside it); the full-height row adds the too-loud light";
 
 /// The checker's warning mark on a track (after its name, and the badge's
 /// line, AR-90): what it found, in its words, and where the rest is.
@@ -153,10 +155,10 @@ pub fn badge(channel: Option<usize>, voice: VoiceKind) -> String {
     }
 }
 
-/// The channel budget beside the ruler ("TRACKS"): `text` is the budget's
-/// own ("Pulse 2/2 · Triangle 1/1 · …").
-pub fn budget(chip: &str, text: &str, over: bool) -> String {
-    format!("Console channels in use on the {chip}, of those it has: {text}{}", if over { " · more than it has" } else { "" })
+/// The TRACKS cell (BA20): `text` counts every part of each type over the
+/// console's channels ("Pulse 10/2 (8 studio) · Triangle 1/1 · …").
+pub fn part_budget(chip: &str, text: &str, over: bool) -> String {
+    format!("Tracks by type, of the {chip}'s channels: {text}{}", if over { " · more on channels than it has" } else { "" })
 }
 
 /// A clip under the pointer in the arrangement (FX1, CL-07): its whole name
@@ -179,7 +181,7 @@ mod tests {
     fn all() -> Vec<String> {
         let mut v: Vec<String> = [
             DISPLAY_LIGHTS, DISPLAY_TIME, DISPLAY_POSITION, DISPLAY_START, DISPLAY_LENGTH, BPM, RECORD, SPECTRUM, CPU_MEM, MUTE, CLIP_MARK, PEAK, MAIN,
-            MAIN_CLIP_MARK, MAIN_PEAK,
+            MAIN_CLIP_MARK, MAIN_PEAK, COMPACT_METER,
         ]
         .map(String::from)
         .to_vec();
@@ -194,7 +196,7 @@ mod tests {
         let name = "W".repeat(crate::user_presets::MAX_NAME);
         v.extend([clip(&name, false), clip(&name, true)]);
         v.push(track_warning(&["\"Pulse 16\" has no channel: 16 Pulse tracks for the Famicom + VRC6's 2 Pulse channels. It isn't in the hardware export.".into(), "x".into()]));
-        v.push(budget("Famicom + VRC6", "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1", true));
+        v.push(part_budget("Famicom + VRC6", "Pulse 10/2 (8 studio) · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1", true));
         v
     }
 

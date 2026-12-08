@@ -215,6 +215,15 @@ pub mod row {
     /// slot, 4 px after the name.
     pub const C_WARN_SLOT: f32 = 12.0;
     pub const C_WARN_GAP: f32 = 4.0;
+    /// The compact row's level meter (BA19, BA20): 4 px wide, 4 px after
+    /// the volume box (inside the 12 px edge), 4 px from the row's top and bottom.
+    pub const C_METER_W: f32 = 4.0;
+    pub const C_METER_GAP: f32 = 4.0;
+
+    /// The compact meter's length for a row `h` px tall (16 at 24 px).
+    pub fn compact_meter_len(h: f32) -> f32 {
+        (h - 2.0 * C_TOP).max(0.0)
+    }
 
     /// How far the badge and preset sit above their band position.
     pub fn badge_up(h: f32) -> f32 {
