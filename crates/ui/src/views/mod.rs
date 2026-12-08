@@ -23,6 +23,7 @@ pub mod overview;
 pub mod piano_roll;
 pub mod picker;
 pub mod rename;
+pub mod row_edge;
 pub mod report;
 pub mod restore;
 pub mod statusbar;

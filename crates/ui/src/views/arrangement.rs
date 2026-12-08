@@ -1978,6 +1978,11 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
                                     .height(Memo::new(move |_| s.arrangement.with(|a| a.row_pitch(i) - a.lanes.get(i).map_or(0.0, |l| l.pitch()))).map(|h| Pixels(*h)));
                             }
                         }
+                        // The grab bands over the lines between rows (RS1):
+                        // after every row, so the pointer finds them first.
+                        for i in 0..n {
+                            super::row_edge::RowEdge::new(cx, s, i);
+                        }
                     });
                 })
                 .height(Auto)

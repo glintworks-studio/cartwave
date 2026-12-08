@@ -60,6 +60,8 @@ pub mod testing;
 #[cfg(test)]
 mod arr_view_tests;
 #[cfg(test)]
+mod row_edge_tests;
+#[cfg(test)]
 mod audition_tests;
 #[cfg(test)]
 mod barfit_tests;

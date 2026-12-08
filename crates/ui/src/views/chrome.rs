@@ -1121,9 +1121,10 @@ const SCALE_INK: Rgba = Rgba::hex(0x808080);
 const SCALE_TICK: Rgba = Rgba::hex(0x3A3A3A);
 /// The pan fill from the centre.
 const PAN_FILL: Rgba = Rgba::hex(0x8A8A8A);
-/// The bottom-edge band that resizes a row (logical px), and the height
-/// change per Alt+wheel notch (three 4 px steps).
-pub const ROW_EDGE_GRAB: f32 = 4.0;
+/// The part of a row's bottom that its height's grab band covers (logical
+/// px; the band is `row_edge::RowEdge`), and the height change per Alt+wheel
+/// notch (three 4 px steps).
+pub const ROW_EDGE_GRAB: f32 = super::row_edge::GRAB;
 pub const ROW_WHEEL_STEP: f32 = 12.0;
 /// The header meter's fill: the pan grey (VISUAL-SPEC.md §13, G8; it was a
 /// cool-to-hot gradient with a lime stop). Lime stays for toggles.
@@ -1232,7 +1233,7 @@ pub fn row_help(l: &HeaderLayout, h: f32, x: f32, y: f32, channel: Option<usize>
     use crate::help_words as w;
     let track = "Track: click to select \u{B7} double-click the name to rename \u{B7} right-click for its menu";
     if y >= h + 1.0 - ROW_EDGE_GRAB {
-        return "Track height: drag the row's bottom edge \u{B7} Alt+wheel over a track".into();
+        return super::row_edge::HELP.into();
     }
     if !row::parts(h).full {
         // A compact row (BA17): the same controls on one line.
@@ -1278,9 +1279,9 @@ pub struct TrackRow {
     lit: LitCache,
     /// The row's text, values and scale marks, pre-rendered.
     text: RefCell<Option<(RowTextKey, vg::Image)>>,
-    /// A bottom-edge resize in progress: (press y in window logical px, height then).
-    resize: Option<(f32, f32)>,
-    edge_hover: bool,
+    /// The row set a pointer shape of its own (the badge's hand, a header
+    /// drag's grab): it goes back to the arrow when the pointer leaves.
+    cursor_set: bool,
     /// A press on the row (window logical y, on the badge): a click or the
     /// start of a header drag (T4).
     press: Option<(f32, bool)>,
@@ -1288,10 +1289,7 @@ pub struct TrackRow {
     /// The value the last press landed on (`Some(true)`: the pan's number,
     /// `Some(false)`: the dB number): Delete resets it (BA18, `reset_value`).
     value_key: Option<bool>,
-    /// ⌥+wheel row height in whole steps. A trackpad sends many small deltas
-    /// per swipe, and one step per event took a short swipe from 72 to 300 px
-    /// (MAC-CATCHUP.md, MC-D14); a mouse notch is still exactly one step.
-    #[cfg(target_os = "macos")]
+    /// ⌥+wheel row height in whole steps (macOS; `row_edge::track_wheel`).
     wheel: crate::input::WheelSteps,
 }
 
@@ -1463,12 +1461,10 @@ impl TrackRow {
             hover: false,
             lit: RefCell::new(None),
             text: RefCell::new(None),
-            resize: None,
-            edge_hover: false,
+            cursor_set: false,
             press: None,
             badge_hover: false,
             value_key: None,
-            #[cfg(target_os = "macos")]
             wheel: Default::default(),
         }
             .build(cx, move |cx| {
@@ -1596,11 +1592,6 @@ impl TrackRow {
         let msgs: Vec<String> = self.s.checked.with_untracked(|c| c.track_marks(self.lane).map(|f| f.message.clone()).collect());
         crate::help_words::track_warning(&msgs)
     }
-
-    fn on_edge(&self, cx: &EventContext) -> bool {
-        let (_, y) = local_mouse(cx);
-        y >= self.row_h() + crate::state::ROW_HAIRLINE - ROW_EDGE_GRAB
-    }
 }
 
 impl View for TrackRow {
@@ -1617,8 +1608,11 @@ impl View for TrackRow {
                 }
                 WindowEvent::MouseLeave => {
                     self.hover = false;
-                    if self.resize.is_none() {
-                        self.edge_hover = false;
+                    // Only a shape the row set goes back: the view the pointer
+                    // went to has its own (the row edge's ↕, RS1).
+                    if self.cursor_set && self.press.is_none() {
+                        self.cursor_set = false;
+                        self.badge_hover = false;
                         cx.emit(WindowEvent::SetCursor(CursorIcon::Default));
                     }
                     // Into one of its own controls (M, S, pan, fader) the
@@ -1644,30 +1638,14 @@ impl View for TrackRow {
                             self.s.track_drag.set(Some((self.lane, to)));
                         }
                         cx.emit(WindowEvent::SetCursor(CursorIcon::Grabbing));
+                        self.cursor_set = true;
                     }
                 }
                 WindowEvent::MouseMove(_, _) => {
                     if self.badge_hover != self.on_badge(cx) {
                         self.badge_hover = !self.badge_hover;
+                        self.cursor_set = self.badge_hover;
                         cx.emit(WindowEvent::SetCursor(if self.badge_hover { CursorIcon::Hand } else { CursorIcon::Default }));
-                    }
-                    if let Some((y0, h0)) = self.resize {
-                        let y = cx.mouse().cursor_y / cx.scale_factor();
-                        // Alt while dragging: every track takes the height (P2-R20).
-                        if cx.modifiers().alt() {
-                            let n = self.s.arrangement.with_untracked(|a| a.lanes.len());
-                            for l in 0..n {
-                                cx.emit(AppEvent::SetLaneHeight(l, h0 + (y - y0)));
-                            }
-                        } else {
-                            cx.emit(AppEvent::SetLaneHeight(self.lane, h0 + (y - y0)));
-                        }
-                    } else {
-                        let edge = self.on_edge(cx);
-                        if edge != self.edge_hover {
-                            self.edge_hover = edge;
-                            cx.emit(WindowEvent::SetCursor(if edge { CursorIcon::NsResize } else { CursorIcon::Default }));
-                        }
                     }
                     let (x, y) = local_mouse(cx);
                     let l = self.s.header.get_untracked();
@@ -1691,26 +1669,8 @@ impl View for TrackRow {
                     };
                     cx.emit(AppEvent::HoverHelp(help));
                 }
-                // §4.2: drag a track's bottom edge to change its height (one undo step).
-                WindowEvent::MouseDown(MouseButton::Left) if self.on_edge(cx) => {
-                    self.resize = Some((cx.mouse().cursor_y / cx.scale_factor(), self.row_h()));
-                    cx.emit(AppEvent::GestureBegin);
-                    cx.capture();
-                    meta.consume();
-                }
-                WindowEvent::MouseUp(MouseButton::Left) if self.resize.is_some() => {
-                    self.resize = None;
-                    cx.release();
-                    cx.emit(AppEvent::GestureEnd);
-                    // The rows moved under a still pointer: the view it found on
-                    // its last move is out of date (the row below, while this
-                    // one grew past it). One move where it is finds the view
-                    // under it again, so a press right there reaches this edge
-                    // (BA14: a second drag of the same edge, then with Alt).
-                    let (x, y) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
-                    cx.emit_custom(Event::new(WindowEvent::MouseMove(x, y)).origin(Entity::root()).direct(Entity::root()));
-                    meta.consume();
-                }
+                // §4.2: a track's height is dragged by the band over the line
+                // under its row (`row_edge::RowEdge`, RS1), laid over the rows.
                 // The badge (§5.2): its lock menu opens on release (a menu
                 // opened on press takes the release on its first row).
                 WindowEvent::MouseDown(MouseButton::Left) if self.on_badge(cx) => {
@@ -1808,19 +1768,7 @@ impl View for TrackRow {
             }
             if let WindowEvent::MouseScroll(_, sy) = we {
                 // §4.2: Alt+wheel over a track changes its height (R35, P2-R).
-                if cx.modifiers().alt() && *sy != 0.0 {
-                    #[cfg(target_os = "macos")]
-                    let steps = self.wheel.steps(*sy) as f32;
-                    #[cfg(not(target_os = "macos"))]
-                    let steps = sy.signum();
-                    if steps != 0.0 {
-                        cx.emit(AppEvent::SetLaneHeight(self.lane, self.row_h() + steps * ROW_WHEEL_STEP));
-                        cx.emit(AppEvent::Commit);
-                    }
-                    meta.consume();
-                } else if self.s.lane_scroll_max.get_untracked() > 0.0 && *sy != 0.0 {
-                    // The header column scrolls with the lanes.
-                    cx.emit(AppEvent::ScrollLanes(-*sy * super::arrangement::LANE_SCROLL_PER_NOTCH));
+                if super::row_edge::track_wheel(cx, &self.s, self.lane, *sy, &mut self.wheel) {
                     meta.consume();
                 }
             }
@@ -1960,10 +1908,7 @@ impl View for TrackRow {
                 gfx::ring(canvas, &gfx::rrect(body, 0.0), 2.0 * s, &gfx::fill(NEUTRAL_HI.with_alpha(0.8)));
             }
         }
-        // The resize edge under the mouse (or being dragged): a neutral line.
-        if self.edge_hover || self.resize.is_some() {
-            canvas.draw_rect(vg::Rect::from_ltrb(body.left, r.bottom - 2.0 * hl, body.right, r.bottom), &gfx::fill(NEUTRAL_HI.with_alpha(0.5)));
-        }
+        // The line under the row, hovered or dragged: `row_edge::RowEdge` draws it.
     }
 }
 
