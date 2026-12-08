@@ -65,6 +65,8 @@ mod arr_view_tests;
 #[cfg(test)]
 mod row_edge_tests;
 #[cfg(test)]
+mod row_edge_rs2_tests;
+#[cfg(test)]
 mod audition_tests;
 #[cfg(test)]
 mod barfit_tests;
@@ -149,6 +151,9 @@ pub struct Signals {
     pub out_device: Signal<String>,
     /// A track header being dragged (T4): (from, to) indices.
     pub track_drag: Signal<Option<(usize, usize)>>,
+    /// The track whose height's grab edge is hovered or dragged (RS1, RS2):
+    /// its row draws the line under it (`views::row_edge`).
+    pub row_edge: Signal<Option<usize>>,
     pub audio: Signal<AudioStats>,
     /// Shown in the transport bar when the audio device has a problem.
     pub audio_msg: Signal<String>,
@@ -2985,6 +2990,7 @@ pub fn build_ui(cx: &mut Context) {
         // Until the first tick reads the window's width, what any window fits.
         bar_fit: Signal::new(views::barfit::fit(TOPBAR_MIN_W as f32, views::barfit::auto_keys())),
         track_drag: Signal::new(None),
+        row_edge: Signal::new(None),
         out_device: Signal::new("No output".into()),
         audio: Signal::new(AudioStats::default()),
         audio_msg: Signal::new(String::new()),

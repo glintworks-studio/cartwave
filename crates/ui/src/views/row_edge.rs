@@ -1,13 +1,17 @@
 //! The line between two track rows, as a grab handle for the upper row's
 //! height (UX.md T11, RS1).
 //!
-//! One [`RowEdge`] per track, laid over the header rows (after them, so it
-//! is hit first): a band [`GRAB`] px above the hairline under the track, the
-//! hairline, and [`GRAB`] px below it, across the whole header. Its own
-//! pointer shape is ↕, so the toolkit shows it whenever the band is under
-//! the pointer, whichever view the pointer came from (a row's own edge band,
-//! before RS1, was 3 px above the hairline only and lost its ↕ to the row
-//! below's leave). While hovered or dragged it marks the hairline with a line.
+//! The band: [`GRAB`] px above the hairline under a track, the hairline, and
+//! [`GRAB`] px below it, across the whole header. No view of its own (RS2:
+//! one per track cost every frame's drawing about 7 % on 64 tracks): the
+//! header views it lies on find it themselves ([`EdgeGrab`]), the track's
+//! row (its bottom, and the next row's top), the automation lanes'
+//! headers under a row (their top) and, under the last row, the rows'
+//! viewport ([`RowsViewport`]). Whichever of them the pointer is in,
+//! the ↕ shows; the view it leaves never puts the arrow back over a band
+//! (the toolkit sends that leave after the next view's move; before RS1 the
+//! row below's leave took the ↕ away). While hovered or dragged the track's
+//! row draws a line over the hairline ([`Signals::row_edge`]).
 //!
 //! Live: the manual (Arrangement View, "Selecting Clips and Time") has an
 //! unfolded track's height dragged by the split line in its header, with
@@ -15,6 +19,7 @@
 //! whether the clip area takes it too (unverified). Ours: the header only.
 
 use vizia::context::TreeProps;
+use vizia::events::EventMeta;
 use vizia::prelude::*;
 use vizia::vg;
 
@@ -95,138 +100,223 @@ pub fn track_wheel(cx: &mut EventContext, s: &Signals, lane: usize, sy: f32, whe
     }
 }
 
-/// The grab band under one track's row.
-pub struct RowEdge {
-    s: Signals,
-    lane: usize,
-    hover: bool,
-    /// A drag in progress: (press y in window logical px, the height then).
-    drag: Option<(f32, f32)>,
-    wheel: crate::input::WheelSteps,
+/// The track whose band holds the point (`x` across the header, `y` in
+/// lane space), unless the point is on a too-loud light's notch.
+pub fn edge_at(a: &Arrangement, l: &HeaderLayout, x: f32, y: f32) -> Option<usize> {
+    if !(0.0..l.row_w()).contains(&x) {
+        return None;
+    }
+    let mut top = 0.0;
+    for i in 0..a.lanes.len() {
+        let band = top + a.lanes[i].height - GRAB;
+        if y < band {
+            return None;
+        }
+        if y < band + BAND_H {
+            return (part_at(a, l, i, x, y - band) == Part::Resize).then_some(i);
+        }
+        top += if a.auto_mode { a.row_pitch(i) } else { a.lanes[i].pitch() };
+    }
+    None
 }
 
-impl RowEdge {
-    /// Track `lane`'s band, placed in the rows' container (absolute, in lane
-    /// space).
-    pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {
-        Self { s, lane, hover: false, drag: None, wheel: Default::default() }
-            .build(cx, |_| {})
-            .position_type(PositionType::Absolute)
-            .left(Pixels(0.0))
-            .width(s.header.map(|l| Pixels(l.row_w())))
-            .height(Pixels(BAND_H))
-            // A memo: only a change of this band's place re-applies it.
-            .top(Memo::new(move |_| s.arrangement.with(|a| band_top(a, lane))).map(|t| Pixels(*t)))
-            .cursor(CursorIcon::NsResize)
-    }
+/// Whether a track's too-loud light (at `x` across its fader view, `w`
+/// wide) takes a press `y` px from the row's top: on its notch under the
+/// band of the row above, or anywhere across the column where no band is.
+pub fn clip_mark_hit(a: &Arrangement, lane: usize, x: f32, w: f32, y: f32) -> bool {
+    let above = lane > 0 && lane < a.lanes.len() && !(a.auto_mode && a.row_pitch(lane - 1) > a.lanes[lane - 1].pitch());
+    y < CLIP_HIT_H && (!above || (x - w * 0.5).abs() < CLIP_NOTCH_W * 0.5)
+}
 
-    fn part(&self, cx: &EventContext) -> Part {
-        let b = cx.bounds();
-        let k = cx.scale_factor();
-        let (x, y) = ((cx.mouse().cursor_x - b.x) / k, (cx.mouse().cursor_y - b.y) / k);
-        let l = self.s.header.get_untracked();
-        self.s.arrangement.with_untracked(|a| part_at(a, &l, self.lane, x, y))
+/// The pointer in the coordinates of the header rows' container `rows`
+/// (logical px, x across the header, y in lane space). None outside the
+/// rows' viewport (rows scrolled out of it don't count).
+fn pointer_in_rows(cx: &mut EventContext, rows: Entity) -> Option<(f32, f32)> {
+    let viewport = cx.with_current(rows, |cx| cx.parent());
+    let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+    if !cx.cache.get_bounds(viewport).contains_point(mx, my) {
+        return None;
     }
+    let b = cx.cache.get_bounds(rows);
+    let k = cx.scale_factor();
+    Some(((mx - b.x) / k, (my - b.y) / k))
+}
 
-    /// The pointer shape and the help line for where the pointer is. Sent on
-    /// every move: a view the pointer just left may have set its own shape
-    /// after the toolkit set this band's.
-    fn show(&self, cx: &mut EventContext) {
-        let part = if self.drag.is_some() { Part::Resize } else { self.part(cx) };
-        let (cursor, help) = match part {
-            Part::Resize => (CursorIcon::NsResize, HELP),
-            Part::ClipMark(_) => (CursorIcon::Default, super::chrome::VolumeFader::CLIP_HELP),
-        };
-        cx.emit(WindowEvent::SetCursor(cursor));
-        cx.emit(AppEvent::HoverHelp(help.into()));
+/// The band under the pointer, for a header view in the rows' container.
+pub fn edge_under_pointer(cx: &mut EventContext, s: &Signals) -> Option<usize> {
+    let rows = cx.parent();
+    band_under_pointer(cx, s, rows)
+}
+
+fn band_under_pointer(cx: &mut EventContext, s: &Signals, rows: Entity) -> Option<usize> {
+    let (x, y) = pointer_in_rows(cx, rows)?;
+    let l = s.header.get_untracked();
+    s.arrangement.with_untracked(|a| edge_at(a, &l, x, y))
+}
+
+/// The line goes to track `lane`'s row (or away): the rows redraw.
+fn mark(cx: &mut EventContext, s: &Signals, rows: Entity, lane: Option<usize>) {
+    if s.row_edge.get_untracked() != lane {
+        s.row_edge.set(lane);
+        cx.with_current(rows, |cx| cx.needs_redraw());
     }
 }
 
-impl View for RowEdge {
-    fn element(&self) -> Option<&'static str> {
-        Some("row-edge")
+/// The band's part of a header view's pointer handling: a track row, the
+/// automation lanes' headers under one and the rows' viewport (under the
+/// last row) each keep one.
+#[derive(Default)]
+pub struct EdgeGrab {
+    /// The pointer is on a band (this view showed its ↕).
+    over: bool,
+    /// The last move took the pointer off a band (`left_band`).
+    left: bool,
+    /// A drag in progress: (track, press y in window logical px, its height then).
+    drag: Option<(usize, f32, f32)>,
+}
+
+impl EdgeGrab {
+    /// A drag of a track's height is in progress.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
-    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
-        event.map(|we, meta| match we {
-            // A quick pass can queue the enter behind the move that already
-            // left: only the view still under the pointer sets its shape.
-            WindowEvent::MouseEnter if cx.is_hovered() => {
-                self.hover = true;
-                self.show(cx);
-                cx.needs_redraw();
-            }
-            WindowEvent::MouseLeave => {
-                self.hover = false;
-                // Into a row, the row says what it is on its own move; out of
-                // the rows (the window, the lanes), the line ends.
-                let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
-                let rows = cx.cache.get_bounds(cx.parent());
-                if self.drag.is_none() && !rows.contains_point(mx, my) {
-                    cx.emit(AppEvent::HoverHelp(String::new()));
-                }
-                cx.needs_redraw();
-            }
-            WindowEvent::MouseMove(_, _) => {
-                if let Some((y0, h0)) = self.drag {
+    /// The last move took the pointer off a band (once): the view says
+    /// again what is under it.
+    pub fn left_band(&mut self) -> bool {
+        std::mem::take(&mut self.left)
+    }
+
+    /// Handles `we` if it is the band's: true then (the view does nothing
+    /// else with it). A move off the band and a leave are handled and still
+    /// passed on (false). For a view in the rows' container.
+    pub fn event(&mut self, cx: &mut EventContext, s: &Signals, we: &WindowEvent, meta: &mut EventMeta) -> bool {
+        let rows = cx.parent();
+        self.event_in(cx, s, rows, we, meta)
+    }
+
+    fn event_in(&mut self, cx: &mut EventContext, s: &Signals, rows: Entity, we: &WindowEvent, meta: &mut EventMeta) -> bool {
+        match we {
+            WindowEvent::MouseMove(..) => {
+                if let Some((lane, y0, h0)) = self.drag {
                     let y = cx.mouse().cursor_y / cx.scale_factor();
                     // Alt while dragging: every track takes the height (P2-R20).
                     if cx.modifiers().alt() {
-                        let n = self.s.arrangement.with_untracked(|a| a.lanes.len());
+                        let n = s.arrangement.with_untracked(|a| a.lanes.len());
                         for l in 0..n {
                             cx.emit(AppEvent::SetLaneHeight(l, h0 + (y - y0)));
                         }
                     } else {
-                        cx.emit(AppEvent::SetLaneHeight(self.lane, h0 + (y - y0)));
+                        cx.emit(AppEvent::SetLaneHeight(lane, h0 + (y - y0)));
                     }
+                    return true;
                 }
-                self.show(cx);
-            }
-            WindowEvent::MouseDown(MouseButton::Left) => {
-                match self.part(cx) {
-                    Part::Resize => {
-                        let h = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(ROW_H_DEFAULT, |l| l.height));
-                        self.drag = Some((cx.mouse().cursor_y / cx.scale_factor(), h));
-                        cx.emit(AppEvent::GestureBegin);
-                        cx.capture();
-                        // The ↕ stays while the pointer runs ahead of the
-                        // edge (a 4 px step, the height's limits).
-                        cx.lock_cursor_icon();
+                match band_under_pointer(cx, s, rows) {
+                    Some(lane) => {
+                        // On every move: a view the pointer just left may have
+                        // set its own shape after this one's.
+                        self.over = true;
                         cx.emit(WindowEvent::SetCursor(CursorIcon::NsResize));
-                        cx.needs_redraw();
+                        cx.emit(AppEvent::HoverHelp(HELP.into()));
+                        mark(cx, s, rows, Some(lane));
+                        true
                     }
-                    Part::ClipMark(next) => cx.emit(AppEvent::ResetTrackPeak(next)),
+                    None => {
+                        if std::mem::take(&mut self.over) {
+                            self.left = true;
+                            cx.emit(WindowEvent::SetCursor(CursorIcon::Default));
+                            mark(cx, s, rows, None);
+                        }
+                        false
+                    }
                 }
+            }
+            WindowEvent::MouseDown(MouseButton::Left) if self.drag.is_none() => {
+                let Some(lane) = band_under_pointer(cx, s, rows) else { return false };
+                let h = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(ROW_H_DEFAULT, |l| l.height));
+                self.drag = Some((lane, cx.mouse().cursor_y / cx.scale_factor(), h));
+                cx.emit(AppEvent::GestureBegin);
+                cx.capture();
+                // The ↕ stays while the pointer runs ahead of the edge (a
+                // 4 px step, the height's limits).
+                cx.lock_cursor_icon();
+                cx.emit(WindowEvent::SetCursor(CursorIcon::NsResize));
+                mark(cx, s, rows, Some(lane));
                 meta.consume();
+                true
             }
             WindowEvent::MouseUp(MouseButton::Left) if self.drag.is_some() => {
                 self.drag = None;
+                self.over = false;
                 cx.release();
                 cx.unlock_cursor_icon();
                 cx.emit(AppEvent::GestureEnd);
+                mark(cx, s, rows, None);
                 // The rows moved under a still pointer: one move where it is
-                // finds the view under it again (BA14: a second drag of the
+                // finds the view under it again, which shows the ↕ and the
+                // line if it is still on a band (BA14: a second drag of the
                 // same edge, then with Alt).
                 let (x, y) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
                 cx.emit_custom(Event::new(WindowEvent::MouseMove(x, y)).origin(Entity::root()).direct(Entity::root()));
-                cx.needs_redraw();
                 meta.consume();
+                true
             }
-            WindowEvent::MouseScroll(_, sy) if track_wheel(cx, &self.s, self.lane, *sy, &mut self.wheel) => meta.consume(),
-            _ => {}
-        });
+            // Out of this view or one inside it (a leave goes to the view
+            // left only: from the fader's top the row would miss it).
+            WindowEvent::MouseOut => {
+                // Into another view on a band, that view already showed it
+                // (its move comes first); elsewhere the toolkit has set the
+                // new view's own shape, so only the line goes.
+                if !cx.is_hovered() {
+                    self.over = false;
+                }
+                if self.drag.is_none() && band_under_pointer(cx, s, rows).is_none() && s.row_edge.get_untracked().is_some() {
+                    mark(cx, s, rows, None);
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The line over track `lane`'s hairline while its band is hovered or
+/// dragged: the row's last pixel and the hairline, across the row (`r`, the
+/// row's snapped bounds, the hairline its last device pixels).
+pub fn draw_line(s: &Signals, lane: usize, canvas: &Canvas, r: vg::Rect, scale: f32) {
+    if s.row_edge.get_untracked() != Some(lane) {
+        return;
+    }
+    let hl = gfx::hairline(scale);
+    let hair = r.bottom - hl;
+    canvas.draw_rect(vg::Rect::from_ltrb(r.left, hair - hl, r.right, hair + hl), &gfx::fill(NEUTRAL_HI.with_alpha(0.5)));
+}
+
+/// The rows' viewport (it clips them as they scroll): under the last row it
+/// is the band's lower half there. A single view, whatever the track count.
+pub struct RowsViewport {
+    s: Signals,
+    edge: EdgeGrab,
+}
+
+impl RowsViewport {
+    pub fn new(cx: &mut Context, s: Signals, content: impl FnOnce(&mut Context)) -> Handle<'_, Self> {
+        Self { s, edge: EdgeGrab::default() }.build(cx, content)
+    }
+}
+
+impl View for RowsViewport {
+    fn element(&self) -> Option<&'static str> {
+        Some("rows-viewport")
     }
 
-    fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
-        // Hovered or dragged: a neutral line over the hairline and the row
-        // pixel above it, where to grab.
-        if !(self.hover || self.drag.is_some()) {
-            return;
-        }
-        let s = cx.scale_factor();
-        let r = gfx::snap(cx.bounds().into());
-        let hl = gfx::hairline(s);
-        let hair = (r.top + GRAB * s).round();
-        canvas.draw_rect(vg::Rect::from_ltrb(r.left, hair - hl, r.right, hair + hl), &gfx::fill(NEUTRAL_HI.with_alpha(0.5)));
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|we, meta| {
+            // The rows handle their own part (their events bubble up here).
+            if matches!(we, WindowEvent::MouseOut) || cx.is_hovered() || self.edge.dragging() {
+                let rows = cx.first_child();
+                self.edge.event_in(cx, &self.s, rows, we, meta);
+            }
+        });
     }
 }

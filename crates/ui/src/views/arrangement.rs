@@ -1962,7 +1962,7 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
                 .bind(s.header, |mut h| h.needs_redraw())
                 .bind(budget, |mut h| h.needs_redraw());
             // The rows scroll with the lanes; the viewport clips them.
-            VStack::new(cx, |cx| {
+            super::row_edge::RowsViewport::new(cx, s, |cx| {
                 VStack::new(cx, |cx| {
                     // Rebuilt when tracks are added or removed (Batch 4a); a
                     // move or an edit only redraws the rows.
@@ -1979,11 +1979,6 @@ fn header_column(cx: &mut Context, s: Signals, overview: bool) -> Handle<'_, Hea
                                 super::autolanes::AutoLaneHeaders::new(cx, s, i)
                                     .height(Memo::new(move |_| s.arrangement.with(|a| a.row_pitch(i) - a.lanes.get(i).map_or(0.0, |l| l.pitch()))).map(|h| Pixels(*h)));
                             }
-                        }
-                        // The grab bands over the lines between rows (RS1):
-                        // after every row, so the pointer finds them first.
-                        for i in 0..n {
-                            super::row_edge::RowEdge::new(cx, s, i);
                         }
                     });
                 })

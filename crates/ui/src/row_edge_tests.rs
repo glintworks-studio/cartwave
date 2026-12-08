@@ -15,7 +15,8 @@ use crate::state::{self, Arrangement, ROW_HAIRLINE};
 use crate::views::chrome::{compact_meter_rect, mute_key_rect, pan_box_rect, solo_key_rect, vol_box_rect, CLIP_HIT_H};
 use crate::theme::tokens::KEY_SIZE;
 use crate::views::header_layout::{row, HeaderLayout, COL_B_W};
-use crate::views::row_edge::{band_top, part_at, Part, RowEdge, BAND_H, CLIP_NOTCH_W, GRAB};
+use crate::views::chrome::TrackRow;
+use crate::views::row_edge::{band_top, part_at, Part, BAND_H, CLIP_NOTCH_W, GRAB};
 use crate::{AppEvent, AppState};
 
 fn song(heights: &[f32]) -> Arrangement {
@@ -185,15 +186,18 @@ impl App {
         self.cx.context().data::<AppState>().s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.height).collect())
     }
 
-    /// The window y of the hairline under track `lane` (logical px): from its band.
+    /// The window y of the hairline under track `lane` (logical px), and
+    /// the band's left and width: from the track's row (RS2: the band has no
+    /// view of its own; it spans the row).
     fn line_y(&mut self, lane: usize) -> (f32, f32, f32) {
         let k = self.cx.context().scale_factor();
+        let h = self.heights()[lane];
         let c = self.cx.context();
         let all: Vec<Entity> = (&c.tree).into_iter().collect();
         let ecx = EventContext::new(c);
-        let e = all.into_iter().filter(|e| ecx.get_view_with::<RowEdge>(*e).is_some()).nth(lane).expect("the band is built");
+        let e = all.into_iter().find(|e| ecx.get_view_with::<TrackRow>(*e).is_some_and(|r| r.lane() == lane)).expect("the row is built");
         let b = self.cx.cache().get_bounds(e);
-        (b.y / k + GRAB, b.x / k, b.w / k)
+        (b.y / k + h, b.x / k, b.w / k)
     }
 
     fn cursor(&self) -> CursorIcon {

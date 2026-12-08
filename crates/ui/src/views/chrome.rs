@@ -1122,7 +1122,7 @@ const SCALE_TICK: Rgba = Rgba::hex(0x3A3A3A);
 /// The pan fill from the centre.
 const PAN_FILL: Rgba = Rgba::hex(0x8A8A8A);
 /// The part of a row's bottom that its height's grab band covers (logical
-/// px; the band is `row_edge::RowEdge`), and the height change per Alt+wheel
+/// px; `row_edge`), and the height change per Alt+wheel
 /// notch (three 4 px steps).
 pub const ROW_EDGE_GRAB: f32 = super::row_edge::GRAB;
 pub const ROW_WHEEL_STEP: f32 = 12.0;
@@ -1291,6 +1291,9 @@ pub struct TrackRow {
     value_key: Option<bool>,
     /// ⌥+wheel row height in whole steps (macOS; `row_edge::track_wheel`).
     wheel: crate::input::WheelSteps,
+    /// The height's grab band over the line under this row and the one
+    /// above it (RS1; found here since RS2, `row_edge`).
+    edge: super::row_edge::EdgeGrab,
 }
 
 /// The lit strip: (colour, height, scale) and its image.
@@ -1466,6 +1469,7 @@ impl TrackRow {
             badge_hover: false,
             value_key: None,
             wheel: Default::default(),
+            edge: Default::default(),
         }
             .build(cx, move |cx| {
                 // A compact row (BA17): the keys go small onto its line, the
@@ -1601,6 +1605,11 @@ impl View for TrackRow {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| {
+            // §4.2: the band over the line under a row resizes it (RS1); not
+            // while the header itself is pressed (a click, a header drag).
+            if self.press.is_none() && self.edge.event(cx, &self.s, we, meta) {
+                return;
+            }
             match we {
                 WindowEvent::MouseEnter => {
                     self.hover = true;
@@ -1609,16 +1618,17 @@ impl View for TrackRow {
                 WindowEvent::MouseLeave => {
                     self.hover = false;
                     // Only a shape the row set goes back: the view the pointer
-                    // went to has its own (the row edge's ↕, RS1).
+                    // went to has its own (a band's ↕, RS1).
                     if self.cursor_set && self.press.is_none() {
                         self.cursor_set = false;
                         self.badge_hover = false;
                         cx.emit(WindowEvent::SetCursor(CursorIcon::Default));
                     }
                     // Into one of its own controls (M, S, pan, fader) the
-                    // row still explains them: keep the line.
+                    // row still explains them, and on a band the view there
+                    // already said what it does: keep the line.
                     let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
-                    if !cx.bounds().contains_point(mx, my) {
+                    if !cx.bounds().contains_point(mx, my) && super::row_edge::edge_under_pointer(cx, &self.s).is_none() {
                         cx.emit(AppEvent::HoverHelp(String::new()));
                     }
                     cx.needs_redraw();
@@ -1669,8 +1679,6 @@ impl View for TrackRow {
                     };
                     cx.emit(AppEvent::HoverHelp(help));
                 }
-                // §4.2: a track's height is dragged by the band over the line
-                // under its row (`row_edge::RowEdge`, RS1), laid over the rows.
                 // The badge (§5.2): its lock menu opens on release (a menu
                 // opened on press takes the release on its first row).
                 WindowEvent::MouseDown(MouseButton::Left) if self.on_badge(cx) => {
@@ -1908,7 +1916,8 @@ impl View for TrackRow {
                 gfx::ring(canvas, &gfx::rrect(body, 0.0), 2.0 * s, &gfx::fill(NEUTRAL_HI.with_alpha(0.8)));
             }
         }
-        // The line under the row, hovered or dragged: `row_edge::RowEdge` draws it.
+        // The line under the row, its band hovered or dragged (RS1).
+        super::row_edge::draw_line(&self.s, self.lane, canvas, r, s);
     }
 }
 
@@ -2056,6 +2065,14 @@ impl VolumeFader {
         crate::help_words::volume()
     }
     pub const CLIP_HELP: &'static str = crate::help_words::CLIP_MARK;
+
+    /// The pointer is on the top of the column beside the too-loud light's
+    /// notch, which is the band of the row above (`row_edge::clip_mark_hit`).
+    fn under_band(&self, cx: &EventContext) -> bool {
+        let (x, y) = local_mouse(cx);
+        let w = cx.bounds().w / cx.scale_factor();
+        self.lane != MAIN && y < CLIP_HIT_H && !self.s.arrangement.with_untracked(|a| super::row_edge::clip_mark_hit(a, self.lane, x, w, y))
+    }
     pub const MAIN_CLIP_HELP: &'static str = crate::help_words::MAIN_CLIP_MARK;
     pub fn main_help() -> String {
         crate::help_words::main_volume()
@@ -2166,6 +2183,14 @@ impl View for VolumeFader {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         let lock = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).and_then(|l| a.console(l, self.s.target.get_untracked())));
         event.map(|we, meta| match we {
+            // Beside its notch, the top of the column is the band of the row
+            // above (RS1): the row takes the press and says what it does.
+            WindowEvent::MouseDown(MouseButton::Left) if self.under_band(cx) => {}
+            WindowEvent::MouseMove(..) if self.drag.is_none() && self.under_band(cx) => {}
+            WindowEvent::MouseEnter if self.under_band(cx) => {
+                self.hover = true;
+                cx.needs_redraw();
+            }
             // The clip mark (G8): a press on it resets the held peak (locked
             // tracks too: it is a display, not a control).
             WindowEvent::MouseDown(MouseButton::Left) if local_mouse(cx).1 < CLIP_HIT_H => {
@@ -2218,7 +2243,12 @@ impl View for VolumeFader {
             }
             WindowEvent::MouseEnter => {
                 self.hover = true;
+                // Straight onto the too-loud light (the enter comes after the
+                // move that found it): the light's line, not the fader's.
+                let clip = local_mouse(cx).1 < CLIP_HIT_H;
                 cx.emit(AppEvent::HoverHelp(match lock {
+                    _ if clip && self.lane == MAIN => Self::MAIN_CLIP_HELP.into(),
+                    _ if clip => Self::CLIP_HELP.into(),
                     Some(c) => crate::help_words::channel_volume(c),
                     None if self.lane == MAIN => Self::main_help(),
                     None => Self::help(),

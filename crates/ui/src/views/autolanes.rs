@@ -847,11 +847,14 @@ pub struct AutoLaneHeaders {
     hover: Option<(usize, HeaderPart)>,
     /// A drag on a range box: which, the press's y and its value then.
     range_drag: Option<(HeaderPart, f32, f32)>,
+    /// Their top is the lower half of the band over the line under the
+    /// track's row (RS1, `row_edge`).
+    edge: super::row_edge::EdgeGrab,
 }
 
 impl AutoLaneHeaders {
     pub fn new(cx: &mut Context, s: Signals, lane: usize) -> Handle<'_, Self> {
-        let h = Self { s, lane, hover: None, range_drag: None }
+        let h = Self { s, lane, hover: None, range_drag: None, edge: Default::default() }
             .build(cx, |_| {})
             .width(Stretch(1.0))
             .bind(s.arrangement, |mut h| h.needs_redraw())
@@ -921,6 +924,7 @@ impl View for AutoLaneHeaders {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
+            _ if self.lane != usize::MAX && self.range_drag.is_none() && self.edge.event(cx, &self.s, we, meta) => {}
             WindowEvent::MouseMove(..) if self.range_drag.is_some() => {
                 if let Some(d) = self.range_drag {
                     self.drag_range(cx, d);
@@ -929,7 +933,7 @@ impl View for AutoLaneHeaders {
             WindowEvent::MouseUp(MouseButton::Left) if self.range_drag.take().is_some() => cx.release(),
             WindowEvent::MouseMove(..) => {
                 let now = self.at(cx);
-                if now != self.hover {
+                if self.edge.left_band() || now != self.hover {
                     self.hover = now;
                     cx.needs_redraw();
                     let geos = self.geos();
@@ -948,7 +952,10 @@ impl View for AutoLaneHeaders {
                 if self.hover.take().is_some() {
                     cx.needs_redraw();
                 }
-                cx.emit(crate::AppEvent::HoverHelp(String::new()));
+                // On a band the view there already said what it does.
+                if self.lane == usize::MAX || super::row_edge::edge_under_pointer(cx, &self.s).is_none() {
+                    cx.emit(crate::AppEvent::HoverHelp(String::new()));
+                }
             }
             WindowEvent::MouseDown(MouseButton::Left) => {
                 let s = cx.scale_factor();
