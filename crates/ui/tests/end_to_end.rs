@@ -52,7 +52,7 @@ use ui::notes::{self, RowKind};
 use ui::offline::{self, Span, Start, Stop};
 use ui::shortcuts::Action;
 use ui::state::{Target, TimeSel, PPQ, TICKS_PER_BAR};
-use ui::views::export_dialog::Pick;
+use ui::views::export_dialog::{Choice, Pick};
 use ui::{nsf, rom};
 use ui::{AppEvent, AppState, Signals};
 use vizia::events::EventManager;
@@ -143,11 +143,21 @@ impl App {
         std::env::set_var("CARTWAVE_EXPORT_TO", &path);
         self.send(AppEvent::Run(Action::ExportAudio));
         assert!(self.s.export_dlg.with_untracked(|d| d.is_some()), "the export dialog opens");
-        self.send(AppEvent::ExportPick(Pick::Target(pick)));
+        // SN7: the cards (Audio, NES music file with NSFe in More options, NES
+        // cartridge); Strict is "Don't export" in More options.
+        let card = match pick {
+            hw_export::Target::Wav => Choice::Audio,
+            hw_export::Target::Nsf | hw_export::Target::Nsfe => Choice::NesMusic,
+            hw_export::Target::Rom => Choice::Cartridge,
+        };
+        self.send(AppEvent::ExportPick(Pick::Choice(card)));
+        if self.s.export_dlg.get_untracked().unwrap().nsfe != (pick == hw_export::Target::Nsfe) {
+            self.send(AppEvent::ExportPick(Pick::Nsfe));
+        }
         if pick.hardware() {
-            self.send(AppEvent::ExportPick(Pick::Strict));
+            self.send(AppEvent::ExportPick(Pick::DontExport(true)));
             let d = self.s.export_dlg.get_untracked().unwrap();
-            assert!(d.strict, "Strict is on");
+            assert_eq!((d.target(), d.strict()), (Some(pick), true), "Strict (Don't export) is on");
             assert_eq!(d.blocked(), None, "{name}: the dialog lets the export go");
         }
         self.send(AppEvent::ExportGo);
@@ -164,7 +174,7 @@ impl App {
         std::env::remove_var("CARTWAVE_EXPORT_TO");
         self.send(AppEvent::ExportClose);
         assert!(msg.starts_with("Exported "), "{name}: {msg}");
-        assert!(!msg.contains("mark(s)"), "{name}: no marks play as the hardware does: {msg}");
+        assert!(!msg.contains("NES version"), "{name}: no marks play as the hardware does: {msg}");
         (path, msg)
     }
 }

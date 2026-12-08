@@ -60,6 +60,8 @@ pub enum Icon {
     ReEnable,
     /// An envelope beside a padlock (`lockkey`).
     LockEnvelopes,
+    /// SN7: the upload arrow over a tray (the export key; spec §6.1).
+    Export,
 }
 
 impl Icon {
@@ -74,6 +76,7 @@ impl Icon {
             Icon::AutoArm => (18.0, 14.0),
             Icon::ReEnable => (18.0, 14.0),
             Icon::LockEnvelopes => (18.0, 14.0),
+            Icon::Export => (18.0, 18.0),
         }
     }
 
@@ -154,6 +157,8 @@ impl Icon {
                 stroke(&p("M13 12.5a4 4 0 1 0-1-7.2"), 1.6, ink);
                 stroke(&p("M10.2 3.6L12 5.4L14.2 4"), 1.6, ink);
             }
+            // The mockup's paths (studio-nes/kit.js), stroke 1.6, round.
+            Icon::Export => stroke(&p("M9 2v9M5.5 5.5L9 2l3.5 3.5M3 11v4h12v-4"), 1.6, ink),
             Icon::LockEnvelopes => super::lockkey::draw(canvas, o, s, ink, glow_c.map(|c| glow(c, ICON_GLOW_R * s))),
         }
     }
@@ -177,6 +182,8 @@ pub enum TopKey {
     ReEnable,
     /// Lock Envelopes (a toggle; manual 26.9.2).
     LockEnvelopes,
+    /// SN7: opens the export dialog (Ctrl/Cmd+Shift+R).
+    Export,
 }
 
 impl TopKey {
@@ -204,6 +211,7 @@ impl TopKey {
             TopKey::AutoArm => Icon::AutoArm,
             TopKey::ReEnable => Icon::ReEnable,
             TopKey::LockEnvelopes => Icon::LockEnvelopes,
+            TopKey::Export => Icon::Export,
             TopKey::Tap => return None,
         })
     }
@@ -220,6 +228,7 @@ impl TopKey {
             TopKey::AutoArm => "key-auto-arm",
             TopKey::ReEnable => "key-re-enable",
             TopKey::LockEnvelopes => "key-lock-envelopes",
+            TopKey::Export => "key-export",
         }
     }
 }
@@ -296,6 +305,7 @@ impl View for TopKeyView {
                         TopKey::AutoArm => cx.emit(AppEvent::Run(crate::shortcuts::Action::AutomationArm)),
                         TopKey::ReEnable => cx.emit(AppEvent::Run(crate::shortcuts::Action::ReEnableAutomation)),
                         TopKey::LockEnvelopes => cx.emit(AppEvent::Run(super::lockkey::ACTION)),
+                        TopKey::Export => cx.emit(AppEvent::ExportWav),
                         _ => {}
                     }
                 }

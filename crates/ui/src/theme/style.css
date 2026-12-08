@@ -244,6 +244,163 @@ label {
     color: var(--text-hi);
 }
 
+/* ───────────── The simple export dialog (Studio | NES spec §6.2, SN7) ─────────────
+   The mockup's modal (docs/specs/studio-nes/kit.css .modal, .opt, .radio). */
+
+.export-title {
+    font-size: 16;
+    font-weight: 700;
+    color: var(--text-hi);
+    height: auto;
+}
+
+.export-rule {
+    height: 1px;
+    width: 1s;
+    background-color: #232323;
+    top: 4px;
+    bottom: 4px;
+}
+
+.export-cards {
+    height: auto;
+    gap: 8px;
+}
+
+.export-card {
+    width: 1s;
+    height: auto;
+    gap: 12px;
+    padding: 12px;
+    corner-radius: 8px;
+    background-color: #111111;
+    border-width: 1px;
+    border-color: #2A2A2A;
+    cursor: hand;
+}
+
+.export-card:hover {
+    border-color: #4A4A4A;
+}
+
+.export-card.checked {
+    background-color: #1C1C1C;
+    border-color: #9A9A9A;
+}
+
+.export-card-row {
+    height: auto;
+    gap: 12px;
+}
+
+.export-radio {
+    width: 16px;
+    height: 16px;
+    top: 2px;
+    corner-radius: 8px;
+    border-width: 1px;
+    border-color: #5A5A5A;
+    alignment: center;
+}
+
+.export-radio.on {
+    border-color: var(--text-hi);
+}
+
+.export-dot {
+    width: 8px;
+    height: 8px;
+    corner-radius: 4px;
+}
+
+.export-dot.on {
+    background-color: var(--text-hi);
+}
+
+.export-card-text {
+    width: 1s;
+    height: auto;
+    gap: 4px;
+}
+
+.export-card-name {
+    font-size: 14;
+    font-weight: 600;
+    color: var(--text-hi);
+    height: auto;
+}
+
+.export-card-line {
+    font-size: 12;
+    color: var(--text-mid);
+    text-wrap: true;
+    width: 1s;
+    height: auto;
+}
+
+.export-status-row {
+    height: auto;
+    gap: 8px;
+    top: 4px;
+    child-top: 0px;
+}
+
+.export-status-text {
+    width: 1s;
+    height: auto;
+    gap: 2px;
+}
+
+.export-status-row .export-status {
+    font-size: 13;
+}
+
+.export-head {
+    color: var(--text-hi);
+}
+
+.export-mark {
+    width: auto;
+    height: auto;
+    font-size: 13;
+    font-weight: 700;
+}
+
+.export-ok {
+    color: var(--text-mid);
+}
+
+.export-label-long {
+    width: 1s;
+    height: auto;
+}
+
+.export-amber {
+    color: #F0A23A;
+}
+
+.export-more {
+    height: auto;
+    gap: 8px;
+    top: 4px;
+}
+
+.export-items {
+    width: 1s;
+    height: auto;
+    gap: 4px;
+}
+
+.export-note {
+    left: 108px;
+    width: 1s;
+}
+
+.export-buttons {
+    height: auto;
+    gap: 8px;
+}
+
 .btn:disabled {
     opacity: 0.4;
 }

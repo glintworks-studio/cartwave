@@ -73,6 +73,8 @@ mod audition_tests;
 #[cfg(test)]
 mod barfit_tests;
 #[cfg(test)]
+mod export_face_tests;
+#[cfg(test)]
 mod cpu_mem_tests;
 #[cfg(test)]
 mod piano_scroll_tests;
@@ -150,6 +152,8 @@ pub struct Signals {
     pub auto_arm: Signal<bool>,
     /// The read-outs the top bar has room for (`views::barfit`).
     pub bar_fit: Signal<views::barfit::BarFit>,
+    /// The export key has room in the top bar (SN7; `barfit::export_key`).
+    pub export_key: Signal<bool>,
     /// The output device's name ("No output" without one): the Main track's
     /// OUT badge.
     pub out_device: Signal<String>,
@@ -224,6 +228,10 @@ pub struct Signals {
     pub export_dlg: Signal<Option<views::export_dialog::ExportDialog>>,
     /// The checker's report panel is open (T58).
     pub report_open: Signal<bool>,
+    /// The NES file's details (size, CPU per frame, start-up, loop) from the
+    /// export dialog's last check: the report panel shows them (SN7: the
+    /// counts moved off the export dialog's face).
+    pub export_details: Signal<Vec<String>>,
     /// The user's saved presets (browser indices after the factory presets).
     pub user_presets: Signal<Vec<user_presets::UserPreset>>,
     /// The device's preset picker, open under its field (window logical x, y, width).
@@ -662,6 +670,9 @@ pub enum AppEvent {
     ExportGo,
     ExportCancel,
     ExportClose,
+    /// Show me / File details…: the export dialog closes (its choices kept)
+    /// and the checker's report opens.
+    ExportShowMe,
     /// The checker's report panel (T58): open, close, go to a finding's place, Fit one or all.
     ReportOpen,
     ReportClose,
@@ -1434,6 +1445,7 @@ impl Model for AppState {
                 if self.s.export_dlg.with_untracked(|d| d.is_none()) {
                     let ts = self.s.time_sel.get_untracked().map(|t| (t.start, t.end));
                     let mut d = views::export_dialog::ExportDialog::new(ts.is_some());
+                    self.export_context(&mut d);
                     // E4: the last choices.
                     d.restore(&self.settings.export, ts);
                     // The project's format is the export default (design pass §3.2).
@@ -1446,12 +1458,13 @@ impl Model for AppState {
             }
             AppEvent::ExportPick(p) => {
                 let sel = self.s.time_sel.get_untracked().map(|t| (t.start, t.end));
+                let mut redo = false;
                 self.s.export_dlg.update(|d| {
                     if let Some(d) = d {
-                        d.pick(*p, sel);
+                        redo = d.pick(*p, sel);
                     }
                 });
-                if let views::export_dialog::Pick::Target(_) | views::export_dialog::Pick::Warn | views::export_dialog::Pick::Strict = p {
+                if redo {
                     self.export_check();
                 }
             }
@@ -1464,6 +1477,16 @@ impl Model for AppState {
             AppEvent::ExportCancel => {
                 if let Some((c, _)) = &self.export_job {
                     c.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            AppEvent::ExportShowMe => {
+                if self.export_job.is_none() {
+                    if let Some(d) = self.s.export_dlg.get_untracked() {
+                        self.settings.export = d.remembered();
+                        self.save_settings();
+                    }
+                    self.s.export_dlg.set(None);
+                    self.s.report_open.set(true);
                 }
             }
             AppEvent::ExportClose => {
@@ -1689,6 +1712,7 @@ impl AppState {
         let win = cx.cache.get_bounds(Entity::root());
         self.window_logical = (win.w / self.scale, win.h / self.scale);
         self.s.bar_fit.set_if_changed(views::barfit::fit(self.window_logical.0, views::barfit::auto_keys()));
+        self.s.export_key.set_if_changed(views::barfit::export_key(self.window_logical.0, views::barfit::auto_keys()));
         // The lane viewport follows the window and the inspector.
         self.clamp_lane_scroll();
         self.write_state(cx);
@@ -3003,6 +3027,7 @@ pub fn build_ui(cx: &mut Context) {
         auto_arm: Signal::new(false),
         // Until the first tick reads the window's width, what any window fits.
         bar_fit: Signal::new(views::barfit::fit(TOPBAR_MIN_W as f32, views::barfit::auto_keys())),
+        export_key: Signal::new(views::barfit::export_key(TOPBAR_MIN_W as f32, views::barfit::auto_keys())),
         track_drag: Signal::new(None),
         row_edge: Signal::new(None),
         out_device: Signal::new("No output".into()),
@@ -3046,6 +3071,7 @@ pub fn build_ui(cx: &mut Context) {
         collections_rev: Signal::new(0),
         export_dlg: Signal::new(None),
         report_open: Signal::new(false),
+        export_details: Signal::new(Vec::new()),
         dirty: Signal::new(false),
         modal: Signal::new(None),
         settings: Signal::new(settings.clone()),
@@ -3591,6 +3617,10 @@ fn top_bar(cx: &mut Context, s: Signals) {
             CpuMem::new(cx, s)
                 .display(s.bar_fit.map(|f| if f.cpu_mem { Display::Flex } else { Display::None }))
                 .help(help_words::CPU_MEM);
+            // SN7: the export key, the last thing in the bar (spec §6.1).
+            TopKeyView::new(cx, s, TopKey::Export)
+                .display(s.export_key.map(|on| if *on { Display::Flex } else { Display::None }))
+                .help(views::export_dialog::KEY_HELP);
         })
         .class("bar-group");
     })
@@ -4101,14 +4131,59 @@ impl AppState {
     /// (T62; on the UI thread: the export runs in memory, well under a
     /// second for a corpus song in a release build).
     fn export_check(&mut self) {
-        let Some((target, strict)) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.target, d.strict))) else { return };
-        if !target.hardware() {
-            return;
-        }
+        let Some((Some(target), strict)) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.target(), d.strict()))) else { return };
         let c = hw_export::check(&self.project(), target, strict);
+        self.s.export_details.set(c.lines.clone());
         self.s.export_dlg.update(|d| {
-            if let Some(d) = d.as_mut().filter(|d| d.target == target && d.strict == strict) {
+            if let Some(d) = d.as_mut().filter(|d| d.target() == Some(target) && d.strict() == strict) {
                 d.check = Some(c);
+            }
+        });
+    }
+
+    /// What the export dialog needs from the project: whether it has a
+    /// console (the NES cards show), the side you hear now, the song's name.
+    fn export_context(&self, d: &mut views::export_dialog::ExportDialog) {
+        d.nes_project = self.s.target.get_untracked() != Target::None;
+        d.now = if d.nes_project { self.side } else { parts::Side::Studio };
+        let cur = file::with_extension(&self.s.file_path.get_untracked());
+        d.title = cur.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string();
+    }
+
+    /// The MIDI card's Export…: the one place MIDI export is called (SN7).
+    /// SN8 writes the file (`midi_export::write(p, notes)` returns its
+    /// bytes); until both branches merge this refuses in plain words, before
+    /// the save dialog opens.
+    fn midi_bytes(_p: &Project, _notes: views::export_dialog::MidiNotes) -> Result<Vec<u8>, String> {
+        Err("MIDI export arrives with SN8.".into())
+    }
+
+    /// Export… for the MIDI card: the file's bytes, then the save dialog.
+    fn export_midi(&mut self, dlg: &views::export_dialog::ExportDialog, cur: &std::path::Path, stem: &str) {
+        let msg = match Self::midi_bytes(&self.project(), dlg.midi_notes()) {
+            Err(why) => why,
+            Ok(bytes) => {
+                let mut fd = rfd::FileDialog::new().add_filter("MIDI file", &["mid"]).set_file_name(format!("{stem}.mid"));
+                if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
+                    fd = fd.set_directory(dir);
+                }
+                // `CARTWAVE_EXPORT_TO=path` (scripted UI tests): no native dialog.
+                let path = match crate::dev::var_os("CARTWAVE_EXPORT_TO") {
+                    Some(p) => std::path::PathBuf::from(p),
+                    None => match fd.save_file() {
+                        Some(p) => p,
+                        None => return,
+                    },
+                };
+                match std::fs::write(&path, &bytes) {
+                    Ok(()) => format!("Exported {}.", shown::file_name(&path)),
+                    Err(e) => format!("Couldn't write {}: {e}", shown::file_name(&path)),
+                }
+            }
+        };
+        self.s.export_dlg.update(|d| {
+            if let Some(d) = d {
+                d.result = msg.clone();
             }
         });
     }
@@ -4124,7 +4199,8 @@ impl AppState {
             });
             return;
         }
-        let (ext, filter) = dlg.target.file();
+        let Some(target) = dlg.target() else { return };
+        let (ext, filter) = target.file();
         let mut fd = rfd::FileDialog::new().add_filter(filter, &[ext]).set_file_name(format!("{stem}.{ext}"));
         if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
             fd = fd.set_directory(dir);
@@ -4137,11 +4213,12 @@ impl AppState {
                 None => return,
             },
         };
-        let msg = match hw_export::export(&self.project(), dlg.target, dlg.strict, &hw_export::meta_for(stem)) {
+        let title = path.file_stem().and_then(|n| n.to_str()).unwrap_or(stem).to_string();
+        let msg = match hw_export::export(&self.project(), target, dlg.strict(), &hw_export::meta_for(&title)) {
             Ok(x) => match std::fs::write(&path, &x.bytes) {
                 Ok(()) => {
-                    let marks = if x.marks.is_empty() { String::new() } else { format!(" · {} mark(s) play as the hardware does", x.marks.len()) };
-                    format!("Exported {} ({} bytes){marks}.", shown::file_name(&path), x.bytes.len())
+                    let marks = if x.marks.is_empty() { String::new() } else { " It plays the NES version of what sounds different.".to_string() };
+                    format!("Exported {}.{marks}", shown::file_name(&path))
                 }
                 Err(e) => format!("Couldn't write {}: {e}", shown::file_name(&path)),
             },
@@ -4163,7 +4240,12 @@ impl AppState {
         self.save_settings();
         let cur = file::with_extension(&self.s.file_path.get_untracked());
         let stem = cur.file_stem().and_then(|n| n.to_str()).filter(|n| !n.is_empty()).unwrap_or("song");
-        if dlg.target.hardware() {
+        if dlg.chosen() == views::export_dialog::Choice::Midi {
+            let stem = stem.to_string();
+            self.export_midi(&dlg, &cur, &stem);
+            return;
+        }
+        if dlg.target().is_some() {
             let stem = stem.to_string();
             self.export_hardware(&dlg, &cur, &stem);
             return;
@@ -4226,8 +4308,17 @@ impl AppState {
         let Some((_, h)) = self.export_job.take() else { return };
         let msg = match h.join() {
             Ok(Ok(r)) => {
+                // Words, no counts (SN7): the first file, how many more, and
+                // the notes that matter (the time it took is left out).
                 let first = r.files.first().map(|f| shown::file_name(f)).unwrap_or_default();
-                format!("Exported {} ({}). {}", first, r.files.len(), r.notes.join(" · "))
+                let more = match r.files.len() {
+                    0 | 1 => String::new(),
+                    2 => " and one more file".to_string(),
+                    n => format!(" and {} more files", views::export_dialog::words(n - 1)),
+                };
+                let notes: Vec<&String> = r.notes.iter().filter(|n| !n.contains(" file(s) in ")).collect();
+                let notes = notes.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" ");
+                format!("Exported {first}{more}. {notes}").trim_end().to_string()
             }
             Ok(Err(e)) => e,
             Err(_) => "The export failed.".into(),
@@ -4843,14 +4934,28 @@ impl AppState {
         }
         // `CARTWAVE_OPEN_EXPORT=wav|nsf|nsfe|rom` opens the export dialog on
         // that target (screenshots of the dialog without sending keys).
-        if let Some(t) = crate::dev::var("CARTWAVE_OPEN_EXPORT").and_then(|v| hw_export::Target::of_key(&v)) {
-            self.s.export_dlg.set(None);
-            let mut d = views::export_dialog::ExportDialog::new(false);
-            d.target = t;
-            d.strict = crate::dev::var("CARTWAVE_EXPORT_STRICT").is_some_and(|v| v == "1");
-            self.s.export_dlg.set(Some(d));
-            self.export_check();
-            eprintln!("dev: CARTWAVE_OPEN_EXPORT {}", t.key());
+        // `CARTWAVE_OPEN_EXPORT=audio|wav|nsf|nsfe|rom|midi` opens the export
+        // dialog on that card (screenshots of the dialog without sending
+        // keys); `CARTWAVE_EXPORT_MORE=1` with More options open.
+        if let Some(v) = crate::dev::var("CARTWAVE_OPEN_EXPORT") {
+            use views::export_dialog::{Choice, ExportDialog, Pick};
+            let choice = match v.as_str() {
+                "wav" => Some(Choice::Audio),
+                "nsfe" => Some(Choice::NesMusic),
+                k => Choice::of_key(k),
+            };
+            if let Some(c) = choice {
+                self.s.export_dlg.set(None);
+                let mut d = ExportDialog::new(false);
+                self.export_context(&mut d);
+                d.choice = c;
+                d.nsfe = v == "nsfe";
+                d.pick(Pick::DontExport(crate::dev::var("CARTWAVE_EXPORT_STRICT").is_some_and(|v| v == "1")), None);
+                d.more = crate::dev::var("CARTWAVE_EXPORT_MORE").is_some_and(|v| v == "1");
+                self.s.export_dlg.set(Some(d));
+                self.export_check();
+                eprintln!("dev: CARTWAVE_OPEN_EXPORT {}", c.key());
+            }
         }
         if let Some(id) = crate::dev::var("CARTWAVE_OPEN_CLIP").and_then(|v| v.parse().ok()) {
             self.open_piano(id);
@@ -5903,6 +6008,10 @@ impl AppState {
             Some(Modal::ProjectSettings) => ids.extend(so::PROJECT_SETTINGS_REGIONS),
             _ => {}
         }
+        ids.push(so::EXPORT_KEY);
+        if self.s.export_dlg.with_untracked(|d| d.is_some()) {
+            ids.extend(so::EXPORT_REGIONS);
+        }
         {
             for name in ids {
                 if let Some(e) = cx.resolve_entity_identifier(name) {
@@ -5950,12 +6059,13 @@ impl AppState {
                 let lines = if m == Modal::Settings(views::modal::SettingsTab::Editing) { vec![views::modal::AUTO_COLOURS_LABEL.to_string()] } else { Vec::new() };
                 Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], lines, ..Default::default() })
             }
-        } else if let Some(d) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.running.is_some(), d.blocked().is_none(), d.check.as_ref().map(|c| c.lines.clone()).unwrap_or_default()))) {
-            let (busy, can, lines) = d;
-            let buttons = if busy { vec!["Cancel".to_string()] } else { vec!["Export…".to_string(), "Close".to_string()] };
-            Some(so::Dialog { name: "export".into(), buttons, default: if !busy && can { "Export…".into() } else { String::new() }, lines, ..Default::default() })
+        } else if let Some(d) = self.s.export_dlg.get_untracked() {
+            let busy = d.running.is_some();
+            let buttons = d.buttons().into_iter().map(String::from).collect();
+            let default = if !busy && d.blocked().is_none() { views::export_dialog::GO.into() } else { String::new() };
+            Some(so::Dialog { name: "export".into(), buttons, default, lines: d.face_text(), choice: d.chosen().key().into(), ..Default::default() })
         } else if self.s.report_open.get_untracked() {
-            Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], ..Default::default() })
+            Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], lines: self.s.export_details.get_untracked(), ..Default::default() })
         } else if let Some(v) = self.s.voice_table.get_untracked() {
             Some(so::Dialog {
                 name: "voices".into(),

@@ -73,6 +73,13 @@ pub struct Check {
     pub lines: Vec<String>,
     /// The marks (a Warn export plays the hardware's version of each).
     pub marks: usize,
+    /// Bytes over the file's 32 KB (0: it fits): the export dialog's one
+    /// number (Studio | NES spec §6.2).
+    pub over: usize,
+    /// The loop, in words, for More options ("" before the song is built).
+    pub loop_line: String,
+    /// A note for the cartridge (the extra sound chip needs a Famicom).
+    pub note: Option<String>,
 }
 
 /// The most marks listed one by one (the rest are counted).
@@ -111,25 +118,30 @@ fn mode(strict: bool) -> Mode {
 /// The export, or the words for its refusal (and the checker's report, when
 /// there is one).
 fn run(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Exported, (String, Option<checker::Report>)> {
+    run_over(p, target, strict, meta).map_err(|(why, rep, _)| (why, rep))
+}
+
+/// `run`, with the bytes over the file's size when that is the refusal.
+fn run_over(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<nsf::Exported, (String, Option<checker::Report>, usize)> {
     if p.target == crate::target::Target::None {
-        return Err(("The project has no hardware target. Choose NES (2A03) or Famicom + VRC6 in File > Project Settings… first.".into(), None));
+        return Err(("The project has no hardware target. Choose NES (2A03) or Famicom + VRC6 in File > Project Settings… first.".into(), None, 0));
     }
     if !p.arrangement.lanes.iter().any(|l| l.channel.is_some()) {
-        return Err(("No track plays on a console channel: a hardware export would be silent.".into(), None));
+        return Err(("No part plays on an NES voice: the file would be silent.".into(), None, 0));
     }
     let song = checker::adapter::project_song(p);
     let r = match target {
-        Target::Wav => return Err(("WAV is not a hardware export.".into(), None)),
+        Target::Wav => return Err(("WAV is not a hardware export.".into(), None, 0)),
         Target::Nsf => nsf::export(p, meta, Format::Nsf, mode(strict), song),
         Target::Nsfe => nsf::export(p, meta, Format::Nsfe, mode(strict), song),
         Target::Rom => crate::rom::export(p, mode(strict), song, meta),
     };
     r.map_err(|e| {
-        let report = match &e {
-            Refused::TooBig { report, .. } => Some(report.clone()),
-            _ => None,
+        let (report, over) = match &e {
+            Refused::TooBig { report, over } => (Some(report.clone()), *over),
+            _ => (None, 0),
         };
-        (refusal(target, &e), report)
+        (refusal(target, &e), report, over)
     })
 }
 
@@ -150,24 +162,26 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
         return Check::default();
     }
     let built = nsf::build(p).ok();
-    let (refused, report, init) = match run(p, target, strict, &meta_for("")) {
-        Ok(x) => (None, Some(x.report), Some(x.init_cycles)),
-        Err((why, rep)) => {
+    let (refused, report, init, over) = match run_over(p, target, strict, &meta_for("")) {
+        Ok(x) => (None, Some(x.report), Some(x.init_cycles), 0),
+        Err((why, rep, over)) => {
             // Strict's refusal: the report (and INIT) are the Warn export's.
             let warn = if strict { run(p, target, false, &meta_for("")).ok() } else { None };
             let init = warn.as_ref().map(|x| x.init_cycles);
-            (Some(why), rep.or_else(|| warn.map(|x| x.report)), init)
+            (Some(why), rep.or_else(|| warn.map(|x| x.report)), init, over)
         }
     };
+    let mut loop_line = String::new();
     let mut lines = Vec::new();
     if let Some(b) = built.as_ref().filter(|b| b.over == 0) {
         let img = &b.image;
         lines.push(format!("Size: engine and song {} bytes, samples {} bytes, of 32,768.", thousands(img.code), thousands(img.sample_bytes())));
-        lines.push(match (b.loop_from, b.loop_refused) {
-            (Some(_), _) => "Loop: plays the song, then the loop again and again.".to_string(),
-            (None, Some(why)) => format!("Loop: can't loop exactly ({why}); the file plays once and stops."),
-            (None, None) => "Loop: off; the file plays once and stops.".to_string(),
-        });
+        loop_line = match (b.loop_from, b.loop_refused) {
+            (Some(_), _) => "Plays the song, then the loop again and again.".to_string(),
+            (None, Some(why)) => format!("Can't loop exactly ({why}); the file plays once and stops."),
+            (None, None) => "Off: the file plays once and stops. Set a loop in the ruler to loop it.".to_string(),
+        };
+        lines.push(format!("Loop: {loop_line}"));
     }
     let mut marks = 0;
     if let Some(r) = &report {
@@ -192,10 +206,12 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
             }
         }
     }
+    let mut note = None;
     if target == Target::Rom && p.target == crate::target::Target::FamicomVrc6 {
         lines.push("VRC6 audio is heard on a Famicom; an NES needs a modification for it.".into());
+        note = Some("The extra sound chip plays on a Japanese Famicom; an NES needs a modification for it.".into());
     }
-    Check { refused, lines, marks }
+    Check { refused, lines, marks, over, loop_line, note }
 }
 
 #[cfg(test)]

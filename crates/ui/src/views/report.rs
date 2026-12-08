@@ -23,15 +23,25 @@ pub fn build(cx: &mut Context, s: Signals) {
             let list: Vec<Row> = s.arrangement.with_untracked(|a| s.checked.with_untracked(|c| rows(a, c)));
             let marks = list.iter().filter(|r| r.mark).count();
             let any_fit = list.iter().any(|r| r.fit.is_some());
+            let details = s.export_details.get_untracked();
             super::dialog::begin();
             let panel = VStack::new(cx, |cx| {
                 super::dialog::Keys.build(cx);
                 let head = if marks == 0 { "CHECKER · nothing to fix: the export plays what you hear".to_string() } else { format!("CHECKER · {marks} mark(s): the export won't play these as you hear them") };
                 Label::new(cx, head).class("section-title");
-                ScrollView::new(cx, |cx| {
-                    VStack::new(cx, |cx| {
+                ScrollView::new(cx, move |cx| {
+                    VStack::new(cx, move |cx| {
                         for r in list {
                             row(cx, r);
+                        }
+                        // SN7: the counts the export dialog no longer shows
+                        // (size, CPU per frame, start-up, loop), from its last
+                        // check of an NES file: here, where a person asks for detail.
+                        if !details.is_empty() {
+                            Label::new(cx, "THE NES FILE IN DETAIL").class("section-title").id("report-details");
+                            for l in details.clone() {
+                                Label::new(cx, l).class("report-msg");
+                            }
                         }
                     })
                     .height(Auto)

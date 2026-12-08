@@ -5,13 +5,14 @@
 //! may switch off): the spectrum loses bars, then CPU / MEMORY goes, then the
 //! spectrum goes. The keys, the display and TAP keep one size, and the
 //! window's minimum is where the utilities have all gone, so no label ever
-//! has to shorten. The manual gives no order for a narrow window.
+//! has to shorten. The manual gives no order for a narrow window. The export
+//! key (SN7) is not a utility: it stays until the read-outs have all gone.
 
 use super::topbar::CPU_MEM_W;
 use crate::theme::tokens::*;
 
 /// The bar's side padding (`.topbar`).
-const PAD: f32 = 16.0;
+pub const PAD: f32 = 16.0;
 /// The least gap between two of the bar's groups (`.bar-group`'s own gap).
 pub const GAP: f32 = 12.0;
 /// Between the keys of a group (`.key-group`).
@@ -62,7 +63,9 @@ pub fn fixed_w(auto_keys: bool) -> f32 {
 /// The widest read-outs a window `w` logical px wide has room for, with
 /// `GAP` between the bar's groups.
 pub fn fit(w: f32, auto_keys: bool) -> BarFit {
-    let room = w.floor() - fixed_w(auto_keys);
+    // The export key (SN7) comes first: the read-outs share what is left
+    // after it and its gap.
+    let room = w.floor() - fixed_w(auto_keys) - if export_key(w, auto_keys) { KEY_BIG + GAP } else { 0.0 };
     let spectrum = |room: f32| SPECTRUM_W - ((SPECTRUM_W - room).max(0.0) / STEP).ceil() * STEP;
     let beside = spectrum(room - GAP - CPU_MEM_W);
     if beside >= SPECTRUM_BESIDE {
@@ -70,6 +73,16 @@ pub fn fit(w: f32, auto_keys: bool) -> BarFit {
     }
     let alone = spectrum(room);
     BarFit { spectrum: if alone >= SPECTRUM_ALONE { alone } else { 0.0 }, cpu_mem: false }
+}
+
+/// The export key (Studio | NES spec §6.1, SN7): 40 px, 12 px after CPU /
+/// MEMORY, the last thing in the bar. It is not a read-out: it keeps its
+/// place while the spectrum and CPU / MEMORY give way, and goes only below
+/// the room for itself (under 1182 px with the automation keys), where
+/// Ctrl/Cmd+Shift+R and File ▸ Export… still open the dialog. The window's
+/// minimum stays the fixed controls' (UX.md TB8, PL-05).
+pub fn export_key(w: f32, auto_keys: bool) -> bool {
+    w.floor() - fixed_w(auto_keys) >= KEY_BIG
 }
 
 /// The bars a well `w` logical px wide shows: all 24 at its full width.

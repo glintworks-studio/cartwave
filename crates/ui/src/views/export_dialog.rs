@@ -1,24 +1,110 @@
-//! The export dialog (STABILIZE_PROMPT.md §C3; T62): one dialog for every
-//! export target. **WAV**: range, rate, bit depth, loop files, stems and
-//! loudness, with progress and cancel. **NSF, NSFe, NES ROM** (phase A spec
-//! §5): Warn or Strict, and the checker's result for the chosen target
-//! (`hw_export::check`): its size, CPU, loop and marks; a target the
-//! project doesn't fit is refused, and Export says why on hover (E3).
-//! Functional styling: stock `.btn` toggles in labelled rows.
+//! The export dialog (Studio | NES spec §6.2, SN7; before it T62): four
+//! choices as radio cards, one status line in words, More options per
+//! choice, Cancel and Export…. Its behaviour stays (UX.md §5.7 E1-E5): the
+//! choices are remembered, Esc closes, Enter opens the save dialog, and a
+//! refusal disables Export… and says why, first.
+//!
+//! The face never shows a count of CPU cycles or bytes; the only number is
+//! "N bytes over" when the song is too big for an NES file. The details
+//! (size, CPU per frame, start-up) are the checker's: the report panel shows
+//! them (`File details…` in More options, or Show me).
+//!
+//! What the dialog says is built here as plain data (`cards`, `status`,
+//! `more`, `face_text`), so the tests read exactly what the view draws.
 
 use crate::HelpExt;
 use vizia::prelude::*;
 
 use crate::game_export::{Loudness, Range, Stems};
 use crate::hw_export::{Check, Target};
+use crate::parts::Side;
 use crate::{AppEvent, Signals};
+
+/// The four choices (spec §6.2), in the dialog's order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Choice {
+    #[default]
+    Audio,
+    NesMusic,
+    Cartridge,
+    Midi,
+}
+
+impl Choice {
+    pub const ALL: [Choice; 4] = [Choice::Audio, Choice::NesMusic, Choice::Cartridge, Choice::Midi];
+
+    /// The name on its card (the format in brackets, after the plain name).
+    pub fn name(self) -> &'static str {
+        match self {
+            Choice::Audio => "Audio file (WAV)",
+            Choice::NesMusic => "NES music file (NSF)",
+            Choice::Cartridge => "NES cartridge (ROM)",
+            Choice::Midi => "MIDI file",
+        }
+    }
+
+    /// The key settings.json keeps, and the card's id (`export-card-<key>`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Choice::Audio => "audio",
+            Choice::NesMusic => "nsf",
+            Choice::Cartridge => "rom",
+            Choice::Midi => "midi",
+        }
+    }
+
+    pub fn of_key(k: &str) -> Option<Choice> {
+        Choice::ALL.into_iter().find(|c| c.key() == k)
+    }
+
+    /// Made from the NES side (hidden in a "Just music" project).
+    pub fn nes(self) -> bool {
+        matches!(self, Choice::NesMusic | Choice::Cartridge)
+    }
+
+    pub fn card_id(self) -> &'static str {
+        match self {
+            Choice::Audio => "export-card-audio",
+            Choice::NesMusic => "export-card-nsf",
+            Choice::Cartridge => "export-card-rom",
+            Choice::Midi => "export-card-midi",
+        }
+    }
+}
+
+/// The audio file's sound (More options): what you hear now, or a side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sound {
+    #[default]
+    Now,
+    Studio,
+    Nes,
+}
+
+/// The MIDI file's notes (More options; spec §6.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MidiNotes {
+    /// Every note as written (the owner's default).
+    #[default]
+    Written,
+    /// The notes after the NES's changes, one at a time per part.
+    NesPlays,
+}
 
 /// One choice in the dialog.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
-    Target(Target),
-    Warn,
-    Strict,
+    Choice(Choice),
+    /// More options › / Fewer options ‹.
+    More,
+    /// NES music file: add song names and lengths (NSFe).
+    Nsfe,
+    /// NES music file or cartridge: "If something can't play on the NES":
+    /// `false` exports the NES version (today's Warn), `true` doesn't export
+    /// (today's Strict). Applies to the chosen card.
+    DontExport(bool),
+    Sound(Sound),
+    Midi(MidiNotes),
     RangeSong,
     RangeLoop,
     RangeSelection,
@@ -47,17 +133,132 @@ pub struct ExportDialog {
     pub running: Option<u32>,
     /// The last result (files written, or the error).
     pub result: String,
-    /// What to export to.
-    pub target: Target,
-    /// Hardware targets: Strict refuses while a mark remains (else Warn).
-    pub strict: bool,
-    /// Hardware targets: the checker's result for `target` (the app fills it).
+    /// The card chosen (an NES card in a "Just music" project reads as Audio).
+    pub choice: Choice,
+    /// More options is open.
+    pub more: bool,
+    /// The project has a console: the NES cards show.
+    pub nes_project: bool,
+    /// The side you hear now (the switch; Studio in a "Just music" project).
+    pub now: Side,
+    pub sound: Sound,
+    pub midi: MidiNotes,
+    /// NES music file: NSFe (song names and lengths).
+    pub nsfe: bool,
+    /// "Don't export" (today's Strict), for the NES music file and the cartridge.
+    pub nsf_strict: bool,
+    pub rom_strict: bool,
+    /// The cartridge's title on screen (the song's name).
+    pub title: String,
+    /// The checker's result for the NES card (the app fills it).
     pub check: Option<Check>,
 }
 
 pub const GROUP_NAMES: [&str; 4] = ["melody", "bass", "drums", "—"];
-/// Lane names short enough for the group chips (click a chip to move it on).
-const SHORT_LANE: [&str; 8] = ["Pulse 1", "Pulse 2", "Triangle", "Noise", "DPCM", "VRC6 P1", "VRC6 P2", "Saw"];
+/// The voices' names for the group chips (spec §7.1's badges).
+const SHORT_LANE: [&str; 8] = ["Pulse 1", "Pulse 2", "Triangle", "Noise", "Samples", "Extra pulse 1", "Extra pulse 2", "Saw"];
+
+/// What the status line looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Ready (a ✓ leads the words).
+    Ready,
+    /// Things sound different on the NES (an amber mark): it still exports.
+    Marks,
+    /// Export… is disabled: the words say why.
+    Refused,
+    /// Working, or the last result.
+    Plain,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    pub tone: Tone,
+    /// The first words, bright ("3 things sound different on the NES.").
+    pub head: String,
+    /// The rest, quieter ("" when none).
+    pub rest: String,
+    /// Show me (the fix list) follows the words.
+    pub show_me: bool,
+}
+
+/// One card: its choice, name, line, and whether it is chosen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub choice: Choice,
+    pub name: &'static str,
+    pub line: String,
+    pub on: bool,
+}
+
+/// A row of More options: a label, then its toggles (text, pick, enabled,
+/// why when disabled), then a line of words under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoreRow {
+    pub label: &'static str,
+    pub items: Vec<(String, Pick, bool, Option<&'static str>)>,
+    pub line: String,
+}
+
+/// A whole number in words ("three"), as the status line says counts.
+pub fn words(n: usize) -> String {
+    const ONES: [&str; 20] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    ];
+    const TENS: [&str; 10] = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+    match n {
+        0..=19 => ONES[n].to_string(),
+        20..=99 => match n % 10 {
+            0 => TENS[n / 10].to_string(),
+            r => format!("{}-{}", TENS[n / 10], ONES[r]),
+        },
+        100..=999 => match n % 100 {
+            0 => format!("{} hundred", ONES[n / 100]),
+            r => format!("{} hundred and {}", ONES[n / 100], words(r)),
+        },
+        _ => "over a thousand".to_string(),
+    }
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// A count of things, in words, capitalised: "One thing", "Three things".
+fn things(n: usize) -> String {
+    capitalised(&format!("{} thing{}", words(n), if n == 1 { "" } else { "s" }))
+}
+
+fn side_name(s: Side) -> &'static str {
+    match s {
+        Side::Studio => "Studio",
+        Side::Nes => "NES",
+    }
+}
+
+/// Thousands with commas ("1,204").
+fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub const TITLE: &str = "Export";
+pub const MORE: &str = "More options ›";
+pub const FEWER: &str = "Fewer options ‹";
+pub const CANCEL: &str = "Cancel";
+pub const GO: &str = "Export…";
+pub const SHOW_ME: &str = "Show me";
+pub const DETAILS: &str = "File details…";
+/// The key's hover help (spec §6.1).
+pub const KEY_HELP: &str = "Export: save your song as audio, an NES file or MIDI.";
 
 impl ExportDialog {
     pub fn new(has_selection: bool) -> Self {
@@ -75,9 +276,71 @@ impl ExportDialog {
             has_selection,
             running: None,
             result: String::new(),
-            target: Target::Wav,
-            strict: false,
+            choice: Choice::Audio,
+            more: false,
+            nes_project: true,
+            now: Side::Nes,
+            sound: Sound::Now,
+            midi: MidiNotes::Written,
+            nsfe: false,
+            nsf_strict: false,
+            rom_strict: false,
+            title: String::new(),
             check: None,
+        }
+    }
+
+    /// The card in effect: an NES card in a "Just music" project is Audio.
+    pub fn chosen(&self) -> Choice {
+        if self.choice.nes() && !self.nes_project {
+            Choice::Audio
+        } else {
+            self.choice
+        }
+    }
+
+    /// The cards shown, in order (the NES ones only with a console).
+    pub fn shown(&self) -> Vec<Choice> {
+        Choice::ALL.into_iter().filter(|c| self.nes_project || !c.nes()).collect()
+    }
+
+    /// The hardware file the chosen card makes (`None`: audio or MIDI).
+    pub fn target(&self) -> Option<Target> {
+        match self.chosen() {
+            Choice::NesMusic if self.nsfe => Some(Target::Nsfe),
+            Choice::NesMusic => Some(Target::Nsf),
+            Choice::Cartridge => Some(Target::Rom),
+            Choice::Audio | Choice::Midi => None,
+        }
+    }
+
+    /// "Don't export" for the chosen card.
+    pub fn strict(&self) -> bool {
+        match self.chosen() {
+            Choice::NesMusic => self.nsf_strict,
+            Choice::Cartridge => self.rom_strict,
+            _ => false,
+        }
+    }
+
+    /// The side the audio file sounds like (a "Just music" project has only Studio).
+    pub fn sound_side(&self) -> Side {
+        if !self.nes_project {
+            return Side::Studio;
+        }
+        match self.sound {
+            Sound::Now => self.now,
+            Sound::Studio => Side::Studio,
+            Sound::Nes => Side::Nes,
+        }
+    }
+
+    /// The MIDI notes in effect (a "Just music" project has no NES version).
+    pub fn midi_notes(&self) -> MidiNotes {
+        if self.nes_project {
+            self.midi
+        } else {
+            MidiNotes::Written
         }
     }
 
@@ -95,9 +358,12 @@ impl ExportDialog {
     pub fn picked(&self, p: Pick) -> bool {
         let o = &self.opts;
         match p {
-            Pick::Target(t) => self.target == t,
-            Pick::Warn => !self.strict,
-            Pick::Strict => self.strict,
+            Pick::Choice(c) => self.chosen() == c,
+            Pick::More => self.more,
+            Pick::Nsfe => self.nsfe,
+            Pick::DontExport(on) => self.strict() == on,
+            Pick::Sound(s) => self.sound == s,
+            Pick::Midi(m) => self.midi_notes() == m,
             Pick::RangeSong => o.range == Range::Song,
             Pick::RangeLoop => o.range == Range::Loop,
             Pick::RangeSelection => matches!(o.range, Range::Selection { .. }),
@@ -115,18 +381,22 @@ impl ExportDialog {
         }
     }
 
-    /// Applies a click. `sel` is the current time selection (ticks).
-    pub fn pick(&mut self, p: Pick, sel: Option<(u32, u32)>) {
-        if let Pick::Target(_) | Pick::Warn | Pick::Strict = p {
-            // A new target or mode: the checker's result is the app's to redo.
-            self.check = None;
-            self.result.clear();
-        }
+    /// Applies a click. `sel` is the current time selection (ticks). True
+    /// when the checker's result has to be redone (another file or mode).
+    pub fn pick(&mut self, p: Pick, sel: Option<(u32, u32)>) -> bool {
+        let before = (self.target(), self.strict());
         let o = &mut self.opts;
         match p {
-            Pick::Target(t) => self.target = t,
-            Pick::Warn => self.strict = false,
-            Pick::Strict => self.strict = true,
+            Pick::Choice(c) => self.choice = c,
+            Pick::More => self.more = !self.more,
+            Pick::Nsfe => self.nsfe = !self.nsfe,
+            Pick::DontExport(on) => match self.chosen() {
+                Choice::NesMusic => self.nsf_strict = on,
+                Choice::Cartridge => self.rom_strict = on,
+                _ => {}
+            },
+            Pick::Sound(s) => self.sound = s,
+            Pick::Midi(m) => self.midi = m,
             Pick::RangeSong => o.range = Range::Song,
             Pick::RangeLoop => o.range = Range::Loop,
             Pick::RangeSelection => {
@@ -147,6 +417,15 @@ impl ExportDialog {
             Pick::LoudPeak => o.loudness = Loudness::Peak { dbfs: -1.0 },
             Pick::LoudLufs => o.loudness = Loudness::Lufs { lufs: -16.0, ceiling_dbtp: -1.0 },
         }
+        let redo = before != (self.target(), self.strict());
+        if redo || matches!(p, Pick::Choice(_)) {
+            // Another file: the last result was about the old one.
+            self.result.clear();
+        }
+        if redo {
+            self.check = None;
+        }
+        redo
     }
 
     /// The choices as settings.json keeps them (E4).
@@ -167,6 +446,7 @@ impl ExportDialog {
             Loudness::Peak { .. } => "peak",
             Loudness::Lufs { .. } => "lufs",
         };
+        let mode = |strict: bool| if strict { "strict" } else { "warn" };
         vec![
             format!("range:{range}"),
             format!("rate:{}", o.rate),
@@ -177,13 +457,32 @@ impl ExportDialog {
             format!("stems:{stems}"),
             format!("loud:{loud}"),
             format!("groups:{}", self.group_of.iter().map(|g| char::from(b'0' + g.min(&3))).collect::<String>()),
-            format!("target:{}", self.target.key()),
-            format!("mode:{}", if self.strict { "strict" } else { "warn" }),
+            format!("choice:{}", self.choice.key()),
+            format!("more:{}", self.more as u8),
+            format!("nsfe:{}", self.nsfe as u8),
+            format!("nsf-mode:{}", mode(self.nsf_strict)),
+            format!("rom-mode:{}", mode(self.rom_strict)),
+            format!(
+                "sound:{}",
+                match self.sound {
+                    Sound::Now => "now",
+                    Sound::Studio => "studio",
+                    Sound::Nes => "nes",
+                }
+            ),
+            format!(
+                "midi:{}",
+                match self.midi {
+                    MidiNotes::Written => "written",
+                    MidiNotes::NesPlays => "nes",
+                }
+            ),
         ]
     }
 
     /// Applies remembered choices; unknown or unavailable ones are skipped
-    /// (a Selection range needs a selection now).
+    /// (a Selection range needs a selection now). The keys before SN7
+    /// (`target:`, `mode:`) still open on the same file.
     pub fn restore(&mut self, keys: &[String], sel: Option<(u32, u32)>) {
         for k in keys {
             let Some((key, v)) = k.split_once(':') else {
@@ -201,9 +500,6 @@ impl ExportDialog {
                 ("loud", "authentic") => Some(Pick::LoudAuthentic),
                 ("loud", "peak") => Some(Pick::LoudPeak),
                 ("loud", "lufs") => Some(Pick::LoudLufs),
-                ("target", t) => Target::of_key(t).map(Pick::Target),
-                ("mode", "warn") => Some(Pick::Warn),
-                ("mode", "strict") => Some(Pick::Strict),
                 _ => None,
             };
             if let Some(p) = pick {
@@ -218,6 +514,26 @@ impl ExportDialog {
                         self.group_of[lane] = c.saturating_sub(b'0').min(3);
                     }
                 }
+                ("choice", c) => {
+                    if let Some(c) = Choice::of_key(c) {
+                        self.choice = c;
+                    }
+                }
+                ("more", b) => self.more = b == "1",
+                ("nsfe", b) => self.nsfe = b == "1",
+                ("nsf-mode", m) => self.nsf_strict = m == "strict",
+                ("rom-mode", m) => self.rom_strict = m == "strict",
+                ("sound", "now") => self.sound = Sound::Now,
+                ("sound", "studio") => self.sound = Sound::Studio,
+                ("sound", "nes") => self.sound = Sound::Nes,
+                ("midi", "written") => self.midi = MidiNotes::Written,
+                ("midi", "nes") => self.midi = MidiNotes::NesPlays,
+                // Before SN7: one target and one mode.
+                ("target", "wav") => self.choice = Choice::Audio,
+                ("target", "nsf") => (self.choice, self.nsfe) = (Choice::NesMusic, false),
+                ("target", "nsfe") => (self.choice, self.nsfe) = (Choice::NesMusic, true),
+                ("target", "rom") => self.choice = Choice::Cartridge,
+                ("mode", m) => (self.nsf_strict, self.rom_strict) = (m == "strict", m == "strict"),
                 _ => {}
             }
         }
@@ -227,15 +543,14 @@ impl ExportDialog {
         }
     }
 
-    /// Why Export can't run now (`None`: it can).
+    /// Why Export… can't run now (`None`: it can): the status line's words.
     pub fn blocked(&self) -> Option<String> {
-        if !self.target.hardware() {
-            return None;
+        self.target()?;
+        if self.check.is_none() {
+            return Some("Checking your song…".into());
         }
-        match &self.check {
-            None => Some("Checking the project…".into()),
-            Some(c) => c.refused.clone(),
-        }
+        let s = self.status_now();
+        (s.tone == Tone::Refused).then(|| if s.rest.is_empty() { s.head } else { format!("{} {}", s.head, s.rest) })
     }
 
     /// The options to run, with the group stems filled in.
@@ -246,29 +561,213 @@ impl ExportDialog {
         }
         o
     }
+
+    /// The cards, in order, with their lines (spec §6.2).
+    pub fn cards(&self) -> Vec<Card> {
+        let chosen = self.chosen();
+        self.shown()
+            .into_iter()
+            .map(|c| Card { choice: c, name: c.name(), line: self.line(c), on: c == chosen })
+            .collect()
+    }
+
+    /// A card's line.
+    pub fn line(&self, c: Choice) -> String {
+        match c {
+            Choice::Audio => {
+                let side = side_name(self.sound_side());
+                if self.sound == Sound::Now || !self.nes_project {
+                    format!("For videos, games and sharing. Sounds the way you hear it now: {side}.")
+                } else {
+                    format!("For videos, games and sharing. Sounds like the {side} side.")
+                }
+            }
+            Choice::NesMusic => "Plays in NES music players, exactly like the NES side.".into(),
+            Choice::Cartridge => "Plays in NES emulators and on a flash cartridge, exactly like the NES side.".into(),
+            Choice::Midi => match self.midi_notes() {
+                MidiNotes::Written => "Saves your notes as you wrote them. Sounds aren't included.".into(),
+                MidiNotes::NesPlays => "Saves the notes the NES plays. Sounds aren't included.".into(),
+            },
+        }
+    }
+
+    /// The status line: the job or its result while there is one, else the
+    /// chosen card's state.
+    pub fn status(&self) -> Status {
+        let plain = |t: String| Status { tone: Tone::Plain, head: t, rest: String::new(), show_me: false };
+        match self.running {
+            Some(pm) => plain(format!("Exporting… {}%", pm / 10)),
+            None if !self.result.is_empty() => plain(self.result.clone()),
+            None => self.status_now(),
+        }
+    }
+
+    /// The chosen card's state, in words; never a count of cycles or bytes,
+    /// except the bytes over when the song is too big (spec §6.2).
+    fn status_now(&self) -> Status {
+        let st = |tone, head: &str, rest: &str, show_me| Status { tone, head: head.into(), rest: rest.into(), show_me };
+        match self.chosen() {
+            Choice::Midi => match self.midi_notes() {
+                MidiNotes::Written => st(Tone::Ready, "Every part is included, one MIDI track per part, with its name.", "", false),
+                MidiNotes::NesPlays => st(Tone::Ready, "Every part the NES plays is included, one MIDI track per part, with its name.", "", false),
+            },
+            Choice::Audio => {
+                let side = side_name(self.sound_side());
+                st(Tone::Ready, &format!("Ready: the file sounds the way the {side} side plays your song."), "", false)
+            }
+            c @ (Choice::NesMusic | Choice::Cartridge) => {
+                let what = if c == Choice::Cartridge { "The cartridge" } else { "The file" };
+                let Some(check) = &self.check else {
+                    return st(Tone::Plain, "Checking your song…", "", false);
+                };
+                if check.over > 0 {
+                    return st(Tone::Refused, &format!("Too big for an NES file: {} bytes over.", thousands(check.over)), "", true);
+                }
+                if check.refused.is_some() && self.strict() && check.marks > 0 {
+                    let n = things(check.marks);
+                    let verb = if check.marks == 1 { "sounds" } else { "sound" };
+                    return st(
+                        Tone::Refused,
+                        &format!("{n} {verb} different on the NES, and More options says Don't export."),
+                        "Fix them first, or choose Export the NES version.",
+                        true,
+                    );
+                }
+                if let Some(why) = &check.refused {
+                    return st(Tone::Refused, why, "", false);
+                }
+                if check.marks > 0 {
+                    let n = things(check.marks);
+                    let verb = if check.marks == 1 { "sounds" } else { "sound" };
+                    return st(Tone::Marks, &format!("{n} {verb} different on the NES."), &format!("{what} plays the NES version, the one you hear on the NES side."), true);
+                }
+                st(Tone::Ready, "Ready for the NES: everything plays exactly as you hear it on the NES side.", "", false)
+            }
+        }
+    }
+
+    /// More options for the chosen card (spec §6.2).
+    pub fn more(&self) -> Vec<MoreRow> {
+        let busy = self.running.is_some();
+        let on = |t: &str, p: Pick| (t.to_string(), p, !busy, None);
+        let row = |label, items, line: &str| MoreRow { label, items, line: line.to_string() };
+        match self.chosen() {
+            Choice::Midi => {
+                // The mockup (studio-nes/9): the two choices, the second's line under it.
+                let mut items = vec![on("The notes you wrote", Pick::Midi(MidiNotes::Written))];
+                let mut line = "";
+                if self.nes_project {
+                    items.push(on("The notes the NES plays", Pick::Midi(MidiNotes::NesPlays)));
+                    line = "One note at a time per part, the NES version of every chord; parts with no voice left out.";
+                }
+                vec![row("", items, line)]
+            }
+            c @ (Choice::NesMusic | Choice::Cartridge) => {
+                let mut v = Vec::new();
+                if c == Choice::NesMusic {
+                    v.push(row("Song info", vec![on("Add song names and lengths (NSFe)", Pick::Nsfe)], ""));
+                }
+                v.push(row(
+                    "If something can't play on the NES",
+                    vec![on("Export the NES version", Pick::DontExport(false)), on("Don't export", Pick::DontExport(true))],
+                    "",
+                ));
+                let loop_line = self.check.as_ref().map(|c| c.loop_line.clone()).unwrap_or_default();
+                if c == Choice::NesMusic {
+                    v.push(row("Loop", Vec::new(), &loop_line));
+                } else {
+                    let title = if self.title.is_empty() { "your song's name" } else { self.title.as_str() };
+                    v.push(row("Title", Vec::new(), &format!("Shown on screen: {title} (the name you save it under).")));
+                    v.push(row("Loop", Vec::new(), &loop_line));
+                    if let Some(n) = self.check.as_ref().and_then(|c| c.note.clone()) {
+                        v.push(row("", Vec::new(), &n));
+                    }
+                }
+                v
+            }
+            Choice::Audio => {
+                let looping = self.opts.range == Range::Loop;
+                let mut v = Vec::new();
+                if self.nes_project {
+                    v.push(row("Sound", vec![on("As you hear it now", Pick::Sound(Sound::Now)), on("Studio", Pick::Sound(Sound::Studio)), on("NES", Pick::Sound(Sound::Nes))], ""));
+                }
+                let sel_why = "Make a time selection first: drag across empty lane space in the arrangement.";
+                v.push(row(
+                    "Range",
+                    vec![on("Whole song", Pick::RangeSong), on("Loop", Pick::RangeLoop), ("Selection".into(), Pick::RangeSelection, !busy && self.has_selection, (!self.has_selection).then_some(sel_why))],
+                    "",
+                ));
+                v.push(row("Format", vec![on("44.1 kHz", Pick::Rate(44_100)), on("48 kHz", Pick::Rate(48_000)), on("16-bit", Pick::Bits(16)), on("24-bit", Pick::Bits(24))], ""));
+                let loop_why = (!looping).then_some("Loop files are made only for the Loop range.");
+                let lf = |t: &str, p| (t.to_string(), p, !busy && looping, loop_why);
+                v.push(row("Loop files", vec![lf("One WAV + loop points", Pick::Single), lf("Intro + loop", Pick::Split), lf("JSON", Pick::Json)], ""));
+                v.push(row("Stems", vec![on("Mix only", Pick::StemsNone), on("One file per part (stems)", Pick::StemsChannels), on("Groups", Pick::StemsGroups)], ""));
+                v.push(row("Loudness", vec![on("As it plays", Pick::LoudAuthentic), on("Peak −1 dBFS", Pick::LoudPeak), on("−16 LUFS", Pick::LoudLufs)], ""));
+                v
+            }
+        }
+    }
+
+    /// The group chips' words (Audio, Groups stems), in order.
+    pub fn group_chips(&self) -> Vec<String> {
+        (0..8).map(|l| format!("{} · {}", SHORT_LANE[l], GROUP_NAMES[self.group_of[l] as usize])).collect()
+    }
+
+    /// Every word the dialog shows, in reading order: the title, the cards,
+    /// the status line, More options (when open), the buttons.
+    pub fn face_text(&self) -> Vec<String> {
+        let mut v = vec![TITLE.to_string()];
+        for c in self.cards() {
+            v.push(c.name.to_string());
+            v.push(c.line);
+        }
+        let s = self.status();
+        v.push(s.head);
+        if !s.rest.is_empty() {
+            v.push(s.rest);
+        }
+        if s.show_me && self.running.is_none() {
+            v.push(SHOW_ME.into());
+        }
+        if self.more {
+            v.push("MORE OPTIONS".into());
+            for r in self.more() {
+                if !r.label.is_empty() {
+                    v.push(r.label.into());
+                }
+                v.extend(r.items.into_iter().map(|i| i.0));
+                if !r.line.is_empty() {
+                    v.push(r.line);
+                }
+            }
+            if self.chosen() == Choice::Audio && matches!(self.opts.stems, Stems::Groups(_)) {
+                v.extend(self.group_chips());
+            }
+            if self.target().is_some() {
+                v.push(DETAILS.into());
+            }
+        }
+        v.extend(self.buttons().into_iter().map(String::from));
+        v
+    }
+
+    /// The buttons, in order.
+    pub fn buttons(&self) -> Vec<&'static str> {
+        if self.running.is_some() {
+            vec![CANCEL]
+        } else {
+            vec![if self.more { FEWER } else { MORE }, CANCEL, GO]
+        }
+    }
 }
 
-fn row(cx: &mut Context, label: &str, content: impl FnOnce(&mut Context)) {
-    HStack::new(cx, |cx| {
-        Label::new(cx, label.to_string()).class("export-label");
-        HStack::new(cx, content).gap(Pixels(4.0)).height(Auto).width(Auto);
-    })
-    .class("export-row");
-}
+/// The dialog's width (spec §6.1).
+pub const WIDTH: f32 = 560.0;
 
-/// A choice; a disabled one says why on hover (E3).
-fn choice(cx: &mut Context, d: &ExportDialog, text: &str, p: Pick, enabled: bool) {
+/// A More options toggle; a disabled one says why on hover (E3).
+fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bool, why: Option<&'static str>) {
     let on = d.picked(p);
-    let text = text.to_string();
-    let why: Option<&'static str> = if d.running.is_some() {
-        Some("Wait for the export to finish (or cancel it).")
-    } else if !enabled && p == Pick::RangeSelection {
-        Some("Make a time selection first: drag across empty lane space in the arrangement.")
-    } else if !enabled {
-        Some("Loop files are made only for the Loop region range.")
-    } else {
-        None
-    };
+    let why = if d.running.is_some() { Some("Wait for the export to finish (or cancel it).") } else { why };
     let button = move |cx: &mut Context| {
         let b = Button::new(cx, move |cx| Label::new(cx, text.clone()))
             .class("btn")
@@ -277,13 +776,73 @@ fn choice(cx: &mut Context, d: &ExportDialog, text: &str, p: Pick, enabled: bool
             .on_press(move |cx| cx.emit(AppEvent::ExportPick(p)));
         super::dialog::place(b);
     };
-    match why {
+    match why.filter(|_| !enabled) {
         // On a wrapper: a disabled button is never hovered.
         Some(why) => {
             crate::tip_wrap(cx, button).help(why);
         }
         None => button(cx),
     }
+}
+
+/// A radio card: the ring and dot, the name, its line. A click (or Space
+/// on it, from the keyboard) chooses it.
+fn card(cx: &mut Context, c: Card, busy: bool) {
+    let choice = c.choice;
+    let h = HStack::new(cx, move |cx| {
+        // The ring, and the dot in it when chosen (the mockup's .radio).
+        HStack::new(cx, |cx| {
+            Element::new(cx).class("export-dot").toggle_class("on", c.on).hoverable(false);
+        })
+        .class("export-radio")
+        .toggle_class("on", c.on)
+        .hoverable(false);
+        VStack::new(cx, |cx| {
+            Label::new(cx, c.name).class("export-card-name").height(Auto).hoverable(false);
+            Label::new(cx, c.line.clone()).class("export-card-line").height(Auto).hoverable(false);
+        })
+        .class("export-card-text")
+        .height(Auto)
+        .hoverable(false);
+    })
+    .class("export-card")
+    .id(choice.card_id())
+    .toggle_class("checked", c.on)
+    .height(Auto)
+    .navigable(true)
+    .disabled(busy)
+    .on_press(move |cx| cx.emit(AppEvent::ExportPick(Pick::Choice(choice))));
+    super::dialog::place(h);
+}
+
+fn status_line(cx: &mut Context, s: Status) {
+    HStack::new(cx, |cx| {
+        let mark = match s.tone {
+            Tone::Ready => Some(("✓", "export-ok")),
+            Tone::Marks => Some(("▲", "export-amber")),
+            Tone::Refused => Some(("✕", "export-refused")),
+            Tone::Plain => None,
+        };
+        if let Some((m, class)) = mark {
+            Label::new(cx, m).class("export-mark").class(class);
+        }
+        VStack::new(cx, |cx| {
+            Label::new(cx, s.head.clone()).class("export-status").toggle_class("export-head", s.tone != Tone::Ready && s.tone != Tone::Plain);
+            if !s.rest.is_empty() {
+                Label::new(cx, s.rest.clone()).class("export-status");
+            }
+        })
+        .class("export-status-text");
+        if s.show_me {
+            let b = Button::new(cx, |cx| Label::new(cx, SHOW_ME))
+                .class("btn")
+                .id("export-show-me")
+                .on_press(|cx| cx.emit(AppEvent::ExportShowMe))
+                .help("Open the list of what sounds different, with a fix for each.");
+            super::dialog::place(b);
+        }
+    })
+    .class("export-status-row");
 }
 
 pub fn build(cx: &mut Context, s: Signals) {
@@ -301,131 +860,136 @@ pub fn build(cx: &mut Context, s: Signals) {
         Binding::new(cx, s.export_dlg, move |cx| {
             let Some(d) = s.export_dlg.get() else { return };
             let busy = d.running.is_some();
-            let looping = d.opts.range == Range::Loop;
             super::dialog::begin();
             let panel = VStack::new(cx, |cx| {
                 super::dialog::Keys.build(cx);
-                Label::new(cx, "EXPORT").class("section-title");
-                row(cx, "Target", |cx| {
-                    for t in Target::ALL {
-                        choice(cx, &d, t.label(), Pick::Target(t), !busy);
-                    }
-                });
-                if d.target.hardware() {
-                    hardware(cx, &d);
-                } else {
-                    wav_rows(cx, &d, busy, looping);
-                }
-                let status = match d.running {
-                    Some(pm) => format!("Rendering… {}%", pm / 10),
-                    None => d.result.clone(),
-                };
-                Label::new(cx, status).class("export-status");
-                let blocked = d.blocked();
-                HStack::new(cx, |cx| {
-                    if busy {
-                        let b = Button::new(cx, |cx| Label::new(cx, "Cancel")).class("btn").on_press(|cx| cx.emit(AppEvent::ExportCancel));
-                        super::dialog::place(b);
-                    } else {
-                        // Export… is the dialog's one white default button (DG-01): Enter presses it.
-                        match blocked.clone() {
-                            // On a wrapper: a disabled button is never hovered (E3).
-                            Some(why) => {
-                                crate::tip_wrap(cx, |cx| {
-                                    super::dialog::default_button(cx, "Export…", None);
-                                })
-                                .help(why);
-                            }
-                            None => {
-                                super::dialog::default_button(cx, "Export…", Some(|cx| cx.emit(AppEvent::ExportGo))).help("Choose where to save, then export (Enter).");
-                            }
-                        }
-                        let b = Button::new(cx, |cx| Label::new(cx, "Close"))
-                            .class("btn")
-                            .on_press(|cx| cx.emit(AppEvent::ExportClose))
-                            .help("Close (Esc). Your choices are kept for next time.");
-                        super::dialog::place(b);
+                Label::new(cx, TITLE).class("export-title");
+                Element::new(cx).class("export-rule");
+                VStack::new(cx, |cx| {
+                    for c in d.cards() {
+                        card(cx, c, busy);
                     }
                 })
-                .gap(Pixels(8.0))
-                .height(Auto);
+                .class("export-cards");
+                status_line(cx, d.status());
+                if d.more {
+                    more(cx, &d);
+                }
+                Element::new(cx).class("export-rule");
+                HStack::new(cx, |cx| {
+                    if busy {
+                        Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+                        let b = Button::new(cx, |cx| Label::new(cx, CANCEL)).class("btn").id("export-cancel").on_press(|cx| cx.emit(AppEvent::ExportCancel));
+                        super::dialog::place(b);
+                        return;
+                    }
+                    let b = Button::new(cx, |cx| Label::new(cx, if d.more { FEWER } else { MORE }))
+                        .class("btn")
+                        .id("export-more")
+                        .on_press(|cx| cx.emit(AppEvent::ExportPick(Pick::More)))
+                        .help("More choices for this kind of file. Remembered for next time.");
+                    super::dialog::place(b);
+                    Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+                    let b = Button::new(cx, |cx| Label::new(cx, CANCEL))
+                        .class("btn")
+                        .id("export-cancel")
+                        .on_press(|cx| cx.emit(AppEvent::ExportClose))
+                        .help("Close (Esc). Your choices are kept for next time.");
+                    super::dialog::place(b);
+                    // Export… is the dialog's one white default button (DG-01): Enter presses it.
+                    match d.blocked() {
+                        // On a wrapper: a disabled button is never hovered (E3).
+                        Some(why) => {
+                            crate::tip_wrap(cx, |cx| {
+                                super::dialog::default_button(cx, GO, None).id("export-go");
+                            })
+                            .help(why);
+                        }
+                        None => {
+                            super::dialog::default_button(cx, GO, Some(|cx| cx.emit(AppEvent::ExportGo))).id("export-go").help("Choose where to save, then export (Enter).");
+                        }
+                    }
+                })
+                .class("export-buttons");
             })
             .class("export-dialog")
+            .id("export-dialog")
             .position_type(PositionType::Absolute)
+            // Under the export key, right-aligned with it (spec §6.1).
             .left(Stretch(1.0))
-            .right(Stretch(1.0))
-            .top(Pixels(crate::menubar::height() + crate::theme::tokens::TOPBAR_HEIGHT + 24.0));
+            .right(Pixels(super::barfit::PAD))
+            .width(Pixels(WIDTH))
+            .top(Pixels(crate::menubar::height() + crate::theme::tokens::TOPBAR_HEIGHT - 8.0));
             super::dialog::frame(panel);
         });
     });
 }
 
-/// NSF, NSFe and the ROM: Warn or Strict, then the checker's result.
-fn hardware(cx: &mut Context, d: &ExportDialog) {
+/// More options: the chosen card's rows.
+fn more(cx: &mut Context, d: &ExportDialog) {
     let busy = d.running.is_some();
-    row(cx, "Mode", |cx| {
-        choice(cx, d, "Warn", Pick::Warn, !busy);
-        choice(cx, d, "Strict", Pick::Strict, !busy);
-    });
-    match &d.check {
-        None => {
-            Label::new(cx, "Checking the project…").class("export-status");
-        }
-        Some(c) => {
-            if let Some(why) = &c.refused {
-                // State in words, not colour alone.
-                Label::new(cx, format!("Can't export: {why}")).class("export-status").class("export-refused");
-            }
-            for l in &c.lines {
-                Label::new(cx, l.clone()).class("export-status");
-            }
-        }
-    }
-}
-
-/// WAV's rows: range, format, loop files, stems and loudness.
-fn wav_rows(cx: &mut Context, d: &ExportDialog, busy: bool, looping: bool) {
-    row(cx, "Range", |cx| {
-        choice(cx, d, "Song", Pick::RangeSong, !busy);
-        choice(cx, d, "Loop region", Pick::RangeLoop, !busy);
-        choice(cx, d, "Selection", Pick::RangeSelection, !busy && d.has_selection);
-    });
-    row(cx, "Format", |cx| {
-        choice(cx, d, "44.1 kHz", Pick::Rate(44_100), !busy);
-        choice(cx, d, "48 kHz", Pick::Rate(48_000), !busy);
-        choice(cx, d, "16-bit", Pick::Bits(16), !busy);
-        choice(cx, d, "24-bit", Pick::Bits(24), !busy);
-    });
-    row(cx, "Loop files", |cx| {
-        choice(cx, d, "One WAV + loop points", Pick::Single, !busy && looping);
-        choice(cx, d, "Intro + loop", Pick::Split, !busy && looping);
-        choice(cx, d, "JSON", Pick::Json, !busy && looping);
-    });
-    row(cx, "Stems", |cx| {
-        choice(cx, d, "Mix only", Pick::StemsNone, !busy);
-        choice(cx, d, "8 channels", Pick::StemsChannels, !busy);
-        choice(cx, d, "Groups", Pick::StemsGroups, !busy);
-    });
-    if matches!(d.opts.stems, Stems::Groups(_)) {
-        // Two rows of four, short lane names: eight chips don't fit in one.
-        for (label, lanes) in [("Groups", 0..4), ("", 4..8)] {
-            row(cx, label, |cx| {
-                for lane in lanes {
-                    let t = format!("{} · {}", SHORT_LANE[lane], GROUP_NAMES[d.group_of[lane] as usize]);
-                    let b = Button::new(cx, move |cx| Label::new(cx, t.clone()))
-                        .class("btn")
-                        .disabled(busy)
-                        .on_press(move |cx| cx.emit(AppEvent::ExportGroup(lane)));
-                    super::dialog::place(b);
+    VStack::new(cx, |cx| {
+        Label::new(cx, "MORE OPTIONS").class("section-title");
+        for r in d.more() {
+            VStack::new(cx, |cx| {
+                // A long label (the NES cards' question) sits on its own line.
+                let long = r.label.chars().count() > 16;
+                if long {
+                    Label::new(cx, r.label).class("export-label").class("export-label-long");
                 }
-            });
+                HStack::new(cx, |cx| {
+                    Label::new(cx, if long { "" } else { r.label }).class("export-label");
+                    HStack::new(cx, |cx| {
+                        for (text, p, enabled, why) in r.items.clone() {
+                            toggle(cx, d, text, p, enabled, why);
+                        }
+                        if !r.line.is_empty() && r.items.is_empty() {
+                            Label::new(cx, r.line.clone()).class("export-status");
+                        }
+                    })
+                    .class("export-items");
+                })
+                .class("export-row");
+                if !r.line.is_empty() && !r.items.is_empty() {
+                    Label::new(cx, r.line.clone()).class("export-status").class("export-note");
+                }
+            })
+            .height(Auto);
         }
-    }
-    row(cx, "Loudness", |cx| {
-        choice(cx, d, "Authentic chip level", Pick::LoudAuthentic, !busy);
-        choice(cx, d, "Peak −1 dBFS", Pick::LoudPeak, !busy);
-        choice(cx, d, "−16 LUFS (≤ −1 dBTP)", Pick::LoudLufs, !busy);
-    });
+        if d.chosen() == Choice::Audio && matches!(d.opts.stems, Stems::Groups(_)) {
+            let chips = d.group_chips();
+            for (label, lanes) in [("Groups", 0..4), ("", 4..8)] {
+                HStack::new(cx, |cx| {
+                    Label::new(cx, label).class("export-label");
+                    HStack::new(cx, |cx| {
+                        for lane in lanes {
+                            let t = chips[lane].clone();
+                            let b = Button::new(cx, move |cx| Label::new(cx, t.clone()))
+                                .class("btn")
+                                .disabled(busy)
+                                .on_press(move |cx| cx.emit(AppEvent::ExportGroup(lane)));
+                            super::dialog::place(b);
+                        }
+                    })
+                    .class("export-items");
+                })
+                .class("export-row");
+            }
+        }
+        if d.target().is_some() {
+            HStack::new(cx, |cx| {
+                Label::new(cx, "").class("export-label");
+                let b = Button::new(cx, |cx| Label::new(cx, DETAILS))
+                    .class("btn")
+                    .id("export-details")
+                    .on_press(|cx| cx.emit(AppEvent::ExportShowMe))
+                    .help("The checker's report: what sounds different, and the file's size and the console's work per frame.");
+                super::dialog::place(b);
+            })
+            .class("export-row");
+        }
+    })
+    .class("export-more");
 }
 
 #[cfg(test)]
@@ -435,31 +999,35 @@ mod tests {
     #[test]
     fn target_and_mode_are_picked_remembered_and_restored() {
         let mut d = ExportDialog::new(false);
-        assert_eq!((d.target, d.strict), (Target::Wav, false));
+        assert_eq!((d.chosen(), d.target(), d.strict()), (Choice::Audio, None, false));
         assert_eq!(d.blocked(), None, "WAV exports as before");
-        d.pick(Pick::Target(Target::Rom), None);
-        d.pick(Pick::Strict, None);
-        assert!(d.picked(Pick::Target(Target::Rom)) && d.picked(Pick::Strict) && !d.picked(Pick::Warn));
+        d.pick(Pick::Choice(Choice::Cartridge), None);
+        d.pick(Pick::DontExport(true), None);
+        assert!(d.picked(Pick::Choice(Choice::Cartridge)) && d.picked(Pick::DontExport(true)) && !d.picked(Pick::DontExport(false)));
         let mut e = ExportDialog::new(false);
         e.restore(&d.remembered(), None);
-        assert_eq!((e.target, e.strict), (Target::Rom, true));
+        assert_eq!((e.target(), e.strict()), (Some(Target::Rom), true));
         // Old settings (no target, no mode) open on WAV, Warn.
         let mut f = ExportDialog::new(false);
         f.restore(&["range:song".to_string(), "target:mp3".to_string()], None);
-        assert_eq!((f.target, f.strict), (Target::Wav, false));
+        assert_eq!((f.target(), f.strict()), (None, false));
+        // Settings from before SN7 open on the same file and mode.
+        let mut g = ExportDialog::new(false);
+        g.restore(&["target:rom".to_string(), "mode:strict".to_string()], None);
+        assert_eq!((g.target(), g.strict()), (Some(Target::Rom), true));
     }
 
     #[test]
     fn a_hardware_target_waits_for_the_checker_and_says_why_it_refuses() {
         let mut d = ExportDialog::new(false);
-        d.pick(Pick::Target(Target::Nsf), None);
-        assert_eq!(d.blocked().as_deref(), Some("Checking the project…"));
-        d.check = Some(Check { refused: Some("Doesn't fit: 12 bytes over.".into()), ..Check::default() });
-        assert_eq!(d.blocked().as_deref(), Some("Doesn't fit: 12 bytes over."));
+        d.pick(Pick::Choice(Choice::NesMusic), None);
+        assert_eq!(d.blocked().as_deref(), Some("Checking your song…"));
+        d.check = Some(Check { refused: Some("Doesn't fit: 12 bytes over.".into()), over: 12, ..Check::default() });
+        assert_eq!(d.blocked().as_deref(), Some("Too big for an NES file: 12 bytes over."));
         d.check = Some(Check::default());
         assert_eq!(d.blocked(), None);
-        // A new target or mode asks the checker again.
-        d.pick(Pick::Strict, None);
+        // A new mode asks the checker again.
+        assert!(d.pick(Pick::DontExport(true), None));
         assert_eq!(d.check, None);
     }
 }

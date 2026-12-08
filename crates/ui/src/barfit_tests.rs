@@ -236,22 +236,24 @@ fn the_read_outs_give_way_in_order() {
     };
     assert_eq!(f(1920.0), (SPECTRUM_W, true));
     // SN11: CPU / MEMORY is 112 px (84 with "MEM"), so each step is 28 px wider.
-    assert_eq!(f(1482.0), (SPECTRUM_W, true), "everything, 12 px apart");
-    assert_eq!(f(1481.0), (208.0, true), "a bar at a time");
-    assert_eq!(f(1440.0), (168.0, true), "the start size");
-    assert_eq!(f(1386.0), (120.0, true));
-    assert_eq!(f(1385.0), (SPECTRUM_W, false), "then CPU / MEMORY");
-    assert_eq!(f(1198.0), (56.0, false), "the spectrum's last 4 bars");
-    assert_eq!(f(1197.0), (0.0, false), "then the spectrum");
+    // SN7: the export key (40 px and its 12 px gap) comes first, so every
+    // step is 52 px wider than before it (1482 → 1534, 1386 → 1438, 1198 → 1250).
+    assert_eq!(f(1534.0), (SPECTRUM_W, true), "everything, 12 px apart");
+    assert_eq!(f(1533.0), (208.0, true), "a bar at a time");
+    assert_eq!(f(1440.0), (120.0, true), "the start size");
+    assert_eq!(f(1438.0), (120.0, true));
+    assert_eq!(f(1437.0), (SPECTRUM_W, false), "then CPU / MEMORY");
+    assert_eq!(f(1250.0), (56.0, false), "the spectrum's last 4 bars");
+    assert_eq!(f(1249.0), (0.0, false), "then the spectrum");
     // The owner's measuring widths (2026-12-02).
     assert_eq!(f(1680.0), (SPECTRUM_W, true));
-    assert_eq!(f(1430.0), (160.0, true));
-    assert_eq!(f(1280.0), (136.0, false));
+    assert_eq!(f(1430.0), (SPECTRUM_W, false));
+    assert_eq!(f(1280.0), (80.0, false));
     assert_eq!(f(TOPBAR_MIN_W as f32), (0.0, false));
     // Without the automation keys (a dev hook) the old minimum shows CPU /
-    // MEMORY and all but 4 bars; everything from 1324 px.
-    assert_eq!(barfit::fit(1296.0, false), barfit::BarFit { spectrum: 184.0, cpu_mem: true });
-    assert_eq!(barfit::fit(1324.0, false), barfit::BarFit { spectrum: SPECTRUM_W, cpu_mem: true });
+    // MEMORY and all but 10 bars; everything from 1376 px.
+    assert_eq!(barfit::fit(1296.0, false), barfit::BarFit { spectrum: 136.0, cpu_mem: true });
+    assert_eq!(barfit::fit(1376.0, false), barfit::BarFit { spectrum: SPECTRUM_W, cpu_mem: true });
     // The whole mix is in a narrow spectrum: every band, in order, once.
     for w in [216.0, 200.0, 152.0, 120.0, 56.0] {
         let n = barfit::bars(w);

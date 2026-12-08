@@ -57,6 +57,23 @@ pub const VOICE_REGIONS: [&str; 14] = [
     "voice-menu-11",
 ];
 
+/// The export key (SN7), listed by its id.
+pub const EXPORT_KEY: &str = "key-export";
+
+/// The export dialog's parts, listed by their id while it shows (SN7).
+pub const EXPORT_REGIONS: [&str; 10] = [
+    "export-dialog",
+    "export-card-audio",
+    "export-card-nsf",
+    "export-card-rom",
+    "export-card-midi",
+    "export-show-me",
+    "export-details",
+    "export-more",
+    "export-cancel",
+    "export-go",
+];
+
 /// The named views whose rectangles the snapshot lists (their `element`
 /// names); the hovered and focused element are found among them.
 pub const REGIONS: [&str; 24] = [
@@ -191,10 +208,13 @@ pub struct Dialog {
     pub default: String,
     /// The button with keyboard focus ("" when none).
     pub focused: String,
-    /// The export dialog's details for a hardware target (the checker's
-    /// lines: size, loop, CPU, INIT, marks), as shown; the voice table's
-    /// rows ("Lead · 412 · Melody · Pulse 1"); empty otherwise.
+    /// The export dialog: every word it shows, in reading order (SN7). The
+    /// report panel: the NES file's details from the export dialog's last
+    /// check (size, loop, CPU, INIT, marks). The voice table: its rows
+    /// ("Lead · 412 · Melody · Pulse 1").
     pub lines: Vec<String>,
+    /// The export dialog's chosen card ("audio", "nsf", "rom", "midi").
+    pub choice: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
