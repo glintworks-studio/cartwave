@@ -75,7 +75,7 @@ pub fn install(cx: &mut Context) {
             }
             // The line's own view ended it (its leave).
             crate::AppEvent::HoverHelpEnd(text) if t.help_from.as_ref().is_some_and(|(_, h)| h == text) => t.help_from = None,
-            crate::AppEvent::OpenProject | crate::AppEvent::OpenRecent(_) | crate::AppEvent::NewProject => {
+            crate::AppEvent::OpenProject | crate::AppEvent::OpenRecent(_) | crate::AppEvent::NewProject | crate::AppEvent::NewProjectCreate | crate::AppEvent::NewProjectExample => {
                 t.clear_help(cx, |_, _| false);
             }
             _ => {}

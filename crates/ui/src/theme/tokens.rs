@@ -153,6 +153,13 @@ pub const LANE_NOISE: Rgba = Rgba::hex(0xB5AC98);
 pub const LANE_DPCM: Rgba = Rgba::hex(0xE39A42);
 pub const LANE_VRC6_PULSE: Rgba = Rgba::hex(0xD9579A);
 pub const LANE_VRC6_SAW: Rgba = Rgba::hex(0x3CC4A6);
+/// A new project's Harmony part (SN2, spec §1 "a teal"): Mint, the
+/// palette's nearest to teal that no other starting part uses (Teal is the
+/// Saw's, Brass).
+pub const PART_HARMONY: Rgba = Rgba::hex(0x7FD08A);
+/// A new project's Pad part (SN2, spec §1 "a palette pink"): Violet; the
+/// palette's one pink (Rose) is the extra pulses' own, Lead 2's.
+pub const PART_PAD: Rgba = Rgba::hex(0xA77BE0);
 
 // Arrangement surfaces (Option D)
 /// Ruler band and the TRACKS cell beside it.

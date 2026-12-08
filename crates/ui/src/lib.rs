@@ -32,6 +32,7 @@ pub mod input;
 pub mod lane_heads;
 pub mod lane_shapes;
 pub mod mock;
+pub mod new_project;
 pub mod notes;
 pub mod nsf;
 pub mod rom;
@@ -374,6 +375,9 @@ pub struct AppState {
     /// next Save asks for Save As first, so the original stays openable in
     /// the older Cartwave. Cleared by a save.
     older_format: bool,
+    /// The new-project screen is open on the app's first start: Cancel then
+    /// opens an empty NES project (spec §1).
+    first_start: bool,
     /// The last note-on counts seen: per console channel, and per studio
     /// track id.
     note_ons: [u32; 8],
@@ -591,7 +595,24 @@ pub enum AppEvent {
     Commit,
     Undo,
     Redo,
+    /// A new project of the new-project screen's last choice, at once (asks
+    /// to save first).
     NewProject,
+    /// File ▸ New (Studio | NES spec §1, SN2): asks to save, then opens the
+    /// new-project screen ("What's it for?") on the last choice.
+    NewProjectScreen,
+    /// The new-project screen's buttons: Create (Enter), Cancel (Esc),
+    /// Start from a MIDI file…, Open an example song.
+    NewProjectCreate,
+    NewProjectCancel,
+    NewProjectMidi,
+    NewProjectExample,
+    /// Start from a MIDI file, once the file is picked (`NewProjectMidi`'s
+    /// file dialog sends it; tests send it with a file of their own).
+    NewProjectFromMidi(std::path::PathBuf),
+    /// The app's first start (no settings file yet): the new-project screen
+    /// opens, unless a project was opened at start (`app` sends it).
+    FirstStart,
     /// Save to the current path (Ctrl+S); asks for one if there is none.
     SaveProject,
     /// Save under a new name: native save dialog (Ctrl+Shift+S).
@@ -1076,7 +1097,13 @@ impl Model for AppState {
                 self.run_action(cx, *a, false);
             }
             AppEvent::OpenModal(m) => self.open_modal(*m),
-            AppEvent::CloseModal => self.s.modal.set(None),
+            AppEvent::CloseModal => {
+                if self.new_project_choice().is_some() {
+                    self.close_new_project(false);
+                } else {
+                    self.s.modal.set(None);
+                }
+            }
             AppEvent::SetSetting(v) => self.set_setting(cx, v.clone()),
             AppEvent::SetProfile(chip) => self.set_profile(cx, *chip),
             AppEvent::SetFilter(p) => self.set_filter(p.0),
@@ -1272,10 +1299,64 @@ impl Model for AppState {
                 if self.ask_save(cx, "starting a new project") == Proceed::Stop {
                     return;
                 }
-                self.load_project(Project::new_empty());
-                self.s.file_path.set(String::new());
-                self.mark_saved();
-                self.set_status("New project".into());
+                self.start_new_project(new_project::Choice::of_key(&self.settings.new_project));
+            }
+            AppEvent::NewProjectScreen => {
+                if self.ask_save(cx, "starting a new project") == Proceed::Stop {
+                    return;
+                }
+                self.open_modal(Modal::NewProject(new_project::Choice::of_key(&self.settings.new_project)));
+            }
+            AppEvent::NewProjectCreate => {
+                if let Some(c) = self.new_project_choice() {
+                    self.close_new_project(true);
+                    self.start_new_project(c);
+                }
+            }
+            AppEvent::NewProjectCancel => self.close_new_project(false),
+            AppEvent::NewProjectMidi => {
+                if self.new_project_choice().is_some() {
+                    // `CARTWAVE_IMPORT_FROM=file.mid` (dev, scripted UI tests): no native dialog.
+                    let path = match crate::dev::var_os("CARTWAVE_IMPORT_FROM") {
+                        Some(p) => Some(std::path::PathBuf::from(p)),
+                        None => rfd::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]).pick_file(),
+                    };
+                    if let Some(path) = path {
+                        cx.emit(AppEvent::NewProjectFromMidi(path));
+                    }
+                }
+            }
+            AppEvent::NewProjectFromMidi(path) => {
+                if let Some(c) = self.new_project_choice() {
+                    self.close_new_project(true);
+                    self.start_new_project(c);
+                    // Today's import, under the chosen console (SN3 replaces its voice rule).
+                    self.import_midi(path);
+                }
+            }
+            AppEvent::NewProjectExample => {
+                if self.new_project_choice().is_some() {
+                    self.first_start = false;
+                    self.s.modal.set(None);
+                    self.load_project(new_project::example());
+                    self.s.file_path.set(String::new());
+                    self.mark_saved();
+                    self.set_status("Opened the example song".into());
+                }
+            }
+            AppEvent::FirstStart => {
+                // Not over a file opened at start (a project, MIDI or WAV on the
+                // command line, `CARTWAVE_PROJECT`), the restore offer or a dialog.
+                let args = std::env::args_os().skip(1).any(|a| std::path::Path::new(&a).is_file());
+                let opened = args
+                    || crate::dev::var("CARTWAVE_PROJECT").is_some()
+                    || !self.s.file_path.get_untracked().is_empty()
+                    || self.s.recovery_offer.get_untracked()
+                    || self.s.modal.with_untracked(|m| m.is_some());
+                if !opened {
+                    self.first_start = true;
+                    self.open_modal(Modal::NewProject(new_project::Choice::of_key(&self.settings.new_project)));
+                }
             }
             AppEvent::SaveProject => {
                 self.save_cmd(cx);
@@ -3017,6 +3098,7 @@ pub fn build_ui(cx: &mut Context) {
         side: parts::Side::default(),
         listening: None,
         older_format: false,
+        first_start: false,
         note_ons: [0; 8],
         studio_note_ons: Vec::new(),
         meters_next: state::Meters::default(),
@@ -5051,6 +5133,48 @@ impl AppState {
         self.update_dirty();
     }
 
+    /// The new-project screen's choice while it is open.
+    fn new_project_choice(&self) -> Option<new_project::Choice> {
+        match self.s.modal.get_untracked() {
+            Some(Modal::NewProject(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Closes the new-project screen; `chosen`: a project is about to start
+    /// from it (its choice is remembered). Cancel on the first start opens an
+    /// empty NES project (spec §1); otherwise it keeps the song.
+    fn close_new_project(&mut self, chosen: bool) {
+        let Some(c) = self.new_project_choice() else { return };
+        self.s.modal.set(None);
+        if chosen {
+            self.settings.new_project = c.key().to_string();
+        }
+        let first = std::mem::take(&mut self.first_start);
+        if chosen || first {
+            // Also marks the first start done: the settings file exists from now on.
+            self.save_settings();
+        }
+        if first && !chosen {
+            self.start_new_project(new_project::Choice::Nes);
+        }
+    }
+
+    /// A new, untitled project for `c` (its parts on its voices).
+    fn start_new_project(&mut self, c: new_project::Choice) {
+        self.load_project(new_project::project(c));
+        self.s.file_path.set(String::new());
+        self.mark_saved();
+        self.set_status("New project".into());
+        if dev::enabled() {
+            // The parts as made, for the checklist (`factory basics`): name=voice.
+            let parts = self.s.arrangement.with_untracked(|a| {
+                a.lanes.iter().map(|l| format!("{}={}", l.name, l.channel.map_or("none", new_project::voice_name))).collect::<Vec<_>>().join(", ")
+            });
+            eprintln!("dev: new project {} ({}): {parts}", c.key(), self.s.target.get_untracked().key());
+        }
+    }
+
     fn save_settings(&mut self) {
         file::save_settings(&self.settings);
         self.s.settings.set(self.settings.clone());
@@ -5187,7 +5311,7 @@ impl AppState {
             return handled;
         }
         match a {
-            Action::New => cx.emit(AppEvent::NewProject),
+            Action::New => cx.emit(AppEvent::NewProjectScreen),
             Action::Open => cx.emit(AppEvent::OpenProject),
             Action::Save => {
                 self.save_cmd(cx);
@@ -5321,6 +5445,8 @@ impl AppState {
                 }
                 if self.s.recovery_offer.get_untracked() {
                     cx.emit(AppEvent::RecoverAccept);
+                } else if self.new_project_choice().is_some() {
+                    cx.emit(AppEvent::NewProjectCreate);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
                 } else if self.s.report_open.get_untracked() {
@@ -5344,6 +5470,8 @@ impl AppState {
                 // work is lost to the key.
                 if self.s.recovery_offer.get_untracked() {
                     cx.emit(AppEvent::RecoverDiscard);
+                } else if self.new_project_choice().is_some() {
+                    self.close_new_project(false);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
                 } else if self.s.report_open.get_untracked() {
@@ -5777,6 +5905,11 @@ impl AppState {
         if self.s.recovery_offer.get_untracked() {
             ids.extend(so::RESTORE_REGIONS);
         }
+        match self.s.modal.get_untracked() {
+            Some(Modal::NewProject(_)) => ids.extend(so::NEW_PROJECT_REGIONS),
+            Some(Modal::ProjectSettings) => ids.extend(so::PROJECT_SETTINGS_REGIONS),
+            _ => {}
+        }
         {
             for name in ids {
                 if let Some(e) = cx.resolve_entity_identifier(name) {
@@ -5813,8 +5946,15 @@ impl AppState {
                 Modal::ProjectSettings => ("project-settings", String::new()),
                 Modal::About => ("about", String::new()),
                 Modal::Shortcuts => ("shortcuts", String::new()),
+                Modal::NewProject(c) => ("new-project", c.key().to_string()),
             };
-            Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], ..Default::default() })
+            if let Modal::NewProject(c) = m {
+                let lines = new_project::parts(c).iter().map(|p| format!("{} {}", p.role.name(), p.channel.map_or("", new_project::voice_name)).trim_end().to_string()).collect();
+                let buttons = [new_project::FROM_MIDI, new_project::EXAMPLE, new_project::CANCEL, new_project::CREATE].map(String::from).to_vec();
+                Some(so::Dialog { name: name.into(), tab, buttons, default: new_project::CREATE.into(), lines, ..Default::default() })
+            } else {
+                Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], ..Default::default() })
+            }
         } else if let Some(d) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.running.is_some(), d.blocked().is_none(), d.check.as_ref().map(|c| c.lines.clone()).unwrap_or_default()))) {
             let (busy, can, lines) = d;
             let buttons = if busy { vec!["Cancel".to_string()] } else { vec!["Export…".to_string(), "Close".to_string()] };

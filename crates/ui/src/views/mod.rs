@@ -18,6 +18,7 @@ pub mod lockkey;
 pub mod main_track;
 pub mod mixer;
 pub mod modal;
+pub mod new_project;
 pub mod overlay;
 pub mod overview;
 pub mod piano_roll;

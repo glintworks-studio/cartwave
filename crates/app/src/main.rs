@@ -131,6 +131,8 @@ fn main() -> Result<(), ApplicationError> {
         eprintln!("{e}");
     }
     ui::identity::set_app_id();
+    // No settings file yet: the first start opens the new-project screen (SN2).
+    let first = ui::file::first_start();
     let settings = ui::file::load_settings();
     // Settings > Display > Interface scale, on top of the OS scale.
     let scale = settings.ui_scale_factor();
@@ -141,8 +143,11 @@ fn main() -> Result<(), ApplicationError> {
     let (size, place) = settings.start_window(size, DEFAULT_SIZE, ui::MIN_WINDOW_SIZE, bar);
     #[cfg(target_os = "macos")]
     no_window_tabbing();
-    let app = Application::new(|cx| {
+    let app = Application::new(move |cx| {
         ui::build_ui(cx);
+        if first {
+            cx.emit(ui::AppEvent::FirstStart);
+        }
     })
     .user_scale_factor(scale)
     .title(ui::identity::APP_NAME)

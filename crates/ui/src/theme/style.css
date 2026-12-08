@@ -676,6 +676,179 @@ rename-box {
     padding-top: 12px;
 }
 
+/* ───────────── New project: what's it for? (Studio | NES spec §1, SN2) ─────────────
+   Screen 1's mockup (docs/specs/studio-nes/1-new-project.html, kit.css) in
+   the app's tokens: three choices on the left, the parts beside them, the
+   footer line and the buttons. Every distance on the 4 px grid. */
+
+.np-title {
+    width: 1s;
+    height: auto;
+    font-size: 16;
+    font-weight: 700;
+    color: var(--text-hi);
+}
+
+.np-sub {
+    width: 1s;
+    height: auto;
+    font-size: 13;
+    color: var(--text-mid);
+    text-wrap: true;
+}
+
+.np-body {
+    height: auto;
+    gap: 24px;
+}
+
+.np-choices {
+    height: auto;
+    gap: 8px;
+}
+
+/* A choice: a card with a radio; the selected one a brighter hairline. */
+.np-opt {
+    width: 1s;
+    height: auto;
+    padding-left: 12px;
+    padding-right: 12px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    corner-radius: 8px;
+    background-color: #111111;
+    border-width: 1px;
+    border-color: #2A2A2A;
+    alignment: top-left;
+    cursor: hand;
+}
+
+.np-opt:hover {
+    border-color: #4A4A4A;
+}
+
+.np-opt.sel {
+    background-color: #1C1C1C;
+    border-color: #9A9A9A;
+}
+
+.np-opt:focus-visible {
+    border-color: #E6E6E6;
+    shadow: 0px 0px 0px 1px rgba(230, 230, 230, 0.9) inset;
+}
+
+.np-opt-row {
+    width: 1s;
+    height: auto;
+    gap: 12px;
+    alignment: top-left;
+}
+
+.np-radio {
+    width: 16px;
+    height: 16px;
+    corner-radius: 8px;
+    border-width: 1px;
+    border-color: #5A5A5A;
+    background-color: transparent;
+}
+
+/* The selected radio: a light ring with a light dot (a 4 px ring of the panel inside). */
+.np-radio.on {
+    border-color: #E6E6E6;
+    background-color: #E6E6E6;
+    shadow: 0px 0px 0px 3px #1C1C1C inset;
+}
+
+.np-opt-text {
+    width: 1s;
+    height: auto;
+    gap: 4px;
+}
+
+.np-opt-title {
+    width: 1s;
+    height: auto;
+    font-size: 14;
+    font-weight: 600;
+    color: var(--text-hi);
+}
+
+.np-opt-says {
+    width: 1s;
+    height: auto;
+    font-size: 12;
+    color: var(--text-mid);
+    text-wrap: true;
+}
+
+.np-parts {
+    width: 1s;
+    height: auto;
+    gap: 8px;
+}
+
+.np-head {
+    height: auto;
+    font-size: 10;
+    font-weight: 600;
+    color: var(--text-lo);
+}
+
+.np-part-row {
+    height: 20px;
+    gap: 12px;
+    alignment: left;
+}
+
+.np-swatch {
+    width: 16px;
+    height: 16px;
+    corner-radius: 4px;
+}
+
+.np-part {
+    width: 1s;
+    font-size: 13;
+    font-weight: 600;
+    color: var(--text-hi);
+}
+
+.np-voice {
+    width: auto;
+    font-size: 12;
+    color: var(--text-mid);
+}
+
+.np-small {
+    width: 1s;
+    height: auto;
+    font-size: 12;
+    color: var(--text-mid);
+    text-wrap: true;
+}
+
+.np-parts-line {
+    padding-top: 8px;
+}
+
+.np-buttons {
+    height: auto;
+    gap: 8px;
+    alignment: left;
+}
+
+/* The screen's buttons: the mockup's 28 px. */
+.btn.np-btn {
+    height: 28px;
+}
+
+/* Project Settings: the console, read-only (spec §0.3). */
+.np-console {
+    height: 24px;
+    color: var(--text-hi);
+}
+
 /* Batch 4a: a channel-budget type over its real channels (the record red, lightened to 4.5:1+). */
 .budget-over {
     color: #F07075;

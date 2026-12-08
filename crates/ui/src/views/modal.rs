@@ -12,7 +12,7 @@ use super::dialog;
 
 use crate::file::Settings;
 use crate::notes::Grid;
-use crate::state::{Snap, Target};
+use crate::state::Snap;
 use crate::{AppEvent, Signals};
 use engine::FilterMode;
 
@@ -54,6 +54,9 @@ pub enum Modal {
     ProjectSettings,
     About,
     Shortcuts,
+    /// New project: what's it for? (Studio | NES spec §1, SN2), with the
+    /// choice selected.
+    NewProject(crate::new_project::Choice),
 }
 
 /// One change made in the Settings panel.
@@ -142,13 +145,25 @@ pub fn build(cx: &mut Context, s: Signals) {
             dialog::closed();
             return;
         }
-        Backdrop::new(cx, AppEvent::CloseModal).class("modal-backdrop").position_type(PositionType::Absolute).width(Stretch(1.0)).height(Stretch(1.0));
+        // The new-project screen answers only its buttons and keys: a stray
+        // click on the dimmed window is no Cancel (on first start it would
+        // open a project nobody chose).
+        let backdrop = match s.modal.get_untracked() {
+            Some(Modal::NewProject(_)) => Backdrop::holding(cx),
+            _ => Backdrop::new(cx, AppEvent::CloseModal),
+        };
+        backdrop.class("modal-backdrop").position_type(PositionType::Absolute).width(Stretch(1.0)).height(Stretch(1.0));
         Binding::new(cx, s.modal, move |cx| {
             let Some(m) = s.modal.get() else { return };
             dialog::begin();
             let panel = VStack::new(cx, |cx| {
                 dialog::Keys.build(cx);
+                if let Modal::NewProject(c) = m {
+                    super::new_project::build(cx, c);
+                    return;
+                }
                 let title = match m {
+                    Modal::NewProject(_) => "",
                     Modal::Settings(_) => "SETTINGS",
                     Modal::ProjectSettings => "PROJECT SETTINGS",
                     Modal::About => "ABOUT CARTWAVE",
@@ -166,10 +181,11 @@ pub fn build(cx: &mut Context, s: Signals) {
                     Modal::ProjectSettings => project_settings(cx, s),
                     Modal::About => about(cx),
                     Modal::Shortcuts => sheet(cx),
+                    Modal::NewProject(_) => {}
                 }
             })
             .class("modal")
-            .width(Pixels(PANEL_W))
+            .width(Pixels(if matches!(m, Modal::NewProject(_)) { super::new_project::PANEL_W } else { PANEL_W }))
             .position_type(PositionType::Absolute)
             .left(Stretch(1.0))
             .right(Stretch(1.0))
@@ -428,13 +444,13 @@ fn warnings(cx: &mut Context, st: &Settings) {
 fn project_settings(cx: &mut Context, s: Signals) {
     Binding::new(cx, s.target, move |cx| {
         dialog::scope(dialog::ROWS);
+        // The console is chosen once, on the new-project screen, and only
+        // shown here (Studio | NES spec §0.3, §1; SN2).
         let chip = s.target.get();
-        row(cx, "Hardware target", |cx| {
-            for p in Target::ALL {
-                choice(cx, p.label(), chip == p, true, move || AppEvent::SetProfile(p));
-            }
+        row(cx, "Console", |cx| {
+            Label::new(cx, crate::new_project::console_name(chip)).class("field-label").class("np-console").id("project-console").help(crate::new_project::MOVE_LINE);
         });
-        note(cx, "The tracks on the console's channels follow the target: its channels are the budget below. Studio tracks are never limited. One expansion chip per project, as on a cartridge.");
+        note(cx, "Chosen when the project was created; it stays with the project. The parts on the console's voices are the budget below. Studio parts are never limited.");
     });
     // The channel budget (§5.4), VISION.md's form; a type over budget in red.
     let budget = Memo::new(move |_| {
@@ -452,7 +468,7 @@ fn project_settings(cx: &mut Context, s: Signals) {
             }
         });
         if b.stray > 0 {
-            note(cx, format!("{} track(s) are on channels this target doesn't have: they play as studio tracks, marked. Pick another channel or Studio from their badges, or pick another target.", b.stray));
+            note(cx, format!("{} track(s) are on channels this target doesn't have: they play as studio tracks, marked. Pick another channel or Studio from their badges.", b.stray));
         } else if b.over() {
             note(cx, "Over budget: more tracks than real channels of a type.");
         } else if !b.rows.is_empty() {

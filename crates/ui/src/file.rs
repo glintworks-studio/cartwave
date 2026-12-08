@@ -1578,6 +1578,9 @@ pub struct Settings {
     pub window_size: Option<[u32; 2]>,
     /// The window's last place (`None`: where the system puts it).
     pub window_place: Option<WindowPlace>,
+    /// The new-project screen's last choice (SN2, spec §1: remembered),
+    /// `new_project::Choice`'s key; NES when empty or unknown.
+    pub new_project: String,
 }
 
 /// Where the window was: its outer top-left corner in the system's own
@@ -1651,6 +1654,7 @@ impl Default for Settings {
             lock_envelopes: false,
             window_size: None,
             window_place: None,
+            new_project: String::new(),
         }
     }
 }
@@ -1709,6 +1713,12 @@ fn same_path(a: &str, b: &str) -> bool {
     } else {
         a == b
     }
+}
+
+/// Whether this is the app's first start: no settings file yet in the data
+/// folder (SN2: the new-project screen opens). Read before anything writes it.
+pub fn first_start() -> bool {
+    data_dir().is_some_and(|d| !d.join("settings.json").exists())
 }
 
 pub fn load_settings() -> Settings {

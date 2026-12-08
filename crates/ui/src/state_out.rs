@@ -31,6 +31,13 @@ pub const ID_REGIONS: [&str; 6] = ["piano-draw", "piano-grid", "piano-follow", "
 /// The restore offer's keys, listed by their id while the offer shows (BA22).
 pub const RESTORE_REGIONS: [&str; 2] = ["restore-key", "dont-restore-key"];
 
+/// The new-project screen's choices and buttons, listed by their id while
+/// it shows (SN2).
+pub const NEW_PROJECT_REGIONS: [&str; 7] = ["np-just-music", "np-nes", "np-nes-extra", "np-from-midi", "np-example", "np-cancel", "np-create"];
+
+/// Project Settings' console (read-only), listed by its id while it shows (SN2).
+pub const PROJECT_SETTINGS_REGIONS: [&str; 1] = ["project-console"];
+
 /// The named views whose rectangles the snapshot lists (their `element`
 /// names); the hovered and focused element are found among them.
 pub const REGIONS: [&str; 24] = [
