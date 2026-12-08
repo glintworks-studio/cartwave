@@ -925,8 +925,8 @@ fn keyboard_menu_in_its_own_process() {
     assert!(m.x >= cx0 && m.x < cx1 && m.y >= cy0 && m.y < cy1, "at the clip ({cx0}..{cx1}, {cy0}..{cy1}): {},{}", m.x, m.y);
     press(&mut app, Code::Escape, Key::Escape, none);
     assert!(spec(&mut app).is_none(), "Esc closes it");
-    // As X11 sends it: the physical code unnamed (NonConvert), the logical key named.
-    press(&mut app, Code::NonConvert, Key::ContextMenu, none);
+    // As X11 sends it since the fork names the Menu key's physical code (MK1).
+    press(&mut app, Code::ContextMenu, Key::ContextMenu, none);
     if crate::shortcuts::MACOS {
         // The Mac has no Menu key binding (KEYBOARD_FOCUS §1: Shift+F10 or
         // Ctrl-click): it opens nothing, and Shift+F10 again is the same menu.

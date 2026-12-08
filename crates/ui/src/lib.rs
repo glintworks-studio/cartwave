@@ -78,6 +78,8 @@ mod piano_scroll_tests;
 mod reopen_tests;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod keys_tests;
 pub mod theme;
 pub mod views;
 
@@ -1608,10 +1610,6 @@ impl Model for AppState {
                 // The logical key too, as the editors do: the physical code can be
                 // unidentified or the numpad's (remote desktop, injected input).
                 let code = &if matches!(key, Some(vizia::prelude::Key::Delete | vizia::prelude::Key::Backspace)) && !crate::input::command(&mods) { Code::Delete } else { *code };
-                // The Menu key (MN-13): the toolkit names its physical code on
-                // Windows only (elsewhere it arrives as NonConvert); the
-                // logical key is named everywhere.
-                let code = &if matches!(key, Some(vizia::prelude::Key::ContextMenu)) { Code::ContextMenu } else { *code };
                 // F-03 / dialogs: while a dialog is open, or a text field is
                 // being edited, no shortcut reaches the document.
                 let ctx = if self.s.dialog_open() {
@@ -5654,7 +5652,8 @@ impl AppState {
             Code::End => Some(K::End),
             Code::Enter | Code::NumpadEnter | Code::Space => Some(K::Enter),
             Code::Escape => Some(K::Escape),
-            Code::F10 | Code::AltLeft | Code::AltRight => Some(K::Toggle),
+            // Left Alt only: the toolkit gives right Alt no physical code (KB1).
+            Code::F10 | Code::AltLeft => Some(K::Toggle),
             _ if !crate::input::command(mods) => {
                 // Alt+another letter: that menu; a plain letter: a row.
                 if mods.alt() {

@@ -164,7 +164,7 @@ pub enum Key {
     End,
     Enter,
     Escape,
-    /// F10 or Alt alone: leaves the bar.
+    /// F10 or the left Alt alone: leaves the bar.
     Toggle,
     Char(char),
 }
