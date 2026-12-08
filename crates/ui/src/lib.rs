@@ -671,6 +671,10 @@ pub enum AppEvent {
     ShowMixer(bool),
     /// File ▸ Import ▸ MIDI File…: the parts as new tracks (Batch 4b §6).
     ImportMidiTracks,
+    /// What File ▸ Import ▸ MIDI File… does once a file is picked: its parts
+    /// as new tracks after the last one, at the insert marker's bar (no
+    /// chooser: tests call this with a path).
+    ImportMidiFile(std::path::PathBuf),
     ImportAudio,
     RemoveSample(usize),
     /// Hear a user DPCM sample (`None` releases it).
@@ -1386,6 +1390,7 @@ impl Model for AppState {
                 }
             }
             AppEvent::ImportMidiTracks => self.import_midi_menu(),
+            AppEvent::ImportMidiFile(path) => self.import_midi_file(path),
             AppEvent::ShowMixer(on) => {
                 if self.s.view_mixer.get_untracked() != *on {
                     // A text field over the old view goes away with it.

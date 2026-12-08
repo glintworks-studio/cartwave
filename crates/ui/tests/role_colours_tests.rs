@@ -78,16 +78,14 @@ struct App {
 }
 
 impl App {
-    /// A new NES project (the screen's five parts), with `mid` as the file
-    /// File ▸ Import ▸ MIDI File… picks.
-    fn nes(mid: &std::path::Path) -> App {
+    /// A new NES project (the screen's five parts).
+    fn nes() -> App {
         let d = dir();
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("settings.json"), "{ \"new_project\": \"nes\" }").unwrap();
         std::env::set_var("CARTWAVE_DATA_DIR", &d);
         std::env::set_var("CARTWAVE_AUDIO", "0");
-        std::env::set_var("CARTWAVE_IMPORT_FROM", mid);
         let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         let mut app = App { cx, ev: EventManager::new(), s };
@@ -142,12 +140,13 @@ fn import_into_a_song_gives_new_tracks_role_colours_and_keeps_a_hand_picked_one(
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mid = dir().with_extension("mid");
     std::fs::write(&mid, two_parts()).unwrap();
-    let mut app = App::nes(&mid);
+    let mut app = App::nes();
     app.pick(1, HAND);
     let before = app.colours();
-    // File ▸ Import ▸ MIDI File…: the five voices are taken, so the table
+    // File ▸ Import ▸ MIDI File… with the file picked (the path straight in:
+    // no native chooser in a test); the five voices are taken, so the table
     // asks (both parts Studio only); Import.
-    app.send(AppEvent::ImportMidiTracks);
+    app.send(AppEvent::ImportMidiFile(mid.clone()));
     if app.s.voice_table.with_untracked(|v| v.is_some()) {
         app.send(AppEvent::VoiceImport);
     }
@@ -185,8 +184,7 @@ fn a_part_dropped_onto_a_track_leaves_its_role_and_hand_picked_colour() {
 #[test]
 fn insert_track_on_a_voice_takes_its_role_colour_and_a_studio_track_the_auto_colour() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let mid = dir().with_extension("mid");
-    let mut app = App::nes(&mid);
+    let mut app = App::nes();
     app.pick(0, HAND);
     // Harmony to Studio frees Pulse 2.
     app.send(AppEvent::Menu(MenuAction::SetChannel(1, None)));

@@ -188,8 +188,14 @@ impl AppState {
     /// insert marker's bar.
     pub(crate) fn import_midi_menu(&mut self) {
         let Some(path) = pick_midi() else { return };
+        self.import_midi_file(&path);
+    }
+
+    /// File ▸ Import ▸ MIDI File… once `path` is picked
+    /// (`AppEvent::ImportMidiFile`).
+    pub(crate) fn import_midi_file(&mut self, path: &Path) {
         let at = self.s.arrangement.with_untracked(|a| a.insert.0 / TICKS_PER_BAR * TICKS_PER_BAR);
-        self.import_midi_parts(&path, Target::End, at);
+        self.import_midi_parts(path, Target::End, at);
     }
 
     /// Adds `path`'s parts as tracks, each with its role and voice
