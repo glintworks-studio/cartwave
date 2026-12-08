@@ -246,8 +246,9 @@ pub struct ExportSize {
     pub samples: u32,
 }
 
-/// The engine's measured CPU cycles per frame (S-03), with DMC stalls.
-/// Stubbed until the 6502 engine exists.
+/// The engine's measured CPU cycles per frame (S-03), with DMC stalls:
+/// PLAY on every frame (the ROM adds its NMI); INIT, which runs once before
+/// the first frame, isn't in it (SN9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CpuProfile {
     pub cycles_per_frame: Vec<u32>,
@@ -865,7 +866,8 @@ fn size(song: &Song, out: &mut Vec<Finding>) {
     }
 }
 
-/// S-03: the engine's CPU per frame. (Stubbed until the 6502 engine.)
+/// S-03: the engine's CPU per frame. The budget is phase A spec §6.3's
+/// (2A03 1,500 / 3,000, VRC6 3,000 / 6,000); the mark is the frame's limit.
 fn cpu(song: &Song, out: &mut Vec<Finding>) {
     let Some(p) = &song.cpu else { return };
     if p.cycles_per_frame.is_empty() {
@@ -873,7 +875,7 @@ fn cpu(song: &Song, out: &mut Vec<Finding>) {
     }
     let peak = *p.cycles_per_frame.iter().max().unwrap_or(&0);
     let avg = p.cycles_per_frame.iter().map(|&c| c as u64).sum::<u64>() / p.cycles_per_frame.len() as u64;
-    let (b_avg, b_peak) = if song.target == Target::FamicomVrc6 { (2000, 4000) } else { (1500, 3000) };
+    let (b_avg, b_peak) = if song.target == Target::FamicomVrc6 { (3000, 6000) } else { (1500, 3000) };
     out.push(Finding::info(Rule::S03, Place::Project, format!("Engine CPU per frame: average {avg}, peak {peak} cycles (budget {b_avg} / {b_peak}).")));
     if peak > FRAME_CYCLES {
         out.push(Finding::mark(Rule::S03, Place::Project, format!("The engine needs {peak} cycles on its busiest frame; a frame has {FRAME_CYCLES}.")));

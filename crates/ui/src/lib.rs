@@ -5753,10 +5753,10 @@ impl AppState {
                 Modal::Shortcuts => ("shortcuts", String::new()),
             };
             Some(so::Dialog { name: name.into(), tab, buttons: vec!["Close".into()], ..Default::default() })
-        } else if let Some(d) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.running.is_some(), d.blocked().is_none()))) {
-            let (busy, can) = d;
+        } else if let Some(d) = self.s.export_dlg.with_untracked(|d| d.as_ref().map(|d| (d.running.is_some(), d.blocked().is_none(), d.check.as_ref().map(|c| c.lines.clone()).unwrap_or_default()))) {
+            let (busy, can, lines) = d;
             let buttons = if busy { vec!["Cancel".to_string()] } else { vec!["Export…".to_string(), "Close".to_string()] };
-            Some(so::Dialog { name: "export".into(), buttons, default: if !busy && can { "Export…".into() } else { String::new() }, ..Default::default() })
+            Some(so::Dialog { name: "export".into(), buttons, default: if !busy && can { "Export…".into() } else { String::new() }, lines, ..Default::default() })
         } else if self.s.report_open.get_untracked() {
             Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], ..Default::default() })
         } else if self.s.recovery_offer.get_untracked() {

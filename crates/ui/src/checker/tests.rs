@@ -563,7 +563,7 @@ fn s03_cpu_per_frame_hard_limit_and_budget_info() {
     let i = infos_of(&r, Rule::S03);
     assert!(i.len() == 1 && i[0].message.contains("average 15290, peak 29780") && i[0].message.contains("1500 / 3000"), "{}", i[0].message);
     assert_eq!(marks_of(&run(Target::Nes2A03, vec![800, 29_781]), Rule::S03).len(), 1);
-    assert!(infos_of(&run(Target::FamicomVrc6, vec![1]), Rule::S03)[0].message.contains("2000 / 4000"));
+    assert!(infos_of(&run(Target::FamicomVrc6, vec![1]), Rule::S03)[0].message.contains("3000 / 6000"));
     // Stubbed: no numbers, nothing said.
     assert!(song(Target::Nes2A03, vec![]).cpu.is_none());
     assert!(check(&song(Target::Nes2A03, vec![])).of(Rule::S03).next().is_none());

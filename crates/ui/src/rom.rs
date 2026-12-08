@@ -612,19 +612,20 @@ pub fn export(p: &Project, mode: Mode, mut song: checker::Song, meta: &Meta) -> 
     let nsf_file = nsf::write_nsf(img, &Meta::default());
     let mut player = nsf::Player::load(&nsf_file).map_err(Refused::Player)?;
     let mut cycles = Vec::with_capacity(built.frames);
-    let init = player.init().map_err(Refused::Player)?;
-    for k in 0..built.frames {
-        let c = player.play().map_err(Refused::Player)? + NMI_OVERHEAD;
-        cycles.push(if k == 0 { c + init } else { c });
+    // INIT runs once, from the reset code before the frame interrupt: kept apart (SN9).
+    let init_cycles = player.init().map_err(Refused::Player)?;
+    for _ in 0..built.frames {
+        cycles.push(player.play().map_err(Refused::Player)? + NMI_OVERHEAD);
     }
-    song.cpu = Some(checker::CpuProfile { cycles_per_frame: cycles });
+    let cpu = checker::CpuProfile { cycles_per_frame: cycles };
+    song.cpu = Some(cpu.clone());
     let report = checker::check(&song);
     let marks: Vec<checker::Finding> = report.marks().cloned().collect();
     if mode == Mode::Strict && report.strict_refuses() {
         return Err(Refused::Marks(marks));
     }
     let bytes = write_rom(img, meta).map_err(|over| Refused::TooBig { over, report: checker::Report::default() })?;
-    Ok(Exported { bytes, report, marks })
+    Ok(Exported { bytes, report, marks, cpu, init_cycles })
 }
 
 // ----------------------------------------------------------------------------

@@ -161,6 +161,9 @@ pub struct Dialog {
     pub default: String,
     /// The button with keyboard focus ("" when none).
     pub focused: String,
+    /// The export dialog's details for a hardware target (the checker's
+    /// lines: size, loop, CPU, INIT, marks), as shown; empty otherwise.
+    pub lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

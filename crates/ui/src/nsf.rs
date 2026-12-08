@@ -149,6 +149,13 @@ pub struct Exported {
     pub report: checker::Report,
     /// Warn: the marks the file doesn't play as the editor does.
     pub marks: Vec<checker::Finding>,
+    /// The engine's CPU per frame: PLAY on every frame (and, for the ROM,
+    /// the shell's NMI around it); INIT isn't in it (SN9).
+    pub cpu: checker::CpuProfile,
+    /// INIT's cycles: it runs once, before the first frame (an NSF player
+    /// calls it before PLAY; the ROM's reset code before the frame
+    /// interrupt), so it isn't under the per-frame limit. Shown on its own.
+    pub init_cycles: u32,
 }
 
 // ----------------------------------------------------------------------------
@@ -449,12 +456,13 @@ pub fn export(p: &Project, meta: &Meta, format: Format, mode: Mode, mut song: ch
     let nsf = write_nsf(&built.image, meta);
     let mut player = Player::load(&nsf).map_err(Refused::Player)?;
     let mut cycles = Vec::with_capacity(built.frames);
-    let init = player.init().map_err(Refused::Player)?;
-    for k in 0..built.frames {
-        let c = player.play().map_err(Refused::Player)?;
-        cycles.push(if k == 0 { c + init } else { c });
+    // INIT runs once, before the first frame: kept apart from the per-frame profile (SN9).
+    let init_cycles = player.init().map_err(Refused::Player)?;
+    for _ in 0..built.frames {
+        cycles.push(player.play().map_err(Refused::Player)?);
     }
-    song.cpu = Some(checker::CpuProfile { cycles_per_frame: cycles });
+    let cpu = checker::CpuProfile { cycles_per_frame: cycles };
+    song.cpu = Some(cpu.clone());
     let report = checker::check(&song);
     let marks: Vec<checker::Finding> = report.marks().cloned().collect();
     if mode == Mode::Strict && report.strict_refuses() {
@@ -464,7 +472,7 @@ pub fn export(p: &Project, meta: &Meta, format: Format, mode: Mode, mut song: ch
         Format::Nsf => nsf,
         Format::Nsfe => write_nsfe(&built.image, meta),
     };
-    Ok(Exported { bytes, report, marks })
+    Ok(Exported { bytes, report, marks, cpu, init_cycles })
 }
 
 // ----------------------------------------------------------------------------

@@ -150,12 +150,13 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
         return Check::default();
     }
     let built = nsf::build(p).ok();
-    let (refused, report) = match run(p, target, strict, &meta_for("")) {
-        Ok(x) => (None, Some(x.report)),
+    let (refused, report, init) = match run(p, target, strict, &meta_for("")) {
+        Ok(x) => (None, Some(x.report), Some(x.init_cycles)),
         Err((why, rep)) => {
-            // Strict's refusal: the report is the Warn export's.
-            let rep = rep.or_else(|| if strict { run(p, target, false, &meta_for("")).ok().map(|x| x.report) } else { None });
-            (Some(why), rep)
+            // Strict's refusal: the report (and INIT) are the Warn export's.
+            let warn = if strict { run(p, target, false, &meta_for("")).ok() } else { None };
+            let init = warn.as_ref().map(|x| x.init_cycles);
+            (Some(why), rep.or_else(|| warn.map(|x| x.report)), init)
         }
     };
     let mut lines = Vec::new();
@@ -172,6 +173,10 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     if let Some(r) = &report {
         if let Some(f) = r.of(Rule::S03).next() {
             lines.push(format!("CPU: {}", f.message));
+        }
+        // INIT runs once, before the first frame: its own line, not in the per-frame peak (SN9).
+        if let Some(init) = init {
+            lines.push(format!("Start-up (INIT, once before the first frame): {init} cycles, not counted per frame."));
         }
         let m: Vec<&checker::Finding> = r.marks().filter(|f| f.severity == Severity::Mark).collect();
         marks = m.len();
