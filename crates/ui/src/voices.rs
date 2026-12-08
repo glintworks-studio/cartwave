@@ -14,10 +14,13 @@
 //!    the most notes in the top half of the file's melodic pitch range,
 //!    Melody, then Harmony; with the extra chip, then Lead 2, then the one
 //!    with the most chords is Pad, then Brass. A single melodic part is the
-//!    Melody. Parts that fit no role get the role Part.
+//!    Melody. A part is never given the role Part (the owner,
+//!    d-2026-12-08-3): a melodic part left over (on the NES, any after
+//!    Harmony) is Pad when it plays chords, else Harmony; with no free voice
+//!    it is Studio only.
 //! 2. Each role's voice: Melody → Pulse 1, Harmony → Pulse 2, Bass →
 //!    Triangle, Drums → Noise, Samples → Samples, Lead 2 → Extra pulse 1,
-//!    Pad → Extra pulse 2, Brass → Saw; a Part wants any pulse. A role whose
+//!    Pad → Extra pulse 2, Brass → Saw. A role whose
 //!    voice is taken takes a free voice of the same kind (a pulse for a
 //!    pulse), else none.
 //! 3. More parts than voices: the roles choose in the order above (Melody
@@ -25,6 +28,9 @@
 //!    most notes; the others are **Studio only**.
 //! 4. Every note comes in as written (`import` never reduces, folds or
 //!    arpeggiates): a chord on a part with a voice is kept and marked.
+//!
+//! File ▸ New from MIDI File… makes a song of the file's parts alone by the
+//! same rule ([`new_project`]); the old fixed-channel import is gone.
 //!
 //! The table (screen 6) is asked only when a part gets no voice under a
 //! console ([`Assignment::asks`]); its menu offers **Studio only** and **Take
@@ -69,6 +75,7 @@ fn wants(role: Role) -> (Option<usize>, &'static [usize]) {
         Role::Harmony => (Some(1), &PULSES),
         Role::Lead2 => (Some(5), &PULSES),
         Role::Pad => (Some(6), &PULSES),
+        // Never given by `roles` (d-2026-12-08-3); a file's old track may have it.
         Role::Part => (None, &PULSES),
         Role::Bass => (Some(2), &[2]),
         Role::Drums => (Some(3), &[3]),
@@ -111,7 +118,8 @@ fn average_pitch(p: &PlannedPart) -> f32 {
 
 /// Rule 1: each part's role. `extra`: the console has the extra chip.
 pub fn roles(parts: &[PlannedPart], extra: bool) -> Vec<Role> {
-    let mut out = vec![Role::Part; parts.len()];
+    // Every part gets a real role below (never Part: d-2026-12-08-3).
+    let mut out = vec![Role::Harmony; parts.len()];
     let mut melodic: Vec<usize> = Vec::new();
     let mut has_drums = false;
     for (i, p) in parts.iter().enumerate() {
@@ -147,11 +155,11 @@ pub fn roles(parts: &[PlannedPart], extra: bool) -> Vec<Role> {
             out[i] = role;
         }
     }
-    if extra {
+    let mut rest: Vec<usize> = if extra {
         if let Some(i) = rank.next() {
             out[i] = Role::Lead2;
         }
-        let rest: Vec<usize> = rank.collect();
+        let mut rest: Vec<usize> = rank.collect();
         // The most chords is the Pad (ties: file order), the next by rank Brass.
         let pad = rest.iter().copied().fold(None, |best: Option<usize>, i| match best {
             Some(b) if chord_notes(&parts[b]) >= chord_notes(&parts[i]) => Some(b),
@@ -163,6 +171,14 @@ pub fn roles(parts: &[PlannedPart], extra: bool) -> Vec<Role> {
         if let Some(&b) = rest.iter().find(|&&i| Some(i) != pad) {
             out[b] = Role::Brass;
         }
+        rest.retain(|&i| !matches!(out[i], Role::Pad | Role::Brass));
+        rest
+    } else {
+        rank.collect()
+    };
+    // The parts left over: Pad when they play chords, else Harmony.
+    for i in rest.drain(..) {
+        out[i] = if chord_notes(&parts[i]) > 0 { Role::Pad } else { Role::Harmony };
     }
     out
 }
@@ -331,4 +347,30 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], assign: &Assignment, a
         });
     }
     (report.join("; "), lanes)
+}
+
+/// File ▸ New from MIDI File… (and the new-project screen's "Start from a
+/// MIDI file"): a new song that holds the file's parts alone, each on its
+/// own track with its role and voice as `assign` says (every note as
+/// written), under `assign`'s console, at the file's tempo (`bpm`), its loop
+/// the whole song. `assign` is made for an empty song:
+/// `Assignment::new(parts, console, &[])`. Returns the project and the
+/// status line's report.
+pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (crate::file::Project, String) {
+    use crate::state::{Transport, TICKS_PER_BAR};
+    let mut p = crate::file::Project::new_empty();
+    p.target = assign.console;
+    p.filter = crate::tracks::default_filter(assign.console);
+    // No tracks but the file's.
+    p.arrangement.lanes.clear();
+    p.arrangement.instruments.lanes.clear();
+    let clips = p.arrangement.clips.clone();
+    p.arrangement.instruments.prune(&clips);
+    let (report, _) = import(&mut p.arrangement, parts, assign, 0, Where::End, pick_colour);
+    if let Some(b) = bpm {
+        p.bpm = b.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
+    }
+    let end = p.arrangement.clips.iter().map(|c| c.start_ticks + c.len_ticks).max().unwrap_or(0);
+    p.loop_end_ticks = end.div_ceil(TICKS_PER_BAR).max(1) * TICKS_PER_BAR;
+    (p, report)
 }

@@ -135,7 +135,7 @@ impl AppState {
                     pr.name,
                     tracks::channel_name(c)
                 );
-                let q = crate::warn::Ask { title: "A studio preset on a channel track", text: &text, unlock: Some("Make studio track"), fit: None, fit_arp: None, default: None };
+                let q = crate::warn::Ask { title: "A studio preset on a channel track", text: &text, unlock: Some("Make studio track"), fit: None, default: None };
                 match self.warn(WarnKind::StudioPreset, &q) {
                     Choice::Studio => self.s.arrangement.update(|a| a.make_studio(lane)),
                     _ => return false,
@@ -176,11 +176,11 @@ impl AppState {
                     want.label()
                 );
                 let fit = format!("Switch to {}", want.label());
-                let q = crate::warn::Ask { title: "A preset for another chip setup", text: &text, unlock: Some("Load as studio track"), fit: Some(&fit), fit_arp: None, default: None };
+                let q = crate::warn::Ask { title: "A preset for another chip setup", text: &text, unlock: Some("Load as studio track"), fit: Some(&fit), default: None };
                 match self.warn(WarnKind::Expansion, &q) {
                     Choice::Fit => {}
                     Choice::Studio => return self.load_unlocked(lane, pr),
-                    Choice::FitArp | Choice::Cancel => return false,
+                    Choice::Cancel => return false,
                 }
             }
             // None (studio only) has nothing to break: the project simply
@@ -204,7 +204,7 @@ impl AppState {
                             bank::voice_name(pr.voice),
                             owners.join("\n")
                         );
-                        let q = crate::warn::Ask { title: "No free channel", text: &text, unlock: Some("Load as studio track"), fit: None, fit_arp: None, default: None };
+                        let q = crate::warn::Ask { title: "No free channel", text: &text, unlock: Some("Load as studio track"), fit: None, default: None };
                         return match self.warn(WarnKind::Budget, &q) {
                             Choice::Studio => self.load_unlocked(lane, pr),
                             _ => false,

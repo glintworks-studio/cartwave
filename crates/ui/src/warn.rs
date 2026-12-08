@@ -16,9 +16,6 @@ pub enum Choice {
     /// The track becomes (or loads as) a studio track; its stored key stays "unlock".
     Studio,
     Fit,
-    /// MIDI import (Batch 4b §6): Fit to hardware with chords as fast
-    /// arpeggios.
-    FitArp,
     Cancel,
 }
 
@@ -27,7 +24,6 @@ impl Choice {
         match self {
             Choice::Studio => "unlock",
             Choice::Fit => "fit",
-            Choice::FitArp => "fitarp",
             Choice::Cancel => "cancel",
         }
     }
@@ -45,9 +41,6 @@ pub enum WarnKind {
     Expansion,
     /// DPCM notes on rows with no sample (the hardware plays nothing).
     Dpcm,
-    /// A dropped or imported MIDI file whose parts break the profile
-    /// (Batch 4b §6: the second answer is "Import as studio tracks").
-    MidiImport,
     /// A studio preset (another voice, or Unison / Detune / Drift) chosen
     /// for a track on a channel (Presets + Browser §6.3: Make studio track · Cancel).
     StudioPreset,
@@ -62,7 +55,6 @@ impl WarnKind {
             WarnKind::Range => "locked-range",
             WarnKind::Expansion => "expansion-chip",
             WarnKind::Dpcm => "dpcm-sample",
-            WarnKind::MidiImport => "midi-import",
             WarnKind::StudioPreset => "studio-preset",
             WarnKind::Budget => "no-free-channel",
         }
@@ -75,7 +67,6 @@ impl WarnKind {
             WarnKind::Range => "A note outside a channel's range",
             WarnKind::Expansion => "A layout for another expansion chip",
             WarnKind::Dpcm => "DPCM notes with no sample on a channel track",
-            WarnKind::MidiImport => "MIDI parts that don't fit the hardware target",
             WarnKind::StudioPreset => "A studio preset chosen for a channel track",
             WarnKind::Budget => "An authentic preset with no free channel",
         }
@@ -89,7 +80,10 @@ impl WarnKind {
         !matches!(self, WarnKind::Chord | WarnKind::Range | WarnKind::Dpcm)
     }
 
-    pub const ALL: [WarnKind; 7] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::MidiImport, WarnKind::StudioPreset, WarnKind::Budget];
+    /// SN3 retired the MIDI import's question ("midi-import"; its answers
+    /// "unlock", "fit", "fitarp"): an old settings file keeps the entry,
+    /// unused and unlisted, like any unknown id.
+    pub const ALL: [WarnKind; 6] = [WarnKind::Chord, WarnKind::Range, WarnKind::Expansion, WarnKind::Dpcm, WarnKind::StudioPreset, WarnKind::Budget];
 }
 
 /// A silenced warning's stored form: `"{id}={choice}"` (the answer to give
@@ -104,7 +98,6 @@ pub fn remembered(silenced: &[String], kind: WarnKind) -> Option<Choice> {
     silenced.iter().find_map(|s| match s.strip_prefix(&want)? {
         "unlock" => Some(Choice::Studio),
         "fit" => Some(Choice::Fit),
-        "fitarp" => Some(Choice::FitArp),
         _ => None,
     })
 }
@@ -124,11 +117,9 @@ pub fn describe(entry: &str) -> String {
     let (id, c) = entry.split_once('=').unwrap_or((entry, ""));
     let label = WarnKind::ALL.iter().find(|k| k.id() == id).map_or(id, |k| k.label());
     match c {
-        "unlock" if id == WarnKind::MidiImport.id() => format!("{label}: always Import as studio tracks"),
         "unlock" if id == WarnKind::Budget.id() => format!("{label}: always Load as studio track"),
         "unlock" => format!("{label}: always Make studio track"),
         "fit" => format!("{label}: always Fit to hardware"),
-        "fitarp" => format!("{label}: always Fit to hardware, chords as arpeggios"),
         _ => label.to_string(),
     }
 }
@@ -141,8 +132,6 @@ pub struct Ask<'a> {
     pub unlock: Option<&'a str>,
     /// The Fit answer's label (None: no fit applies).
     pub fit: Option<&'a str>,
-    /// A second Fit answer (MIDI import: chords as arpeggios).
-    pub fit_arp: Option<&'a str>,
     /// The answer Enter gives (the recommended one); None: Fit when offered,
     /// else Cancel (never the answer that changes a track's kind).
     pub default: Option<Choice>,
@@ -160,7 +149,6 @@ pub fn show(q: &Ask, hwnd: Option<isize>) -> (Choice, bool) {
         let c = match a.split(',').next().unwrap_or("") {
             "unlock" if q.unlock.is_some() => Choice::Studio,
             "fit" if q.fit.is_some() => Choice::Fit,
-            "fitarp" if q.fit_arp.is_some() => Choice::FitArp,
             _ => Choice::Cancel,
         };
         return (c, a.contains("dont"));
@@ -179,7 +167,6 @@ mod platform {
 
     const ID_UNLOCK: i32 = 101;
     const ID_FIT: i32 = 102;
-    const ID_FIT_ARP: i32 = 103;
     const ID_CANCEL: i32 = 2; // IDCANCEL: Esc and the close box answer Cancel.
 
     pub fn show(q: &Ask, hwnd: Option<isize>) -> (Choice, bool) {
@@ -187,7 +174,7 @@ mod platform {
         let main = wide(q.title);
         let content = wide(q.text);
         let verify = wide("Don't ask again");
-        let labels: Vec<(i32, Vec<u16>)> = [q.unlock.map(|l| (ID_UNLOCK, wide(l))), q.fit.map(|l| (ID_FIT, wide(l))), q.fit_arp.map(|l| (ID_FIT_ARP, wide(l))), Some((ID_CANCEL, wide("Cancel")))].into_iter().flatten().collect();
+        let labels: Vec<(i32, Vec<u16>)> = [q.unlock.map(|l| (ID_UNLOCK, wide(l))), q.fit.map(|l| (ID_FIT, wide(l))), Some((ID_CANCEL, wide("Cancel")))].into_iter().flatten().collect();
         let buttons: Vec<TASKDIALOG_BUTTON> = labels.iter().map(|(id, t)| TASKDIALOG_BUTTON { nButtonID: *id, pszButtonText: t.as_ptr() }).collect();
         let mut cfg = TASKDIALOGCONFIG { cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32, ..Default::default() };
         cfg.hwndParent = hwnd.map_or(std::ptr::null_mut(), |h| h as _);
@@ -203,7 +190,6 @@ mod platform {
         cfg.nDefaultButton = match q.default {
             Some(Choice::Studio) => ID_UNLOCK,
             Some(Choice::Fit) => ID_FIT,
-            Some(Choice::FitArp) => ID_FIT_ARP,
             Some(Choice::Cancel) => ID_CANCEL,
             None if q.fit.is_some() => ID_FIT,
             None => ID_CANCEL,
@@ -219,7 +205,6 @@ mod platform {
         let c = match button {
             ID_UNLOCK => Choice::Studio,
             ID_FIT => Choice::Fit,
-            ID_FIT_ARP => Choice::FitArp,
             _ => Choice::Cancel,
         };
         // "Don't ask again" with Cancel remembers nothing.

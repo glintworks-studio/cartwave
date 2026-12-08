@@ -651,8 +651,8 @@ pub enum AppEvent {
     /// Move (or remove: `None`) a macro's loop point (`release: false`) or
     /// release point (`true`). Undo groups a whole drag.
     EditMacroPoint { inst: instruments::InstId, which: usize, release: bool, at: Option<u8> },
-    /// Native open dialog for a .mid file; it becomes a new project (Ctrl+I).
-    ImportMidi,
+    /// File > New from MIDI File…: a .mid file becomes a new song (`voices`).
+    NewFromMidi,
     /// Render the song to a WAV file (Ctrl+Shift+R).
     ExportWav,
     /// Export dialog: a choice, a lane's stem group, start, cancel, close.
@@ -1379,14 +1379,14 @@ impl Model for AppState {
             AppEvent::SaveProject => {
                 self.save_cmd(cx);
             }
-            // File > New from MIDI File: replaces the song (until the model
-            // change adds tracks instead), so it asks to save first.
-            AppEvent::ImportMidi => {
+            // File > New from MIDI File: a new song of the file's parts
+            // (`voices`, SN3), so it asks to save first.
+            AppEvent::NewFromMidi => {
                 if self.ask_save(cx, "replacing the song with a MIDI file") == Proceed::Stop {
                     return;
                 }
-                if let Some(path) = rfd::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]).pick_file() {
-                    self.import_midi(&path);
+                if let Some(path) = midi_drop::pick_midi() {
+                    self.new_from_midi(&path);
                 }
             }
             AppEvent::ImportMidiTracks => self.import_midi_menu(),
@@ -2145,11 +2145,11 @@ impl AppState {
                 want.label()
             );
             let fit = format!("Switch to {}", want.label());
-            let q = warn::Ask { title: "A layout for another chip setup", text: &text, unlock: Some("Load on studio tracks"), fit: Some(&fit), fit_arp: None, default: None };
+            let q = warn::Ask { title: "A layout for another chip setup", text: &text, unlock: Some("Load on studio tracks"), fit: Some(&fit), default: None };
             match self.warn(warn::WarnKind::Expansion, &q) {
                 warn::Choice::Fit => self.set_target(want),
                 warn::Choice::Studio => studio = true,
-                warn::Choice::FitArp | warn::Choice::Cancel => return,
+                warn::Choice::Cancel => return,
             }
         }
         if studio {
@@ -4086,15 +4086,11 @@ impl AppState {
     fn open_dropped(&mut self, path: &std::path::Path) {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         match ext.as_str() {
-            "mid" | "midi" => self.import_midi(path),
+            "mid" | "midi" => self.new_from_midi(path),
             "wav" => self.import_sample(path),
             e if file::is_project_extension(e) => self.open_project_file(path),
             _ => self.set_status(format!("Drop a .mid, .wav or .{} file.", file::EXTENSION)),
         }
-    }
-
-    fn import_midi(&mut self, path: &std::path::Path) {
-        self.import_midi_as(path, false);
     }
 
     /// The import; `by_role`: the tracks take the colours of the parts
@@ -5725,7 +5721,7 @@ impl AppState {
             Cmd::Action(a) => {
                 self.run_action(cx, a, true);
             }
-            Cmd::NewFromMidi => cx.emit(AppEvent::ImportMidi),
+            Cmd::NewFromMidi => cx.emit(AppEvent::NewFromMidi),
             Cmd::ImportAudio => cx.emit(AppEvent::ImportAudio),
             Cmd::ImportMidi => cx.emit(AppEvent::ImportMidiTracks),
             Cmd::ProjectSettings => self.open_modal(Modal::ProjectSettings),

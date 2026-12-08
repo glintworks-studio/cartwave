@@ -146,7 +146,7 @@ fn more_parts_than_voices_leave_the_rest_studio_only_and_ask() {
     assert_eq!(row(&a, "Drum kit").voice, Some(3));
     assert_eq!(row(&a, "Kick and snare").voice, Some(4));
     for n in ["Piano chords", "Strings"] {
-        assert_eq!((row(&a, n).role, row(&a, n).voice), (Role::Part, None), "{n}: no role left on the NES, Studio only");
+        assert_eq!((row(&a, n).role, row(&a, n).voice), (Role::Pad, None), "{n}: a chord part left over is the Pad (never Part: d-2026-12-08-3), Studio only");
     }
     assert!(a.asks(), "parts with no voice: the table asks");
     assert_eq!(a.summary(), "This file has 7 parts; the NES has 5 voices. Each part gets the voice that suits it best.");
@@ -293,6 +293,6 @@ fn the_table_reports_its_rows_and_title() {
     assert_eq!(t.title(), "Import a MIDI file: my-song.mid");
     let lines = t.lines();
     assert_eq!(lines[0], "Lead · 40 · Melody · Pulse 1");
-    assert_eq!(lines[3], "Piano chords · 36 · Part · Studio only: no free voice");
+    assert_eq!(lines[3], "Piano chords · 36 · Pad · Studio only: no free voice");
     assert_eq!(lines.len(), 7);
 }

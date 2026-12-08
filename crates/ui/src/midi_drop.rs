@@ -1,5 +1,7 @@
 //! The app side of MIDI import as tracks (BATCH4B_PROMPT.md §6): the drag
-//! preview, the drop, File ▸ Import ▸ MIDI File…, and the voice table.
+//! preview, the drop, File ▸ Import ▸ MIDI File…, File ▸ New from MIDI
+//! File… (a new song of the file's parts: `new_from_midi`), and the voice
+//! table.
 //! The parts are `midi_tracks::plan`; each part's role and voice is
 //! `voices` (Studio | NES spec §3, SN3): every note comes in as written, and
 //! the only question is the voice table (screen 6), asked only when a part
@@ -36,6 +38,9 @@ pub struct Pending {
     pub plan: Vec<PlannedPart>,
     pub target: Target,
     pub at: u32,
+    /// File ▸ New from MIDI File…: the file becomes a new song at its tempo
+    /// (`Some(bpm)`); `None`: its parts join the song.
+    pub new_song: Option<Option<f32>>,
 }
 
 /// One part in the drag preview.
@@ -182,14 +187,7 @@ impl AppState {
     /// File ▸ Import ▸ MIDI File…: new tracks after the last one, at the
     /// insert marker's bar.
     pub(crate) fn import_midi_menu(&mut self) {
-        // `CARTWAVE_IMPORT_FROM=file.mid` (dev, scripted UI tests): no native dialog.
-        let path = match crate::dev::var_os("CARTWAVE_IMPORT_FROM") {
-            Some(p) => PathBuf::from(p),
-            None => match rfd::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]).pick_file() {
-                Some(p) => p,
-                None => return,
-            },
-        };
+        let Some(path) = pick_midi() else { return };
         let at = self.s.arrangement.with_untracked(|a| a.insert.0 / TICKS_PER_BAR * TICKS_PER_BAR);
         self.import_midi_parts(&path, Target::End, at);
     }
@@ -211,10 +209,52 @@ impl AppState {
                 eprintln!("dev: midi import {name}: the voice table asks ({} parts, {} voices)", assign.rows.len(), assign.voice_count());
             }
             self.s.voice_table.set(Some(VoiceTable { name: name.clone(), assign }));
-            self.midi_pending = Some(Pending { name, plan, target, at });
+            self.midi_pending = Some(Pending { name, plan, target, at, new_song: None });
             return;
         }
         self.finish_midi_import(&name, &plan, target, at, &assign);
+    }
+
+    /// File ▸ New from MIDI File…, a `.mid` opened from the command line, and
+    /// the new-project screen's "Start from a MIDI file": `path` becomes a
+    /// new song of its parts alone, each with its role and voice (`voices`)
+    /// under the project's console, at the file's tempo. The voice table
+    /// asks first only when a part gets no voice; its Cancel keeps the song.
+    /// The caller has asked to save the current song.
+    pub(crate) fn new_from_midi(&mut self, path: &Path) {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let song = match std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", crate::shown::file_name(path))).and_then(|b| crate::midi::parse(&b)) {
+            Ok(s) => s,
+            Err(e) => return self.set_status(e),
+        };
+        let plan = midi_tracks::plan(&song);
+        if plan.is_empty() {
+            return self.set_status(format!("{name} has no notes."));
+        }
+        let assign = Assignment::new(&plan, self.s.target.get_untracked(), &[]);
+        if assign.asks() {
+            if crate::dev::enabled() {
+                eprintln!("dev: new from midi {name}: the voice table asks ({} parts, {} voices)", assign.rows.len(), assign.voice_count());
+            }
+            self.s.voice_table.set(Some(VoiceTable { name: name.clone(), assign }));
+            self.midi_pending = Some(Pending { name, plan, target: Target::End, at: 0, new_song: Some(song.bpm) });
+            return;
+        }
+        self.finish_new_from_midi(&name, &plan, song.bpm, &assign);
+    }
+
+    fn finish_new_from_midi(&mut self, name: &str, plan: &[PlannedPart], bpm: Option<f32>, assign: &Assignment) {
+        let mut pick = self.colour_picker(Vec::new());
+        let (p, report) = crate::voices::new_project(plan, assign, bpm, &mut pick);
+        let tracks = p.arrangement.lanes.len();
+        self.load_project(p);
+        self.s.file_path.set(String::new());
+        // A new song nobody has saved yet.
+        self.mark_unsaved();
+        if crate::dev::enabled() {
+            eprintln!("dev: new from midi {name}: {tracks} tracks: {report}");
+        }
+        self.set_status_for(format!("New song from {name}: {tracks} tracks: {report}"), crate::REPORT_SECS);
     }
 
     /// The voice table's Import (Enter): the parts arrive as the table says.
@@ -222,7 +262,10 @@ impl AppState {
         let Some(t) = self.s.voice_table.get_untracked() else { return };
         self.s.voice_table.set(None);
         let Some(p) = self.midi_pending.take() else { return };
-        self.finish_midi_import(&p.name, &p.plan, p.target, p.at, &t.assign);
+        match p.new_song {
+            Some(bpm) => self.finish_new_from_midi(&p.name, &p.plan, bpm, &t.assign),
+            None => self.finish_midi_import(&p.name, &p.plan, p.target, p.at, &t.assign),
+        }
     }
 
     /// The voice table's Cancel (Esc): nothing is imported.
@@ -264,14 +307,13 @@ impl AppState {
         }
     }
 
-    fn finish_midi_import(&mut self, name: &str, plan: &[PlannedPart], target: Target, at: u32, assign: &Assignment) {
-        // Each new track's colour: automatic (distinct from the last tracks
-        // and the earlier picks), or the default colour (Settings).
+    /// Each new track's colour: automatic (distinct from the last tracks,
+    /// `all`, and the earlier picks), or the default colour (Settings).
+    fn colour_picker(&self, mut all: Vec<crate::theme::tokens::Rgba>) -> impl FnMut(chip::voice::VoiceKind) -> crate::theme::tokens::Rgba {
         let auto = self.settings.auto_track_colours;
         let reduced = self.settings.reduced_auto_colours;
         let fixed = self.new_track_color_at(usize::MAX);
-        let mut all: Vec<crate::theme::tokens::Rgba> = self.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.color).collect());
-        let mut pick = move |_| {
+        move |_| {
             if !auto {
                 return fixed;
             }
@@ -279,7 +321,11 @@ impl AppState {
             let c = crate::theme::palette::next_track_color(&all, &all[lo..], reduced);
             all.push(c);
             c
-        };
+        }
+    }
+
+    fn finish_midi_import(&mut self, name: &str, plan: &[PlannedPart], target: Target, at: u32, assign: &Assignment) {
+        let mut pick = self.colour_picker(self.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.color).collect()));
         let mut out = (String::new(), Vec::new());
         self.s.arrangement.update(|a| out = crate::voices::import(a, plan, assign, at, target, &mut pick));
         // The song grows to hold the new clips.
@@ -294,5 +340,14 @@ impl AppState {
             eprintln!("dev: midi import {name}: {:?} at bar {}: {}", target, at / TICKS_PER_BAR + 1, out.0);
         }
         self.set_status_for(format!("Imported {name} as {} tracks: {}", out.1.len(), out.0), crate::REPORT_SECS);
+    }
+}
+
+/// The file to import: `CARTWAVE_IMPORT_FROM=file.mid` (dev, scripted UI
+/// tests: no native dialog), else the native open dialog.
+pub(crate) fn pick_midi() -> Option<PathBuf> {
+    match crate::dev::var_os("CARTWAVE_IMPORT_FROM") {
+        Some(p) => Some(PathBuf::from(p)),
+        None => rfd::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]).pick_file(),
     }
 }

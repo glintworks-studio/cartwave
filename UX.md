@@ -51,7 +51,7 @@ Edit (Windows convention), Exit under File.
 | Item | Windows | macOS | Does | Pri | CEO |
 |---|---|---|---|---|---|
 | New | Ctrl+N | ⌘N | New empty project (asks to save if dirty) | M | ✓ |
-| New from MIDI File… | — | — | Today's "replace with MIDI" behaviour | S | ✓ |
+| New from MIDI File… | — | — | A new song of the file's parts alone, each with its role and voice as an import gives them (SN3; the voice table asks only when a part gets no voice; asks to save if dirty) | S | ✓ |
 | Open… | Ctrl+O | ⌘O | Open a `.cartwave` or `.chipdaw` (asks to save if dirty) | M | ✓ |
 | Open Recent ▸ | — | — | Last 10 projects; "Clear Menu" | M | ✓ |
 | Save | Ctrl+S | ⌘S | Save | M | ✓ |
