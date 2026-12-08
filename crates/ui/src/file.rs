@@ -1223,8 +1223,10 @@ fn from_v7(text: &str) -> Result<Project, String> {
     let mut lanes_inst = Vec::with_capacity(f.tracks.len());
     let mut taken = [false; LANES];
     for (n, t) in f.tracks.iter().enumerate() {
-        // Version 13: a part may have no voice type; it plays with the
-        // pulse's sound in the editor and is never on a channel.
+        // Version 13: a part may have no voice type; it is never on a
+        // channel. Its controls are those of the sound it plays with in the
+        // editor (a "Just music" Drums part: the noise's), so that sound is
+        // the type whose controls they are (JM1).
         let voiceless = t.voice.is_none();
         if voiceless && !v13 {
             return Err(damaged(&format!("track {} has no voice type (only version 13 parts may have none).", n + 1)));
@@ -1233,7 +1235,7 @@ fn from_v7(text: &str) -> Result<Project, String> {
             return Err(format!("Track {} has no voice type, so it can't be on a channel.", n + 1));
         }
         let voice = match &t.voice {
-            None => VoiceKind::Pulse,
+            None => sound_of_controls(&t.params),
             Some(k) => VOICE_KEYS.iter().find(|v| v.1 == k).map(|v| v.0).ok_or_else(|| format!("Track {} has an unknown voice type \"{k}\".", n + 1))?,
         };
         if t.id == 0 || t.id >= crate::state::MAX_ID || arrangement.lanes.iter().any(|l| l.id == t.id) {
@@ -1407,6 +1409,20 @@ fn instrument_table(f: &FileV1) -> Result<crate::instruments::InstrumentTable, S
 /// (which scales by exactly 1). The saw does the same with its Rate control
 /// (42 = scale 1); a rate no note volume can express is approximated and
 /// reported.
+/// The sound a part with no voice type plays with in the editor: the type
+/// whose controls the file gives it, exactly (each type's set is its own;
+/// the triangle has none). A set that is none of them: the first type that
+/// has every one of its controls, else the pulse (the loader then names the
+/// control it doesn't know).
+fn sound_of_controls(params: &BTreeMap<String, i32>) -> VoiceKind {
+    let keys = |k: VoiceKind| ParamId::for_lane(k.lane()).iter().map(|p| param_key(*p)).collect::<Vec<_>>();
+    let exact = VoiceKind::ALL.into_iter().find(|&k| {
+        let ks = keys(k);
+        ks.len() == params.len() && params.keys().all(|p| ks.contains(&p.as_str()))
+    });
+    exact.or_else(|| VoiceKind::ALL.into_iter().find(|&k| params.keys().all(|p| keys(k).contains(&p.as_str())))).unwrap_or(VoiceKind::Pulse)
+}
+
 pub fn migrate_v2(a: &mut Arrangement, params: &mut Params, report: &mut Vec<String>) {
     use chip::driver::saw_rate_for_volume;
     const VOLUME_LANES: [usize; 5] = [0, 1, 3, 5, 6];
