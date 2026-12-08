@@ -133,6 +133,12 @@ pub struct Lane {
     /// Unison, Detune and Drift (Batch 4b §5; format v8): studio tracks only
     /// (a locked track ignores and hides them).
     pub unison: Unison,
+    /// The part's role (Studio | NES spec §3; format 13); `None`: none was
+    /// given (every track of an older file).
+    pub role: Option<crate::parts::Role>,
+    /// The part as it was written, kept by its first fix (spec §4; format
+    /// 13): part of the document, so undo covers it.
+    pub original: Option<crate::parts::Kept>,
 }
 
 /// A studio track's unison voices per note (1–4), their detune spread
@@ -179,6 +185,8 @@ impl Lane {
             pan: 0,
             vol_db: 0.0,
             unison: Unison::default(),
+            role: None,
+            original: None,
         }
     }
 
@@ -197,6 +205,8 @@ impl Lane {
             pan: 0,
             vol_db: 0.0,
             unison: Unison::default(),
+            role: None,
+            original: None,
         }
     }
 
@@ -615,6 +625,11 @@ pub enum MenuAction {
     InsertTrack(chip::voice::VoiceKind),
     DuplicateTrack(usize),
     DeleteTrack(usize),
+    /// The part's kept original (Studio | NES spec §4, SN5): play it, put
+    /// it back, or free it (track index).
+    ListenOriginal(usize),
+    GoBackOriginal(usize),
+    ForgetOriginal(usize),
     /// The badge's lock menu: lock track to a channel, or `None`: studio.
     SetChannel(usize, Option<usize>),
     /// A studio track's Voices setting (0 = unlimited).

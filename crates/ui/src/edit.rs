@@ -903,6 +903,10 @@ impl AppState {
                 if !locked {
                     v.push(MenuItem::new(MenuAction::Sub(SubMenu::Voices(lane)), "Voices"));
                 }
+                // The kept original (SN5): its three commands and what was fixed.
+                if let Some(line) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).and_then(|l| l.original.as_ref()).map(|k| k.0.fixed_line())) {
+                    v.extend(crate::parts::menu_items(lane, &line));
+                }
                 v
             }
             MenuSite::Badge(lane) => self.channel_menu_items(lane),
@@ -1113,6 +1117,9 @@ impl AppState {
             MenuAction::InsertTrack(k) => self.insert_track(Some(k)),
             MenuAction::DuplicateTrack(l) => self.duplicate_tracks(Some(l)),
             MenuAction::DeleteTrack(l) => self.delete_tracks(Some(l)),
+            MenuAction::ListenOriginal(l) => self.listen_original(l),
+            MenuAction::GoBackOriginal(l) => self.go_back_original(l),
+            MenuAction::ForgetOriginal(l) => self.forget_original(l),
             MenuAction::SetChannel(l, c) => self.set_channel_cmd(cx, l, c),
             MenuAction::SetVoices(l, n) => {
                 self.s.arrangement.update(|a| {

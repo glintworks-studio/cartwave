@@ -273,3 +273,9 @@ pub const AUTO_HIT_POINT: f32 = 5.0;
 pub const AUTO_HIT_LINE: f32 = 4.0;
 /// The value area's inset from the lane's top and bottom.
 pub const AUTO_INSET: f32 = 6.0;
+
+/// The neutral "Fixed · original kept" tag on a fixed clip (Studio | NES
+/// spec §4, SN5): `#C8C8C8` on `#1C1C1C` (10.2:1). Not amber: nothing is
+/// wrong.
+pub const TAG_NEUTRAL_INK: Rgba = Rgba::hex(0xC8C8C8);
+pub const TAG_NEUTRAL_BG: Rgba = Rgba::hex(0x1C1C1C);

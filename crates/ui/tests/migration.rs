@@ -790,12 +790,19 @@ fn text_of(dir: &str, name: &str) -> String {
 }
 
 /// Format 12 (phase A spec §4): an older (7–11) file's text as this build
-/// saves it. The version is 12, `profile` is `target`, each track's `lock` is
+/// saves it. The version is the current one (format 13 changes nothing
+/// else in such a file), `profile` is `target`, each track's `lock` is
 /// its `channel` (same values), `before_lock` is gone; nothing else changes.
+fn as_current(text: &str) -> serde_json::Value {
+    let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
+    v.as_object_mut().unwrap().insert("version".into(), file::VERSION.into());
+    v
+}
+
 fn as_v12(text: &str) -> serde_json::Value {
     let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
     let o = v.as_object_mut().unwrap();
-    o.insert("version".into(), file::VERSION_TARGET.into());
+    o.insert("version".into(), file::VERSION.into());
     let profile = o.remove("profile").expect("a version 7-11 file has a profile");
     o.insert("target".into(), profile);
     for t in o["tracks"].as_array_mut().unwrap() {
@@ -818,7 +825,8 @@ fn assert_pinned(dir: &str, list: &[(&str, u64, u64, u16)]) {
         assert!(text.contains(&format!("\"version\": {}", &dir[1..])), "{name} is a {dir} file");
         let p = file::from_str(&text).unwrap();
         let saved = file::to_string(&p);
-        let want = if dir == "v12" { serde_json::from_str(&text).unwrap() } else { as_v12(&text) };
+        // A version 12 file saves as itself with the current version (format 13).
+        let want = if dir == "v12" { as_current(&text) } else { as_v12(&text) };
         if serde_json::from_str::<serde_json::Value>(&saved).unwrap() != want {
             bad.push(format!("{name}: saved differently"));
         }
@@ -897,9 +905,10 @@ fn version_11_files_render_as_pinned() {
 /// check, with its own newest version: a version 11 file gets it there.
 #[test]
 fn a_newer_file_is_refused_cleanly() {
-    let newer = r#"{ "format": "chipdaw", "version": 13, "something": "this build can't know" }"#;
-    let e = file::from_str(newer).unwrap_err();
-    assert!(e.contains("newer Cartwave (file format version 13)") && e.contains("reads format 12") && e.contains("Update Cartwave"), "{e}");
+    let next = file::NEWEST + 1;
+    let newer = format!(r#"{{ "format": "chipdaw", "version": {next}, "something": "this build can't know" }}"#);
+    let e = file::from_str(&newer).unwrap_err();
+    assert!(e.contains(&format!("newer Cartwave (file format version {next})")) && e.contains(&format!("reads format {}", file::NEWEST)) && e.contains("Update Cartwave"), "{e}");
 }
 
 /// The console hash (phase A spec §4): the export with every studio track
@@ -942,7 +951,7 @@ fn every_old_version_saves_as_version_12_with_the_same_hashes() {
         let hashes = |p: &file::Project| (render::hash(&render::render(p, 4.0)), render::hash(&export::render_channels(p).0), console_hash(p));
         let before = hashes(&p);
         let v12 = file::to_string(&p);
-        assert!(v12.contains("\"version\": 12,") && v12.contains("\"target\": ") && !v12.contains("\"profile\"") && !v12.contains("\"lock\"") && !v12.contains("before_lock"), "{rel}");
+        assert!(v12.contains(&format!("\"version\": {},", file::VERSION)) && v12.contains("\"target\": ") && !v12.contains("\"profile\"") && !v12.contains("\"lock\"") && !v12.contains("before_lock"), "{rel}");
         let q = file::from_str(&v12).unwrap();
         assert!(q.load_report.is_empty(), "{rel}: {:?}", q.load_report);
         assert_eq!(q.target, p.target, "{rel}");
@@ -978,7 +987,7 @@ fn version_12_names_are_checked() {
         v12.replacen("\"target\"", "\"profile\"", 1),
         v12.replacen("\"channel\"", "\"lock\"", 1),
         v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_p1\",\n      \"before_lock\": [-3.0, 0]", 1),
-        v12.replacen("\"version\": 12", "\"version\": 11", 1),
+        v12.replacen(&format!("\"version\": {}", file::VERSION), "\"version\": 11", 1),
         v12.replacen("\"target\": \"famicom+vrc6\"", "\"target\": \"vrc7\"", 1),
         v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_p9\"", 1),
         v12.replacen("\"channel\": \"2a03_p1\"", "\"channel\": \"2a03_tri\"", 1),

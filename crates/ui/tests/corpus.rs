@@ -11,7 +11,8 @@ fn fnv(t: &str) -> u64 {
     t.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// A format 12 file's text as the build before format 11 wrote it: version
+/// A current file's text (format 12 or 13: the same for these files) as the
+/// build before format 11 wrote it: version
 /// 10, `profile` for `target`, `lock` for each track's `channel` (phase A
 /// spec §4). The pretty-printed layout is the same, so this is exact text.
 fn as_v10(v12: &str) -> String {
@@ -19,7 +20,7 @@ fn as_v10(v12: &str) -> String {
     for line in v12.split_inclusive('\n') {
         let t = line.trim_start();
         let indent = &line[..line.len() - t.len()];
-        if line == "  \"version\": 12,\n" {
+        if line == format!("  \"version\": {},\n", file::VERSION) {
             out.push_str("  \"version\": 10,\n");
         } else if indent == "  " && t.starts_with("\"target\": ") {
             out.push_str(&line.replacen("\"target\"", "\"profile\"", 1));
@@ -76,7 +77,7 @@ fn every_old_file_loads_renders_and_saves_identically() {
             bad.push(format!("{rel}: {got:?}, recorded {:?}", &f[1..4]));
         }
         let text = file::to_string(&p);
-        assert!(text.contains(&format!("\"version\": {}", file::VERSION_TARGET)), "{rel}");
+        assert!(text.contains(&format!("\"version\": {}", file::VERSION)), "{rel}");
         let text = as_v10(&text);
         v11 += text.contains("\"version\": 11") as usize;
         let dropped = had_before_lock(&read(rel));

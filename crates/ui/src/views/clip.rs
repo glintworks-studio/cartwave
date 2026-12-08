@@ -48,6 +48,8 @@ pub struct ClipPaint<'a> {
     pub scale: f32,
     /// The checker marks one of its notes (T58): the amber mark in the header.
     pub marked: bool,
+    /// Its part keeps its original (SN5): the neutral tag in the header.
+    pub fixed: bool,
 }
 
 /// Option D clips (VISUAL-SPEC.md §2.4): the shades come from
@@ -55,6 +57,9 @@ pub struct ClipPaint<'a> {
 /// 50%, header text #111111 or #F2F2F2 by contrast); radius 4.
 const NAME_PX: f32 = 11.0;
 const NAME_PAD: f32 = 8.0;
+/// The "Fixed · original kept" tag (SN5): 10 px text, 4 px in.
+const TAG_PX: f32 = 10.0;
+const TAG_PAD: f32 = 4.0;
 
 /// Shadow pass, drawn for all clips before any bodies: the mockup's clips
 /// sit flat on the lanes; only selection (a glow in the lane colour) and a
@@ -136,6 +141,21 @@ pub fn draw_clip_body(canvas: &Canvas, p: &ClipPaint) {
         let o = (r.right - (super::chrome::WARN_W + 5.0) * s, inner.top + ((header_h - super::chrome::WARN_H * s) * 0.5).round());
         super::chrome::draw_warn_mark(canvas, o, s);
     }
+    // SN5: "Fixed · original kept", neutral, at the header's right end (left
+    // of the amber mark when both show); only where it fits whole.
+    if p.fixed {
+        let f = gfx::font(Face::Medium, TAG_PX * s);
+        let w = gfx::text_width(&f, crate::parts::TAG) + 2.0 * TAG_PAD * s;
+        let right = if p.marked { r.right - (super::chrome::WARN_W + 9.0) * s } else { r.right - 4.0 * s };
+        let left = (right - w).round();
+        if left > inner.left + 60.0 * s {
+            let h = (header_h - 4.0 * s).max(8.0 * s);
+            let tag = vg::Rect::from_xywh(left, (inner.top + (header_h - h) * 0.5).round(), w.round(), h);
+            canvas.draw_rrect(gfx::rrect(tag, 2.0 * s), &gfx::fill(TAG_NEUTRAL_BG));
+            let base_y = gfx::css_baseline(&f, tag.top, h).round();
+            gfx::draw_text_clipped(canvas, crate::parts::TAG, left + TAG_PAD * s, base_y, w, &f, TAG_NEUTRAL_INK);
+        }
+    }
     canvas.restore();
 
     // The 1 px border in the lane colour.
@@ -183,6 +203,7 @@ mod tests {
             visible: (0.0, 200.0),
             scale: 1.0,
             marked,
+            fixed: false,
         };
         draw_clip_body(c, &p);
         let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);

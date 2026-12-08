@@ -25,8 +25,15 @@
 //! spec §2, §4: **the hardware target and channels**. `profile` is now
 //! `target` and a track's `lock` its `channel`, with the same values;
 //! `before_lock` is gone: it was never heard, so a file that has it opens
-//! without it and the load report lists it. Every project saves as version
-//! 12; older files open and sound exactly as before).
+//! without it and the load report lists it; older files open and sound
+//! exactly as before), 13 (Studio | NES, SN5: **every fix keeps the
+//! original**. A track may have a `role` and an `original` (the kept notes
+//! of each fixed clip, its settings at the first fix, and what was fixed);
+//! the project may have `side: "studio"` (missing: the NES side). The
+//! channel assignment is read as saved, never worked out again. A version
+//! 12 file is a version 13 file with none of these, so it opens unchanged
+//! and saves as version 13 with only its version number changed. Every
+//! project saves as version 13).
 //!
 //! JSON via serde: human-readable, diffable, and easy to migrate. The
 //! in-memory model is converted to and from the file structs below, so the
@@ -51,14 +58,16 @@ use crate::state::{default_lanes, Arrangement, Clip, Target};
 /// (RENAME.md, RN-D).
 pub const FORMAT: &str = "chipdaw";
 /// The format version this build writes (every project, from format 12).
-pub const VERSION: u32 = VERSION_TARGET;
+pub const VERSION: u32 = VERSION_ORIGINALS;
 /// Version 11: version 10 plus a tempo envelope (written only for a project
 /// that had one).
 pub const VERSION_TEMPO: u32 = 11;
 /// Version 12: the hardware target and channels (`target`, `channel`).
 pub const VERSION_TARGET: u32 = 12;
+/// Version 13: roles, the side and the kept originals (Studio | NES, SN5).
+pub const VERSION_ORIGINALS: u32 = 13;
 /// The newest format version this build reads.
-pub const NEWEST: u32 = VERSION_TARGET;
+pub const NEWEST: u32 = VERSION_ORIGINALS;
 /// A new project's format (the display's indicators, the export default).
 pub const DEFAULT_PROJECT_RATE: u32 = 48_000;
 pub const DEFAULT_BIT_DEPTH: u16 = 24;
@@ -102,6 +111,9 @@ pub struct Project {
     /// The project's format (version 5): sample rate and bit depth.
     pub rate: u32,
     pub bits: u16,
+    /// The side of the Studio | NES switch it was saved on (version 13;
+    /// older files: the NES side).
+    pub side: crate::parts::Side,
     /// What loading changed (migration notes); empty for a current file.
     pub load_report: Vec<String>,
 }
@@ -131,6 +143,7 @@ impl Project {
             master_db: 0.0,
             rate: DEFAULT_PROJECT_RATE,
             bits: DEFAULT_BIT_DEPTH,
+            side: crate::parts::Side::default(),
             load_report: Vec::new(),
         }
     }
@@ -207,7 +220,65 @@ struct FileV7 {
     automation: Vec<AutoV10>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     auto_lanes: Vec<AutoLanesV10>,
+    /// Version 13: the Studio | NES side, "studio" (missing: the NES side).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    side: Option<String>,
 }
+
+/// Version 13: a part's kept original (`parts::Original`).
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OriginalV13 {
+    /// Each fixed clip's notes before its first fix, by clip id.
+    clips: Vec<KeptClipV13>,
+    /// The track's settings at the first fix (missing: the defaults).
+    settings: SettingsV13,
+    /// What was fixed, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fixed: Vec<FixedV13>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptClipV13 {
+    clip: u32,
+    notes: Vec<Note>,
+}
+
+/// Version 13: a track's settings, as a track writes them.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsV13 {
+    #[serde(default)]
+    params: BTreeMap<String, i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume_db: Option<DbValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pan: Option<i8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voices: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unison: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    detune: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drift: Option<u8>,
+}
+
+/// Version 13: one fix ("last_note_wins", "fold_octaves", "remove_note").
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixedV13 {
+    fit: String,
+    notes: u32,
+    bar: u32,
+}
+
+const FIT_KEYS: [(crate::checker::Fit, &str); 3] = [
+    (crate::checker::Fit::LastNoteWins, "last_note_wins"),
+    (crate::checker::Fit::FoldOctaves, "fold_octaves"),
+    (crate::checker::Fit::RemoveNote, "remove_note"),
+];
 
 /// Version 10: one envelope. `track`: the track's id (missing: Main).
 /// Points are `[tick, value, curve]` (the value in the parameter's units;
@@ -289,6 +360,12 @@ struct TrackV7 {
     detune: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drift: Option<u8>,
+    /// Version 13: the part's role (`parts::Role` keys), when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    /// Version 13: the part's kept original, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original: Option<OriginalV13>,
 }
 
 const VOICE_KEYS: [(VoiceKind, &str); 6] = [
@@ -612,6 +689,8 @@ pub fn to_string(p: &Project) -> String {
             unison: Some(l.unison.voices).filter(|v| *v != 1),
             detune: Some(l.unison.detune).filter(|v| *v != 0),
             drift: Some(l.unison.drift).filter(|v| *v != 0),
+            role: l.role.map(|r| r.key().into()),
+            original: l.original.as_ref().map(|k| original_to_file(&k.0, l.chan())),
         })
         .collect();
     let clips = a
@@ -660,6 +739,7 @@ pub fn to_string(p: &Project) -> String {
             .map(|((o, id), e)| AutoV10 { track: track_of(*o), param: id.clone(), points: e.points.iter().map(|p| (p.t, p.v, p.c)).collect() })
             .collect(),
         auto_lanes: a.automation.shown.iter().filter(|(_, v)| !v.is_empty()).map(|(o, v)| AutoLanesV10 { track: track_of(*o), params: v.clone() }).collect(),
+        side: (p.side != crate::parts::Side::default()).then(|| p.side.key().into()),
     };
     compact_notes(&serde_json::to_string_pretty(&f).expect("project serialises"))
 }
@@ -829,6 +909,7 @@ pub fn from_str(text: &str) -> Result<Project, String> {
             Some(b) => return Err(format!("Unsupported project bit depth {b}.")),
             None => OLD_BIT_DEPTH,
         },
+        side: crate::parts::Side::default(),
         load_report: Vec::new(),
     };
     if h.version.unwrap_or(VERSION) < 3 {
@@ -957,29 +1038,100 @@ fn load_clips(clips: Vec<ClipV1>, arrangement: &Arrangement, version: u32) -> Re
         let mut clip = Clip::new(c.id, c.lane, c.start, c.len.max(1), c.name, c.notes);
         clip.instrument = c.instrument;
         clip.color = color;
-        // Hand-edited files: restore the invariants instead of failing.
-        clip.notes.retain(|n| n.len > 0);
-        for n in &mut clip.notes {
-            n.volume = n.volume.map(|v| v.min(notes::MAX_VOLUME));
-        }
-        let mut ids = std::collections::HashSet::new();
-        // Ids at or past MAX_ID are renumbered after the largest valid one.
-        let mut next = clip.notes.iter().map(|n| n.id).filter(|&i| i < crate::state::MAX_ID).max().map_or(1, |m| m + 1);
-        for n in &mut clip.notes {
-            if n.id >= crate::state::MAX_ID || !ids.insert(n.id) {
-                n.id = next;
-                next += 1;
-            }
-        }
-        // Every track keeps its chords (T88, the owner 2026-12-05: Cartwave
-        // never drops notes on reopen); on a channel track the checker marks
-        // them (N-01) and its Fit offers the last-note-wins cut, as for a
-        // chord drawn in the editor. One pitch never overlaps itself.
-        notes::sort_poly(&mut clip.notes);
-        clip.next_note_id = next;
+        clip.next_note_id = clean_notes(&mut clip.notes);
         out.push(Arc::new(clip));
     }
     Ok(out)
+}
+
+/// A clip's notes as read from a file (a clip's, or a kept original's):
+/// hand-edited files get the invariants back instead of failing. Returns the
+/// clip's next note id.
+fn clean_notes(notes: &mut Vec<Note>) -> u32 {
+    notes.retain(|n| n.len > 0);
+    for n in notes.iter_mut() {
+        n.volume = n.volume.map(|v| v.min(notes::MAX_VOLUME));
+    }
+    let mut ids = std::collections::HashSet::new();
+    // Ids at or past MAX_ID are renumbered after the largest valid one.
+    let mut next = notes.iter().map(|n| n.id).filter(|&i| i < crate::state::MAX_ID).max().map_or(1, |m| m + 1);
+    for n in notes.iter_mut() {
+        if n.id >= crate::state::MAX_ID || !ids.insert(n.id) {
+            n.id = next;
+            next += 1;
+        }
+    }
+    // Every track keeps its chords (T88, the owner 2026-12-05: Cartwave
+    // never drops notes on reopen); on a channel track the checker marks
+    // them (N-01) and its Fit offers the last-note-wins cut, as for a
+    // chord drawn in the editor. One pitch never overlaps itself.
+    notes::sort_poly(notes);
+    next
+}
+
+/// Version 13: a kept original as the file writes it (`chan`: the track's
+/// layout channel, whose controls it has).
+fn original_to_file(o: &crate::parts::Original, chan: usize) -> OriginalV13 {
+    let st = &o.settings;
+    OriginalV13 {
+        clips: o.clips.iter().map(|c| KeptClipV13 { clip: c.clip, notes: c.notes.clone() }).collect(),
+        settings: SettingsV13 {
+            params: ParamId::for_lane(chan).iter().map(|&id| (param_key(id).to_string(), st.params[id as usize] as i32)).collect(),
+            volume_db: DbValue::of(st.vol_db),
+            pan: Some(st.pan).filter(|v| *v != 0),
+            voices: (st.voices > 0).then_some(st.voices),
+            unison: Some(st.unison.voices).filter(|v| *v != 1),
+            detune: Some(st.unison.detune).filter(|v| *v != 0),
+            drift: Some(st.unison.drift).filter(|v| *v != 0),
+        },
+        fixed: o
+            .fixed
+            .iter()
+            .map(|f| FixedV13 { fit: FIT_KEYS.iter().find(|k| k.0 == f.fit).map_or("last_note_wins", |k| k.1).into(), notes: f.notes, bar: f.bar })
+            .collect(),
+    }
+}
+
+/// Version 13: reads a kept original of track `n` (from 0), whose layout
+/// channel is `chan`.
+fn original_from_file(f: &OriginalV13, n: usize, chan: usize) -> Result<crate::parts::Original, String> {
+    use crate::parts::{Fixed, KeptClip, KeptSettings, Original};
+    let mut clips: Vec<KeptClip> = Vec::with_capacity(f.clips.len());
+    for c in &f.clips {
+        if c.clip >= crate::state::MAX_ID {
+            return Err(format!("Track {}'s original refers to clip {}, out of range.", n + 1, c.clip));
+        }
+        let mut notes = c.notes.clone();
+        clean_notes(&mut notes);
+        clips.push(KeptClip { clip: c.clip, notes });
+    }
+    clips.sort_by_key(|c| c.clip);
+    if clips.windows(2).any(|w| w[0].clip == w[1].clip) {
+        return Err(format!("Track {}'s original keeps one clip twice.", n + 1));
+    }
+    let s = &f.settings;
+    let mut row = Params::default();
+    for (k, v) in &s.params {
+        let id = ParamId::for_lane(chan).iter().copied().find(|p| param_key(*p) == k).ok_or_else(|| format!("Track {}'s original has no control \"{k}\".", n + 1))?;
+        row.set(chan, id, *v);
+    }
+    let d = crate::state::Unison::default();
+    let settings = KeptSettings {
+        params: row.values[chan],
+        vol_db: match &s.volume_db {
+            Some(v) => v.db()?,
+            None => 0.0,
+        },
+        pan: s.pan.unwrap_or(0).clamp(-crate::state::PAN_MAX, crate::state::PAN_MAX),
+        voices: s.voices.unwrap_or(0),
+        unison: crate::state::Unison { voices: s.unison.unwrap_or(d.voices), detune: s.detune.unwrap_or(d.detune), drift: s.drift.unwrap_or(d.drift) }.clamped(),
+    };
+    let mut fixed = Vec::with_capacity(f.fixed.len());
+    for x in &f.fixed {
+        let fit = FIT_KEYS.iter().find(|k| k.1 == x.fit).map(|k| k.0).ok_or_else(|| format!("Track {}'s original names an unknown fix \"{}\".", n + 1, x.fit))?;
+        fixed.push(Fixed { fit, notes: x.notes, bar: x.bar.max(1) });
+    }
+    Ok(Original { clips, settings, fixed })
 }
 
 /// Reads the imported DPCM samples.
@@ -1009,7 +1161,14 @@ fn from_v7(text: &str) -> Result<Project, String> {
     // Version 12 names the profile `target` and a track's lock its
     // `channel`; each version has only its own names.
     let v12 = f.version >= VERSION_TARGET;
+    // Version 13 adds roles, kept originals and the side; older files have none.
+    let v13 = f.version >= VERSION_ORIGINALS;
     let damaged = |what: &str| format!("The project file is damaged: {what}");
+    let side = match (&f.side, v13) {
+        (None, _) => crate::parts::Side::default(),
+        (Some(k), true) => crate::parts::Side::of_key(k).ok_or_else(|| format!("Unknown side \"{k}\"."))?,
+        (Some(_), false) => return Err(damaged("`side` is a version 13 field.")),
+    };
     let chip = match (v12, &f.profile, &f.target) {
         (false, Some(k), None) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
         (true, None, Some(k)) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
@@ -1098,6 +1257,15 @@ fn from_v7(text: &str) -> Result<Project, String> {
         if !entries.iter().any(|e| e.id == t.inst) {
             return Err(format!("Track {} uses instrument {}, which isn't in the file.", n + 1, t.inst));
         }
+        if !v13 && (t.role.is_some() || t.original.is_some()) {
+            return Err(damaged(&format!("track {} has version 13 fields (`role`, `original`) in an older file.", n + 1)));
+        }
+        if let Some(k) = &t.role {
+            l.role = Some(crate::parts::Role::of_key(k).ok_or_else(|| format!("Track {} has an unknown role \"{k}\".", n + 1))?);
+        }
+        if let Some(o) = &t.original {
+            l.original = Some(crate::parts::Kept(Arc::new(original_from_file(o, n, chan)?)));
+        }
         lanes_inst.push(t.inst);
         mute.set(t.id, t.mute);
         solo.set(t.id, t.solo);
@@ -1147,6 +1315,7 @@ fn from_v7(text: &str) -> Result<Project, String> {
         },
         rate: if PROJECT_RATES.contains(&f.rate) { f.rate } else { return Err(format!("Unsupported project sample rate {} Hz.", f.rate)) },
         bits: if BIT_DEPTHS.contains(&f.bits) { f.bits } else { return Err(format!("Unsupported project bit depth {}.", f.bits)) },
+        side,
         load_report,
     };
     if !v12 {
@@ -1923,6 +2092,7 @@ mod tests {
             master_db: -2.5,
             rate: 44_100,
             bits: 16,
+            side: crate::parts::Side::default(),
             load_report: Vec::new(),
         }
     }
@@ -1974,7 +2144,7 @@ mod tests {
     #[test]
     fn the_file_is_readable_json_with_one_note_per_line() {
         let text = to_string(&sample_project());
-        assert!(text.starts_with("{\n  \"format\": \"chipdaw\",\n  \"version\": 12,"));
+        assert!(text.starts_with(&format!("{{\n  \"format\": \"chipdaw\",\n  \"version\": {VERSION},")));
         assert!(text.contains("{ \"id\": 1, \"start\": 0,"), "{}", &text[..2000]);
         assert!(text.contains("\"volume\": 7 }"));
         assert!(!text.contains("\"fx\""), "empty effects are not written");
@@ -1987,9 +2157,9 @@ mod tests {
 
     #[test]
     fn newer_version_fails_with_a_clear_message() {
-        let text = to_string(&sample_project()).replacen("\"version\": 12,", "\"version\": 13,", 1);
+        let text = to_string(&sample_project()).replacen(&format!("\"version\": {VERSION},"), &format!("\"version\": {},", NEWEST + 1), 1);
         let err = from_str(&text).unwrap_err();
-        assert!(err.contains("newer Cartwave") && err.contains("version 13"), "{err}");
+        assert!(err.contains("newer Cartwave") && err.contains(&format!("version {}", NEWEST + 1)), "{err}");
         // A future file with effects on a note is refused by version first;
         // and even with version 1, unknown note fields are rejected.
         let fx = to_string(&sample_project()).replacen("\"volume\": 7 }", "\"volume\": 7, \"fx\": { \"arp\": [0, 4, 7] } }", 1);

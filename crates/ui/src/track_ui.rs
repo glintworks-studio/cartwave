@@ -373,7 +373,48 @@ impl AppState {
             return;
         }
         let mut done = 0;
-        self.s.arrangement.update(|a| done = crate::checker::panel::apply_fit(a, &plan));
-        self.set_status(format!("Fitted {done} note(s) to the hardware."));
+        // Every fix keeps the part's original (Studio | NES spec §4, SN5).
+        self.s.arrangement.update(|a| done = crate::parts::apply_fit_keeping(a, &plan));
+        self.set_status(format!("Fitted {done} note(s) to the hardware. Your original is kept."));
+    }
+
+    fn track_name(&self, lane: usize) -> String {
+        self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| l.name.clone())).unwrap_or_default()
+    }
+
+    /// Go back to my original (SN5): one undo step; the marks come back.
+    pub(crate) fn go_back_original(&mut self, lane: usize) {
+        self.listening = None;
+        let mut back = None;
+        self.s.arrangement.update(|a| back = crate::parts::go_back(a, lane));
+        if back.is_some() {
+            self.commit();
+            self.set_status(format!("{} is back as you wrote it.", self.track_name(lane)));
+        }
+    }
+
+    /// Forget my original (SN5): frees it; one undo step.
+    pub(crate) fn forget_original(&mut self, lane: usize) {
+        self.listening = None;
+        let mut gone = false;
+        self.s.arrangement.update(|a| gone = crate::parts::forget(a, lane));
+        if gone {
+            self.commit();
+            self.set_status(format!("Forgot the original of {}. The fixed part stays.", self.track_name(lane)));
+        }
+    }
+
+    /// Listen to my original (SN5): plays the part as written from the
+    /// playhead until stopped; nothing in the song changes.
+    pub(crate) fn listen_original(&mut self, lane: usize) {
+        let Some(id) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).filter(|l| l.original.is_some()).map(|l| l.id)) else { return };
+        self.listening = Some(id);
+        let t = self.s.transport.get_untracked();
+        if !t.playing {
+            self.send(engine::Command::Seek(t.playhead_ticks));
+            self.send(engine::Command::Play);
+            self.s.transport.update(|t| t.playing = true);
+        }
+        self.set_status(format!("Listening to your original of {}. Nothing has changed.", self.track_name(lane)));
     }
 }

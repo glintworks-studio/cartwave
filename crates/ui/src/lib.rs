@@ -37,6 +37,7 @@ pub mod nsf;
 pub mod rom;
 pub mod offline;
 pub mod params;
+pub mod parts;
 pub mod perf;
 pub mod reenable;
 pub mod reopen;
@@ -360,6 +361,13 @@ pub struct AppState {
     /// The user picked the filter (F7 or `CARTWAVE_FILTER`); it no longer
     /// follows the chip.
     filter_manual: bool,
+    /// The Studio | NES side the project was saved on (format 13). Kept
+    /// across Open and Save; SN1's switch plays it (until then the editor
+    /// plays the NES side, as before).
+    side: parts::Side,
+    /// Listen to my original (SN5): the track (by id) whose kept original
+    /// plays instead of its fixed notes, until the transport stops.
+    listening: Option<u32>,
     /// The last note-on counts seen: per console channel, and per studio
     /// track id.
     note_ons: [u32; 8],
@@ -2518,13 +2526,26 @@ impl AppState {
             // The scripted edit may have changed the song since the key.
             key = self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked()));
         }
+        // Listen to my original (SN5): plays the part as written until the
+        // transport stops; the song itself never changes.
+        if self.listening.is_some() && !self.s.transport.with_untracked(|t| t.playing) {
+            self.listening = None;
+        }
+        let listen_lane = self.listening.and_then(|id| self.s.arrangement.with_untracked(|a| a.lanes.iter().position(|l| l.id == id)));
+        if let Some(l) = listen_lane {
+            key = key.rotate_left(17) ^ (0x9e37_79b9_7f4a_7c15 ^ l as u64);
+        }
         let Some(e) = self.engine.as_mut() else { return };
         e.collect_garbage();
         if key != self.song_key {
             self.song_key = key;
             self.song_version += 1;
             let v = self.song_version;
-            let snap = self.s.arrangement.with_untracked(|a| a.song_snapshot(self.s.target.get_untracked(), v));
+            let t = self.s.target.get_untracked();
+            let snap = self.s.arrangement.with_untracked(|a| match listen_lane.and_then(|l| parts::with_original(a, l)) {
+                Some(b) => b.song_snapshot(t, v),
+                None => a.song_snapshot(t, v),
+            });
             e.send_song(snap);
         }
         self.sync_live_console();
@@ -2985,6 +3006,8 @@ pub fn build_ui(cx: &mut Context) {
             .filter
             .unwrap_or(FilterMode::default_for(chip == Target::FamicomVrc6)),
         filter_manual: tests.filter.is_some(),
+        side: parts::Side::default(),
+        listening: None,
         note_ons: [0; 8],
         studio_note_ons: Vec::new(),
         meters_next: state::Meters::default(),
@@ -3850,6 +3873,7 @@ impl AppState {
             master_db: self.s.master_db.get_untracked(),
             rate: self.s.project_format.get_untracked().0,
             bits: self.s.project_format.get_untracked().1,
+            side: self.side,
             load_report: Vec::new(),
         }
     }
@@ -3890,6 +3914,7 @@ impl AppState {
         self.send(Command::Vrc6(p.target.vrc6()));
         self.filter = p.filter;
         self.filter_manual = !p.filter_auto;
+        self.side = p.side;
         self.send(Command::Filter(self.filter));
         self.s.filter_label.set(self.filter.label());
         self.s.filter_state.set((self.filter, p.filter_auto));

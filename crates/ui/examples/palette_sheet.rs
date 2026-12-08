@@ -63,6 +63,7 @@ fn main() {
             visible: (cr.left, cr.right),
             scale: s,
             marked: false,
+            fixed: false,
         };
         clip::draw_clip_body(canvas, &p);
         // Its index and the header ink's contrast, under the tile.

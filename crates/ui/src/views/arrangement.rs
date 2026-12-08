@@ -1347,6 +1347,7 @@ impl View for Arrangement {
                             visible: (rect.left, rect.right),
                             scale: s,
                             marked: marked_clips.binary_search(&c.id).is_ok(),
+                            fixed: crate::parts::is_fixed_clip(a, c.id),
                         },
                     ))
                 })
@@ -1384,6 +1385,7 @@ impl View for Arrangement {
                         }
                         p.name.hash(&mut h);
                         p.marked.hash(&mut h);
+                        p.fixed.hash(&mut h);
                         p.inst.hash(&mut h);
                         p.len_ticks.hash(&mut h);
                         for n in p.notes {

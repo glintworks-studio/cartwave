@@ -367,13 +367,18 @@ impl Arrangement {
         self.lanes.insert(at, t);
         self.instruments.insert_lane(at, inst);
         let originals: Vec<Clip> = self.clips.iter().filter(|c| c.lane == i).map(|c| (**c).clone()).collect();
+        let mut ids = Vec::with_capacity(originals.len());
         for mut c in originals {
+            ids.push((c.id, self.next_id));
             c.id = self.next_id;
             self.next_id += 1;
             c.lane = at;
             c.rev = crate::state::Rev::next();
             self.push_clip(c);
         }
+        // The copy keeps its own kept original (SN5), on its own clips.
+        let kept = self.lanes[at].original.take();
+        self.lanes[at].original = kept.and_then(|k| crate::parts::remapped(&k.0, &ids)).map(|o| crate::parts::Kept(std::sync::Arc::new(o)));
         use crate::automation::AutoOwner::Track;
         self.automation.copy_owner(Track(src.id), Track(self.lanes[at].id));
         Some(at)
