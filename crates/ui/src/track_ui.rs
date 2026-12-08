@@ -21,8 +21,10 @@ impl AppState {
 
     /// Insert Track: a new track of `kind` (default: the current track's
     /// type) below the current track, on the first free channel of its type
-    /// under the target (spec §2; none free: a studio track), coloured by the
-    /// Track and Clip Colors settings; it becomes the selected track.
+    /// under the target (spec §2; none free: a studio track); it becomes the
+    /// selected track. On a voice it gets that voice's role and the role's
+    /// colour; a studio track has no role and is coloured by the Track and
+    /// Clip Colors settings (the owner, d-2026-12-08-14).
     pub(crate) fn insert_track(&mut self, kind: Option<VoiceKind>) {
         let cur = self.current_track();
         let kind = kind.unwrap_or_else(|| self.s.arrangement.with_untracked(|a| a.lanes.get(cur).map_or(VoiceKind::Pulse, |l| l.voice)));
@@ -33,6 +35,13 @@ impl AppState {
         let target = self.s.target.get_untracked();
         self.s.arrangement.update(|a| {
             i = a.insert_track_on(target, at, kind, color);
+            if let Some(c) = a.lanes[i].channel {
+                let role = crate::voices::role_of_voice(c);
+                a.lanes[i].role = Some(role);
+                if let Some(rc) = role.colour() {
+                    a.lanes[i].color = rc;
+                }
+            }
             a.track_sel = vec![i];
             a.selection.clear();
             a.insert.1 = i;

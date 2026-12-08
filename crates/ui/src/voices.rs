@@ -84,6 +84,21 @@ fn wants(role: Role) -> (Option<usize>, &'static [usize]) {
     }
 }
 
+/// The role whose own voice is console channel `c` (rule 2 backwards):
+/// a track made on that voice by Insert Track has it (d-2026-12-08-14).
+pub fn role_of_voice(c: usize) -> Role {
+    match c {
+        0 => Role::Melody,
+        1 => Role::Harmony,
+        2 => Role::Bass,
+        3 => Role::Drums,
+        4 => Role::Samples,
+        5 => Role::Lead2,
+        6 => Role::Pad,
+        _ => Role::Brass,
+    }
+}
+
 /// The voice type a part's track is made with when it has no voice (a
 /// Studio only part keeps the sound its role suggests).
 pub fn studio_kind(role: Role) -> VoiceKind {
@@ -319,8 +334,8 @@ impl Assignment {
 
 /// Adds `parts` to `a` as `assign` says (rule 4: every note as written),
 /// at tick `at` and `place`; each new track gets its role, and its voice
-/// when it has one. Dropped onto a track, the first part goes there and that
-/// track keeps its own voice and role. Returns the status line's report and
+/// when it has one, and its role's colour. Dropped onto a track, the first
+/// part goes there and that track keeps its own voice, role and colour. Returns the status line's report and
 /// the tracks that got clips; one undo step for the caller to commit.
 pub fn import(a: &mut Arrangement, parts: &[PlannedPart], assign: &Assignment, at: u32, place: Where, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (String, Vec<usize>) {
     let mut typed: Vec<PlannedPart> = parts.to_vec();
@@ -334,7 +349,14 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], assign: &Assignment, a
         let onto = matches!(place, Where::Onto(_)) && k == 0;
         let mut on = None;
         if !onto {
+            // A new track: its role, and its role's colour (one colour set;
+            // the owner, d-2026-12-08-14: Settings' automatic colours are for
+            // tracks with no role). A track that was there (`onto`) keeps
+            // its role and its colour, picked by hand or not.
             a.lanes[lane].role = Some(row.role);
+            if let Some(c) = row.role.colour() {
+                a.lanes[lane].color = c;
+            }
             if let Some(c) = row.voice.filter(|&c| a.channel_owner(crate::ids::Chan(c)).is_none() && a.lanes[lane].voice == VoiceKind::of_lane(c)) {
                 a.set_channel(lane, c);
                 on = Some(c);
@@ -366,14 +388,8 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
     p.arrangement.instruments.lanes.clear();
     let clips = p.arrangement.clips.clone();
     p.arrangement.instruments.prune(&clips);
-    let (report, lanes) = import(&mut p.arrangement, parts, assign, 0, Where::End, pick_colour);
-    // One colour set (d-2026-12-08-2): each track takes its role's colour,
-    // as in a created project; its clips show their track's.
-    for l in lanes {
-        if let Some(c) = p.arrangement.lanes[l].role.and_then(Role::colour) {
-            p.arrangement.lanes[l].color = c;
-        }
-    }
+    // Each track takes its role's colour (`import`); its clips show it.
+    let (report, _) = import(&mut p.arrangement, parts, assign, 0, Where::End, pick_colour);
     if let Some(b) = bpm {
         p.bpm = b.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
     }
