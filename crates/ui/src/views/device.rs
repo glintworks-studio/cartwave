@@ -248,7 +248,7 @@ fn knobs(d: &Dev) -> Vec<Knob> {
         let mut row = vec![
             Knob { ctl: Ctl::Vib(0), label: "VIB DEPTH", c: (0.0, 0.0), d: KNOB_D, min: 0, max: 100, def: 0, value: vib.depth as i32, inert: None },
             Knob { ctl: Ctl::Vib(1), label: "VIB RATE", c: (0.0, 0.0), d: KNOB_D, min: 1, max: 30, def: vib_rate(6), value: vib_rate(vib.period.max(1) as i32), inert: None },
-            Knob { ctl: Ctl::ArpSpeed, label: "ARP SPEED", c: (0.0, 0.0), d: KNOB_D, min: 1, max: chip::instrument::ARP_SPEED_MAX as i32, def: 1, value: d.inst.inst.arp_speed.max(1) as i32, inert: None },
+            Knob { ctl: Ctl::ArpSpeed, label: "ARP SPEED", c: (0.0, 0.0), d: KNOB_D, min: 1, max: chip::instrument::ARP_SPEED_MAX as i32, def: arp_rate(1), value: arp_rate(d.inst.inst.arp_speed.clamp(1, chip::instrument::ARP_SPEED_MAX) as i32), inert: None },
         ];
         place_row(&mut row, ENV.0 + PAD, ENV.1 - 2.0 * PAD, SEC_Y + KNOB_ROW_Y, KNOB_D, true);
         v.extend(row);
@@ -309,6 +309,13 @@ fn vib_rate(v: i32) -> i32 {
     1 + 30 - v
 }
 
+/// ARP SPEED's knob position from frames per arpeggio step, and back (the
+/// same map both ways): more frames is a slower arpeggio, so the knob runs
+/// the other way, turning it up speeds it up and 1 frame is its top (AS1).
+fn arp_rate(v: i32) -> i32 {
+    1 + chip::instrument::ARP_SPEED_MAX as i32 - v
+}
+
 /// A knob's centre (device-local logical px) and value, by its label, for
 /// the selected track (tests).
 #[cfg(test)]
@@ -335,8 +342,10 @@ fn value_text(d: &Dev, ctl: Ctl, v: i32) -> String {
         Ctl::Vib(0) => format!("{v} cents"),
         Ctl::Vib(1) => format!("{:.1} Hz", 60.1 / vib_rate(v).max(1) as f32),
         Ctl::Vib(_) => format!("{} ms", (v as f32 * 1000.0 / 60.1).round() as u32),
-        Ctl::ArpSpeed if v <= 1 => "every frame".into(),
-        Ctl::ArpSpeed => format!("{v} frames"),
+        Ctl::ArpSpeed => match arp_rate(v) {
+            f if f <= 1 => "every frame".into(),
+            f => format!("{f} frames"),
+        },
     }
 }
 
@@ -630,7 +639,7 @@ impl DeviceView {
             }
             Ctl::Vib(1) => cx.emit(AppEvent::EditVibrato { inst: d.inst_id, which: 1, value: vib_rate(v).clamp(1, 30) as u8 }),
             Ctl::Vib(which) => cx.emit(AppEvent::EditVibrato { inst: d.inst_id, which, value: v.clamp(0, 255) as u8 }),
-            Ctl::ArpSpeed => cx.emit(AppEvent::EditArpSpeed { inst: d.inst_id, value: v.clamp(1, chip::instrument::ARP_SPEED_MAX as i32) as u8 }),
+            Ctl::ArpSpeed => cx.emit(AppEvent::EditArpSpeed { inst: d.inst_id, value: arp_rate(v).clamp(1, chip::instrument::ARP_SPEED_MAX as i32) as u8 }),
         }
     }
 
@@ -1466,6 +1475,10 @@ fn note_name(p: u8) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     format!("{}{}", N[p as usize % 12], p as i32 / 12 - 1)
 }
+
+#[cfg(test)]
+#[path = "device_arp_tests.rs"]
+mod arp_tests;
 
 #[cfg(test)]
 mod tests {
