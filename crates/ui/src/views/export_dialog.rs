@@ -954,7 +954,10 @@ fn more(cx: &mut Context, d: &ExportDialog) {
                     Label::new(cx, r.line.clone()).class("export-status").class("export-note");
                 }
             })
-            .height(Auto);
+            .height(Auto)
+            // The same 8 px under a label on its own line as under MORE OPTIONS
+            // (the export-more gap; the owner, d-2026-12-08-15: the choices sat on the words).
+            .gap(Pixels(if r.label.chars().count() > 16 { 8.0 } else { 0.0 }));
         }
         if d.chosen() == Choice::Audio && matches!(d.opts.stems, Stems::Groups(_)) {
             let chips = d.group_chips();
