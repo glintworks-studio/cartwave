@@ -2,7 +2,7 @@
 
 > **Start here:** [PRODUCT.md](PRODUCT.md) is the current rundown: features, screenshots, history and next steps.
 
-**Cartwave** is made by **Glintworks**: [glintworks.studio](https://glintworks.studio).
+**Cartwave** is made by **Jeffrey Scott Frederick**, free and open source (MIT OR Apache-2.0).
 
 > **Prototype.** "ChipDAW" was the app's working title (renamed 2026-11-27: RENAME.md; `.chipdaw`
 > projects from before open forever). This repository started as a GUI bake-off: it

@@ -5,7 +5,7 @@ edition = "2021"
 description = "Cartwave, a chiptune music workstation, by Jeffrey Scott Frederick: the standalone app."
 license = "MIT OR Apache-2.0"
 authors = ["Jeffrey Scott Frederick"]
-homepage = "https://glintworks.studio"
+homepage = "https://github.com/glintworks-studio/cartwave"
 
 [dependencies]
 vizia = { workspace = true }
@@ -22,5 +22,5 @@ path = "src/main.rs"
 # string as the Windows app id (`ui::identity::APP_ID`).
 [package.metadata.bundle]
 name = "Cartwave"
-identifier = "studio.glintworks.cartwave"
+identifier = "com.jeffreyscottfrederick.cartwave"
 copyright = "© 2026 Jeffrey Scott Frederick"

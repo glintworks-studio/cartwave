@@ -356,8 +356,8 @@ fn build_nsf(log: &Log, title: &str) -> Vec<u8> {
         }
     };
     put(&mut h, 0x0E, title);
-    put(&mut h, 0x2E, "Glintworks (test material)");
-    put(&mut h, 0x4E, "2026 Glintworks, MIT OR Apache-2.0");
+    put(&mut h, 0x2E, "Jeffrey Scott Frederick (test)");
+    put(&mut h, 0x4E, "2026 Jeffrey Scott Frederick");
     h[0x6E..0x70].copy_from_slice(&16639u16.to_le_bytes());
     h[0x70..0x78].copy_from_slice(&[0, 5, 0, 0, 1, 2, 3, 4]);
     h[0x78..0x7A].copy_from_slice(&19997u16.to_le_bytes());

@@ -1,6 +1,7 @@
 //! The name on Cartwave: the About panel, the author and the packaging
-//! metadata say Jeffrey Scott Frederick, and nothing a user sees says
-//! Glintworks Studio (the owner's decision, 2026-12-07).
+//! metadata say Jeffrey Scott Frederick, and nothing a user sees and no
+//! identifier says Glintworks, except the repository's URL (the owner's
+//! decisions, 2026-12-07).
 
 const NAME: &str = "Jeffrey Scott Frederick";
 
@@ -13,16 +14,14 @@ const MANIFESTS: &[(&str, &str)] = &[
     ("chip", include_str!("../../chip/Cargo.toml")),
 ];
 
-/// True when `text` names the old publisher ("Glintworks" as a word, with or
-/// without "Studio"); identifiers such as `studio.glintworks.cartwave` and
-/// the website's domain are not names and are left alone.
+/// The one place "glintworks" may stay: the repository's URL (the GitHub
+/// organisation's name is the owner's to change).
+const REPO_URL: &str = "https://github.com/glintworks-studio/cartwave";
+
+/// True when `text` says Glintworks anywhere outside the repository's URL:
+/// a name, an identifier or a domain.
 fn names_glintworks(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    lower.match_indices("glintworks").any(|(i, m)| {
-        let before = lower[..i].chars().next_back();
-        let after = lower[i + m.len()..].chars().next();
-        before != Some('.') && after != Some('.') && after != Some('-') && after != Some('_')
-    })
+    text.replace(REPO_URL, "").to_lowercase().contains("glintworks")
 }
 
 #[test]
@@ -36,7 +35,6 @@ fn about_says_made_by_the_author_with_a_copyright_line() {
     assert!(lines.iter().any(|l| l.contains(&format!("© 2026 {NAME}"))), "{lines:#?}");
     for l in &lines {
         assert!(!names_glintworks(l), "About still names Glintworks: {l}");
-        assert!(!l.to_lowercase().contains("glintworks"), "About still shows glintworks: {l}");
     }
 }
 
@@ -49,9 +47,10 @@ fn the_licence_line_stays() {
 #[test]
 fn every_manifest_names_the_author() {
     for (krate, toml) in MANIFESTS {
-        let authors = toml.lines().find(|l| l.starts_with("authors")).unwrap_or_else(|| panic!("{krate}: no authors"));
-        assert_eq!(authors, format!("authors = [\"{NAME}\"]"), "{krate}");
-        for line in toml.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        let field = |k: &str| toml.lines().find(|l| l.starts_with(k)).unwrap_or_else(|| panic!("{krate}: no {k}"));
+        assert_eq!(field("authors"), format!("authors = [\"{NAME}\"]"), "{krate}");
+        assert_eq!(field("homepage"), format!("homepage = \"{REPO_URL}\""), "{krate}");
+        for line in toml.lines() {
             assert!(!names_glintworks(line), "{krate}/Cargo.toml still names Glintworks: {line}");
         }
     }
@@ -65,9 +64,18 @@ fn the_bundle_carries_the_copyright_line() {
 }
 
 #[test]
-fn the_name_check_tells_names_from_identifiers() {
+fn no_identifier_says_glintworks() {
+    assert_eq!(ui::identity::APP_ID, "com.jeffreyscottfrederick.cartwave");
+    let app = MANIFESTS[0].1;
+    let bundle = app.split("[package.metadata.bundle]").nth(1).expect("app has bundle metadata");
+    assert!(bundle.lines().any(|l| l == format!("identifier = \"{}\"", ui::identity::APP_ID)), "{bundle}");
+}
+
+#[test]
+fn the_name_check_allows_only_the_repo_url() {
     assert!(names_glintworks("Made by Glintworks"));
     assert!(names_glintworks("Glintworks Studio"));
-    assert!(!names_glintworks("studio.glintworks.cartwave"));
-    assert!(!names_glintworks("https://glintworks.studio"));
+    assert!(names_glintworks("studio.glintworks.cartwave"));
+    assert!(names_glintworks("https://glintworks.studio"));
+    assert!(!names_glintworks("homepage = \"https://github.com/glintworks-studio/cartwave\""));
 }

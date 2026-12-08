@@ -57,7 +57,7 @@ cells. Not taken from any other product. Licence: the project's (MIT OR Apache-2
 | `docs/screens/v1.1/*`, `docs/export-examples/*` | This pass: screenshots and exports of the app | MIT OR Apache-2.0 |
 | `docs/screens/shell/*` | The app-shell run (SHELL.md): screenshots of the app and its native dialogs, taken by `docs/shell/tools/at_shell.ps1` | MIT OR Apache-2.0 |
 | `docs/screens/batch3/*` | The Batch 3 run (BATCH3.md): screenshots of the app (context menus, draw mode, split, rename, the guide, the export dialog, interface scales, menus), taken by `docs/batch3/tools/at_b3.ps1` and `scales.ps1` | MIT OR Apache-2.0 |
-| `docs/design/meeting-2026-11-26/*` (HTML boards, PNGs at 1× and 2×) | The CEO's reference boards from the 2026-11-26 meeting: the mixer, knobs, meter colours, Chip Synth workflow, fixups, Main track, the Cartwave icon and the Glintworks logo. Drawn for the project; the README there gives each board's status | Project-owned |
+| `docs/design/meeting-2026-11-26/*` (HTML boards, PNGs at 1× and 2×) | The CEO's reference boards from the 2026-11-26 meeting: the mixer, knobs, meter colours, Chip Synth workflow, fixups, Main track, the Cartwave icon and the former company logo. Drawn for the project; the README there gives each board's status | Project-owned |
 
 ## Measurement data
 

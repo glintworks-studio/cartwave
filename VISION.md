@@ -8,7 +8,7 @@ named by role, fixes that keep the original, MIDI in and out; *awaiting the CEO'
 **Every prompt, spec and review starts from this page.** If a change conflicts with it,
 the change is wrong, or this page needs updating first, with the CEO's sign-off.
 
-> **Cartwave** is the app, made by **Glintworks** (below). **The rename is done** (2026-11-27,
+> **Cartwave** is the app, made by **Jeffrey Scott Frederick** (below). **The rename is done** (2026-11-27,
 > RENAME.md): the app, its files (`.cartwave`; `.chipdaw` opens forever), settings folder,
 > environment variables and identifiers say Cartwave, and the repository is
 > `glintworks-studio/cartwave`.
@@ -499,22 +499,15 @@ first build; it was listed here.)*
   workflow, not a general synth workstation.
 
 ## Company, product and business model
-- **Company: Glintworks.** Website **glintworks.studio**: one domain that hosts every product
-  page (e.g. `glintworks.studio/cartwave`), in the style of getartcraft.com.
+- **The name on every product: Jeffrey Scott Frederick** (decided 2026-12-07): the About
+  screen, the installers and the copyright lines say it; no company name appears. The website
+  that will host the product pages is still to be decided.
 - **App: Cartwave.**
 - **App icon:** concept A, "Chip, refined": a graphite board, a brushed-metal lid with an
   etched square wave, and one lime LED. A simplified variant is used at 32 px and below. It's
   drawn as vector. Reference: `docs/design/meeting-2026-11-26/cartwave-icon.*` (column A).
-- **Company logo:** an **eight-point glint** (four long curved points plus four short
-  diagonal triangles) in **one plain colour**: warm white `#F2E9D6` on dark, near-black
-  `#1A1A1A` on light. No gradient, no glow.
-  - Beside it, **Glintworks** in bold, with **STUDIO** letter-spaced underneath and tight to
-    the wordmark.
-  - The glint alone is the avatar and favicon.
-  - Final-file tweaks (Sam): the star 3 px lower (centred on the visible letters), a 10 px gap
-    to the wordmark, STUDIO's trailing letter-space trimmed, and slightly customised
-    letterforms.
-  - Reference: `docs/design/meeting-2026-11-26/glintworks-logo.*` (column A).
+- **No company logo** (2026-12-07): the About screen shows none. The 2026-11-26 logo board
+  stays in `docs/design/meeting-2026-11-26/` as history.
 - **Business model: open core.**
   - **Free and open source forever** (MIT OR Apache-2.0): the app, **the full Famicom** (the
     2A03 and every expansion: VRC6, N163, FDS, VRC7, MMC5, Sunsoft 5B) with its targets, the
@@ -526,11 +519,11 @@ first build; it was listed here.)*
     - **premium effects;**
     - **Cartridges:** premium preset banks, kits, templates and genre packs, under a content
       licence.
-  - One store on glintworks.studio. No nag screens, no crippled free version, and
+  - One store (its address to be decided). No nag screens, no crippled free version, and
     offline-friendly licence keys.
   - **Outside contributions** go into the open core only. GPL stays excluded everywhere. BSD-3
     (e.g. ymfm) is fine inside paid extensions, with attribution.
-- ~~Still to do (CEO): official trademark checks for Glintworks and Cartwave~~: **cleared**
+- ~~Still to do (CEO): official trademark checks for the names~~: **cleared**
   (the rename prompt, 2026-11-27); the code rename is done (RENAME.md).
 
 *Decided 2026-11-26:* this section is new. It answers open questions 1 (business model) and 3
@@ -543,7 +536,8 @@ Emulations are the next consoles.
 2. ~~The first effects set~~: **decided 2026-11-26** for audio effects (Compressor, Limiter,
    Delay, Reverb) and MIDI effects (Chip Arp, Chord, Scale): "The device chain". Premium
    effects are paid extensions.
-3. ~~The product name~~: **decided 2026-11-26**, Cartwave by Glintworks.
+3. ~~The product name~~: **decided 2026-11-26**, Cartwave; the name on it is Jeffrey
+   Scott Frederick (2026-12-07).
 
 *Decided 2026-11-25:* studio tracks are unlimited (tracks, voices, effects). Time
 signatures and tempo work exactly as in Ableton, including mid-song changes and tempo

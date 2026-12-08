@@ -1,6 +1,6 @@
 # CLAUDE.md: Cartwave
 
-> **Cartwave** by **Glintworks** (glintworks.studio; decided 2026-11-26, trademarks cleared,
+> **Cartwave** by **Jeffrey Scott Frederick** (named 2026-11-26, trademarks cleared,
 > renamed in the code 2026-11-27: RENAME.md) · Rust · GUI: Vizia (our fork) · MIT OR Apache-2.0
 > (the open core). New projects save as `.cartwave`; `.chipdaw` files open forever; environment
 > variables are `CARTWAVE_*` (the old `CARTWAVE_*` names stay as aliases). "ChipDAW" was the

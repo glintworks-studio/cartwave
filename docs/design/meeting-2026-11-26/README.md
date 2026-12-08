@@ -15,7 +15,7 @@ matching file here.
 | `fixups.*` | **Locked** | 4b's visual fixups, e.g. track numbers ≥ 10 |
 | `main-track.*` | **Locked** | The Main row in the arrangement (Batch 4a built it from text; RUNLOG B4A-D1, D15) |
 | `cartwave-icon.*` | **Option A locked** ("Chip, refined") | B and C are superseded. A has a simplified variant for 32 px and below |
-| `glintworks-logo.*` | **Option A locked** (glint + wordmark + STUDIO) | B and C are superseded |
+| `glintworks-logo.*` | **Retired 2026-12-07** (was Option A: glint + wordmark) | The products name Jeffrey Scott Frederick and show no company logo; the board is kept as history |
 
 Notes on reading the boards:
 

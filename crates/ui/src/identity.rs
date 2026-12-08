@@ -9,8 +9,10 @@ pub const AUTHOR: &str = "Jeffrey Scott Frederick";
 /// (`crates/app/Cargo.toml`) is the same text.
 pub const COPYRIGHT: &str = "© 2026 Jeffrey Scott Frederick";
 /// The Windows app id (AppUserModelID: taskbar grouping, pinning) and, for a
-/// later macOS bundle, its `CFBundleIdentifier`.
-pub const APP_ID: &str = "studio.glintworks.cartwave";
+/// later macOS bundle, its `CFBundleIdentifier`. No folder or file is named
+/// after it: the data folder is `file::data_dir` ("Cartwave"), so renaming it
+/// (2026-12-07) moved no settings.
+pub const APP_ID: &str = "com.jeffreyscottfrederick.cartwave";
 
 /// Gives the process its Windows app id. Call before the first window opens.
 /// Elsewhere (and in a build without the `menus` feature's Windows calls)
@@ -30,7 +32,7 @@ pub fn set_app_id() {
 mod tests {
     #[test]
     fn identifiers() {
-        assert_eq!(super::APP_ID, "studio.glintworks.cartwave");
+        assert_eq!(super::APP_ID, "com.jeffreyscottfrederick.cartwave");
         assert_eq!(super::APP_NAME, "Cartwave");
         assert_eq!(super::AUTHOR, "Jeffrey Scott Frederick");
         assert!(super::COPYRIGHT.ends_with(super::AUTHOR));

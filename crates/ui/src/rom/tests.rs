@@ -300,7 +300,7 @@ fn ink_rows(s: &[u8], c: u8) -> Vec<usize> {
 fn the_title_screen_shows_title_author_status_and_turns_on_in_vblank() {
     for (title, lines) in [("Night Drive", 1), ("A very long song title that needs two lines", 2)] {
         for vrc6 in [false, true] {
-            let f = write_rom(&stub(vrc6), &meta(title, "Glintworks")).unwrap();
+            let f = write_rom(&stub(vrc6), &meta(title, "Jeffrey Scott Frederick")).unwrap();
             let mut p = Player::load(&f).unwrap();
             let at = art::layout(title);
             p.run(0).unwrap(); // up to the first NMI's entry
@@ -312,7 +312,7 @@ fn the_title_screen_shows_title_author_status_and_turns_on_in_vblank() {
             assert_eq!(row_text(&p, at.title[0]).trim(), t1.to_uppercase());
             assert_eq!(row_text(&p, at.title[1]).trim(), t2.to_uppercase());
             assert_eq!(t2.is_empty(), lines == 1);
-            assert_eq!(row_text(&p, at.author).trim(), "GLINTWORKS");
+            assert_eq!(row_text(&p, at.author).trim(), "JEFFREY SCOTT FREDERICK");
             assert_eq!(row_text(&p, at.hint).trim(), art::HINT);
             check_columns(&p);
             // Palette 1 on the artist and the hint's text columns (an attribute
