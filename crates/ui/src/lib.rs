@@ -41,6 +41,7 @@ pub mod rom;
 pub mod offline;
 pub mod params;
 pub mod parts;
+pub mod fixes;
 pub mod perf;
 pub mod reenable;
 pub mod reopen;
@@ -56,6 +57,7 @@ pub mod state;
 pub mod state_out;
 pub mod tracks;
 pub mod track_ui;
+mod fix_ui;
 pub mod warn;
 pub mod tap;
 pub mod help_words;
@@ -233,6 +235,12 @@ pub struct Signals {
     pub export_dlg: Signal<Option<views::export_dialog::ExportDialog>>,
     /// The checker's report panel is open (T58).
     pub report_open: Signal<bool>,
+    /// The fix list is open (Studio | NES spec §4, SN4).
+    pub fix_open: Signal<bool>,
+    /// The fix list's picked choices, by row (a row not listed has its default).
+    pub fix_choices: Signal<Vec<(fixes::Key, fixes::Choice)>>,
+    /// The fix list's row whose fix Listen plays.
+    pub fix_listening: Signal<Option<fixes::Key>>,
     /// The NES file's details (size, CPU per frame, start-up, loop) from the
     /// export dialog's last check: the report panel shows them (SN7: the
     /// counts moved off the export dialog's face).
@@ -291,7 +299,7 @@ impl Signals {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.recovery_offer.get_untracked() || self.voice_table.with_untracked(|v| v.is_some())
+        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.fix_open.get_untracked() || self.recovery_offer.get_untracked() || self.voice_table.with_untracked(|v| v.is_some())
     }
 }
 
@@ -398,6 +406,10 @@ pub struct AppState {
     /// Listen to my original (SN5): the track (by id) whose kept original
     /// plays instead of its fixed notes, until the transport stops.
     listening: Option<u32>,
+    /// Listen in the fix list (SN4): the row and the choice whose fix plays
+    /// on the NES side, looped over the row's bars, until Stop; the song
+    /// itself never changes. With the copy of the song it plays.
+    fix_listen: Option<(fixes::Row, fixes::Choice, Option<std::sync::Arc<state::Arrangement>>)>,
     /// The open file was saved by an older format (d-2026-12-07c-13): its
     /// next Save asks for Save As first, so the original stays openable in
     /// the older Cartwave. Cleared by a save.
@@ -680,11 +692,22 @@ pub enum AppEvent {
     /// Show me / File details…: the export dialog closes (its choices kept)
     /// and the checker's report opens.
     ExportShowMe,
+    /// The status line's Show me (SN4): the export dialog closes (its
+    /// choices kept) and the fix list opens.
+    ExportShowFixes,
     /// The checker's report panel (T58): open, close, go to a finding's place, Fit one or all.
     ReportOpen,
     ReportClose,
     ReportJump(usize),
     ReportFit(Option<usize>),
+    /// The fix list (Studio | NES spec §4, SN4): open, close, pick a row's
+    /// choice, Listen (again: Stop), Apply a row, Apply all.
+    FixOpen,
+    FixClose,
+    FixChoose(fixes::Key, fixes::Choice),
+    FixListen(fixes::Key),
+    FixApply(fixes::Key),
+    FixApplyAll,
     /// Native open dialog for a WAV file, converted into a DPCM sample.
     /// Arrangement (false) or Mixer (true), in place (Batch 4b §7).
     ShowMixer(bool),
@@ -1497,6 +1520,16 @@ impl Model for AppState {
                     self.s.report_open.set(true);
                 }
             }
+            AppEvent::ExportShowFixes => {
+                if self.export_job.is_none() {
+                    if let Some(d) = self.s.export_dlg.get_untracked() {
+                        self.settings.export = d.remembered();
+                        self.save_settings();
+                    }
+                    self.s.export_dlg.set(None);
+                    self.s.fix_open.set(true);
+                }
+            }
             AppEvent::ExportClose => {
                 if self.export_job.is_none() {
                     if let Some(d) = self.s.export_dlg.get_untracked() {
@@ -1506,10 +1539,23 @@ impl Model for AppState {
                     self.s.export_dlg.set(None);
                 }
             }
-            AppEvent::ReportOpen => self.s.report_open.set(true),
+            AppEvent::ReportOpen => {
+                // The fix list's Details…: the report takes its place.
+                self.close_fixes();
+                self.s.report_open.set(true);
+            }
             AppEvent::ReportClose => self.s.report_open.set(false),
             AppEvent::ReportJump(i) => self.report_jump(cx, *i),
             AppEvent::ReportFit(i) => self.report_fit(*i),
+            AppEvent::FixOpen => {
+                self.s.report_open.set(false);
+                self.s.fix_open.set(true);
+            }
+            AppEvent::FixClose => self.close_fixes(),
+            AppEvent::FixChoose(k, c) => self.fix_choose(*k, *c),
+            AppEvent::FixListen(k) => self.fix_listen(*k),
+            AppEvent::FixApply(k) => self.fix_apply(*k),
+            AppEvent::FixApplyAll => self.fix_apply_all(),
             AppEvent::SaveProjectAs => {
                 self.save_project_as();
             }
@@ -2234,6 +2280,10 @@ impl AppState {
     /// on the Studio side (`side::heard`). The checker, the save and the
     /// exports keep the project's target.
     fn heard_target(&self) -> Target {
+        // Listen in the fix list plays on the NES side (SN4), whichever is lit.
+        if self.fix_listen.is_some() {
+            return self.s.target.get_untracked();
+        }
         side::heard(self.s.target.get_untracked(), self.side)
     }
 
@@ -2322,7 +2372,11 @@ impl AppState {
             return;
         }
         // The Studio side has no console (`side::heard`): no live console.
-        let project = Project { target: chip, ..self.project() };
+        let mut project = Project { target: chip, ..self.project() };
+        // Listen in the fix list (SN4): the console plays the copy with the fix.
+        if let Some(b) = self.fix_listen.as_ref().and_then(|f| f.2.clone()) {
+            project.arrangement = (*b).clone();
+        }
         let v = self.song_version;
         let job = std::thread::Builder::new().name("live-console".into()).spawn(move || {
             let snap = project.arrangement.song_snapshot(project.target, v);
@@ -2701,6 +2755,16 @@ impl AppState {
         if let Some(l) = listen_lane {
             key = key.rotate_left(17) ^ (0x9e37_79b9_7f4a_7c15 ^ l as u64);
         }
+        // Listen in the fix list (SN4): the same, until the transport stops.
+        if self.fix_listen.is_some() && !self.s.transport.with_untracked(|t| t.playing) {
+            self.end_fix_listen();
+        }
+        if let Some((r, c, _)) = &self.fix_listen {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (r.key, *c).hash(&mut h);
+            key = key.rotate_left(23) ^ h.finish();
+        }
         let heard = self.heard_target();
         let Some(e) = self.engine.as_mut() else { return };
         e.collect_garbage();
@@ -2709,10 +2773,19 @@ impl AppState {
             self.song_version += 1;
             let v = self.song_version;
             let t = heard;
-            let snap = self.s.arrangement.with_untracked(|a| match listen_lane.and_then(|l| parts::with_original(a, l)) {
+            let bpm = self.s.transport.with_untracked(|t| t.bpm);
+            let fix = self.fix_listen.as_ref().map(|f| (f.0.clone(), f.1));
+            let preview = fix.map(|(r, c)| std::sync::Arc::new(self.s.arrangement.with_untracked(|a| fixes::preview(a, &r, c, bpm))));
+            if let Some(f) = self.fix_listen.as_mut() {
+                f.2 = preview.clone();
+            }
+            let snap = match preview {
                 Some(b) => b.song_snapshot(t, v),
-                None => a.song_snapshot(t, v),
-            });
+                None => self.s.arrangement.with_untracked(|a| match listen_lane.and_then(|l| parts::with_original(a, l)) {
+                    Some(b) => b.song_snapshot(t, v),
+                    None => a.song_snapshot(t, v),
+                }),
+            };
             e.send_song(snap);
         }
         self.sync_live_console();
@@ -3107,6 +3180,9 @@ pub fn build_ui(cx: &mut Context) {
         collections_rev: Signal::new(0),
         export_dlg: Signal::new(None),
         report_open: Signal::new(false),
+        fix_open: Signal::new(false),
+        fix_choices: Signal::new(Vec::new()),
+        fix_listening: Signal::new(None),
         export_details: Signal::new(Vec::new()),
         dirty: Signal::new(false),
         modal: Signal::new(None),
@@ -3181,6 +3257,7 @@ pub fn build_ui(cx: &mut Context) {
         filter_manual: tests.filter.is_some(),
         side: parts::Side::default(),
         listening: None,
+        fix_listen: None,
         older_format: false,
         first_start: false,
         note_ons: [0; 8],
@@ -3383,6 +3460,7 @@ pub fn build_ui(cx: &mut Context) {
         views::rename::build(cx, s);
         views::export_dialog::build(cx, s);
         views::report::build(cx, s);
+        views::fix_list::build(cx, s);
         views::restore::build(cx, s);
         views::voice_table::build(cx, s);
         views::modal::build(cx, s);
@@ -5018,6 +5096,7 @@ impl AppState {
         // panel open, on the mixer, or with the first clip selected (the screenshots of T58).
         match crate::dev::var("CARTWAVE_SHOW").as_deref() {
             Some("report") => self.s.report_open.set(true),
+            Some("fixes") => self.s.fix_open.set(true),
             Some("mixer") => self.s.view_mixer.set(true),
             // The first clip selected: the device panel (inspector) shows.
             Some("device") => self.s.arrangement.update(|a| a.selection = a.clips.first().map(|c| vec![c.id]).unwrap_or_default()),
@@ -5594,6 +5673,8 @@ impl AppState {
                     cx.emit(AppEvent::NewProjectCreate);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
+                } else if self.s.fix_open.get_untracked() {
+                    self.close_fixes();
                 } else if self.s.report_open.get_untracked() {
                     self.s.report_open.set(false);
                 } else if self.s.export_dlg.with_untracked(|d| d.as_ref().is_some_and(|d| d.blocked().is_none())) {
@@ -5621,6 +5702,8 @@ impl AppState {
                     self.close_new_project(false);
                 } else if self.s.modal.with_untracked(|m| m.is_some()) {
                     self.s.modal.set(None);
+                } else if self.s.fix_open.get_untracked() {
+                    self.close_fixes();
                 } else if self.s.report_open.get_untracked() {
                     self.s.report_open.set(false);
                 } else if self.export_job.is_none() {
@@ -6047,6 +6130,9 @@ impl AppState {
         if self.s.voice_table.with_untracked(|v| v.is_some()) {
             ids.extend(so::VOICE_REGIONS);
         }
+        if self.s.fix_open.get_untracked() {
+            ids.extend(so::FIX_REGIONS);
+        }
         match self.s.modal.get_untracked() {
             Some(Modal::NewProject(_)) => ids.extend(so::NEW_PROJECT_REGIONS),
             Some(Modal::ProjectSettings) => ids.extend(so::PROJECT_SETTINGS_REGIONS),
@@ -6113,6 +6199,9 @@ impl AppState {
             let buttons = d.buttons().into_iter().map(String::from).collect();
             let default = if !busy && d.blocked().is_none() { views::export_dialog::GO.into() } else { String::new() };
             Some(so::Dialog { name: "export".into(), buttons, default, lines: d.face_text(), choice: d.chosen().key().into(), ..Default::default() })
+        } else if self.s.fix_open.get_untracked() {
+            let (lines, buttons) = self.fix_face();
+            Some(so::Dialog { name: "fixes".into(), buttons, default: fixes::CLOSE.into(), lines, ..Default::default() })
         } else if self.s.report_open.get_untracked() {
             Some(so::Dialog { name: "report".into(), buttons: vec!["Close".into()], lines: self.s.export_details.get_untracked(), ..Default::default() })
         } else if let Some(v) = self.s.voice_table.get_untracked() {
@@ -6174,6 +6263,7 @@ impl AppState {
                     clips: a.clips.len(),
                     undo,
                     redo,
+                    song: format!("{:016x}", a.content_key(self.s.target.get_untracked())),
                 },
                 arrangement: so::ArrangementView {
                     shown: !self.s.view_mixer.get_untracked(),

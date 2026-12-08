@@ -593,6 +593,7 @@ impl Backdrop {
         let close: fn() -> AppEvent = match close {
             AppEvent::ExportClose => || AppEvent::ExportClose,
             AppEvent::ReportClose => || AppEvent::ReportClose,
+            AppEvent::FixClose => || AppEvent::FixClose,
             _ => || AppEvent::CloseModal,
         };
         Self { close: Some(close) }.build(cx, |_| {})

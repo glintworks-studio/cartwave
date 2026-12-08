@@ -1190,3 +1190,111 @@ rename-box {
 .report-info .report-where {
     color: var(--text-mid);
 }
+
+/* The fix list (Studio | NES spec §4, SN4): 640 px at the right, under the
+   top bar, over the lanes; nothing behind it is dimmed. */
+modal-backdrop.fix-backdrop {
+    background-color: transparent;
+}
+
+.fix-panel {
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 16px;
+    padding-bottom: 16px;
+    gap: 8px;
+    background-color: #141414;
+    border-width: 1px;
+    border-color: #323232;
+    shadow: -8px 0px 24px 0px rgba(0, 0, 0, 0.5);
+}
+
+.fix-title {
+    font-size: 16;
+    font-weight: 600;
+    color: var(--text-hi);
+    height: auto;
+}
+
+.fix-sub {
+    font-size: 12;
+    color: #9A9A9A;
+    text-wrap: true;
+    width: 1s;
+    height: auto;
+}
+
+.fix-row {
+    height: auto;
+    gap: 8px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    border-bottom-width: 1px;
+    border-color: #2A2A2A;
+}
+
+.fix-head {
+    height: auto;
+    gap: 8px;
+}
+
+.fix-part {
+    font-size: 12;
+    font-weight: 600;
+    color: #F0A23A;
+}
+
+.fix-where {
+    font-size: 12;
+    color: var(--text-mid);
+}
+
+.fix-why {
+    font-size: 12;
+    color: #9A9A9A;
+}
+
+.fix-says {
+    font-size: 12;
+    color: var(--text-hi);
+    text-wrap: true;
+    width: 1s;
+    height: auto;
+}
+
+.fix-opts {
+    height: auto;
+    gap: 4px;
+}
+
+.fix-opt {
+    height: 24px;
+    width: 1s;
+    alignment: left;
+    padding-left: 0px;
+    background-color: transparent;
+    border-width: 0px;
+}
+
+.fix-opt-row {
+    gap: 8px;
+    width: auto;
+    height: 24px;
+    child-top: 1s;
+    child-bottom: 1s;
+}
+
+.fix-opt-text {
+    font-size: 12;
+    color: var(--text-hi);
+}
+
+.fix-keys {
+    height: auto;
+    gap: 8px;
+}
+
+.fix-foot {
+    height: auto;
+    gap: 8px;
+}

@@ -837,7 +837,7 @@ fn status_line(cx: &mut Context, s: Status) {
             let b = Button::new(cx, |cx| Label::new(cx, SHOW_ME))
                 .class("btn")
                 .id("export-show-me")
-                .on_press(|cx| cx.emit(AppEvent::ExportShowMe))
+                .on_press(|cx| cx.emit(AppEvent::ExportShowFixes))
                 .help("Open the list of what sounds different, with a fix for each.");
             super::dialog::place(b);
         }

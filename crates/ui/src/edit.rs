@@ -935,7 +935,8 @@ impl AppState {
             MenuSite::Problems => {
                 let mut v = Vec::new();
                 if self.s.checked.with_untracked(|c| !c.report.is_clear()) {
-                    v.push(MenuItem::new(MenuAction::CheckerReport, "Open the checker report…"));
+                    // SN4: the fix list (the report's details open from it).
+                    v.push(MenuItem::new(MenuAction::CheckerReport, crate::fixes::MENU));
                     v.push(MenuItem::new(MenuAction::Separator, ""));
                 }
                 v.extend(self.s.problems.get_untracked().into_iter().flat_map(|p| wrap_lines(&p, MESSAGE_WRAP)).map(|p| MenuItem::new(MenuAction::Info, p)));
@@ -1185,7 +1186,7 @@ impl AppState {
             }
             MenuAction::PresetReveal(_) => reveal(crate::user_presets::file_path()),
             MenuAction::SpectrumStyle(st) => cx.emit(crate::AppEvent::SetSpectrumStyle(st)),
-            MenuAction::CheckerReport => cx.emit(crate::AppEvent::ReportOpen),
+            MenuAction::CheckerReport => cx.emit(crate::AppEvent::FixOpen),
             MenuAction::Sub(_) | MenuAction::Separator | MenuAction::Info => {}
         }
     }

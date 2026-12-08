@@ -57,6 +57,28 @@ pub const VOICE_REGIONS: [&str; 14] = [
     "voice-menu-11",
 ];
 
+/// The fix list (SN4): the panel, its first rows' first choice, Listen and
+/// Apply (`fix-listen-<row>`), Apply all and Close, listed by their id while
+/// it shows.
+pub const FIX_REGIONS: [&str; 16] = [
+    "fix-panel",
+    "fix-apply-all",
+    "fix-details",
+    "fix-close",
+    "fix-listen-0",
+    "fix-apply-0",
+    "fix-opt-0-1",
+    "fix-listen-1",
+    "fix-apply-1",
+    "fix-opt-1-1",
+    "fix-listen-2",
+    "fix-apply-2",
+    "fix-opt-2-1",
+    "fix-listen-3",
+    "fix-apply-3",
+    "fix-opt-3-1",
+];
+
 /// The export key (SN7), listed by its id.
 pub const EXPORT_KEY: &str = "key-export";
 
@@ -233,6 +255,9 @@ pub struct Project {
     /// Undo and redo steps available.
     pub undo: usize,
     pub redo: usize,
+    /// The song's content hash (hex): anything audible in the song changes
+    /// it, nothing else does (SN4: Listen in the fix list leaves it as it is).
+    pub song: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
