@@ -56,6 +56,10 @@ fn marked_project(target: Target) -> Project {
     let extra = a.insert_track(a.lanes.len(), VoiceKind::Pulse, color);
     assert_eq!(a.lanes[extra].channel, None, "the extra pulse part has no voice");
     clip(a, extra, 0, &[(0, 960, 55), (960, 960, 57)]);
+    // A fixed part keeps its original (SN5): a chord on the triangle, fitted.
+    let fixed = clip(a, 2, 1920, &[(0, 480, 48), (0, 480, 52)]);
+    let plan: Vec<_> = crate::checker::panel::fit_plan(&check_project(a, target, 0.0, false), None).into_iter().filter(|x| x.1 == fixed).collect();
+    assert!(crate::parts::apply_fit_keeping(a, &plan) > 0 && a.lanes[2].original.is_some(), "the triangle keeps its original");
     p
 }
 
