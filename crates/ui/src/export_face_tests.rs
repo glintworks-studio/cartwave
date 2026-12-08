@@ -214,10 +214,13 @@ fn a_refusal_disables_export_and_says_why_first() {
 }
 
 #[test]
-fn midi_export_goes_through_one_function_that_refuses_until_sn8() {
+fn midi_export_goes_through_one_function_to_sn8s_writer() {
+    // The dialog's two choices reach SN8's writer as its own two: the same bytes.
     let p = load("docs/songs/v6/layout_0.chipdaw");
-    for n in [MidiNotes::Written, MidiNotes::NesPlays] {
-        assert_eq!(crate::AppState::midi_bytes(&p, n), Err("MIDI export arrives with SN8.".to_string()));
+    for (n, w) in [(MidiNotes::Written, crate::midi_export::Notes::Written), (MidiNotes::NesPlays, crate::midi_export::Notes::NesPlays)] {
+        let bytes = crate::AppState::midi_bytes(&p, n).expect("MIDI export writes a file");
+        assert!(bytes.starts_with(b"MThd"), "{n:?}: not a MIDI file");
+        assert_eq!(bytes, crate::midi_export::write(&p, w), "{n:?}");
     }
 }
 

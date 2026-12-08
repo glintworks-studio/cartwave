@@ -4150,12 +4150,14 @@ impl AppState {
         d.title = cur.file_stem().and_then(|n| n.to_str()).unwrap_or("").to_string();
     }
 
-    /// The MIDI card's Export…: the one place MIDI export is called (SN7).
-    /// SN8 writes the file (`midi_export::write(p, notes)` returns its
-    /// bytes); until both branches merge this refuses in plain words, before
-    /// the save dialog opens.
-    fn midi_bytes(_p: &Project, _notes: views::export_dialog::MidiNotes) -> Result<Vec<u8>, String> {
-        Err("MIDI export arrives with SN8.".into())
+    /// The MIDI card's Export…: the one place MIDI export is called (SN7):
+    /// SN8's writer, with the dialog's notes (spec §6.4).
+    fn midi_bytes(p: &Project, notes: views::export_dialog::MidiNotes) -> Result<Vec<u8>, String> {
+        let which = match notes {
+            views::export_dialog::MidiNotes::Written => midi_export::Notes::Written,
+            views::export_dialog::MidiNotes::NesPlays => midi_export::Notes::NesPlays,
+        };
+        Ok(midi_export::write(p, which))
     }
 
     /// Export… for the MIDI card: the file's bytes, then the save dialog.
