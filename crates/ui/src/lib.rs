@@ -4187,7 +4187,7 @@ impl AppState {
         };
         self.s.export_dlg.update(|d| {
             if let Some(d) = d {
-                d.result = msg.clone();
+                d.result = shown::without_home(&msg); // PV1: never the home folder in full
             }
         });
     }
@@ -4230,7 +4230,7 @@ impl AppState {
         };
         self.s.export_dlg.update(|d| {
             if let Some(d) = d {
-                d.result = msg.clone();
+                d.result = shown::without_home(&msg); // PV1: never the home folder in full
             }
         });
     }
@@ -4330,7 +4330,7 @@ impl AppState {
         self.s.export_dlg.update(|d| {
             if let Some(d) = d {
                 d.running = None;
-                d.result = msg.clone();
+                d.result = shown::without_home(&msg); // PV1: never the home folder in full
             }
         });
     }
