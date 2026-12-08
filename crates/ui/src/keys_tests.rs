@@ -1,7 +1,9 @@
 //! KB1: keys our vizia fork can't deliver aren't bound. The fork maps winit's
 //! right Alt to no physical code (MK1's finding: it arrives as `NonConvert`),
 //! so a binding to `Code::AltRight` could never fire; the in-window menu
-//! bar's Alt toggle is the left Alt (and F10) only.
+//! bar's Alt toggle is the left Alt (and F10) only. That bar is drawn only
+//! where `menubar::SHOWN` (Linux); on Windows and macOS the system's menu bar
+//! has these keys, and the test checks none of them opens ours.
 
 use vizia::backend::BackendContext;
 use vizia::events::EventManager;
@@ -73,6 +75,15 @@ fn alt_in_its_own_process() {
         return;
     }
     let mut app = App::open();
+    if !crate::menubar::SHOWN {
+        // Windows and macOS: no in-window bar (`menubar::SHOWN`); the
+        // system's own menu bar takes F10 and Alt, so none of them opens ours.
+        for (code, k, m) in [(Code::F10, Key::F10, Modifiers::empty()), (Code::AltRight, Key::Alt, Modifiers::ALT), (Code::AltLeft, Key::Alt, Modifiers::ALT)] {
+            app.press(code, k, m);
+            assert!(!app.bar_open(), "{code:?}: no in-window menu bar here");
+        }
+        return;
+    }
     app.press(Code::F10, Key::F10, Modifiers::empty());
     assert!(app.bar_open(), "F10 opens the menu bar");
     app.press(Code::AltRight, Key::Alt, Modifiers::ALT);
