@@ -151,20 +151,6 @@ pub fn parts(c: Choice) -> Vec<PartSpec> {
     }
 }
 
-/// Start from a MIDI file: today's import puts the parts on the eight
-/// voices' tracks, in voice order (`Arrangement::empty`'s layout). Each
-/// track gets the colour of the part that voice starts with, so an imported
-/// lead is Melody's colour, as in a created project (one set, d-2026-12-08-2).
-/// Its clips have no colour of their own: they show their track's.
-pub fn colour_by_voice(a: &mut Arrangement) {
-    if a.lanes.len() != ALL_PARTS.len() {
-        return;
-    }
-    for (l, p) in a.lanes.iter_mut().zip(ALL_PARTS) {
-        l.color = p.colour();
-    }
-}
-
 /// A voice's name on screen (spec §7.1's badges): "Pulse 1" … "Saw".
 pub fn voice_name(channel: usize) -> &'static str {
     ["Pulse 1", "Pulse 2", "Triangle", "Noise", "Samples", "Extra pulse 1", "Extra pulse 2", "Saw"][channel.min(7)]

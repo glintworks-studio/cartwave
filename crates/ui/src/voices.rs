@@ -352,8 +352,8 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], assign: &Assignment, a
 /// File ▸ New from MIDI File… (and the new-project screen's "Start from a
 /// MIDI file"): a new song that holds the file's parts alone, each on its
 /// own track with its role and voice as `assign` says (every note as
-/// written), under `assign`'s console, at the file's tempo (`bpm`), its loop
-/// the whole song. `assign` is made for an empty song:
+/// written) and its role's colour, under `assign`'s console, at the file's
+/// tempo (`bpm`), its loop the whole song. `assign` is made for an empty song:
 /// `Assignment::new(parts, console, &[])`. Returns the project and the
 /// status line's report.
 pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (crate::file::Project, String) {
@@ -366,7 +366,14 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
     p.arrangement.instruments.lanes.clear();
     let clips = p.arrangement.clips.clone();
     p.arrangement.instruments.prune(&clips);
-    let (report, _) = import(&mut p.arrangement, parts, assign, 0, Where::End, pick_colour);
+    let (report, lanes) = import(&mut p.arrangement, parts, assign, 0, Where::End, pick_colour);
+    // One colour set (d-2026-12-08-2): each track takes its role's colour,
+    // as in a created project; its clips show their track's.
+    for l in lanes {
+        if let Some(c) = p.arrangement.lanes[l].role.and_then(Role::colour) {
+            p.arrangement.lanes[l].color = c;
+        }
+    }
     if let Some(b) = bpm {
         p.bpm = b.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
     }

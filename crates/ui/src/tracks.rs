@@ -482,21 +482,6 @@ impl Arrangement {
         }
     }
 
-    /// A legacy eight-lane arrangement (a MIDI file made into a song) fitted
-    /// to profile `p`: tracks locked to channels the profile lacks become
-    /// studio tracks if they are empty, or always under None (studio only),
-    /// so nothing is silenced by a profile the user didn't pick for it.
-    pub fn fit_to_profile(&mut self, p: Target) {
-        for i in 0..self.lanes.len() {
-            if let Some(c) = self.lanes[i].channel {
-                let empty = !self.clips.iter().any(|x| x.lane == i);
-                if !p.has_channel(c) && (empty || p == Target::None) {
-                    self.make_studio(i);
-                }
-            }
-        }
-    }
-
     /// The console's channel controls (each locked track's into its channel).
     pub fn console_params(&self, t: Target) -> engine::Params {
         let mut p = engine::Params::default();

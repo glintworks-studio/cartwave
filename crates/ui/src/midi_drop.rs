@@ -312,7 +312,7 @@ impl AppState {
     fn colour_picker(&self, mut all: Vec<crate::theme::tokens::Rgba>) -> impl FnMut(chip::voice::VoiceKind) -> crate::theme::tokens::Rgba {
         let auto = self.settings.auto_track_colours;
         let reduced = self.settings.reduced_auto_colours;
-        let fixed = self.new_track_color_at(usize::MAX);
+        let fixed = self.next_track_color();
         move |_| {
             if !auto {
                 return fixed;

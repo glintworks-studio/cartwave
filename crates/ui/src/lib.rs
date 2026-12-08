@@ -1334,12 +1334,7 @@ impl Model for AppState {
             AppEvent::NewProjectCancel => self.close_new_project(false),
             AppEvent::NewProjectMidi => {
                 if self.new_project_choice().is_some() {
-                    // `CARTWAVE_IMPORT_FROM=file.mid` (dev, scripted UI tests): no native dialog.
-                    let path = match crate::dev::var_os("CARTWAVE_IMPORT_FROM") {
-                        Some(p) => Some(std::path::PathBuf::from(p)),
-                        None => rfd::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]).pick_file(),
-                    };
-                    if let Some(path) = path {
+                    if let Some(path) = midi_drop::pick_midi() {
                         cx.emit(AppEvent::NewProjectFromMidi(path));
                     }
                 }
@@ -1347,9 +1342,10 @@ impl Model for AppState {
             AppEvent::NewProjectFromMidi(path) => {
                 if let Some(c) = self.new_project_choice() {
                     self.close_new_project(true);
+                    // The chosen console, then the file's parts by the import's
+                    // rule (SN3: `new_from_midi`; the save question came first).
                     self.start_new_project(c);
-                    // Today's import, under the chosen console (SN3 replaces its voice rule).
-                    self.import_midi_as(path, true);
+                    self.new_from_midi(path);
                 }
             }
             AppEvent::NewProjectExample => {
@@ -4091,50 +4087,6 @@ impl AppState {
             e if file::is_project_extension(e) => self.open_project_file(path),
             _ => self.set_status(format!("Drop a .mid, .wav or .{} file.", file::EXTENSION)),
         }
-    }
-
-    /// The import; `by_role`: the tracks take the colours of the parts
-    /// their voices start with (Start from a MIDI file on the new-project
-    /// screen, one colour set: d-2026-12-08-2).
-    fn import_midi_as(&mut self, path: &std::path::Path, by_role: bool) {
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(e) => return self.set_status(format!("Can't open {}: {e}", shown::file_name(path))),
-        };
-        let song = match midi::parse(&bytes) {
-            Ok(s) => s,
-            Err(e) => return self.set_status(e),
-        };
-        let profile = self.s.target.get_untracked();
-        let vrc6 = profile == Target::FamicomVrc6;
-        let imp = midi::arrange(&song, vrc6);
-        let mut p = self.project();
-        let mut instruments = p.arrangement.instruments.clone();
-        p.arrangement = imp.arrangement;
-        // Keep the band when it has a track for every lane; drop clip-only
-        // instruments the old clips used.
-        if instruments.lanes.len() == p.arrangement.lanes.len() {
-            instruments.prune(&p.arrangement.clips);
-            p.arrangement.instruments = instruments;
-        }
-        // Batch 4a: the parts land on the eight channel lanes; under the
-        // current profile they are locked tracks, or studio tracks.
-        p.arrangement.fit_to_profile(profile);
-        if by_role {
-            new_project::colour_by_voice(&mut p.arrangement);
-        }
-        if let Some(bpm) = imp.bpm {
-            p.bpm = bpm.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
-        }
-        p.loop_end_ticks = imp.loop_end;
-        p.mute = tracks::TrackSet::default();
-        p.solo = tracks::TrackSet::default();
-        self.load_project(p);
-        self.s.file_path.set(String::new());
-        // A new song nobody has saved yet.
-        self.mark_unsaved();
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        self.set_status_for(format!("Imported {name}: {}", imp.report), REPORT_SECS);
     }
 
     /// Asks where to save (the base name of every file), then renders on a
