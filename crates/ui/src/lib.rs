@@ -26,6 +26,7 @@ pub mod menus;
 pub mod midi;
 pub mod midi_tracks;
 pub mod midi_drop;
+pub mod midi_export;
 pub mod voices;
 pub mod instruments;
 pub mod user_presets;
