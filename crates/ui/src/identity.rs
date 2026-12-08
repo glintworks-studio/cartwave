@@ -2,10 +2,12 @@
 
 /// The app's name, as the window title, menus and About show it.
 pub const APP_NAME: &str = "Cartwave";
-/// The company: author and organisation.
-pub const COMPANY: &str = "Glintworks";
-/// The company's website (every product page lives under it).
-pub const WEBSITE: &str = "glintworks.studio";
+/// The author and publisher: the name About, the installers and the
+/// copyright lines show (the owner's decision, 2026-12-07).
+pub const AUTHOR: &str = "Jeffrey Scott Frederick";
+/// The copyright line: About shows it, and the macOS bundle's copyright
+/// (`crates/app/Cargo.toml`) is the same text.
+pub const COPYRIGHT: &str = "© 2026 Jeffrey Scott Frederick";
 /// The Windows app id (AppUserModelID: taskbar grouping, pinning) and, for a
 /// later macOS bundle, its `CFBundleIdentifier`.
 pub const APP_ID: &str = "studio.glintworks.cartwave";
@@ -30,6 +32,7 @@ mod tests {
     fn identifiers() {
         assert_eq!(super::APP_ID, "studio.glintworks.cartwave");
         assert_eq!(super::APP_NAME, "Cartwave");
-        assert_eq!(super::COMPANY, "Glintworks");
+        assert_eq!(super::AUTHOR, "Jeffrey Scott Frederick");
+        assert!(super::COPYRIGHT.ends_with(super::AUTHOR));
     }
 }

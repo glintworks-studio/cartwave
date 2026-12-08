@@ -506,12 +506,25 @@ pub const CREDITS: &[&str] = &[
     "\"2A03\", \"VRC6\", \"NES\" and \"Famicom\" name the hardware this app emulates.",
 ];
 
+/// The About panel's text, top to bottom: the title, the copyright line
+/// (the author's name), then the credits.
+pub fn about_lines() -> Vec<String> {
+    use crate::identity::{APP_NAME, COPYRIGHT};
+    let mut lines = vec![
+        format!("{APP_NAME} {}  ·  build {}", env!("CARGO_PKG_VERSION"), env!("CARTWAVE_COMMIT")),
+        COPYRIGHT.to_string(),
+    ];
+    lines.extend(CREDITS.iter().map(|l| l.to_string()));
+    lines
+}
+
 fn about(cx: &mut Context) {
-    use crate::identity::{APP_NAME, COMPANY, WEBSITE};
-    Label::new(cx, format!("{APP_NAME} {}  ·  build {}", env!("CARGO_PKG_VERSION"), env!("CARTWAVE_COMMIT"))).class("modal-title");
-    note(cx, format!("Made by {COMPANY}  ·  {WEBSITE}"));
-    for line in CREDITS {
-        note(cx, *line);
+    let mut lines = about_lines().into_iter();
+    if let Some(title) = lines.next() {
+        Label::new(cx, title).class("modal-title");
+    }
+    for line in lines {
+        note(cx, line);
     }
 }
 
