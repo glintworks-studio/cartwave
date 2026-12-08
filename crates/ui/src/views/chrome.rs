@@ -425,9 +425,10 @@ impl View for SpectrumBox {
         };
         let peak = gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA));
         let mut line = vg::PathBuilder::new();
-        // A narrow well shows fewer bars, each the tallest of its bands.
+        // A narrow well shows fewer bars, each the tallest of its bands; a
+        // wide one (row 2, SN1) more, the bands drawn as a curve.
         let n_bars = super::barfit::bars(r.width() / s + 0.5);
-        let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| v[super::barfit::bands(k, n_bars)].iter().copied().fold(0.0, f32::max);
+        let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| super::barfit::level(v, k, n_bars);
         for k in 0..n_bars {
             let x = x_of(k);
             let h = (tallest(&st.bars, k) * full).round();

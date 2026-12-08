@@ -76,7 +76,7 @@ pub const EXPORT_REGIONS: [&str; 10] = [
 
 /// The named views whose rectangles the snapshot lists (their `element`
 /// names); the hovered and focused element are found among them.
-pub const REGIONS: [&str; 24] = [
+pub const REGIONS: [&str; 25] = [
     "arrangement",
     "fader",
     "pan",
@@ -101,6 +101,7 @@ pub const REGIONS: [&str; 24] = [
     "header-edge",
     "spectrum-box",
     "cpu-mem",
+    "side-switch",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -139,6 +140,10 @@ pub struct Snapshot {
     /// The top bar's CPU / MEMORY read-out as drawn: [label, value] per row
     /// ("–" for no value), shown or not (`regions` has "cpu-mem" when shown).
     pub cpu_mem: Vec<[String; 2]>,
+    /// The Studio | NES switch's lit side ("studio" or "nes"; SN1), and the
+    /// console segment's word ("" in a "Just music" project: no switch).
+    pub side: String,
+    pub side_word: String,
     /// The lanes' pane height while the piano roll is open (logical px).
     pub piano_pane_h: f32,
     /// Rectangles of the named views (physical px: x, y, w, h); views not

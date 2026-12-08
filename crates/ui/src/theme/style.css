@@ -51,6 +51,21 @@ label {
     shadow: 0px 1px 0px 0px #323232 inset, 0px -1px 0px 0px #1A1A1A inset;
 }
 
+/* The top bar's second row (Studio | NES spec §2, SN1): the spectrum, 12 px,
+   the switch, 40 px tall at the row's top (no gap under row 1), 8 px under
+   them, one hairline (#1A1A1A) at the bottom (the mockup's kit.css .top2). */
+.topbar-row2 {
+    height: 48px;
+    layout-type: row;
+    alignment: center;
+    gap: 12px;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-bottom: 8px;
+    background-color: #0A0A0A;
+    shadow: 0px -1px 0px 0px #1A1A1A inset;
+}
+
 .bar-group {
     width: auto;
     height: auto;

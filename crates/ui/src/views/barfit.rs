@@ -2,11 +2,12 @@
 //! is the owner's (2026-12-02): the right-hand utilities collapse first, then
 //! labels shorten; the transport never hides. The read-outs are the
 //! utilities (Live 12 manual, ch. 38, 38.1.1: the CPU meter is one the user
-//! may switch off): the spectrum loses bars, then CPU / MEMORY goes, then the
-//! spectrum goes. The keys, the display and TAP keep one size, and the
-//! window's minimum is where the utilities have all gone, so no label ever
-//! has to shorten. The manual gives no order for a narrow window. The export
-//! key (SN7) is not a utility: it stays until the read-outs have all gone.
+//! may switch off). Since the Studio | NES switch (spec §2, SN1) the
+//! spectrum has the second row to itself (beside the switch), so row 1's only
+//! read-out is CPU / MEMORY. The keys, the display and TAP keep one size, and
+//! the window's minimum is where the right group has all gone, so no label
+//! ever has to shorten. The manual gives no order for a narrow window. The
+//! export key (SN7) is not a utility: it stays until CPU / MEMORY has gone.
 
 use super::topbar::CPU_MEM_W;
 use crate::theme::tokens::*;
@@ -25,14 +26,12 @@ pub const STEP: f32 = 8.0;
 pub const SPECTRUM_PAD_X: f32 = 12.0;
 pub const SPECTRUM_BAR_W: f32 = 4.0;
 pub const SPECTRUM_BARS: usize = 24;
-/// The narrowest spectrum beside CPU / MEMORY (12 bars), and alone (4 bars).
-const SPECTRUM_BESIDE: f32 = 120.0;
-const SPECTRUM_ALONE: f32 = 56.0;
 
 /// What the bar's right group shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BarFit {
-    /// The spectrum well's width (0: hidden).
+    /// Row 2's spectrum well's width beside the switch (SN1; without a
+    /// switch it takes the whole row: `row2_spectrum`).
     pub spectrum: f32,
     pub cpu_mem: bool,
 }
@@ -60,24 +59,25 @@ pub fn fixed_w(auto_keys: bool) -> f32 {
     2.0 * PAD + keys_w(auto_keys) + GAP + DISPLAY_W + GAP + KEY_TAP + GAP
 }
 
-/// The widest read-outs a window `w` logical px wide has room for, with
-/// `GAP` between the bar's groups.
+/// What row 1's right group shows in a window `w` logical px wide, and row
+/// 2's spectrum. The export key (SN7) comes first; CPU / MEMORY is shown
+/// while the room after the key and its gap holds it (from 1306 px with the
+/// automation keys). Since SN1 the spectrum is in row 2, from the left
+/// padding to 12 px before the switch.
 pub fn fit(w: f32, auto_keys: bool) -> BarFit {
-    // The export key (SN7) comes first: the read-outs share what is left
-    // after it and its gap.
     let room = w.floor() - fixed_w(auto_keys) - if export_key(w, auto_keys) { KEY_BIG + GAP } else { 0.0 };
-    let spectrum = |room: f32| SPECTRUM_W - ((SPECTRUM_W - room).max(0.0) / STEP).ceil() * STEP;
-    let beside = spectrum(room - GAP - CPU_MEM_W);
-    if beside >= SPECTRUM_BESIDE {
-        return BarFit { spectrum: beside, cpu_mem: true };
-    }
-    let alone = spectrum(room);
-    BarFit { spectrum: if alone >= SPECTRUM_ALONE { alone } else { 0.0 }, cpu_mem: false }
+    BarFit { spectrum: row2_spectrum(w, true), cpu_mem: room >= CPU_MEM_W }
+}
+
+/// Row 2's spectrum well (SN1): the row's width less its 16 px sides, and
+/// the switch with 12 px before it when the project has one.
+pub fn row2_spectrum(w: f32, switch: bool) -> f32 {
+    w.floor() - 2.0 * PAD - if switch { GAP + SWITCH_W } else { 0.0 }
 }
 
 /// The export key (Studio | NES spec §6.1, SN7): 40 px, 12 px after CPU /
 /// MEMORY, the last thing in the bar. It is not a read-out: it keeps its
-/// place while the spectrum and CPU / MEMORY give way, and goes only below
+/// place while CPU / MEMORY gives way, and goes only below
 /// the room for itself (under 1182 px with the automation keys), where
 /// Ctrl/Cmd+Shift+R and File ▸ Export… still open the dialog. The window's
 /// minimum stays the fixed controls' (UX.md TB8, PL-05).
@@ -85,13 +85,27 @@ pub fn export_key(w: f32, auto_keys: bool) -> bool {
     w.floor() - fixed_w(auto_keys) >= KEY_BIG
 }
 
-/// The bars a well `w` logical px wide shows: all 24 at its full width.
+/// The bars a well `w` logical px wide shows: all 24 at 216 px; a wider
+/// well (row 2, SN1) shows more, one bar every 8 px.
 pub fn bars(w: f32) -> usize {
-    (((w - 2.0 * SPECTRUM_PAD_X + STEP - SPECTRUM_BAR_W) / STEP).floor().max(1.0) as usize).min(SPECTRUM_BARS)
+    ((w - 2.0 * SPECTRUM_PAD_X + STEP - SPECTRUM_BAR_W) / STEP).floor().max(1.0) as usize
 }
 
 /// The bands bar `k` of `n` shows the loudest of: between them the bars show
 /// every band once (with all 24, its own).
 pub fn bands(k: usize, n: usize) -> std::ops::Range<usize> {
     k * SPECTRUM_BARS / n..(k + 1) * SPECTRUM_BARS / n
+}
+
+/// Bar `k` of `n`'s level from the 24 bands `v`: with 24 bars or fewer the
+/// loudest of its bands; with more (a wide well) the bands drawn as a curve
+/// across the well, each bar the level between its two nearest bands.
+pub fn level(v: &[f32; SPECTRUM_BARS], k: usize, n: usize) -> f32 {
+    if n <= SPECTRUM_BARS {
+        return v[bands(k, n)].iter().copied().fold(0.0, f32::max);
+    }
+    let x = k as f32 * (SPECTRUM_BARS - 1) as f32 / (n - 1) as f32;
+    let i = (x.floor() as usize).min(SPECTRUM_BARS - 2);
+    let t = x - i as f32;
+    v[i] + (v[i + 1] - v[i]) * t
 }

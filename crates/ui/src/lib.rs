@@ -48,6 +48,7 @@ pub mod render;
 mod saved;
 pub mod snap;
 pub mod shortcuts;
+pub mod side;
 pub mod shown;
 pub mod simplify;
 pub mod songs;
@@ -168,6 +169,8 @@ pub struct Signals {
     /// Shown in the transport bar when the audio device has a problem.
     pub audio_msg: Signal<String>,
     pub target: Signal<Target>,
+    /// The Studio | NES switch's side (spec §2, SN1): what the editor plays.
+    pub side: Signal<parts::Side>,
     /// The checker's report on the project (phase A spec §3; T45): the
     /// marks on the track headers and the report panel. Recomputed when
     /// what it reads changes (`sync_checker`).
@@ -567,6 +570,8 @@ pub enum AppEvent {
     /// view has put up its own already (vizia sends the new view's move
     /// before the old view's leave).
     HoverHelpEnd(String),
+    /// The Studio | NES switch (spec §2, SN1): play this side.
+    SetSide(parts::Side),
     /// The status bar's warning icon was clicked (window logical x, y).
     ShowProblems(f32, f32),
     /// The status bar's message was clicked: the whole text.
@@ -887,6 +892,7 @@ impl Model for AppState {
                 self.status_until = Some(Instant::now() + Duration::from_secs(REPORT_SECS));
                 self.open_context_menu(edit::MenuSite::Message, *x, *y)
             }
+            AppEvent::SetSide(side) => self.set_side(*side),
             AppEvent::HoverHelpEnd(t) => {
                 if self.s.hover_help.with_untracked(|h| h == t) {
                     if dev::enabled() {
@@ -1865,11 +1871,11 @@ impl AppState {
             // The rack's controls are in track order, so a cursor finds each
             // studio track's in step; the search is only the fallback.
             // `studio_note_ons` is indexed like `rack_ctls`.
+            let target = self.heard_target();
             let (levels, fire) = (&mut self.tick_levels, &mut self.tick_fire);
             levels.clear();
             fire.clear();
             let (ctls, seen_ons) = (&self.rack_ctls, &self.studio_note_ons);
-            let target = self.s.target.get_untracked();
             self.s.arrangement.with_untracked(|a| {
                 let mut cursor = 0;
                 for l in &a.lanes {
@@ -2224,11 +2230,36 @@ impl AppState {
         self.set_status(format!("Layout: {}", l.name));
     }
 
+    /// What the engine plays: the project's console on the NES side, none
+    /// on the Studio side (`side::heard`). The checker, the save and the
+    /// exports keep the project's target.
+    fn heard_target(&self) -> Target {
+        side::heard(self.s.target.get_untracked(), self.side)
+    }
+
+    /// The Studio | NES switch (spec §2, SN1): one click flips what is
+    /// heard. Not an edit (no undo step, nothing unsaved): the side is saved
+    /// with the project's next save, like the view. The engine follows on the
+    /// next tick: the heard target is in the content key, so the song and the
+    /// rack are rebuilt on the UI thread and handed over as for any edit (the
+    /// audio thread swaps them without allocating).
+    fn set_side(&mut self, to: parts::Side) {
+        if to == self.side || !side::shown(self.s.target.get_untracked()) {
+            return;
+        }
+        self.side = to;
+        self.s.side.set(to);
+        self.send(Command::Vrc6(self.heard_target().vrc6()));
+        if dev::enabled() {
+            eprintln!("dev: side {}", to.key());
+        }
+    }
+
     fn set_target(&mut self, chip: Target) {
         // Tracks on channels the new target lacks play as studio tracks
         // (C-01): the engine follows on the next tick (the content key).
         self.s.target.set(chip);
-        let on = chip.vrc6();
+        let on = self.heard_target().vrc6();
         self.send(Command::Vrc6(on));
         if !self.filter_manual {
             self.filter = tracks::default_filter(chip);
@@ -2269,7 +2300,7 @@ impl AppState {
     /// the newest inputs win. Pump tick.
     fn sync_live_console(&mut self) {
         let Some(rate) = self.engine.as_ref().map(|e| e.sample_rate()) else { return };
-        let chip = self.s.target.get_untracked();
+        let chip = self.heard_target();
         let (heard, mute, params) = self.s.arrangement.with_untracked(|a| {
             let heard = self.s.mute.with_untracked(|m| self.s.solo.with_untracked(|so| tracks::audible(a, m, so)));
             (heard.clone(), tracks::console_mute(a, chip, &heard), a.console_params(chip))
@@ -2290,7 +2321,8 @@ impl AppState {
         if self.live_built == Some(want) || self.song_version == 0 {
             return;
         }
-        let project = self.project();
+        // The Studio side has no console (`side::heard`): no live console.
+        let project = Project { target: chip, ..self.project() };
         let v = self.song_version;
         let job = std::thread::Builder::new().name("live-console".into()).spawn(move || {
             let snap = project.arrangement.song_snapshot(project.target, v);
@@ -2459,7 +2491,7 @@ impl AppState {
     /// Sends the track volumes to the engine when they changed (a fader
     /// drag, a typed value, undo, a project load).
     fn sync_gains(&mut self) {
-        let g = self.s.arrangement.with_untracked(|a| a.gains(self.s.target.get_untracked()));
+        let g = self.s.arrangement.with_untracked(|a| a.gains(self.heard_target()));
         if g != self.sent_gains {
             self.sent_gains = g;
             self.send(Command::LaneGains(g));
@@ -2537,7 +2569,7 @@ impl AppState {
     fn sync_tracks(&mut self) {
         let (heard, mute, params) = self.s.arrangement.with_untracked(|a| {
             let heard = self.s.mute.with_untracked(|m| self.s.solo.with_untracked(|so| tracks::audible(a, m, so)));
-            let t = self.s.target.get_untracked();
+            let t = self.heard_target();
             let mute = tracks::console_mute(a, t, &heard);
             (heard, mute, a.console_params(t))
         });
@@ -2561,7 +2593,7 @@ impl AppState {
         // content key) and the shape then differs.
         let key = match self.pump_key {
             Some(k) => k,
-            None => self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked())),
+            None => self.s.arrangement.with_untracked(|a| a.content_key(self.heard_target())),
         };
         // While an edit is in progress (a note or clip drag changes the key
         // every frame) the pools wait for the result: the commit changes the
@@ -2569,7 +2601,7 @@ impl AppState {
         let editing = self.s.arrangement.with_untracked(|a| !a.editing.is_empty() || a.editing_notes.is_some());
         if key != self.rack_key && !editing {
             self.rack_key = key;
-            let shape = self.s.arrangement.with_untracked(|a| a.rack_shape(self.s.target.get_untracked()));
+            let shape = self.s.arrangement.with_untracked(|a| a.rack_shape(self.heard_target()));
             if shape != self.rack_shape {
                 let rack = self.s.arrangement.with_untracked(|a| tracks::build_rack(&shape, &mut self.rack_ctls, a, &heard));
                 self.rack_shape = shape;
@@ -2626,7 +2658,7 @@ impl AppState {
         self.s.dial_state.set_if_changed(st);
         self.sync_gains();
         self.sync_checker();
-        self.pump_key = Some(self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked())));
+        self.pump_key = Some(self.s.arrangement.with_untracked(|a| a.content_key(self.heard_target())));
         self.sync_tracks();
         let mut key = self.pump_key.take().unwrap_or_default();
         // Test B: scripted edits through the same model operations.
@@ -2658,7 +2690,7 @@ impl AppState {
         }
         if self.tests.auto_edit {
             // The scripted edit may have changed the song since the key.
-            key = self.s.arrangement.with_untracked(|a| a.content_key(self.s.target.get_untracked()));
+            key = self.s.arrangement.with_untracked(|a| a.content_key(self.heard_target()));
         }
         // Listen to my original (SN5): plays the part as written until the
         // transport stops; the song itself never changes.
@@ -2669,13 +2701,14 @@ impl AppState {
         if let Some(l) = listen_lane {
             key = key.rotate_left(17) ^ (0x9e37_79b9_7f4a_7c15 ^ l as u64);
         }
+        let heard = self.heard_target();
         let Some(e) = self.engine.as_mut() else { return };
         e.collect_garbage();
         if key != self.song_key {
             self.song_key = key;
             self.song_version += 1;
             let v = self.song_version;
-            let t = self.s.target.get_untracked();
+            let t = heard;
             let snap = self.s.arrangement.with_untracked(|a| match listen_lane.and_then(|l| parts::with_original(a, l)) {
                 Some(b) => b.song_snapshot(t, v),
                 None => a.song_snapshot(t, v),
@@ -3036,6 +3069,7 @@ pub fn build_ui(cx: &mut Context) {
         audio: Signal::new(AudioStats::default()),
         audio_msg: Signal::new(String::new()),
         target: Signal::new(chip),
+        side: Signal::new(parts::Side::default()),
         checked: Signal::new(std::sync::Arc::new(checker::adapter::Checked::default())),
         stats: Signal::new(FrameStats::default()),
         frame: Signal::new(0),
@@ -3392,7 +3426,7 @@ impl AppState {
         if let Some(g) = self.tests.gain {
             self.send(Command::Gain(g));
         }
-        let vrc6 = self.s.target.get_untracked() == Target::FamicomVrc6;
+        let vrc6 = self.heard_target() == Target::FamicomVrc6;
         self.send(Command::Vrc6(vrc6));
         self.send_all_params();
         if self.tests.pilot || self.tests.avsync || self.tests.matching {
@@ -3459,7 +3493,7 @@ pub const MIN_WINDOW_SIZE: (u32, u32) = (
 /// 2 §6, §7), as shown now, and the in-window menu bar (Linux).
 pub fn chrome_bands(s: &Signals) -> f32 {
     let st = s.settings.with_untracked(|st| st.show_overview);
-    menubar::height() + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
+    menubar::height() + theme::tokens::TOPBAR_ROW2_H + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
 }
 
 /// The status bar is shown unless the dev hook `CARTWAVE_HIDE_STATUS=1`
@@ -3571,7 +3605,6 @@ fn notice(cx: &mut Context, s: Signals) {
 /// the display and TAP in the middle, the spectrum and CPU / MEM on the
 /// right, the three groups spaced between.
 fn top_bar(cx: &mut Context, s: Signals) {
-    use theme::tokens::WELL_H;
     HStack::new(cx, |cx| {
         HStack::new(cx, |cx| {
             HStack::new(cx, |cx| {
@@ -3611,11 +3644,6 @@ fn top_bar(cx: &mut Context, s: Signals) {
         .class("bar-group");
         Element::new(cx).class("bar-spacer");
         HStack::new(cx, |cx| {
-            SpectrumBox::new(cx, s)
-                .width(s.bar_fit.map(|f| Pixels(f.spectrum)))
-                .display(s.bar_fit.map(|f| if f.spectrum > 0.0 { Display::Flex } else { Display::None }))
-                .height(Pixels(WELL_H))
-                .help(help_words::SPECTRUM);
             CpuMem::new(cx, s)
                 .display(s.bar_fit.map(|f| if f.cpu_mem { Display::Flex } else { Display::None }))
                 .help(help_words::CPU_MEM);
@@ -3627,6 +3655,23 @@ fn top_bar(cx: &mut Context, s: Signals) {
         .class("bar-group");
     })
     .class("topbar");
+    top_bar_row2(cx, s);
+}
+
+/// The top bar's second row (Studio | NES spec §2, SN1), 48 px under the
+/// first: the spectrum across the row (16 px sides), then 12 px, then the
+/// Studio | NES switch at the right end. A "Just music" project has no
+/// switch: the spectrum takes the whole row.
+fn top_bar_row2(cx: &mut Context, s: Signals) {
+    use theme::tokens::SWITCH_H;
+    let shown = Memo::new(move |_| side::shown(s.target.get()));
+    HStack::new(cx, |cx| {
+        SpectrumBox::new(cx, s).width(Stretch(1.0)).height(Pixels(SWITCH_H)).help(help_words::SPECTRUM);
+        views::side_switch::SideSwitch::new(cx, s)
+            .display(shown.map(|on| if *on { Display::Flex } else { Display::None }))
+            .help(side::HELP);
+    })
+    .class("topbar-row2");
 }
 
 
@@ -4057,10 +4102,11 @@ impl AppState {
         self.send(Command::LoopStart(p.loop_start_ticks as f64));
         self.send(Command::LoopEnd(self.engine_loop_end(p.loop_end_ticks as f64)));
         self.s.target.set(p.target);
-        self.send(Command::Vrc6(p.target.vrc6()));
+        self.side = p.side;
+        self.s.side.set(p.side);
+        self.send(Command::Vrc6(side::heard(p.target, p.side).vrc6()));
         self.filter = p.filter;
         self.filter_manual = !p.filter_auto;
-        self.side = p.side;
         // New and Open set it again; a new project is current.
         self.older_format = false;
         self.send(Command::Filter(self.filter));
@@ -4268,7 +4314,9 @@ impl AppState {
         };
         let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let base = path.file_stem().and_then(|n| n.to_str()).unwrap_or("song").to_string();
-        let project = self.project();
+        // The audio file sounds like the side the dialog says (SN1, spec Q7:
+        // "as you hear it now", or Studio / NES from More options).
+        let project = side::audio_export(&self.project(), &dlg);
         let opts = dlg.options();
         let ctl = std::sync::Arc::new(game_export::Control::default());
         let c2 = ctl.clone();
@@ -6204,6 +6252,8 @@ impl AppState {
                     so::ClipPanel { hint: clip_hint(a.first_selected().is_some()), buttons: a.first_selected().is_some(), name }
                 }),
                 cpu_mem: views::topbar::CpuMem::rows(&self.s).into_iter().map(|(l, v)| [l.to_string(), v]).collect(),
+                side: self.side.key().into(),
+                side_word: side::console_word(self.s.target.get_untracked()).into(),
                 piano_pane_h: self.s.piano_pane_h.get_untracked(),
                 regions: rects.iter().map(|(n, r, _)| (*n, *r)).collect(),
             }

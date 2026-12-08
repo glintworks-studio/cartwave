@@ -81,6 +81,13 @@ impl App {
         self.flush();
     }
 
+    /// The project's console (SN1: row 2 shows the switch only with one).
+    fn target(&mut self) -> crate::target::Target {
+        let mut t = None;
+        self.cx.with_current(Entity::root(), |cx| t = Some(cx.data::<AppState>().s.target.get_untracked()));
+        t.unwrap()
+    }
+
     fn send(&mut self, e: AppEvent) {
         self.cx.with_current(Entity::root(), |cx| cx.emit(e));
         self.flush();
@@ -114,8 +121,10 @@ impl App {
             if b.w > 0.0 {
                 // The control bar's band, below the in-window menu bar on Linux
                 // (menubar::height() is 0 on Windows and macOS): as strict as before.
-                let top = crate::menubar::height() * scale;
-                assert!(b.h > 0.0 && b.y >= top && b.y + b.h <= top + 76.0 * scale, "{id} {b:?}");
+                // The spectrum's band is row 2's, the 48 px under row 1 (SN1).
+                let top = crate::menubar::height() * scale + if id == "spectrum" { 76.0 * scale } else { 0.0 };
+                let band = if id == "spectrum" { 48.0 } else { 76.0 };
+                assert!(b.h > 0.0 && b.y >= top && b.y + b.h <= top + band * scale, "{id} {b:?}");
                 out.push((id, b.x / scale, (b.x + b.w) / scale));
             }
         }
@@ -159,7 +168,9 @@ fn layout_in_its_own_process() {
                 };
                 assert!((x1 - x0 - want).abs() <= eps, "{w} at {scale}: {id} is {} px, not {want}", x1 - x0);
             }
-            for p in b.windows(2) {
+            // Row 1's boxes in order (the spectrum has row 2 to itself, SN1).
+            let row1: Vec<_> = b.iter().copied().filter(|x| x.0 != "spectrum").collect();
+            for p in row1.windows(2) {
                 assert!(p[1].1 - p[0].2 >= 8.0 - eps, "{w} at {scale}: {} and {} overlap or touch", p[0].0, p[1].0);
             }
             // 12 px between the groups: keys, display, read-outs. The
@@ -175,24 +186,28 @@ fn layout_in_its_own_process() {
             // What shows matches the fit the model asked for.
             let fit = barfit::fit(w, true);
             assert_eq!(at("cpu-mem").is_some(), fit.cpu_mem, "{w} at {scale}: CPU / MEM");
+            // The spectrum is row 2's at every width (SN1): from the row's
+            // 16 px side, as wide as the row allows (beside the switch when
+            // the project has a console). Row 1's right group is CPU /
+            // MEMORY alone, and the display group keeps its 12 px after TAP.
+            let want = barfit::row2_spectrum(w, crate::side::shown(app.target()));
             match at("spectrum") {
                 Some(sp) => {
-                    assert!((sp.2 - sp.1 - fit.spectrum).abs() <= eps, "{w} at {scale}: spectrum {sp:?}, fit {fit:?}");
-                    let after = sp.1 - tap.2;
-                    assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
+                    assert!((sp.2 - sp.1 - want).abs() <= eps, "{w} at {scale}: spectrum {sp:?}, want {want}");
+                    let after = sp.1 - 16.0;
+                    assert!(after.abs() <= eps, "{w} at {scale}: the spectrum starts {after} px from row 2's side");
                 }
                 None => {
-                    assert_eq!(fit.spectrum, 0.0, "{w} at {scale}: the spectrum is hidden");
-                    // The display group keeps its 12 px on the right too.
-                    let after = w - 16.0 - tap.2;
-                    assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
+                    panic!("{w} at {scale}: the spectrum is hidden; row 2 always shows it");
                 }
             }
+            let after = at("cpu-mem").map_or(w - 16.0, |c| c.1) - tap.2;
+            assert!(after >= barfit::GAP - eps, "{w} at {scale}: {after} px after TAP");
             // At the constant nothing is left over either: with every
             // utility collapsed, the keys, the display and TAP fill it to
             // within the 4 px grid.
             if at_min {
-                assert!(at("spectrum").is_none() && at("cpu-mem").is_none(), "{min} px: a utility is still shown: {b:?}");
+                assert!(at("spectrum").is_some() && at("cpu-mem").is_none(), "{min} px: CPU / MEMORY is still shown, or row 2's spectrum is not: {b:?}");
                 let after = w - 16.0 - tap.2;
                 let slack = before + after - 2.0 * barfit::GAP;
                 assert!(slack < 4.0, "{min} px and the content disagree: {slack} px over");
@@ -229,31 +244,35 @@ fn toggle_in_its_own_process() {
 
 #[test]
 fn the_read_outs_give_way_in_order() {
-    use crate::theme::tokens::SPECTRUM_W;
+    // SN1 (studio-nes.md §2): the spectrum is row 2's, the row's width less
+    // its 16 px sides, 12 px and the 224 px switch; row 1's only read-out is
+    // CPU / MEMORY, after the export key (SN7): see below.
     let f = |w: f32| {
         let f = barfit::fit(w, true);
         (f.spectrum, f.cpu_mem)
     };
-    assert_eq!(f(1920.0), (SPECTRUM_W, true));
-    // SN11: CPU / MEMORY is 112 px (84 with "MEM"), so each step is 28 px wider.
-    // SN7: the export key (40 px and its 12 px gap) comes first, so every
-    // step is 52 px wider than before it (1482 → 1534, 1386 → 1438, 1198 → 1250).
-    assert_eq!(f(1534.0), (SPECTRUM_W, true), "everything, 12 px apart");
-    assert_eq!(f(1533.0), (208.0, true), "a bar at a time");
-    assert_eq!(f(1440.0), (120.0, true), "the start size");
-    assert_eq!(f(1438.0), (120.0, true));
-    assert_eq!(f(1437.0), (SPECTRUM_W, false), "then CPU / MEMORY");
-    assert_eq!(f(1250.0), (56.0, false), "the spectrum's last 4 bars");
-    assert_eq!(f(1249.0), (0.0, false), "then the spectrum");
+    assert_eq!(f(1920.0), (1652.0, true));
+    // SN11: CPU / MEMORY is 112 px (84 with "MEM").
+    // SN7: the export key (40 px and its 12 px gap) comes first, so CPU /
+    // MEMORY needs 52 px more: it shows from 1306 px (1142 + 52 + 112).
+    assert_eq!(f(1534.0), (1266.0, true), "everything, 12 px apart");
+    assert_eq!(f(1533.0), (1265.0, true), "the spectrum follows the window");
+    assert_eq!(f(1440.0), (1172.0, true), "the start size");
+    assert_eq!(f(1438.0), (1170.0, true));
+    assert_eq!(f(1437.0), (1169.0, true));
+    assert_eq!(f(1306.0), (1038.0, true));
+    assert_eq!(f(1305.0), (1037.0, false), "then CPU / MEMORY");
+    assert_eq!(f(1250.0), (982.0, false), "the spectrum stays in row 2");
+    assert_eq!(f(1249.0), (981.0, false));
     // The owner's measuring widths (2026-12-02).
-    assert_eq!(f(1680.0), (SPECTRUM_W, true));
-    assert_eq!(f(1430.0), (SPECTRUM_W, false));
-    assert_eq!(f(1280.0), (80.0, false));
-    assert_eq!(f(TOPBAR_MIN_W as f32), (0.0, false));
-    // Without the automation keys (a dev hook) the old minimum shows CPU /
-    // MEMORY and all but 10 bars; everything from 1376 px.
-    assert_eq!(barfit::fit(1296.0, false), barfit::BarFit { spectrum: 136.0, cpu_mem: true });
-    assert_eq!(barfit::fit(1376.0, false), barfit::BarFit { spectrum: SPECTRUM_W, cpu_mem: true });
+    assert_eq!(f(1680.0), (1412.0, true));
+    assert_eq!(f(1430.0), (1162.0, true));
+    assert_eq!(f(1280.0), (1012.0, false));
+    assert_eq!(f(TOPBAR_MIN_W as f32), (876.0, false));
+    // Without the automation keys (a dev hook) the fixed controls are 981
+    // px, so with the key CPU / MEMORY shows from 1145 px.
+    assert_eq!(barfit::fit(1296.0, false), barfit::BarFit { spectrum: 1028.0, cpu_mem: true });
+    assert_eq!(barfit::fit(1376.0, false), barfit::BarFit { spectrum: 1108.0, cpu_mem: true });
     // The whole mix is in a narrow spectrum: every band, in order, once.
     for w in [216.0, 200.0, 152.0, 120.0, 56.0] {
         let n = barfit::bars(w);
@@ -273,12 +292,13 @@ fn the_read_outs_give_way_in_order() {
 /// have all collapsed, and no label ever needs to shorten.
 #[test]
 fn the_utilities_collapse_first_and_nothing_else_gives_way() {
+    // Row 1's utilities: CPU / MEMORY alone since the spectrum moved to row 2
+    // (SN1), which never takes room from the transport.
     let utilities = |w: f32| {
         let f = barfit::fit(w, true);
-        f.spectrum + if f.cpu_mem { barfit::GAP + crate::views::topbar::CPU_MEM_W } else { 0.0 }
+        if f.cpu_mem { barfit::GAP + crate::views::topbar::CPU_MEM_W } else { 0.0 }
     };
-    // Narrowing never widens the utilities (the spectrum can widen again
-    // once CPU / MEM has gone, but together they only shrink).
+    // Narrowing never widens the utilities.
     let mut last = utilities(1920.0);
     for w in (TOPBAR_MIN_W..=1920).rev() {
         let u = utilities(w as f32);

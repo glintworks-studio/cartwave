@@ -191,7 +191,8 @@ pub fn arrangement(c: Choice) -> Arrangement {
 /// output filter), the defaults of every new project.
 pub fn project(c: Choice) -> Project {
     let target = c.target();
-    Project { arrangement: arrangement(c), target, filter: crate::tracks::default_filter(target), filter_auto: true, ..Project::new_empty() }
+    // A new project opens on the Studio side (spec §2, SN1).
+    Project { arrangement: arrangement(c), target, filter: crate::tracks::default_filter(target), filter_auto: true, side: crate::parts::Side::Studio, ..Project::new_empty() }
 }
 
 /// The example song: the demo song the app starts with, on its console.

@@ -232,11 +232,13 @@ fn the_export_key_comes_before_the_read_outs_and_keeps_the_minimum() {
     assert!(barfit::export_key(fixed + 40.0, true));
     assert!(!barfit::export_key(fixed + 39.0, true));
     // Its 40 px and 12 px gap come off the read-outs: the start size keeps CPU / MEMORY.
+    // SN1: the spectrum is row 2's (1172 px at 1440 beside the switch), so row
+    // 1's right group is CPU / MEMORY, 12 px, the key.
     assert!(barfit::export_key(1440.0, true));
-    assert_eq!(barfit::fit(1440.0, true), barfit::BarFit { spectrum: 120.0, cpu_mem: true });
+    assert_eq!(barfit::fit(1440.0, true), barfit::BarFit { spectrum: 1172.0, cpu_mem: true });
     let used = |w: f32| {
         let f = barfit::fit(w, true);
-        f.spectrum + if f.cpu_mem { barfit::GAP + crate::views::topbar::CPU_MEM_W } else { 0.0 } + if f.spectrum > 0.0 || f.cpu_mem { barfit::GAP } else { 0.0 } + 40.0
+        (if f.cpu_mem { crate::views::topbar::CPU_MEM_W + barfit::GAP } else { 0.0 }) + 40.0
     };
     for w in (1182..=1920).map(|w| w as f32) {
         assert!(used(w) <= w - fixed + 0.01, "{w} px: the right group needs {} of {}", used(w), w - fixed);

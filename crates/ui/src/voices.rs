@@ -383,6 +383,8 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
     let mut p = crate::file::Project::new_empty();
     p.target = assign.console;
     p.filter = crate::tracks::default_filter(assign.console);
+    // A new project opens on the Studio side (spec §2, SN1).
+    p.side = crate::parts::Side::Studio;
     // No tracks but the file's.
     p.arrangement.lanes.clear();
     p.arrangement.instruments.lanes.clear();

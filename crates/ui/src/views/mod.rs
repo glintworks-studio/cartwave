@@ -25,6 +25,7 @@ pub mod piano_roll;
 pub mod picker;
 pub mod rename;
 pub mod row_edge;
+pub mod side_switch;
 pub mod report;
 pub mod restore;
 pub mod voice_table;

@@ -206,6 +206,21 @@ pub const SP_5: f32 = 24.0;
 
 // Shell metrics (logical px)
 pub const TOPBAR_HEIGHT: f32 = 76.0;
+/// The top bar's second row (Studio | NES spec §2, SN1): the spectrum, then
+/// the switch; attached under the first row, one hairline (`LINE`) under it.
+pub const TOPBAR_ROW2_H: f32 = 48.0;
+/// The Studio | NES switch: a well 224 × 40, two segments 108 × 32 (radius
+/// 4) inside a 4 px inset; the lit segment's lime fill (top → bottom) and ink.
+pub const SWITCH_W: f32 = 224.0;
+pub const SWITCH_H: f32 = 40.0;
+pub const SWITCH_SEG_W: f32 = 108.0;
+pub const SWITCH_SEG_H: f32 = 32.0;
+pub const SWITCH_INSET: f32 = 4.0;
+pub const SWITCH_SEG_RADIUS: f32 = 4.0;
+pub const SWITCH_WELL: Rgba = Rgba::hex(0x0C0C0C);
+pub const SWITCH_LIT_TOP: Rgba = Rgba::hex(0xD6E464);
+pub const SWITCH_LIT_BOTTOM: Rgba = Rgba::hex(0xB9C845);
+pub const SWITCH_LIT_INK: Rgba = Rgba::hex(0x141414);
 /// The display well and the spectrum well.
 pub const DISPLAY_W: f32 = 560.0;
 pub const WELL_H: f32 = 56.0;
