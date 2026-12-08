@@ -2,8 +2,8 @@
 //! in the new-project screen's list is the colour its track and its clips
 //! get in the created project, for each choice, and the set is the spec's
 //! (§1's table; Harmony and Pad, left open there, are palette colours). Also
-//! Start from a MIDI file: the imported tracks take their voices' part
-//! colours. The whole app runs without a window, as in `new_project.rs`.
+//! Start from a MIDI file: the imported tracks take their parts' role
+//! colours (the import's rule, SN3). The whole app runs without a window, as in `new_project.rs`.
 
 mod common;
 
@@ -161,11 +161,15 @@ fn start_from_a_midi_file_colours_each_track_as_its_voice_s_part() {
         app.send(AppEvent::Run(Action::New));
         app.send(AppEvent::NewProjectFromMidi(path.clone()));
         let song = app.tracks_and_clips();
-        assert_eq!(song.len(), 8, "{c:?}: today's import, a track per voice");
-        let voices = np::parts(Choice::NesExtra);
+        // The import's rule (SN3, d-2026-12-08-3): a track per part of the
+        // file, the higher part the Melody, the lower the Bass.
+        let roles: Vec<Option<Role>> = app.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.role).collect());
+        assert_eq!(song.len(), 2, "{c:?}: a track per part of the file");
+        assert_eq!(roles, [Some(Role::Melody), Some(Role::Bass)], "{c:?}: the parts' roles");
         assert!(song.iter().map(|t| t.2.len()).sum::<usize>() >= 2, "{c:?}: the lead and the bass arrive");
-        for ((name, track, clips), p) in song.iter().zip(&voices) {
-            assert_eq!(*track, spec(p.role), "{c:?} {name}: the colour of {}, the part its voice starts with", p.role.name());
+        for ((name, track, clips), role) in song.iter().zip(roles.iter().flatten()) {
+            assert_eq!(*track, spec(*role), "{c:?} {name}: the colour of {}, its part's role", role.name());
+            assert_eq!(*track, rgb_hex(role.colour().unwrap()), "{c:?} {name}: Role::colour()");
             assert!(clips.iter().all(|k| k == track), "{c:?} {name}: its clips show its colour");
         }
     }
