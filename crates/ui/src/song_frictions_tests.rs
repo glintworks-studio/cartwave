@@ -32,3 +32,74 @@ fn a_new_clip_is_named_after_its_part() {
     let id = a.add_clip(melody, 16 * TICKS_PER_BAR, TICKS_PER_BAR);
     assert_eq!(a.clip(id).unwrap().name, a.lanes[melody].short);
 }
+
+// F18
+use crate::notes::{self, duplicate_len, duplicate_right, Note, RowKind};
+
+/// Step 3.4's bar: kick on 1 and 3, snare on 2 and 4, hats on the eighths,
+/// each a sixteenth long as Draw Mode writes them on the 1/16 grid: the last
+/// hat ends at tick 3600, a sixteenth before bar 2.
+fn beat() -> Vec<Note> {
+    let mut v = Vec::new();
+    let mut next = 1;
+    for b in [0, 2] {
+        notes::add(&mut v, &mut next, b * PPQ, SIXTEENTH, 36);
+    }
+    for b in [1, 3] {
+        notes::add(&mut v, &mut next, b * PPQ, SIXTEENTH, 38);
+    }
+    for e in 0..8 {
+        notes::add(&mut v, &mut next, e * PPQ / 2, SIXTEENTH, 42);
+    }
+    v
+}
+
+#[test]
+fn ctrl_d_on_a_bar_of_drums_lands_on_the_next_bar() {
+    let _poly = notes::rule_scope(true);
+    let kind = RowKind::for_lane(3);
+    let mut v = beat();
+    assert_eq!(v.iter().map(|n| n.end()).max(), Some(TICKS_PER_BAR - SIXTEENTH), "the bar's last hit ends a sixteenth early");
+    let mut next = v.len() as u32 + 1;
+    let mut sel: Vec<u32> = v.iter().map(|n| n.id).collect();
+    // Ctrl+A, then Ctrl+D three times (step 3.4): each copy a bar later.
+    for bar in 1..4u32 {
+        sel = duplicate_right(&mut v, &mut next, &sel, kind);
+        let first = v.iter().filter(|n| sel.contains(&n.id)).map(|n| n.start).min();
+        assert_eq!(first, Some(bar * TICKS_PER_BAR), "copy {bar} starts on bar {}", bar + 1);
+    }
+    assert_eq!(v.len(), 48, "12 hits a bar over 4 bars");
+    for b in 0..4 {
+        let in_bar = v.iter().filter(|n| n.start / TICKS_PER_BAR == b).count();
+        assert_eq!(in_bar, 12, "bar {}", b + 1);
+    }
+}
+
+#[test]
+fn the_duplicated_range_is_a_musical_length() {
+    // A sixteenth, an eighth, a beat, half a bar, a bar, then whole bars.
+    assert_eq!(duplicate_len(1), SIXTEENTH);
+    assert_eq!(duplicate_len(SIXTEENTH), SIXTEENTH);
+    assert_eq!(duplicate_len(PPQ / 2), PPQ / 2, "two sixteenths repeat after themselves");
+    assert_eq!(duplicate_len(3 * SIXTEENTH), PPQ);
+    assert_eq!(duplicate_len(PPQ + 1), 2 * PPQ);
+    assert_eq!(duplicate_len(TICKS_PER_BAR - SIXTEENTH), TICKS_PER_BAR);
+    assert_eq!(duplicate_len(TICKS_PER_BAR), TICKS_PER_BAR);
+    assert_eq!(duplicate_len(TICKS_PER_BAR + 1), 2 * TICKS_PER_BAR);
+    assert_eq!(duplicate_len(3 * TICKS_PER_BAR - PPQ), 3 * TICKS_PER_BAR, "three bars stay three bars");
+}
+
+#[test]
+fn ctrl_d_on_a_melody_bar_ending_mid_beat_lands_on_the_next_bar() {
+    // Bar 2 of a melody: quarter notes, the last one an eighth long.
+    let kind = RowKind::for_lane(0);
+    let mut v = Vec::new();
+    let mut next = 1;
+    for (i, len) in [PPQ, PPQ, PPQ, PPQ / 2].into_iter().enumerate() {
+        notes::add(&mut v, &mut next, TICKS_PER_BAR + i as u32 * PPQ, len, 60 + i as u8);
+    }
+    let ids: Vec<u32> = v.iter().map(|n| n.id).collect();
+    let new = duplicate_right(&mut v, &mut next, &ids, kind);
+    let first = v.iter().filter(|n| new.contains(&n.id)).map(|n| n.start).min();
+    assert_eq!(first, Some(2 * TICKS_PER_BAR));
+}

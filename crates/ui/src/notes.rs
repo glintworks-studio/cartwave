@@ -524,14 +524,31 @@ pub fn span(notes: &[Note], ids: &[u32]) -> Option<(u32, u32)> {
     Some((lo, hi))
 }
 
-/// Ctrl+D: copies of the selection placed right after it. Returns the new
-/// ids (they become the selection).
+/// The length of the time range a note selection covers, for Ctrl+D (MS6,
+/// F18): the span from its first start to its last end, rounded up to a
+/// musical length (a sixteenth, an eighth, a beat, half a bar, a bar, then
+/// whole bars). A bar of hats whose last one ends a sixteenth early covers
+/// the bar, so its copy lands on the next bar line, not a sixteenth before.
+pub fn duplicate_len(span: u32) -> u32 {
+    let bar = crate::state::TICKS_PER_BAR;
+    let mut len = PPQ / 4;
+    while len < span && len < bar {
+        len *= 2;
+    }
+    if span > len {
+        span.div_ceil(bar) * bar
+    } else {
+        len.min(bar).max(span)
+    }
+}
+
+/// Ctrl+D: copies of the selection placed right after its time range
+/// ([`duplicate_len`]; Live: editing-midi.md 10.5). Returns the new ids
+/// (they become the selection).
 pub fn duplicate_right(notes: &mut Vec<Note>, next_id: &mut u32, ids: &[u32], kind: RowKind) -> Vec<u32> {
     let Some((lo, hi)) = span(notes, ids) else { return Vec::new() };
     let clip = copy(notes, ids);
-    // The copy of a selection starting mid-span keeps its offset to `lo`.
-    let first = notes.iter().filter(|n| ids.contains(&n.id)).map(|n| n.start).min().unwrap_or(lo);
-    paste(notes, next_id, &clip, hi + (first - lo), kind)
+    paste(notes, next_id, &clip, lo + duplicate_len(hi - lo), kind)
 }
 
 /// Sets the volume of `ids` (None = the channel default).
