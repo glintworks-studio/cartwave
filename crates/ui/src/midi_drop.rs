@@ -202,6 +202,9 @@ impl AppState {
     /// (`voices`); the voice table asks first only when a part gets no voice.
     /// One undo step.
     pub(crate) fn import_midi_parts(&mut self, path: &Path, target: Target, at: u32) {
+        if self.voice_table_waits(path) {
+            return;
+        }
         let plan = match self.midi_plan_for(path) {
             Ok(p) => p,
             Err(e) => return self.set_status(e),
@@ -228,6 +231,9 @@ impl AppState {
     /// asks first only when a part gets no voice; its Cancel keeps the song.
     /// The caller has asked to save the current song.
     pub(crate) fn new_from_midi(&mut self, path: &Path) {
+        if self.voice_table_waits(path) {
+            return;
+        }
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let song = match std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", crate::shown::file_name(path))).and_then(|b| crate::midi::parse(&b)) {
             Ok(s) => s,
@@ -274,12 +280,24 @@ impl AppState {
         }
     }
 
-    /// The voice table's Cancel (Esc): nothing is imported.
+    /// The voice table's Cancel (Esc): nothing is imported, and the status
+    /// line says so (PO1: a dismissed table never drops a file silently).
     pub(crate) fn voice_table_cancel(&mut self) {
         self.s.voice_table.set(None);
         if let Some(p) = self.midi_pending.take() {
-            self.set_status(format!("Import of {} canceled", p.name));
+            self.set_status(format!("Import of {} canceled: nothing was added.", p.name));
         }
+    }
+
+    /// Whether the voice table is open for another file (PO1): then `path`
+    /// isn't imported, the open table stays as it is (its file still waits
+    /// for Import or Cancel), and the status line says why. Without this a
+    /// second drop or import replaced the waiting file without a word.
+    fn voice_table_waits(&mut self, path: &Path) -> bool {
+        let Some(waiting) = self.s.voice_table.with_untracked(|t| t.as_ref().map(|t| t.name.clone())) else { return false };
+        let name = crate::shown::file_name(path);
+        self.set_status(format!("{name} wasn't imported: {waiting} is waiting in its table. Choose Import or Cancel first."));
+        true
     }
 
     /// A Studio only row's menu: Studio only, then Take <voice> from <part>,
