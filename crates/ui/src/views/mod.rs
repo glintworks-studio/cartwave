@@ -28,6 +28,7 @@ pub mod row_edge;
 pub mod side_switch;
 pub mod report;
 pub mod fix_list;
+pub mod banner;
 pub mod restore;
 pub mod voice_table;
 pub mod statusbar;

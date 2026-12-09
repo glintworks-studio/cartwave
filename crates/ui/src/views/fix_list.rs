@@ -20,6 +20,10 @@ pub fn build(cx: &mut Context, s: Signals) {
             super::dialog::closed();
             return;
         }
+        // A fresh list starts at its top, unless it opens at a row.
+        if s.fix_goto.get_untracked().is_none() {
+            s.fix_scroll.set(0.0);
+        }
         // Clicks beside the panel close it; nothing is dimmed (the parts stay in view).
         super::modal::Backdrop::new(cx, AppEvent::FixClose).class("fix-backdrop").position_type(PositionType::Absolute).width(Stretch(1.0)).height(Stretch(1.0));
         Binding::new(cx, s.checked, move |cx| {
@@ -36,22 +40,30 @@ fn panel(cx: &mut Context, s: Signals) {
     let playing = s.fix_listening.get_untracked();
     let n_apply = fixes::appliable(&rows);
     super::dialog::begin();
-    let top = crate::menubar::height() + TOPBAR_HEIGHT + TOPBAR_ROW2_H;
+    // Under the banner (spec §4) when it shows.
+    let top = crate::menubar::height() + TOPBAR_HEIGHT + TOPBAR_ROW2_H + super::banner::height(&s);
+    let goto = s.fix_goto.get_untracked().and_then(|k| rows.iter().position(|r| r.key == k));
     let bottom = if crate::status_bar_shown() { STATUS_BAR_HEIGHT } else { 0.0 };
     let p = VStack::new(cx, move |cx| {
         super::dialog::Keys.build(cx);
         Label::new(cx, fixes::title(rows.len())).class("fix-title");
         Label::new(cx, fixes::SUBTITLE).class("fix-sub");
+        // The scroll position is kept when a choice rebuilds the panel (it
+        // went back to the top: job 1's finding).
         ScrollView::new(cx, move |cx| {
             VStack::new(cx, move |cx| {
-                for (i, r) in rows.into_iter().enumerate() {
-                    let pick = picked.iter().find(|p| p.0 == r.key).map(|p| p.1);
-                    row(cx, i, r, pick, playing);
-                }
-            })
-            .height(Auto)
-            .gap(Pixels(0.0));
+                    for (i, r) in rows.into_iter().enumerate() {
+                        let pick = picked.iter().find(|p| p.0 == r.key).map(|p| p.1);
+                        row(cx, s, i, r, pick, playing, goto == Some(i));
+                    }
+                })
+                .id("fix-rows")
+                .height(Auto)
+                .gap(Pixels(0.0));
         })
+        .id("fix-scroll")
+        .scroll_y(s.fix_scroll.get_untracked())
+        .on_scroll(move |_, _, y| s.fix_scroll.set(y))
         .height(Stretch(1.0));
         Label::new(cx, fixes::KEPT_NOTE).class("fix-sub").class("fix-note");
         HStack::new(cx, move |cx| {
@@ -86,10 +98,49 @@ fn panel(cx: &mut Context, s: Signals) {
     super::dialog::frame(p);
 }
 
-fn row(cx: &mut Context, i: usize, r: Row, pick: Option<fixes::Choice>, playing: Option<fixes::Key>) {
+/// A row of the list. The row the list opens at (a click on a tag or a
+/// badge), once laid out, scrolls the list so that it sits at the top.
+struct RowBox {
+    s: Signals,
+    goto: bool,
+}
+
+impl View for RowBox {
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|we, _| {
+            if let WindowEvent::GeometryChanged(_) = we {
+                if !self.goto {
+                    return;
+                }
+                let (Some(sv), Some(rows)) = (cx.resolve_entity_identifier("fix-scroll"), cx.resolve_entity_identifier("fix-rows")) else { return };
+                let (view, content, row) = (cx.cache.get_bounds(sv), cx.cache.get_bounds(rows), cx.bounds());
+                if content.h <= 0.0 || row.h <= 0.0 {
+                    return;
+                }
+                let y = scroll_to(row.y - content.y, content.h, view.h);
+                self.goto = false;
+                self.s.fix_goto.set(None);
+                self.s.fix_scroll.set(y);
+                cx.emit_to(sv, ScrollEvent::SetY(y));
+            }
+        });
+    }
+}
+
+/// The scroll position (0..1) that puts a row `row_top` px into content
+/// `content_h` px tall at the top of a view `view_h` px tall (as far as the
+/// list goes: the last rows sit lower).
+pub fn scroll_to(row_top: f32, content_h: f32, view_h: f32) -> f32 {
+    if content_h <= view_h {
+        return 0.0;
+    }
+    (row_top / (content_h - view_h)).clamp(0.0, 1.0)
+}
+
+fn row(cx: &mut Context, s: Signals, i: usize, r: Row, pick: Option<fixes::Choice>, playing: Option<fixes::Key>, goto: bool) {
     let key = r.key;
     let chosen = r.chosen(pick);
-    VStack::new(cx, move |cx| {
+    RowBox { s, goto }.build(cx, move |cx| {
         HStack::new(cx, |cx| {
             Label::new(cx, r.part.clone()).class("fix-part");
             Label::new(cx, r.place.clone()).class("fix-where");
@@ -138,5 +189,6 @@ fn row(cx: &mut Context, i: usize, r: Row, pick: Option<fixes::Choice>, playing:
         })
         .class("fix-keys");
     })
-    .class("fix-row");
+    .class("fix-row")
+    .id(format!("fix-row-{i}"));
 }

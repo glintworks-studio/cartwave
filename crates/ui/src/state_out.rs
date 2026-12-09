@@ -79,6 +79,30 @@ pub const FIX_REGIONS: [&str; 16] = [
     "fix-opt-3-1",
 ];
 
+/// The banner and its Show me (SN4 job 2), listed by their id while they show.
+pub const BANNER_REGIONS: [&str; 2] = ["nes-banner", "nes-banner-show"];
+
+/// What the lanes show on the NES side (Studio | NES spec §2, SN4 job 2).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Nes {
+    /// The banner's two sentences as drawn ([] when it doesn't show).
+    pub banner: Vec<String>,
+    /// How many notes are drawn faint (a chord's other notes, a part with no voice).
+    pub faint: usize,
+    /// The amber tags drawn on the lanes: their words and rectangles
+    /// (physical px), in the fix list's order.
+    pub tags: Vec<Tag>,
+    /// The tracks whose voice badge has the amber ring, with the badge's
+    /// rectangle (physical px; [0, 0, 0, 0] when the row is out of view).
+    pub badges: Vec<(usize, [i32; 4])>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Tag {
+    pub text: String,
+    pub rect: [i32; 4],
+}
+
 /// The export key (SN7), listed by its id.
 pub const EXPORT_KEY: &str = "key-export";
 
@@ -168,6 +192,9 @@ pub struct Snapshot {
     pub side_word: String,
     /// The lanes' pane height while the piano roll is open (logical px).
     pub piano_pane_h: f32,
+    /// What the lanes show on the NES side (SN4 job 2; all empty on the
+    /// Studio side).
+    pub nes: Nes,
     /// Rectangles of the named views (physical px: x, y, w, h); views not
     /// shown are left out.
     pub regions: std::collections::BTreeMap<&'static str, [i32; 4]>,

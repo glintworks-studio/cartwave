@@ -1076,7 +1076,7 @@ impl View for Strip {
         readout_text(canvas, &crate::state::format_db(self.db()), ro, 11.0, 0.02, s);
         // T58: the checker's amber mark (K-08: fader or pan on a console
         // track), at the readout's left; the strip is never dimmed.
-        if self.s.checked.with_untracked(|k| k.strip_marked(self.lane)) {
+        if super::chrome::marks_shown(&self.s) && self.s.checked.with_untracked(|k| k.strip_marked(self.lane)) {
             let o = (ro.left + 6.0 * s, (ro.center_y() - 4.0 * s).round());
             super::chrome::draw_warn_mark(canvas, o, s);
         }

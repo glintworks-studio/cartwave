@@ -1193,6 +1193,29 @@ rename-box {
 
 /* The fix list (Studio | NES spec §4, SN4): 640 px at the right, under the
    top bar, over the lanes; nothing behind it is dimmed. */
+/* The banner (Studio | NES spec §2, SN4 job 2): NES side only, when something differs. */
+.nes-banner {
+    width: 1s;
+    gap: 12px;
+    padding-left: 16px;
+    padding-right: 16px;
+    alignment: left;
+    background-color: #17130A;
+    border-bottom-width: 1px;
+    border-color: #3A2E14;
+}
+
+.nes-banner-text {
+    font-size: 13;
+    color: var(--text-hi);
+}
+
+.nes-banner-count {
+    font-size: 13;
+    color: #9A9A9A;
+    left: -8px;
+}
+
 modal-backdrop.fix-backdrop {
     background-color: transparent;
 }

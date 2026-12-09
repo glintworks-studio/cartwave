@@ -64,6 +64,7 @@ fn main() {
             scale: s,
             marked: false,
             fixed: false,
+            faint: ui::nes_marks::Faint::None,
         };
         clip::draw_clip_body(canvas, &p);
         // Its index and the header ink's contrast, under the tile.

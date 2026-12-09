@@ -1555,7 +1555,8 @@ impl View for PianoRoll {
             let px = |v: f32| v * s;
 
             let checked = self.s.checked.get_untracked();
-            let marked = checked.marked_notes(cid);
+            // The Studio side shows no marks (spec §2, SN4 job 2).
+            let marked = if super::chrome::marks_shown(&self.s) { checked.marked_notes(cid) } else { &[] };
             let dragged: &[u32] = a.editing_notes.as_ref().filter(|(id, _)| *id == c.id).map_or(&[], |(_, ids)| ids.as_slice());
             // Retained layer: everything but the playhead, hover, marquee and dragged notes.
             let key = {

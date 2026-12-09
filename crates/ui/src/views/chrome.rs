@@ -1404,9 +1404,9 @@ fn draw_badge(canvas: &Canvas, k: &RowTextKey, l: &HeaderLayout, r: vg::Rect, up
     let name_right = l.name_x() + l.name_w();
     let badge = badge_rect(l, &k.badge, up, s);
     let badge = vg::Rect::from_xywh(r.left + badge.left, r.top + badge.top, badge.width(), badge.height());
-    // The warning mark sits after the name (AR-90); the badge keeps its
-    // plain ring (one amber sign per track, not two).
-    gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(STROKE));
+    // The warning mark sits after the name (AR-90); on the NES side a part
+    // with a row in the fix list gets the amber ring (spec §2, SN4 job 2).
+    gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(if k.badge.1 { WARN_INK } else { STROKE }));
     let bf = gfx::font(Face::SemiBold, BADGE_PX * s);
     let bb = (r.top + (BADGE_BASELINE - up) * s).round();
     let tx = badge.left + hl + BADGE_PAD * s;
@@ -1518,6 +1518,7 @@ impl TrackRow {
                     .top(Pixels(0.0));
             })
             .class("track-row")
+            .id(format!("track-row-{lane}"))
             .bind(s.meters, move |mut h| {
                 let l = (s.meters.with_untracked(|m| (m.light_of(lane) * 64.0).round() as u8), VolumeFader::state(&s, lane));
                 if light.get() != l {
@@ -1662,8 +1663,11 @@ impl View for TrackRow {
                     let l = self.s.header.get_untracked();
                     let target = self.s.target.get_untracked();
                     let (channel, voice, console) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or((None, chip::voice::VoiceKind::Pulse, None), |t| (t.channel, t.voice, a.console(t, target))));
-                    let warn = badge_of(&self.s, self.lane).2;
-                    let help = if self.badge_hover {
+                    let (_, ring, warn) = badge_of(&self.s, self.lane);
+                    let help = if self.badge_hover && ring {
+                        let w = self.warning();
+                        if w.is_empty() { crate::nes_marks::BADGE_HELP.to_string() } else { format!("{w} \u{B7} {}", crate::nes_marks::BADGE_HELP) }
+                    } else if self.badge_hover {
                         let badge = crate::help_words::badge(channel, voice);
                         if warn { format!("{} \u{B7} {badge}", self.warning()) } else { badge }
                     } else if warn && self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).is_some_and(|t| on_warn_mark(&l, self.row_h(), &t.name, x, y))) {
@@ -1726,6 +1730,14 @@ impl View for TrackRow {
                         cx.focus();
                         if from != to {
                             cx.emit(AppEvent::MoveTrack(from, to));
+                        }
+                    } else if badge && self.on_badge(cx) && self.s.nes.with_untracked(|m| m.lane_row(self.lane)).is_some() && marks_shown(&self.s) {
+                        // A ringed badge (the NES side) opens the fix list at the
+                        // part's row (spec §4, SN4 job 2).
+                        let k = self.s.nes.with_untracked(|m| m.lane_row(self.lane));
+                        if let Some(k) = k {
+                            cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
+                            cx.emit(AppEvent::FixOpenAt(k));
                         }
                     } else if badge && self.on_badge(cx) {
                         let sc = cx.scale_factor();
@@ -1979,20 +1991,44 @@ fn badge_rect(l: &HeaderLayout, b: &(&'static str, bool, bool), up: f32, s: f32)
     vg::Rect::from_xywh((l.name_x() * s).round(), ((BADGE_Y - up) * s).round(), w.round(), BADGE_H * s)
 }
 
+/// Whether the checker's marks show: everywhere but on the Studio side
+/// ("the Studio side shows no marks at all": you're writing freely; spec
+/// §2, SN4 job 2).
+pub(crate) fn marks_shown(s: &Signals) -> bool {
+    s.side.get_untracked() != crate::parts::Side::Studio
+}
+
 /// What a track's badge shows (phase A spec §2): its channel ("2A03 P1")
-/// or, as a studio track, its voice type ("PULSE"); never a lock. The
-/// warning mark when the checker marks the track (its header, notes,
-/// devices or strip) or its channel is one the target lacks.
+/// or, as a studio track, its voice type ("PULSE"); never a lock. Then the
+/// amber ring (the NES side, when the part has a row in the fix list: SN4
+/// job 2, spec §2) and the warning mark when the checker marks the track
+/// (its header, notes, devices or strip) or its channel is one the target
+/// lacks. The Studio side shows neither.
 pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
+    if !marks_shown(s) {
+        return s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
+            Some(l) => (l.channel.map_or_else(|| crate::tracks::kind_badge(l.voice), crate::tracks::channel_badge), false, false),
+            None => ("", false, false),
+        });
+    }
     let target = s.target.get_untracked();
     let marked = s.checked.with_untracked(|c| c.track_marked(lane));
+    let ring = s.nes.with_untracked(|m| m.lane_row(lane).is_some());
     s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
         Some(l) => match l.channel {
-            Some(c) => (crate::tracks::channel_badge(c), false, marked || !target.has_channel(c)),
-            None => (crate::tracks::kind_badge(l.voice), false, marked),
+            Some(c) => (crate::tracks::channel_badge(c), ring, marked || !target.has_channel(c)),
+            None => (crate::tracks::kind_badge(l.voice), ring, marked),
         },
         None => ("", false, false),
     })
+}
+
+/// Track `lane`'s badge (x, y, w, h), logical px in its header row (tests
+/// click it).
+pub fn badge_box(s: &Signals, lane: usize) -> (f32, f32, f32, f32) {
+    let h = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(crate::state::ROW_H_DEFAULT, |l| l.height));
+    let b = badge_rect(&s.header.get_untracked(), &badge_of(s, lane), row::badge_up(h), 1.0);
+    (b.left, b.top, b.width(), b.height())
 }
 
 /// The amber warning mark (the status bar's, polish 2 §6.4: not lime).

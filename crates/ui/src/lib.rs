@@ -42,6 +42,7 @@ pub mod offline;
 pub mod params;
 pub mod parts;
 pub mod fixes;
+pub mod nes_marks;
 pub mod perf;
 pub mod reenable;
 pub mod reopen;
@@ -241,6 +242,16 @@ pub struct Signals {
     pub fix_choices: Signal<Vec<(fixes::Key, fixes::Choice)>>,
     /// The fix list's row whose fix Listen plays.
     pub fix_listening: Signal<Option<fixes::Key>>,
+    /// The fix list's scroll position (0..1): kept while the panel is
+    /// rebuilt (a choice picked), set when it opens at a row (SN4 job 2).
+    pub fix_scroll: Signal<f32>,
+    /// The row the list opens scrolled to (a click on a tag or a badge),
+    /// until the panel has scrolled there.
+    pub fix_goto: Signal<Option<fixes::Key>>,
+    /// What the lanes show on the NES side (spec §2, SN4 job 2): the
+    /// banner's count, the faint notes, the tags and the ringed badges. Empty
+    /// on the Studio side. Worked out once per check (`sync_nes_marks`).
+    pub nes: Signal<std::sync::Arc<nes_marks::NesMarks>>,
     /// The NES file's details (size, CPU per frame, start-up, loop) from the
     /// export dialog's last check: the report panel shows them (SN7: the
     /// counts moved off the export dialog's face).
@@ -403,6 +414,9 @@ pub struct AppState {
     /// across Open and Save; SN1's switch plays it (until then the editor
     /// plays the NES side, as before).
     side: parts::Side,
+    /// What `Signals::nes` was worked out from: the check, the side and the
+    /// target (SN4 job 2).
+    nes_key: Option<(usize, parts::Side, Target)>,
     /// Listen to my original (SN5): the track (by id) whose kept original
     /// plays instead of its fixed notes, until the transport stops.
     listening: Option<u32>,
@@ -703,6 +717,9 @@ pub enum AppEvent {
     /// The fix list (Studio | NES spec §4, SN4): open, close, pick a row's
     /// choice, Listen (again: Stop), Apply a row, Apply all.
     FixOpen,
+    /// The list, scrolled to this row (a click on an amber tag or a ringed
+    /// badge on the NES side; SN4 job 2).
+    FixOpenAt(fixes::Key),
     FixClose,
     FixChoose(fixes::Key, fixes::Choice),
     FixListen(fixes::Key),
@@ -1549,6 +1566,11 @@ impl Model for AppState {
             AppEvent::ReportFit(i) => self.report_fit(*i),
             AppEvent::FixOpen => {
                 self.s.report_open.set(false);
+                self.s.fix_open.set(true);
+            }
+            AppEvent::FixOpenAt(k) => {
+                self.s.report_open.set(false);
+                self.s.fix_goto.set(Some(*k));
                 self.s.fix_open.set(true);
             }
             AppEvent::FixClose => self.close_fixes(),
@@ -2536,6 +2558,22 @@ impl AppState {
         }
     }
 
+    /// The NES side's marks (SN4 job 2), worked out again when the check,
+    /// the side or the target changed (never per frame).
+    fn sync_nes_marks(&mut self) {
+        let checked = self.s.checked.get_untracked();
+        let target = self.s.target.get_untracked();
+        let key = (std::sync::Arc::as_ptr(&checked) as usize, self.side, target);
+        if self.nes_key == Some(key) {
+            return;
+        }
+        self.nes_key = Some(key);
+        let m = self.s.arrangement.with_untracked(|a| nes_marks::of(a, &checked, target, self.side));
+        if self.s.nes.with_untracked(|n| **n != m) {
+            self.s.nes.set(std::sync::Arc::new(m));
+        }
+    }
+
     /// An edit is in progress: a gesture (a drag), or clips or notes being
     /// dragged (their overlaps resolve when it ends).
     fn edit_in_progress(&self) -> bool {
@@ -2712,6 +2750,7 @@ impl AppState {
         self.s.dial_state.set_if_changed(st);
         self.sync_gains();
         self.sync_checker();
+        self.sync_nes_marks();
         self.pump_key = Some(self.s.arrangement.with_untracked(|a| a.content_key(self.heard_target())));
         self.sync_tracks();
         let mut key = self.pump_key.take().unwrap_or_default();
@@ -3183,6 +3222,9 @@ pub fn build_ui(cx: &mut Context) {
         fix_open: Signal::new(false),
         fix_choices: Signal::new(Vec::new()),
         fix_listening: Signal::new(None),
+        fix_scroll: Signal::new(0.0),
+        fix_goto: Signal::new(None),
+        nes: Signal::new(Default::default()),
         export_details: Signal::new(Vec::new()),
         dirty: Signal::new(false),
         modal: Signal::new(None),
@@ -3256,6 +3298,7 @@ pub fn build_ui(cx: &mut Context) {
             .unwrap_or(FilterMode::default_for(chip == Target::FamicomVrc6)),
         filter_manual: tests.filter.is_some(),
         side: parts::Side::default(),
+        nes_key: None,
         listening: None,
         fix_listen: None,
         older_format: false,
@@ -3392,25 +3435,34 @@ pub fn build_ui(cx: &mut Context) {
                 if mixer {
                     views::mixer::build(cx, s);
                 }
-                if !headers_right && !mixer {
-                    track_headers(cx, s, overview);
-                }
                 if !mixer {
+                // The banner (spec §2, SN4 job 2) over the parts and lanes.
                 VStack::new(cx, |cx| {
-                    if overview {
-                        views::overview::Overview::new(cx, s);
-                    }
-                    Ruler::new(cx, s).height(Pixels(theme::tokens::RULER_HEIGHT));
-                    ArrangementView::new(cx, s);
-                    // The Main track's lane, pinned under the lanes (§7).
-                    views::main_track::MainLane::new(cx, s);
-                    views::main_track::MainShadow::pinned(cx, s);
+                    views::banner::build(cx, s);
+                    HStack::new(cx, |cx| {
+                        if !headers_right {
+                            track_headers(cx, s, overview);
+                        }
+                        VStack::new(cx, |cx| {
+                            if overview {
+                                views::overview::Overview::new(cx, s);
+                            }
+                            Ruler::new(cx, s).height(Pixels(theme::tokens::RULER_HEIGHT));
+                            ArrangementView::new(cx, s).id("arrangement");
+                            // The Main track's lane, pinned under the lanes (§7).
+                            views::main_track::MainLane::new(cx, s);
+                            views::main_track::MainShadow::pinned(cx, s);
+                        })
+                        .width(Stretch(1.0))
+                        .overflow(Overflow::Hidden);
+                        if headers_right {
+                            track_headers(cx, s, overview);
+                        }
+                    })
+                    .height(Stretch(1.0));
                 })
                 .width(Stretch(1.0))
                 .overflow(Overflow::Hidden);
-                }
-                if headers_right && !mixer {
-                    track_headers(cx, s, overview);
                 }
                 if browser_right {
                     browser_side(cx);
@@ -3423,7 +3475,8 @@ pub fn build_ui(cx: &mut Context) {
                     // Piano roll open: the arrangement gets the height the split
                     // handle sets (its lanes scroll) and the piano roll the rest.
                     let ov = if s.settings.with(|st| st.show_overview) { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 };
-                    Pixels(theme::tokens::RULER_HEIGHT + ov + s.piano_pane_h.get())
+                    let banner = if !s.view_mixer.get() && s.nes.with(|m| views::banner::shown(m)) { views::banner::HEIGHT } else { 0.0 };
+                    Pixels(theme::tokens::RULER_HEIGHT + ov + banner + s.piano_pane_h.get())
                 } else {
                     Stretch(1.0)
                 }
@@ -3571,7 +3624,8 @@ pub const MIN_WINDOW_SIZE: (u32, u32) = (
 /// 2 §6, §7), as shown now, and the in-window menu bar (Linux).
 pub fn chrome_bands(s: &Signals) -> f32 {
     let st = s.settings.with_untracked(|st| st.show_overview);
-    menubar::height() + theme::tokens::TOPBAR_ROW2_H + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
+    let banner = if s.view_mixer.get_untracked() { 0.0 } else { views::banner::height(s) };
+    menubar::height() + theme::tokens::TOPBAR_ROW2_H + banner + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
 }
 
 /// The status bar is shown unless the dev hook `CARTWAVE_HIDE_STATUS=1`
@@ -6138,6 +6192,7 @@ impl AppState {
             Some(Modal::ProjectSettings) => ids.extend(so::PROJECT_SETTINGS_REGIONS),
             _ => {}
         }
+        ids.extend(so::BANNER_REGIONS);
         ids.push(so::EXPORT_KEY);
         if self.s.export_dlg.with_untracked(|d| d.is_some()) {
             ids.extend(so::EXPORT_REGIONS);
@@ -6152,6 +6207,40 @@ impl AppState {
                 }
             }
         }
+        // The NES side's marks as drawn (SN4 job 2).
+        let nes_state = {
+            let m = self.s.nes.get_untracked();
+            let px = |x: f32, y: f32, w: f32, h: f32| [(x).round() as i32, (y).round() as i32, (w).round() as i32, (h).round() as i32];
+            let arr = cx.resolve_entity_identifier("arrangement").map(|e| cx.cache.get_bounds(e));
+            let lane_scroll = self.s.lane_scroll.get_untracked();
+            self.s.arrangement.with_untracked(|a| so::Nes {
+                banner: if views::banner::shown(&m) { vec![nes_marks::BANNER.to_string(), nes_marks::banner_count(m.rows)] } else { Vec::new() },
+                faint: a.clips.iter().map(|c| c.notes.iter().filter(|n| m.faint(c.id).has(n.id)).count()).sum(),
+                tags: m
+                    .tags
+                    .iter()
+                    .map(|t| so::Tag {
+                        text: t.text.clone(),
+                        rect: match (arr, views::arrangement::tag_rect(a, t)) {
+                            (Some(b), Some(r)) => px(b.x + r.0 * scale, b.y + (r.1 - lane_scroll) * scale, r.2 * scale, r.3 * scale),
+                            _ => [0; 4],
+                        },
+                    })
+                    .collect(),
+                badges: m
+                    .lanes
+                    .iter()
+                    .map(|&(lane, _)| {
+                        let row = cx.resolve_entity_identifier(&format!("track-row-{lane}")).map(|e| cx.cache.get_bounds(e)).filter(|b| b.w > 0.0 && b.h > 0.0);
+                        let r = row.map_or([0; 4], |b| {
+                            let k = views::chrome::badge_box(&self.s, lane);
+                            px(b.x + k.0 * scale, b.y + k.1 * scale, k.2 * scale, k.3 * scale)
+                        });
+                        (lane, r)
+                    })
+                    .collect(),
+            })
+        };
         let (mx, my) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
         let plain: Vec<(&str, [i32; 4])> = rects.iter().map(|(n, r, _)| (*n, *r)).collect();
         let focused = cx.focused();
@@ -6345,6 +6434,7 @@ impl AppState {
                 side: self.side.key().into(),
                 side_word: side::console_word(self.s.target.get_untracked()).into(),
                 piano_pane_h: self.s.piano_pane_h.get_untracked(),
+                nes: nes_state,
                 regions: rects.iter().map(|(n, r, _)| (*n, *r)).collect(),
             }
         })

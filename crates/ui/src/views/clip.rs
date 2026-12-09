@@ -50,6 +50,9 @@ pub struct ClipPaint<'a> {
     pub marked: bool,
     /// Its part keeps its original (SN5): the neutral tag in the header.
     pub fixed: bool,
+    /// The notes the NES won't play, drawn at 30 % (the NES side only; SN4
+    /// job 2, spec §2).
+    pub faint: crate::nes_marks::Faint<'a>,
 }
 
 /// Option D clips (VISUAL-SPEC.md §2.4): the shades come from
@@ -111,6 +114,7 @@ pub fn draw_clip_body(canvas: &Canvas, p: &ClipPaint) {
         let area_bot = r.bottom - 4.0 * s;
         let bar_h = (2.0 * s).max(((area_bot - area_top) / (span + 1.0)).min(3.0 * s));
         let paint = gfx::fill(k.note);
+        let faint = gfx::fill(k.note.with_alpha(k.note.a * crate::nes_marks::FAINT_ALPHA));
         for n in p.notes {
             let x0 = r.left + n.start as f32 * p.px_per_tick;
             let x1 = r.left + (n.start + n.len).min(p.len_ticks) as f32 * p.px_per_tick;
@@ -120,7 +124,8 @@ pub fn draw_clip_body(canvas: &Canvas, p: &ClipPaint) {
             let t = (n.pitch - lo) as f32 / span;
             let y = area_bot - bar_h - t * (area_bot - area_top - bar_h);
             let w = (x1 - x0 - 1.0 * s).max(1.0 * s);
-            canvas.draw_rrect(gfx::rrect(vg::Rect::from_xywh(x0 + 0.5 * s, y, w, bar_h), 1.0 * s), &paint);
+            let paint = if p.faint.has(n.id) { &faint } else { &paint };
+            canvas.draw_rrect(gfx::rrect(vg::Rect::from_xywh(x0 + 0.5 * s, y, w, bar_h), 1.0 * s), paint);
         }
     }
 
@@ -204,6 +209,7 @@ mod tests {
             scale: 1.0,
             marked,
             fixed: false,
+            faint: crate::nes_marks::Faint::None,
         };
         draw_clip_body(c, &p);
         let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);

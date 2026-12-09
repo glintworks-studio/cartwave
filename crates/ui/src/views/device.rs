@@ -173,7 +173,7 @@ impl Dev {
                     marks.push((Ctl::Uni(k), o));
                 }
             }
-            Some(Dev { lane, voice: l.voice, channel: l.channel, color: l.color, chan: l.layout_chan().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks, marked: s.checked.with_untracked(|k| k.device_marked(lane)) })
+            Some(Dev { lane, voice: l.voice, channel: l.channel, color: l.color, chan: l.layout_chan().0, params: l.params, unison: l.unison, inst_id: id, inst, states, marks, marked: super::chrome::marks_shown(s) && s.checked.with_untracked(|k| k.device_marked(lane)) })
         })
     }
 

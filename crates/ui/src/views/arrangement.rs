@@ -336,6 +336,21 @@ impl Arrangement {
         cx.needs_redraw();
     }
 
+    /// A click on an amber tag (the NES side) opens the fix list at its row.
+    fn tag_press(&mut self, cx: &mut EventContext) -> bool {
+        let (x, y) = self.local_mouse(cx);
+        let hit = self.s.nes.with_untracked(|m| {
+            self.s.arrangement.with_untracked(|a| m.tags.iter().find(|t| tag_rect(a, t).is_some_and(|r| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3)).map(|t| t.key))
+        });
+        match hit {
+            Some(k) => {
+                cx.emit(crate::AppEvent::FixOpenAt(k));
+                true
+            }
+            None => false,
+        }
+    }
+
     fn local_mouse(&self, cx: &EventContext) -> (f32, f32) {
         let b = cx.bounds();
         let s = cx.scale_factor();
@@ -1032,7 +1047,7 @@ impl View for Arrangement {
                 if self.s.guide.get_untracked() {
                     cx.emit(crate::AppEvent::CloseGuide);
                 }
-                if !self.bar_press(cx) {
+                if !self.bar_press(cx) && !self.tag_press(cx) {
                     self.on_press(cx);
                 }
                 meta.consume();
@@ -1291,7 +1306,10 @@ impl View for Arrangement {
 
             let px_per_tick = view.px_per_tick as f32 * s;
             let checked = self.s.checked.get_untracked();
-            let marked_clips = checked.marked_clips();
+            // The Studio side shows no marks at all (spec §2, SN4 job 2).
+            let marks = super::chrome::marks_shown(&self.s);
+            let marked_clips = if marks { checked.marked_clips() } else { &[] };
+            let nes = self.s.nes.get_untracked();
             let paints: Vec<(bool, ClipPaint)> = a
                 .clips
                 .iter()
@@ -1348,6 +1366,7 @@ impl View for Arrangement {
                             scale: s,
                             marked: marked_clips.binary_search(&c.id).is_ok(),
                             fixed: crate::parts::is_fixed_clip(a, c.id),
+                            faint: nes.faint(c.id),
                         },
                     ))
                 })
@@ -1386,6 +1405,7 @@ impl View for Arrangement {
                         p.name.hash(&mut h);
                         p.marked.hash(&mut h);
                         p.fixed.hash(&mut h);
+                        p.faint.hash(&mut h);
                         p.inst.hash(&mut h);
                         p.len_ticks.hash(&mut h);
                         for n in p.notes {
@@ -1463,6 +1483,16 @@ impl View for Arrangement {
             for (_, p) in paints.iter().filter(|(live, p)| *live && is_floating(p)) {
                 clip::draw_clip_shadow(canvas, p);
                 clip::draw_clip_body(canvas, p);
+            }
+
+            // The NES side's amber tags (spec §2, SN4 job 2), over the clips.
+            for t in &nes.tags {
+                if let Some(r) = tag_rect(a, t) {
+                    let r = vg::Rect::from_xywh(rect.left + r.0 * s, lanes_top + r.1 * s, r.2 * s, r.3 * s);
+                    if r.right >= rect.left && r.left <= rect.right && r.bottom >= rect.top && r.top <= rect.bottom {
+                        draw_tag(canvas, r, &t.text, s);
+                    }
+                }
             }
 
             // Snap guide while dragging/resizing.
@@ -1654,6 +1684,46 @@ fn draw_midi_ghosts(canvas: &Canvas, a: &crate::state::Arrangement, d: &crate::m
             gfx::draw_text_clipped(canvas, &wtext, tx, wb, r.width() - 16.0 * s, &f, super::chrome::WARN_INK);
         }
     }
+}
+
+/// An amber tag (spec §2, screen 3): 20 px tall, 8 px padding, the amber
+/// mark, then Inter 600 11 in amber on `#1A1408`, a 1 px amber border,
+/// radius 4.
+const TAG_H: f32 = 20.0;
+const TAG_PAD: f32 = 8.0;
+const TAG_GAP: f32 = 4.0;
+const TAG_PX: f32 = 11.0;
+const TAG_BG: Rgba = Rgba::hex(0x1A1408);
+
+/// A tag's box (x, y, w, h), logical px: x from the lanes' left, y from the
+/// first row's top. It sits on its clip where its chord starts, 4 px above
+/// the clip's bottom; `None` when the clip is too short for it under its
+/// header (a compact row: the badge's ring still marks the part).
+pub fn tag_rect(a: &state::Arrangement, t: &crate::nes_marks::Tag) -> Option<(f32, f32, f32, f32)> {
+    let c = a.clip(t.clip)?;
+    let lane = a.lanes.get(c.lane)?;
+    let top = a.lane_top(c.lane) + CLIP_V_INSET;
+    let bottom = a.lane_top(c.lane) + lane.pitch() - CLIP_V_INSET - 1.0;
+    let y = (bottom - 4.0 - TAG_H).floor();
+    if y < top + CLIP_HEADER_HEIGHT + 4.0 {
+        return None;
+    }
+    let left = a.view.tick_to_x(c.start_ticks as f64) as f32 + 4.0;
+    let x = (a.view.tick_to_x(t.at as f64) as f32).max(left).round();
+    let w = (TAG_PAD + super::chrome::WARN_W + TAG_GAP + gfx::text_width(&gfx::font(Face::SemiBold, TAG_PX), &t.text) + TAG_PAD).ceil();
+    Some((x, y, w, TAG_H))
+}
+
+fn draw_tag(canvas: &Canvas, r: vg::Rect, text: &str, s: f32) {
+    let r = gfx::snap(r);
+    let rr = gfx::rrect(r, RADIUS_KEY * s);
+    canvas.draw_rrect(rr, &gfx::fill(TAG_BG));
+    gfx::ring(canvas, &rr, gfx::hairline(s), &gfx::fill(super::chrome::WARN_INK));
+    let mx = r.left + TAG_PAD * s;
+    super::chrome::draw_warn_mark(canvas, (mx.round(), (r.center_y() - super::chrome::WARN_H * 0.5 * s).round()), s);
+    let f = gfx::font(Face::SemiBold, TAG_PX * s);
+    let tx = (mx + (super::chrome::WARN_W + TAG_GAP) * s).round();
+    gfx::draw_text(canvas, text, tx, gfx::css_baseline(&f, r.top, r.height()).round(), &f, super::chrome::WARN_INK);
 }
 
 /// The getting-started card (A22, F-14) centred over the lanes. `dismiss`:
