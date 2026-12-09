@@ -1147,7 +1147,7 @@ pub fn browser(cx: &mut Context, s: Signals) {
         HStack::new(cx, |cx| {
             SearchGlyph.build(cx, |_| {}).width(Pixels(12.0)).height(Stretch(1.0)).hoverable(false);
             Textbox::new(cx, s.browser_query)
-                .placeholder("Search sounds, devices, clips")
+                .placeholder("Search sounds and clips")
                 .on_edit(move |_cx, t| s.browser_query.set(t))
                 // B1: Esc clears the search and leaves the field.
                 .on_cancel(move |cx| {
