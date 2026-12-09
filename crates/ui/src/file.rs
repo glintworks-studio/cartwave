@@ -1258,7 +1258,8 @@ fn from_v7(text: &str) -> Result<Project, String> {
             }
         };
         let name: String = t.name.trim().chars().filter(|c| !c.is_control()).take(crate::user_presets::MAX_NAME).collect();
-        // An empty name: a locked track's channel name ("Pulse 1"), else the type's.
+        // An empty name: the legacy layout's name for a locked track's channel
+        // (its role, "Melody", since PO1), else the type's.
         let fallback = match lock {
             Some(c) => default_lanes()[c].name.clone(),
             None if voiceless => crate::parts::Role::Part.name().into(),

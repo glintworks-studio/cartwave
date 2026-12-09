@@ -119,7 +119,7 @@
   "tracks": [
     {
       "id": 1,
-      "name": "Lead",
+      "name": "Melody",
       "voice": "pulse",
       "lock": "2a03_p1",
       "color": "#C9D24A",
@@ -134,7 +134,7 @@
     },
     {
       "id": 2,
-      "name": "Pulse 2",
+      "name": "Harmony",
       "voice": "pulse",
       "lock": "2a03_p2",
       "color": "#C9D24A",
@@ -149,7 +149,7 @@
     },
     {
       "id": 3,
-      "name": "Triangle",
+      "name": "Bass",
       "voice": "triangle",
       "lock": "2a03_tri",
       "color": "#7F86E0",
@@ -158,7 +158,7 @@
     },
     {
       "id": 4,
-      "name": "Noise",
+      "name": "Drums",
       "voice": "noise",
       "lock": "2a03_noise",
       "color": "#4FA8E0",
@@ -172,7 +172,7 @@
     },
     {
       "id": 5,
-      "name": "DPCM",
+      "name": "Samples",
       "voice": "dpcm",
       "lock": "2a03_dpcm",
       "color": "#E39A42",
@@ -185,7 +185,7 @@
     },
     {
       "id": 6,
-      "name": "VRC6 Pulse 1",
+      "name": "Lead 2",
       "voice": "vrc6_pulse",
       "lock": "vrc6_p1",
       "color": "#D9579A",
@@ -197,7 +197,7 @@
     },
     {
       "id": 7,
-      "name": "VRC6 Pulse 2",
+      "name": "Pad",
       "voice": "vrc6_pulse",
       "lock": "vrc6_p2",
       "color": "#D9579A",
@@ -209,7 +209,7 @@
     },
     {
       "id": 8,
-      "name": "VRC6 Saw",
+      "name": "Brass",
       "voice": "saw",
       "lock": "vrc6_saw",
       "color": "#3CC4A6",

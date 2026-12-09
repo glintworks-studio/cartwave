@@ -30,8 +30,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("rom.rs", "VRC6", "the ROM's assembler symbols and notes, inside the file only"),
     ("rom.rs", "mapper 24, VRC6", "the ROM's assembler source header, inside the file only"),
     ("songs.rs", "DPCM", "the checked-in test song's clip names (docs/songs), a file's own data"),
-    ("state.rs", "DPCM", "the track names old projects (before format 7) open with: a migration's output"),
-    ("state.rs", "VRC6", "the track names old projects (before format 7) open with: a migration's output"),
     ("views/browser.rs", "Hardware", "the sidebar's saved key in settings files, shown as NES sounds"),
     ("views/browser.rs", "User Library", "the sidebar's saved key in settings files, shown as My sounds"),
     ("views/browser.rs", "Current Project", "the sidebar's saved key in settings files, shown as This project"),

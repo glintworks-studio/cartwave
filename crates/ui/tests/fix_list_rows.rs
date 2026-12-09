@@ -13,7 +13,7 @@ use ui::state::{Arrangement, Target, TICKS_PER_BAR};
 
 const BPM: f32 = 150.0;
 const T: Target = Target::FamicomVrc6;
-// The legacy layout's tracks: Pulse 1, Pulse 2, Triangle.
+// The legacy layout's tracks: Melody, Harmony, Bass (by role since PO1).
 const P1: usize = 0;
 const P2: usize = 1;
 const TRI: usize = 2;
@@ -65,7 +65,7 @@ fn rows_are_grouped_by_kind_per_part() {
     let kinds: Vec<Kind> = list.iter().map(|r| r.key.1).collect();
     assert_eq!(kinds, vec![Kind::Chord, Kind::Fader, Kind::TooLow], "{list:#?}");
     let chords = &list[0];
-    assert_eq!((chords.part.as_str(), chords.place.as_str()), ("Pulse 1", "8 chords, bars 1 to 8"));
+    assert_eq!((chords.part.as_str(), chords.place.as_str()), ("Melody", "8 chords, bars 1 to 8"));
     assert_eq!(chords.says, "Chords. The NES plays one note at a time on a part.");
     assert_eq!(chords.count, 8);
     assert_eq!(chords.span, (0, 8 * TICKS_PER_BAR), "Listen loops over the chords' bars");

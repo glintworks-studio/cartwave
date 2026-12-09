@@ -432,17 +432,19 @@ pub fn rgb_hex(c: Rgba) -> u32 {
 pub const CHANNEL_SHORT: [&str; 8] = ["P1", "P2", "TRI", "NOI", "DMC", "V1", "V2", "SAW"];
 
 /// The legacy layout: the eight console channels, each a track locked to its
-/// channel (projects from before format 7 open this way).
+/// channel (projects from before format 7 open this way). Each part is named
+/// by its role (`voices::role_of_voice`), as a new project names them (the
+/// owner, d-2026-12-09-3; they were the chips' channel names).
 pub fn default_lanes() -> Vec<Lane> {
     vec![
-        Lane::new("Pulse 1", "P1", tokens::LANE_PULSE),
-        Lane::new("Pulse 2", "P2", tokens::LANE_PULSE),
-        Lane::new("Triangle", "TRI", tokens::LANE_TRI),
-        Lane::new("Noise", "NOI", tokens::LANE_NOISE),
-        Lane::new("DPCM", "DMC", tokens::LANE_DPCM),
-        Lane::new("VRC6 Pulse 1", "V1", tokens::LANE_VRC6_PULSE),
-        Lane::new("VRC6 Pulse 2", "V2", tokens::LANE_VRC6_PULSE),
-        Lane::new("VRC6 Saw", "SAW", tokens::LANE_VRC6_SAW),
+        Lane::new("Melody", "P1", tokens::LANE_PULSE),
+        Lane::new("Harmony", "P2", tokens::LANE_PULSE),
+        Lane::new("Bass", "TRI", tokens::LANE_TRI),
+        Lane::new("Drums", "NOI", tokens::LANE_NOISE),
+        Lane::new("Samples", "DMC", tokens::LANE_DPCM),
+        Lane::new("Lead 2", "V1", tokens::LANE_VRC6_PULSE),
+        Lane::new("Pad", "V2", tokens::LANE_VRC6_PULSE),
+        Lane::new("Brass", "SAW", tokens::LANE_VRC6_SAW),
     ]
 }
 

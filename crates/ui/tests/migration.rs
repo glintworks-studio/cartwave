@@ -224,7 +224,7 @@ fn track_names_and_colours_are_saved_from_version_4() {
     let edited = text.replacen("\"name\": \"Pulse 1\"", "\"name\": \"Lead\"", 1);
     assert_ne!(edited, text);
     let p = file::from_str(&edited).unwrap();
-    assert_eq!(p.arrangement.lanes[0].name, "Pulse 1", "v3: ignored");
+    assert_eq!(p.arrangement.lanes[0].name, "Melody", "v3: ignored (the legacy layout's name, by role since PO1)");
     let mut p = p;
     p.arrangement.lanes[0].name = "Lead".into();
     p.arrangement.lanes[3].color = ui::theme::tokens::Rgba::hex(0x4FA8E0);

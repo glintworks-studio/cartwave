@@ -490,10 +490,11 @@ fn version_4_names_and_colours_are_checked() {
         assert!(e.contains("color"), "{bad:?}: {e}");
     }
     let long = "x".repeat(500);
-    let t = text.replacen(r#""name": "Pulse 1""#, &format!(r#""name": "\u0007{long}""#), 1);
+    // The legacy layout's first part is Melody (by role since PO1).
+    let t = text.replacen(r#""name": "Melody""#, &format!(r#""name": "\u0007{long}""#), 1);
     let q = file::from_str(&t).unwrap();
     assert_eq!(q.arrangement.lanes[0].name.chars().count(), ui::user_presets::MAX_NAME);
     assert!(!q.arrangement.lanes[0].name.contains('\u{7}'));
-    let t = text.replacen(r#""name": "Pulse 1""#, r#""name": "   ""#, 1);
-    assert_eq!(file::from_str(&t).unwrap().arrangement.lanes[0].name, "Pulse 1");
+    let t = text.replacen(r#""name": "Melody""#, r#""name": "   ""#, 1);
+    assert_eq!(file::from_str(&t).unwrap().arrangement.lanes[0].name, "Melody");
 }

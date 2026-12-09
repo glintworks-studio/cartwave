@@ -10,6 +10,8 @@
 //! 3. The mixer's budget bar never says "Every part has a voice" while a
 //!    part is Studio only.
 //! 4. A Studio only strip reads STUDIO ONLY, not "VOICES 0 / ∞".
+//! 5. The start-up song's and the legacy layout's parts, and the demo songs'
+//!    (docs/songs, format 10 to 13), are named by role, not by chip.
 
 use std::sync::Once;
 
@@ -247,10 +249,46 @@ fn the_budget_bar_counts_studio_only_parts() {
 #[test]
 fn a_studio_only_strip_reads_studio_only() {
     use ui::views::mixer::strip_line;
-    let mut app = App::new();
+    let app = App::new();
     app.s.arrangement.update(|a| a.make_studio(4));
     let t = app.s.target.get_untracked();
     let lines: Vec<String> = app.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| strip_line(a.console(l, t))).collect());
     assert_eq!(lines, ["PULSE 1", "PULSE 2", "TRIANGLE", "NOISE", "STUDIO ONLY", "EXTRA PULSE 1", "EXTRA PULSE 2", "SAW"]);
     assert!(lines.iter().all(|l| !l.contains("VOICES") && !l.contains('\u{221E}')));
+}
+
+const ROLES: [&str; 8] = ["Melody", "Harmony", "Bass", "Drums", "Samples", "Lead 2", "Pad", "Brass"];
+
+/// 5: the legacy layout (old projects, the start-up song) names each part
+/// by the role of its voice, as a new project does.
+#[test]
+fn the_legacy_layout_and_the_start_up_song_name_parts_by_role() {
+    let names: Vec<String> = ui::state::default_lanes().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, ROLES);
+    for (c, n) in ROLES.iter().enumerate() {
+        assert_eq!(ui::voices::role_of_voice(c).name(), *n);
+    }
+    let app = App::new();
+    let start: Vec<String> = app.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.name.clone()).collect());
+    assert_eq!(start, ROLES, "the start-up song");
+}
+
+/// 5: the demo songs from format 10 on: parts by role, no chip names.
+#[test]
+fn the_demo_songs_name_parts_by_role() {
+    let songs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs");
+    let mut n = 0;
+    for v in ["v10", "v11", "v12", "v13"] {
+        for e in std::fs::read_dir(songs.join(v)).unwrap() {
+            let path = e.unwrap().path();
+            if path.extension().is_none_or(|x| x != "cartwave") {
+                continue;
+            }
+            let p = ui::file::load(&path).unwrap();
+            let names: Vec<String> = p.arrangement.lanes.iter().map(|l| l.name.clone()).collect();
+            assert_eq!(names, ROLES, "{}", path.display());
+            n += 1;
+        }
+    }
+    assert_eq!(n, 24, "6 + 2 + 8 + 8 demo songs");
 }

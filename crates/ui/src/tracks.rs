@@ -748,11 +748,12 @@ mod tests {
     #[test]
     fn names_number_by_type() {
         let mut a = Arrangement::empty();
-        // The legacy layout has "Pulse 1" and "Pulse 2" (locked): the next is 3.
-        assert_eq!(a.next_track_name(VoiceKind::Pulse), "Pulse 3");
+        // The legacy layout names its parts by role (PO1, d-2026-12-09-3:
+        // Melody, Harmony; it had "Pulse 1" and "Pulse 2"): the next is 1.
+        assert_eq!(a.next_track_name(VoiceKind::Pulse), "Pulse 1");
         assert_eq!(a.next_track_name(VoiceKind::Saw), "Saw 1");
         let i = a.insert_track(1, VoiceKind::Pulse, Rgba::hex(0x123456));
-        assert_eq!((i, a.lanes[1].name.as_str(), a.lanes[1].channel), (1, "Pulse 3", None));
+        assert_eq!((i, a.lanes[1].name.as_str(), a.lanes[1].channel), (1, "Pulse 1", None));
         assert_eq!(a.lanes.len(), 9);
         assert_eq!(a.instruments.lanes.len(), 9);
     }
@@ -782,7 +783,7 @@ mod tests {
         a.add_clip(0, 0, 960);
         let i = a.duplicate_track(0).unwrap();
         assert_eq!(i, 1);
-        assert_eq!(a.lanes[1].name, "Pulse 1 2");
+        assert_eq!(a.lanes[1].name, "Melody 2", "the legacy layout's Melody (PO1)");
         assert_eq!(a.lanes[1].channel, None, "a copy of a locked track is a studio track");
         assert_eq!(a.clips.iter().filter(|c| c.lane == 1).count(), 1);
         assert_eq!(a.clips.iter().filter(|c| c.lane == 2).count(), 0, "Pulse 2's clips stayed");

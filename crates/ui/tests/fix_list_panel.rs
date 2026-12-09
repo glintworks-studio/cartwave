@@ -178,7 +178,7 @@ fn listen_never_changes_the_song() {
     let chord = app.rows()[0].key;
     assert_eq!(app.s.fix_listening.get_untracked(), Some(chord), "Listen plays the chord's fix");
     assert!(app.s.transport.get_untracked().playing);
-    assert_eq!(app.s.status.get_untracked(), "Listening to the fix: Pulse 1 keeping the top note. Nothing has changed yet.");
+    assert_eq!(app.s.status.get_untracked(), "Listening to the fix: Melody keeping the top note. Nothing has changed yet.");
     for _ in 0..3 {
         app.send(AppEvent::Tick);
     }
@@ -213,7 +213,7 @@ fn apply_is_one_undo_step_and_the_row_leaves() {
     assert_eq!(notes, vec![60], "the bottom note, as picked");
     assert!(app.rows().iter().all(|r| r.key.1 != Kind::Chord), "the applied row left the list");
     assert_eq!(app.rows().len(), 2);
-    assert!(app.s.status.get_untracked().starts_with("Fixed: Pulse 1, bar 2: kept the bottom note."), "{}", app.s.status.get_untracked());
+    assert!(app.s.status.get_untracked().starts_with("Fixed: Melody, bar 2: kept the bottom note."), "{}", app.s.status.get_untracked());
     app.send(AppEvent::Undo);
     app.send(AppEvent::Tick);
     assert_eq!(app.song(), before, "one undo step");
