@@ -191,6 +191,51 @@ pub fn dpcm_row_names(samples: &[Option<crate::dpcm::UserSample>]) -> [String; D
     })
 }
 
+/// The kit that names the noise rows of a part whose instrument is not a
+/// kit: the default Drums instrument. Its zones agree with where a MIDI
+/// file's drums land (`midi::drum_pitch`: kick 40, snare 56, closed hat 72,
+/// open hat 84, cymbals 92), and raw noise sounds that way too: long
+/// periods rumble (low rows), short ones hiss (high rows).
+pub const NOISE_ROW_KIT: &str = "Standard Kit";
+
+/// Names of the noise rows, bottom up (MS3, F4; Live names a drum rack's
+/// rows by its pads, editing-midi 10.1): the kit piece each row plays, for
+/// a kit; for any other instrument, the piece of `NOISE_ROW_KIT` the row
+/// would play.
+pub fn noise_row_names(inst: Option<&crate::instruments::LaneInstrument>) -> Vec<String> {
+    let fallback;
+    let kit = match inst {
+        Some(i) if i.is_kit() => i,
+        _ => {
+            fallback = crate::instruments::LaneInstrument::named(NOISE_ROW_KIT);
+            &fallback
+        }
+    };
+    let mut pieces: Vec<&crate::instruments::KitPiece> = kit.kit.iter().collect();
+    pieces.sort_by_key(|k| k.top);
+    (0..NOISE_ROWS as u32)
+        .map(|row| {
+            let pitch = RowKind::Noise.pitch_of(row);
+            pieces
+                .iter()
+                .find(|k| pitch <= k.top)
+                .or(pieces.last())
+                .map_or_else(|| RowKind::Noise.row_label(row), |k| k.name.clone())
+        })
+        .collect()
+}
+
+/// A row name short enough for the key column: whole words dropped from
+/// the front until `fits` ("Punchy Open Hat" → "Open Hat" → "Hat"); the
+/// last word, if nothing shorter fits.
+pub fn fit_row_name(name: &str, fits: impl Fn(&str) -> bool) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    (0..words.len())
+        .map(|i| words[i..].join(" "))
+        .find(|s| fits(s))
+        .unwrap_or_else(|| words.last().map_or_else(String::new, |w| w.to_string()))
+}
+
 /// Lowest and highest MIDI note the piano rows show.
 pub const PIANO_LO: u8 = 21; // A0
 pub const PIANO_HI: u8 = 108; // C8

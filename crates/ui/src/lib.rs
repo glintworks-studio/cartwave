@@ -91,6 +91,8 @@ mod piano_scroll_tests;
 #[cfg(test)]
 mod ruler_scrub_tests;
 #[cfg(test)]
+mod piano_fit_tests;
+#[cfg(test)]
 mod home_path_tests;
 #[cfg(test)]
 mod reopen_tests;
@@ -4685,7 +4687,10 @@ impl AppState {
                 let mid = if rows.is_empty() {
                     match kind {
                         RowKind::Piano { .. } => kind.row_of(60),
-                        _ => kind.rows() / 2,
+                        // An empty drum clip shows its lowest rows, the kick
+                        // first (MS3, F4; as a drum rack's lowest pads).
+                        RowKind::Noise => 0,
+                        RowKind::Dpcm => kind.rows() / 2,
                     }
                 } else {
                     (rows.iter().min().unwrap() + rows.iter().max().unwrap()) / 2
@@ -4707,6 +4712,13 @@ impl AppState {
                 p.sel.clear();
                 p.scroll_ticks = 0.0;
                 p.paste_at = None;
+                // Opens fitted to the clip (F9): at the last known width
+                // now, exactly once the view has its size.
+                if let Some(len) = clip_len {
+                    let w = p.width_px;
+                    p.fit_clip(len, w);
+                    p.fit_pending = true;
+                }
             }
             p.sel.retain(|n| alive.contains(n));
             p.last_clip = Some(id);

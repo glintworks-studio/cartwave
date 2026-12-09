@@ -2557,6 +2557,9 @@ pub struct PianoState {
     pub draw: bool,
     /// Earlier zooms (Z / X in the piano roll): (px per tick, scroll).
     pub zoom_back: Vec<(f64, f64)>,
+    /// Fit the view to the clip on the next draw, once the view has its
+    /// size (MS3, F9: a clip opens fitted, as Live's).
+    pub fit_pending: bool,
 }
 
 impl Default for PianoState {
@@ -2580,6 +2583,7 @@ impl Default for PianoState {
             lane_volume: 12,
             draw: false,
             zoom_back: Vec::new(),
+            fit_pending: false,
         }
     }
 }
@@ -2627,6 +2631,20 @@ impl PianoState {
             return 0.0;
         }
         (len + vis * Self::END_ROOM - vis).max(0.0)
+    }
+
+    /// The margin a time fit leaves after the fitted span (W, Z, a
+    /// double-click on the ruler, a clip opening).
+    pub const FIT_MARGIN: f64 = 1.08;
+
+    /// Fits time to the whole clip in a grid `grid_w` logical px wide, from
+    /// its start (MS3, F9; Live opens a clip with its length in view): the
+    /// zoom the ruler's double-click gives.
+    pub fn fit_clip(&mut self, clip_len: u32, grid_w: f32) {
+        self.width_px = grid_w;
+        self.px_per_tick = grid_w.max(64.0) as f64 / (clip_len.max(1) as f64 * Self::FIT_MARGIN);
+        self.scroll_ticks = 0.0;
+        self.settle_time(clip_len);
     }
 
     /// Keeps the time zoom and scroll inside their limits (every user

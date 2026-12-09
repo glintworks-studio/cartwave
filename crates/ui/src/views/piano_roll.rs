@@ -52,6 +52,35 @@ const MIN_LINE_GAP: f32 = 5.0;
 const ROWS_PER_NOTCH: f32 = 3.0;
 const PX_PER_NOTCH: f64 = 60.0;
 
+/// Auto-scroll while a note drag is held at the grid's top or bottom (F16;
+/// Live scrolls while dragging, unverified in the manual): the band inside
+/// each edge that starts it, the speed there and the extra speed per px
+/// the pointer goes further, and how often it steps.
+const EDGE_BAND: f32 = 8.0;
+const EDGE_ROWS_PER_S: f32 = 6.0;
+const EDGE_ROWS_PER_S_PER_PX: f32 = 0.25;
+const EDGE_MAX_ROWS_PER_S: f32 = 48.0;
+const EDGE_TICK: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// One step of the edge auto-scroll, for `secs` (the timer's interval). A
+/// test sends it to the view to stand in for the timer.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeScroll(pub f32);
+
+/// Rows per second the view scrolls with the pointer at `y` during a note
+/// drag: negative up (the pointer at or above the grid's top), positive
+/// down, 0 away from the edges.
+fn edge_rate(y: f32, g: &Geo) -> f32 {
+    let speed = |past: f32| (EDGE_ROWS_PER_S + past * EDGE_ROWS_PER_S_PER_PX).min(EDGE_MAX_ROWS_PER_S);
+    if y < g.grid_y0 + EDGE_BAND {
+        -speed(g.grid_y0 + EDGE_BAND - y)
+    } else if y > g.grid_y1 - EDGE_BAND {
+        speed(y - (g.grid_y1 - EDGE_BAND))
+    } else {
+        0.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Geo {
     w: f32,
@@ -116,6 +145,19 @@ fn note_rows(c: &Clip, kind: RowKind) -> Option<(u32, u32)> {
         None => Some((r, r)),
         Some((a, b)) => Some((a.min(r), b.max(r))),
     })
+}
+
+/// The row height a clip opens at (F9): `row_h`, unless its `note_rows`
+/// rows (plus one spare above and below) would not all show in a grid
+/// `grid_h` tall; then the tallest 4 px step at which they do, but never
+/// below the smallest step.
+pub(crate) fn open_row_h(row_h: f32, grid_h: f32, note_rows: u32) -> f32 {
+    let need = (note_rows + 2) as f32;
+    if need * row_h <= grid_h {
+        return row_h;
+    }
+    let step = PianoState::ROW_H_STEP;
+    (((grid_h / need) / step).floor() * step).min(row_h).max(PianoState::ROW_H_MIN)
 }
 
 /// The smallest row height (a 4 px step) at which `rows` rows fill a grid
@@ -234,6 +276,13 @@ impl Map {
         (from_top >= 0.0 && from_top < self.rows() as f32).then_some(self.hi - from_top as u32)
     }
 
+    /// The lowest and highest row at least partly in the grid.
+    fn visible_rows(&self) -> (u32, u32) {
+        let hi = self.row_at(self.geo.grid_y0).unwrap_or(self.hi);
+        let lo = self.row_at(self.geo.grid_y1 - 0.01).unwrap_or(self.lo);
+        (lo, hi)
+    }
+
     /// Row delta for a vertical pointer movement (up = positive).
     fn rows_for_dy(&self, dy: f32) -> i32 {
         (-dy / self.row_h).round() as i32
@@ -309,7 +358,9 @@ enum Zone {
 enum Drag {
     /// Drawing a new note: drag sets its length.
     Draw { id: u32, start: u32 },
-    Move { anchor: u32, origins: Vec<Note>, press: (f32, f32), moved: bool, collapse_to: Option<u32>, row: i32 },
+    /// Moving notes; `top0`: the rows' scroll at the press (the view may
+    /// scroll under the drag, F16).
+    Move { anchor: u32, origins: Vec<Note>, press: (f32, f32), moved: bool, collapse_to: Option<u32>, row: i32, top0: f32 },
     Resize { left: bool, anchor: u32, origins: Vec<Note>, press: (f32, f32), moved: bool },
     Marquee { press: (f32, f32), cur: (f32, f32), base: Vec<u32> },
     /// Setting volumes; `paint` adds notes passed over.
@@ -345,6 +396,8 @@ pub struct PianoRoll {
     layer: RefCell<Layer>,
     /// The playhead marker image (the arrangement ruler's) and its scale.
     handle: RefCell<Option<(f32, vg::Image)>>,
+    /// Ticks while a note drag is held at the grid's top or bottom edge (F16).
+    edge_timer: Timer,
 }
 
 #[derive(Default)]
@@ -356,6 +409,11 @@ struct Layer {
 
 impl PianoRoll {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
+        let edge_timer = cx.add_timer(EDGE_TICK, None, |cx, action| {
+            if let TimerAction::Tick(_) = action {
+                cx.emit(EdgeScroll(EDGE_TICK.as_secs_f32()));
+            }
+        });
         Self {
             s,
             drag: None,
@@ -368,6 +426,7 @@ impl PianoRoll {
             row_steps: input::WheelSteps::default(),
             layer: RefCell::new(Layer::default()),
             handle: RefCell::new(None),
+            edge_timer,
         }
             .build(cx, |_| {})
             .navigable(true)
@@ -668,7 +727,7 @@ impl PianoRoll {
             Self::audition(cx, lane, Some(n.pitch), n.volume);
         }
         self.drag = Some(match zone {
-            Zone::Body => Drag::Move { anchor, origins, press: (x, y), moved: false, collapse_to, row: 0 },
+            Zone::Body => Drag::Move { anchor, origins, press: (x, y), moved: false, collapse_to, row: 0, top0: m.top },
             Zone::Left | Zone::Right => Drag::Resize { left: zone == Zone::Left, anchor, origins, press: (x, y), moved: false },
         });
         cx.emit(AppEvent::GestureBegin);
@@ -777,12 +836,15 @@ impl PianoRoll {
                 let targets = targets.clone();
                 self.edit(cid, |c| notes::set_volume(&mut c.notes, &targets, Some(v)));
             }
-            Drag::Move { anchor, origins, press, moved, row, .. } => {
+            Drag::Move { anchor, origins, press, moved, row, top0, .. } => {
                 let (dx, dy) = (x - press.0, y - press.1);
                 if !*moved && dx.abs() < DRAG_SLOP && dy.abs() < DRAG_SLOP {
                     return;
                 }
                 *moved = true;
+                // Rows scrolled since the press count as pointer travel, so
+                // the note follows the row under the pointer (F16).
+                let dy = dy + (m.top - *top0) * m.row_h;
                 let Some(a) = origins.iter().find(|n| n.id == *anchor).copied() else { return };
                 let min_start = origins.iter().map(|n| n.start).min().unwrap_or(0) as i64;
                 let max_start = origins.iter().map(|n| n.start).max().unwrap_or(0) as i64;
@@ -792,8 +854,16 @@ impl PianoRoll {
                 let rows: Vec<u32> = origins.iter().map(|n| m.kind.row_of(n.pitch)).collect();
                 let (plo, phi) = m.kind.playable_rows();
                 let (lo, hi) = (*rows.iter().min().unwrap_or(&0), *rows.iter().max().unwrap_or(&0));
-                let drow = m.rows_for_dy(dy).clamp(plo as i32 - lo as i32, phi as i32 - hi as i32);
+                // Past the grid's top or bottom the note stays on the edge
+                // row; holding it there scrolls the rows (F16).
+                let arow = m.kind.row_of(a.pitch) as i32;
+                let (vlo, vhi) = m.visible_rows();
+                let drow = m.rows_for_dy(dy).clamp(vlo as i32 - arow, vhi as i32 - arow);
+                let drow = drow.clamp(plo as i32 - lo as i32, phi as i32 - hi as i32);
                 let origins = origins.clone();
+                if edge_rate(y, &m.geo) != 0.0 && !cx.timer_is_running(self.edge_timer) {
+                    cx.start_timer(self.edge_timer);
+                }
                 let new_pitch = m.kind.pitch_of((m.kind.row_of(a.pitch) as i32 + drow).max(0) as u32);
                 if drow != *row {
                     *row = drow;
@@ -842,6 +912,7 @@ impl PianoRoll {
     }
 
     fn on_release(&mut self, cx: &mut EventContext) {
+        cx.stop_timer(self.edge_timer);
         let Some(drag) = self.drag.take() else { return };
         cx.release();
         let open = self.open();
@@ -977,6 +1048,26 @@ impl PianoRoll {
             None => CursorIcon::Default,
         };
         self.set_cursor(cx, icon);
+    }
+
+    /// One step of the edge auto-scroll (F16): while a note drag is held at
+    /// the grid's top or bottom, the rows scroll that way and the notes
+    /// follow; anything else stops the timer.
+    fn edge_scroll(&mut self, cx: &mut EventContext, secs: f32) {
+        let Some((_, lane, _, _, p)) = self.open() else { return };
+        let (_, y) = Self::local(cx);
+        let m = self.map(cx, lane, &p);
+        let rate = edge_rate(y, &m.geo);
+        if !matches!(self.drag, Some(Drag::Move { moved: true, .. })) || rate == 0.0 {
+            cx.stop_timer(self.edge_timer);
+            return;
+        }
+        let top = (m.top + rate * secs).clamp(0.0, m.max_top);
+        if top != m.top {
+            self.set_top(top, &m);
+            self.on_drag(cx);
+            cx.needs_redraw();
+        }
     }
 
     /// Scrolls the rows so `top` rows are above the grid, kept within the
@@ -1406,7 +1497,12 @@ fn hover_text(kind: RowKind, row: u32, chan: Chan, s: Signals) -> String {
         RowKind::Noise => {
             let fixed = s.dials.with_untracked(|d| d.get(1).copied()).unwrap_or(-1.0);
             let note = if chan == Chan(chip::driver::LANE_NOISE) && fixed >= 0.0 { "   (the Period control overrides the row)" } else { "" };
-            format!("noise period index {}{note}", 15 - row)
+            let names = s.arrangement.with_untracked(|a| {
+                let inst = s.piano.with_untracked(|p| p.clip).and_then(|cid| a.clip(cid)).and_then(|c| a.instruments.get(a.instruments.id_for(c)));
+                notes::noise_row_names(inst)
+            });
+            let name = names.get(row as usize).cloned().unwrap_or_default();
+            format!("{name}   noise period index {}{note}", 15 - row)
         }
         RowKind::Dpcm => {
             let names = s.arrangement.with_untracked(|a| notes::dpcm_row_names(&a.samples));
@@ -1421,11 +1517,33 @@ impl View for PianoRoll {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|e: &EdgeScroll, meta| {
+            meta.consume();
+            self.edge_scroll(cx, e.0);
+        });
         event.map(|k: &crate::edit::KeyMenu, _| {
             if k.0 == Ctx::PianoRoll {
                 self.key_menu(cx);
             }
         });
+        // A clip just opened fits its length to the grid's width (F9), and
+        // its rows shrink if its notes would not all show (never below the
+        // smallest row step); the centring below then centres them.
+        if self.s.piano.with_untracked(|p| p.fit_pending) && cx.bounds().w > 0.0 && cx.bounds().h > 0.0 {
+            if let Some((cid, lane, _, clip_len, p)) = self.open() {
+                let grid_w = cx.bounds().w / cx.scale_factor() - KEYS_W;
+                let m = self.map(cx, lane, &p);
+                let span = self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| note_rows(c, m.kind)));
+                let grid_h = m.geo.grid_y1 - m.geo.grid_y0;
+                self.s.piano.update(|p| {
+                    p.fit_clip(clip_len, grid_w);
+                    p.fit_pending = false;
+                    if let (RowKind::Piano { .. }, Some((lo, hi))) = (m.kind, span) {
+                        p.row_h = open_row_h(p.row_h, grid_h, hi - lo + 1);
+                    }
+                });
+            }
+        }
         // A pending centring (a clip just opened) becomes the stored scroll
         // as soon as the view has its size, so what is stored is what shows.
         if self.s.piano.with_untracked(|p| p.centre_row.is_some()) && cx.bounds().h > 0.0 {
@@ -1587,6 +1705,12 @@ impl View for PianoRoll {
             // The Studio side shows no marks (spec §2, SN4 job 2).
             let marked = if super::chrome::marks_shown(&self.s) { checked.marked_notes(cid) } else { &[] };
             let dragged: &[u32] = a.editing_notes.as_ref().filter(|(id, _)| *id == c.id).map_or(&[], |(_, ids)| ids.as_slice());
+            // Named rows: the DPCM samples, the noise part's drums (MS3, F4).
+            let row_names: Vec<String> = match kind {
+                RowKind::Dpcm => notes::dpcm_row_names(&a.samples).to_vec(),
+                RowKind::Noise => notes::noise_row_names(a.instruments.get(a.instruments.id_for(c))),
+                RowKind::Piano { .. } => Vec::new(),
+            };
             // Retained layer: everything but the playhead, hover, marquee and dragged notes.
             let key = {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1605,8 +1729,8 @@ impl View for PianoRoll {
                         (n.id, n.start, n.len, n.pitch, n.volume).hash(&mut h);
                     }
                 }
-                // Sample names label the DPCM rows.
-                a.samples.hash(&mut h);
+                // Sample and drum names label the DPCM and noise rows.
+                row_names.hash(&mut h);
                 marked.hash(&mut h);
                 h.finish()
             };
@@ -1620,8 +1744,7 @@ impl View for PianoRoll {
                 if let Some(surface) = layer.surface.as_mut() {
                     let lc = surface.canvas();
                     lc.clear(vg::Color::TRANSPARENT);
-                    let names = notes::dpcm_row_names(&a.samples);
-                    draw_static(lc, s, &m, c, color, &p, &names, dragged, marked);
+                    draw_static(lc, s, &m, c, color, &p, &row_names, dragged, marked);
                     layer.image = Some(surface.image_snapshot());
                     layer.key = key;
                 }
@@ -1726,7 +1849,7 @@ impl View for PianoRoll {
 /// `skip`: notes left out (being dragged: drawn live on top, so the layer
 /// isn't re-rendered for every pointer move).
 #[allow(clippy::too_many_arguments)]
-fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, dpcm_names: &[String], skip: &[u32], marked: &[u32]) {
+fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, row_names: &[String], skip: &[u32], marked: &[u32]) {
     let g = m.geo;
     let px = |v: f32| v * s;
     let w = px(g.w);
@@ -1754,7 +1877,12 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         };
         canvas.draw_rect(vg::Rect::from_xywh(gx0, y, w - gx0, rh), &gfx::fill(base));
         // Row separators; stronger between octaves (B|C) on piano rows.
-        let octave = matches!(kind, RowKind::Piano { .. }) && kind.pitch_of(row).is_multiple_of(12);
+        // Between two drums on noise rows too (F4).
+        let octave = match kind {
+            RowKind::Piano { .. } => kind.pitch_of(row).is_multiple_of(12),
+            RowKind::Noise => row > 0 && row_names.get(row as usize) != row_names.get(row as usize - 1),
+            RowKind::Dpcm => false,
+        };
         let line = if octave { Rgba::white(0.08) } else { Rgba::black(0.35) };
         canvas.draw_rect(vg::Rect::from_xywh(gx0, (y + rh - s).round(), w - gx0, s), &gfx::fill(line));
         // Keys / labels.
@@ -1771,8 +1899,12 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         let label = match kind {
             RowKind::Piano { .. } if kind.pitch_of(row).is_multiple_of(12) => Some(kind.row_label(row)),
             RowKind::Piano { .. } => None,
-            RowKind::Dpcm => dpcm_names.get(row as usize).cloned(),
-            _ => Some(kind.row_label(row)),
+            RowKind::Dpcm => row_names.get(row as usize).cloned(),
+            // A drum's name, shortened to the column (F4).
+            RowKind::Noise => row_names.get(row as usize).map(|n| {
+                let room = gx0 - px(6.0) - px(4.0);
+                notes::fit_row_name(n, |t| gfx::text_width(&label_font, t) <= room)
+            }),
         };
         if let (Some(l), true) = (label, rh >= 8.0 * s) {
             let ink = match (playable, black) {
