@@ -1632,7 +1632,7 @@ impl View for Arrangement {
             // Getting started (A22, F-14): until the first clip exists, or
             // when Help > Getting Started asks for it.
             if a.clips.is_empty() || self.s.guide.get_untracked() {
-                draw_guide(canvas, rect, s, !a.clips.is_empty());
+                draw_guide(canvas, rect, lanes_bottom, s, !a.clips.is_empty());
             }
 
             // Time selection: an accent wash over the selected lanes and range.
@@ -1804,9 +1804,22 @@ fn draw_tag(canvas: &Canvas, r: vg::Rect, text: &str, s: f32) {
     gfx::draw_text(canvas, text, tx, gfx::css_baseline(&f, r.top, r.height()).round(), &f, super::chrome::WARN_INK);
 }
 
-/// The getting-started card (A22, F-14) centred over the lanes. `dismiss`:
-/// it was opened from the Help menu and closes on a click.
-fn draw_guide(canvas: &Canvas, rect: vg::Rect, s: f32, dismiss: bool) {
+/// Where the getting-started card goes (logical or device px alike: all in
+/// one unit): centred across the lane area `(left, top, right, bottom)`, in
+/// the empty space under the lanes (`lanes_bottom`), so it never covers the
+/// lanes it asks you to double-click (MS6, F14). With too little room under
+/// them it sits on the area's bottom edge, over as little of them as it can.
+/// Returns (x, y).
+pub fn guide_pos((left, top, right, bottom): (f32, f32, f32, f32), lanes_bottom: f32, (w, h): (f32, f32), gap: f32) -> (f32, f32) {
+    let x = (left + right) * 0.5 - w * 0.5;
+    let below = lanes_bottom.max(top) + gap;
+    let y = if below + h + gap <= bottom { below } else { (bottom - gap - h).max(top) };
+    (x, y)
+}
+
+/// The getting-started card (A22, F-14) under the lanes ([`guide_pos`]).
+/// `dismiss`: it was opened from the Help menu and closes on a click.
+fn draw_guide(canvas: &Canvas, rect: vg::Rect, lanes_bottom: f32, s: f32, dismiss: bool) {
     use crate::shortcuts::{label, Action};
     let lines: [String; 5] = [
         "Double-click an empty lane to make a clip; double-click the clip to write notes.".into(),
@@ -1817,7 +1830,8 @@ fn draw_guide(canvas: &Canvas, rect: vg::Rect, s: f32, dismiss: bool) {
     ];
     let w = GUIDE_W * s;
     let h = (GUIDE_PAD * 2.0 + GUIDE_TITLE_H + lines.len() as f32 * GUIDE_LINE_H + if dismiss { GUIDE_LINE_H } else { 0.0 }) * s;
-    let card = gfx::snap(vg::Rect::from_xywh(rect.center_x() - w * 0.5, rect.top + (rect.height() - h) * 0.4, w, h));
+    let (x, y) = guide_pos((rect.left, rect.top, rect.right, rect.bottom), lanes_bottom, (w, h), GUIDE_GAP * s);
+    let card = gfx::snap(vg::Rect::from_xywh(x, y, w, h));
     let rr = gfx::rrect(card, RADIUS_BOX * s);
     gfx::drop_shadow(canvas, &rr, 0.0, 6.0 * s, 18.0 * s, 0.0, Rgba::black(0.55));
     canvas.draw_rrect(rr, &gfx::vgrad(card, BAND_TOP, BAND_BOTTOM));
@@ -1844,6 +1858,8 @@ const GUIDE_TITLE_H: f32 = 28.0;
 const GUIDE_TITLE_PX: f32 = 13.0;
 const GUIDE_LINE_H: f32 = 24.0;
 const GUIDE_TEXT_PX: f32 = 13.0;
+/// The space between the lanes and the card, and under the card.
+const GUIDE_GAP: f32 = 24.0;
 
 /// Lane scroll per wheel notch (logical px).
 pub const LANE_SCROLL_PER_NOTCH: f32 = 60.0;

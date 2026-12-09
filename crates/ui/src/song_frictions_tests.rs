@@ -117,3 +117,24 @@ fn the_export_line_says_nothing_about_the_default_level() {
     let (_, note) = loudness_gain(&[0.0f32; 48_000], 48_000, Loudness::Lufs { lufs: -16.0, ceiling_dbtp: -1.0 }).unwrap();
     assert_eq!(note, "The song is silent: its level is unchanged.");
 }
+
+// F14
+#[test]
+fn the_guide_sits_under_the_lanes() {
+    use crate::views::arrangement::guide_pos;
+    let area = (0.0, 100.0, 1200.0, 800.0);
+    let card = (600.0, 188.0);
+    // Five 72 px lanes end at 460: the card starts a gap under them.
+    let (x, y) = guide_pos(area, 460.0, card, 24.0);
+    assert_eq!((x, y), (300.0, 484.0));
+    assert!(y >= 460.0, "it covers no lane");
+    // No room under the lanes: it sits on the area's bottom edge.
+    let (_, y) = guide_pos(area, 700.0, card, 24.0);
+    assert_eq!(y, 800.0 - 24.0 - 188.0);
+    // An area shorter than the card: from its top, never above it.
+    let (_, y) = guide_pos((0.0, 100.0, 1200.0, 200.0), 300.0, card, 24.0);
+    assert_eq!(y, 100.0);
+    // Lanes scrolled away above the area: under its top.
+    let (_, y) = guide_pos(area, 40.0, card, 24.0);
+    assert_eq!(y, 124.0);
+}
