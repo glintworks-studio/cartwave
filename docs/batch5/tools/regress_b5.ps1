@@ -60,7 +60,7 @@ $States = @(
   @("loop_off", @{}, "", { Click 293 38 }),
   @("solo_mute", @{}, "", { Click (241 + $Shift + 300) (104 + 2 * 73 + 22); Start-Sleep -Milliseconds 700; Click (241 + $Shift + 268) (104 + 3 * 73 + 22) }),
   @("browser_closed", @{}, ', "browser_open": false', $null),
-  @("inspector", @{}, "", { Click (700 + $Shift) 160 }),
+  @("inspector", @{}, "", { Click (650 + $Shift) 165 }),
   @("piano_roll", @{ OPEN_CLIP = "1" }, "", $null),
   @("settings", @{}, "", { Settings }),
   @("look_feel", @{}, "", { Settings; Click 611 160; Start-Sleep -Milliseconds 400 }),
