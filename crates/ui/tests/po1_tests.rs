@@ -9,6 +9,7 @@
 //!    (the questions' "Switch the console" answer is gone).
 //! 3. The mixer's budget bar never says "Every part has a voice" while a
 //!    part is Studio only.
+//! 4. A Studio only strip reads STUDIO ONLY, not "VOICES 0 / ∞".
 
 use std::sync::Once;
 
@@ -240,4 +241,16 @@ fn the_budget_bar_counts_studio_only_parts() {
     assert_eq!(bar_status(Target::None, false, 0), "Just music: no voice limits");
     let none = app.s.arrangement.with_untracked(|a| studio_parts(a, Target::None));
     assert_eq!(none, 0);
+}
+
+/// 4: each strip's line under PEAK: the voice, or STUDIO ONLY.
+#[test]
+fn a_studio_only_strip_reads_studio_only() {
+    use ui::views::mixer::strip_line;
+    let mut app = App::new();
+    app.s.arrangement.update(|a| a.make_studio(4));
+    let t = app.s.target.get_untracked();
+    let lines: Vec<String> = app.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| strip_line(a.console(l, t))).collect());
+    assert_eq!(lines, ["PULSE 1", "PULSE 2", "TRIANGLE", "NOISE", "STUDIO ONLY", "EXTRA PULSE 1", "EXTRA PULSE 2", "SAW"]);
+    assert!(lines.iter().all(|l| !l.contains("VOICES") && !l.contains('\u{221E}')));
 }

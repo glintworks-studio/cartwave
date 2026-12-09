@@ -1004,7 +1004,7 @@ impl View for Strip {
             return;
         }
         // The track's moving parts.
-        let Some((pan, id, cap, voice)) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map(|l| (l.pan, l.id, l.voices, l.voice))) else { return };
+        let Some((pan, id, voice)) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map(|l| (l.pan, l.id, l.voice))) else { return };
         // Knob: the indicator and the value ring (white, from centre).
         let o = at(KNOB_C.0, KNOB_C.1);
         let ang = pan as f32 / crate::state::PAN_MAX as f32 * KNOB_SWING;
@@ -1061,12 +1061,12 @@ impl View for Strip {
             canvas.draw_rect(cr, &g);
             canvas.draw_rrect(gfx::rrect(cr, s), &gfx::fill(Rgba::white(1.0)));
         }
-        // PEAK's readout, then the channel (a console track) or VOICES n / ∞ (a studio track; VISION "The mixer view").
+        // PEAK's readout, then the voice it plays on, or STUDIO ONLY (PO1, d-2026-12-09-3).
         let held = self.s.meters.with_untracked(|m| m.held_of(id));
         let pr = vg::Rect::from_xywh(at(STRIP_W - 2.0 * INSET - 12.0 - 64.0, 0.0).0, at(0.0, PEAK_Y).1, 64.0 * s, 20.0 * s);
         readout_text(canvas, &super::main_track::peak_text(held), pr, 10.0, 0.0, s);
         let _ = voice;
-        let line = strip_line(self.channel(), self.s.meters.with_untracked(|m| m.voices_of(id)), cap);
+        let line = strip_line(self.channel());
         let vf = gfx::font(Face::SemiBold, 10.0 * s);
         let vtr = 0.08 * 10.0 * s;
         let vw = gfx::tracked_width(&line, &vf, vtr) - vtr;
@@ -1083,18 +1083,18 @@ impl View for Strip {
     }
 }
 
-/// The line under PEAK: the voice a part plays on ("PULSE 1"), or VOICES
-/// n / cap on a part with no voice (∞ for no cap; VISION "The mixer view").
-pub fn strip_line(console: Option<usize>, voices: u16, cap: impl Into<u32>) -> String {
+/// The line under PEAK: the voice a part plays on ("PULSE 1"), or STUDIO
+/// ONLY on a part that plays on none (the owner, d-2026-12-09-3: it read
+/// "VOICES 0 / ∞", which said nothing to a newcomer).
+pub fn strip_line(console: Option<usize>) -> String {
     match console {
         Some(c) => crate::tracks::channel_name(c).to_uppercase(),
-        None => {
-            let cap: u32 = cap.into();
-            let cap = if cap == 0 { "\u{221E}".to_string() } else { cap.to_string() };
-            format!("VOICES {voices} / {cap}")
-        }
+        None => STUDIO_ONLY_STRIP.into(),
     }
 }
+
+/// A Studio only strip's line under PEAK.
+pub const STUDIO_ONLY_STRIP: &str = "STUDIO ONLY";
 
 /// The budget bar's status at the right with the parts that play on no
 /// voice counted (`studio`): never "Every part has a voice" while a part is
@@ -1519,21 +1519,21 @@ mod tests {
     #[test]
     fn console_strips_show_their_channel_studio_strips_voices() {
         let mut a = Arrangement::empty();
-        let line = |a: &Arrangement, i: usize, t: Target| strip_line(a.console(&a.lanes[i], t), 2, a.lanes[i].voices);
+        let line = |a: &Arrangement, i: usize, t: Target| strip_line(a.console(&a.lanes[i], t));
         assert_eq!(line(&a, 0, Target::FamicomVrc6), "PULSE 1");
         assert_eq!(line(&a, 2, Target::FamicomVrc6), "TRIANGLE");
         assert_eq!(line(&a, 5, Target::FamicomVrc6), "EXTRA PULSE 1");
         assert_eq!(line(&a, 7, Target::FamicomVrc6), "SAW");
         for i in 0..8 {
-            assert!(!line(&a, i, Target::FamicomVrc6).contains("VOICES"), "track {i}");
+            assert!(!line(&a, i, Target::FamicomVrc6).contains("STUDIO"), "track {i}");
         }
         // The 2A03 alone has no VRC6: those tracks play as studio tracks.
-        assert!(line(&a, 5, Target::Nes2A03).starts_with("VOICES 2 / "), "{}", line(&a, 5, Target::Nes2A03));
+        assert_eq!(line(&a, 5, Target::Nes2A03), "STUDIO ONLY");
         // Off-centre pan moves a channel track to studio (K-08).
         a.lanes[0].pan = crate::state::PAN_MAX / 2;
-        assert!(line(&a, 0, Target::FamicomVrc6).starts_with("VOICES"));
-        assert_eq!(strip_line(None, 3, 0u16), "VOICES 3 / \u{221E}");
-        assert_eq!(strip_line(None, 3, 4u16), "VOICES 3 / 4");
+        assert_eq!(line(&a, 0, Target::FamicomVrc6), "STUDIO ONLY");
+        // PO1 (d-2026-12-09-3): STUDIO ONLY, never VOICES n / ∞.
+        assert_eq!(strip_line(None), "STUDIO ONLY");
     }
 
     /// T58b: the budget bar's status has no lock wording.

@@ -6411,6 +6411,7 @@ impl AppState {
                         let t = self.s.target.get_untracked();
                         views::mixer::bar_status(t, tracks::budget(a, t).over(), views::mixer::studio_parts(a, t))
                     },
+                    lines: a.lanes.iter().map(|l| views::mixer::strip_line(a.console(l, self.s.target.get_untracked()))).collect(),
                 },
                 browser: so::Browser {
                     open: self.s.browser_open.get_untracked(),

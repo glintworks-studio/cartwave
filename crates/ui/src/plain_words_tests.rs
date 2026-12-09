@@ -187,7 +187,7 @@ fn the_built_names_are_plain() {
     let mut names: Vec<String> = Vec::new();
     for c in 0..crate::target::CHANNELS {
         names.extend([crate::tracks::channel_badge(c), crate::tracks::channel_name(c), crate::voices::voice_name(c)].map(String::from));
-        names.push(crate::views::mixer::strip_line(Some(c), 1, 0u32));
+        names.push(crate::views::mixer::strip_line(Some(c)));
         names.push(crate::help_words::badge(Some(c), VoiceKind::of_lane(c)));
         names.push(crate::help_words::channel_volume(c));
     }

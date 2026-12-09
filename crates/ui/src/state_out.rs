@@ -374,8 +374,10 @@ pub struct Mixer {
     pub scroll: f32,
     /// The selected track (the device panel's), if any.
     pub selected: Option<usize>,
-    /// The budget bar's status in full (PO1).
+    /// The budget bar's status in full (PO1), and each part's line under
+    /// PEAK ("PULSE 1", "STUDIO ONLY"), in track order.
     pub status: String,
+    pub lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
