@@ -11,9 +11,9 @@ Command line, same code: `cargo run --release -p ui --example game_export -- [op
 
 | Option | Choices | Notes |
 |---|---|---|
-| Range | **Song** (start to the loop end, + 2 s release tail) · **Loop region** (seamless loop) · **Selection** (the time selection, + tail) | Loop region uses the song loop (the brace in the ruler) |
+| Range | **Whole song** (default: the start to the end of the last clip, + 2 s release tail, whatever the loop) · **Loop** (seamless loop) · **Selection** (the time selection, + tail) | Loop uses the song loop (the brace in the ruler) |
 | Format | 44.1 kHz or 48 kHz · 16 or 24 bit · mono | Rendered natively at either rate (no resampling). The console's output is mono |
-| Loop files | One WAV with loop points · intro + loop WAVs · JSON sidecar | Loop region only; any combination |
+| Loop files | One WAV with loop points (default) · intro + loop WAVs · JSON sidecar | Loop range only; any combination. The intro + loop WAVs and the JSON only when you tick them |
 | Stems | Mix only · 8 channels · groups (default melody / bass / drums; click a lane to move it) | Same length and loop points as the mix |
 | Loudness | **Authentic chip level** (default) · peak −1 dBFS · −16 LUFS integrated with a −1 dBTP true-peak ceiling | One gain, measured on the mix, applied to the mix and every stem. The emulation itself is never changed |
 

@@ -35,7 +35,8 @@ const CHUNK: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Range {
-    /// From the start to the song's loop end, plus the release tail.
+    /// From the start to the end of the last clip (`export::song_end_ticks`,
+    /// whatever the loop), plus the release tail.
     Song,
     /// The loop region as a seamless loop (intro + loop).
     Loop,
@@ -233,7 +234,7 @@ fn render_ch(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize
         Range::Song | Range::Selection { .. } => {
             let (start, end) = match range {
                 Range::Selection { start, end } => (start, end.max(start + 1)),
-                _ => (0, p.loop_end_ticks.max(PPQ)),
+                _ => (0, crate::export::song_end_ticks(p).max(PPQ)),
             };
             let body = crate::tempo::samples(p, start as f64, end as f64, rate);
             let tail = (TAIL_SECONDS * rate as f64) as usize;

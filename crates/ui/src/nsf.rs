@@ -192,9 +192,13 @@ pub fn looping(p: &Project) -> bool {
 }
 
 /// The frame ticks the export compiles (before a loop's second wrap cuts
-/// them) and the song's length in milliseconds (see [`build`]).
+/// them) and the song's length in milliseconds (see [`build`]). Looping, the
+/// file plays as the editor does: to the loop's end, then the loop. With the
+/// loop off, the whole song: to the end of its last clip (MS1), not the
+/// brace's end.
 fn frames_of(p: &Project) -> (usize, u32) {
-    let seconds = crate::tempo::seconds(p, p.loop_end_ticks as f64);
+    let end = if looping(p) { p.loop_end_ticks } else { crate::export::song_end_ticks(p) };
+    let seconds = crate::tempo::seconds(p, end as f64);
     let fps = chip::tables::FRAME_HZ_NTSC;
     let max = (MAX_SECONDS * fps) as usize;
     let (frames, length_ms) = if looping(p) {

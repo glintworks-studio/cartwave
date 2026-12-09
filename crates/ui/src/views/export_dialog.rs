@@ -271,7 +271,9 @@ impl ExportDialog {
             }
         }
         Self {
-            opts: Default::default(),
+            // MS1: the whole song, one WAV; the loop range and its intro,
+            // loop and JSON files only when asked for in More options.
+            opts: crate::game_export::Options { range: crate::game_export::Range::Song, split: false, json: false, ..Default::default() },
             group_of,
             has_selection,
             running: None,

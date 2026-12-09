@@ -17,7 +17,19 @@ const BLOCK: usize = 4096;
 /// can't ask for hours of audio.
 pub const MAX_SECONDS: f64 = 60.0 * 60.0;
 
-/// Renders the song from the start to its loop end (plus the tail).
+/// Where "Whole song" ends (MS1): the end of the last clip, whatever the
+/// loop brace says (a person loops a section while working on it); the loop
+/// end when there are no clips.
+pub fn song_end_ticks(p: &Project) -> u32 {
+    match p.arrangement.song_end() {
+        0 => p.loop_end_ticks,
+        end => end,
+    }
+}
+
+/// Renders the song from the start to its loop end (plus the tail): the
+/// corpus's and the goldens' reference render. The dialog's WAV export is
+/// `game_export` (its Song range ends at [`song_end_ticks`]).
 pub fn render(p: &Project) -> Vec<f32> {
     render_limited(p, MAX_SECONDS)
 }
