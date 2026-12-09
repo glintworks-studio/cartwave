@@ -43,7 +43,8 @@ pub fn total_h(a: &crate::state::Arrangement) -> f32 {
 }
 
 const NAME_PX: f32 = 14.0;
-const NAME_TOP: f32 = 14.5;
+/// "Main" on the tracks' name line: its capitals' middle at y 22 (AL1).
+pub const NAME_MID: f32 = super::header_layout::row::KEYS_Y + crate::theme::tokens::KEY_SIZE * 0.5;
 const BADGE_Y: f32 = 40.0;
 const BADGE_H: f32 = 18.0;
 const BADGE_PAD: f32 = 4.0;
@@ -210,6 +211,16 @@ fn render_header(l: &super::header_layout::HeaderLayout, device: &str, peak: &st
     Some(surface.image_snapshot())
 }
 
+/// "Main"'s baseline (device px below the header's top line) and its
+/// capital height (AL1).
+pub fn name_base(s: f32) -> f32 {
+    (NAME_MID * s + name_cap(s) * 0.5).round()
+}
+
+pub fn name_cap(s: f32) -> f32 {
+    gfx::font(Face::SemiBold, NAME_PX * s).metrics().1.cap_height
+}
+
 fn render_text(l: &super::header_layout::HeaderLayout, device: &str, peak: &str, db: &str, w: f32, h: f32, s: f32) -> Option<vg::Image> {
     let mut surface = vg::surfaces::raster_n32_premul((w.round().max(1.0) as i32, h.round().max(1.0) as i32))?;
     let canvas = surface.canvas();
@@ -218,8 +229,7 @@ fn render_text(l: &super::header_layout::HeaderLayout, device: &str, peak: &str,
     let top = hl;
     // "Main" where a track's name is.
     let f = gfx::font(Face::SemiBold, NAME_PX * s);
-    let (_, m) = f.metrics();
-    let base = (top + NAME_TOP * s - m.ascent).round() + s.round();
+    let base = top + name_base(s);
     gfx::draw_text_clipped(canvas, "Main", (l.name_x() * s).round(), base, l.name_w() * s, &f, TEXT_HI);
     // The OUT badge (a speaker glyph, then "OUT": the board) and the device
     // name after it.

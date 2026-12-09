@@ -82,6 +82,8 @@ mod export_face_tests;
 #[cfg(test)]
 mod cpu_mem_tests;
 #[cfg(test)]
+mod cpu_mem_columns_tests;
+#[cfg(test)]
 mod piano_scroll_tests;
 #[cfg(test)]
 mod home_path_tests;
@@ -3792,7 +3794,11 @@ fn top_bar(cx: &mut Context, s: Signals) {
         })
         .class("bar-group");
     })
-    .class("topbar");
+    .class("topbar")
+    // AL1: the padding above, then the gap to row 2 (tokens).
+    .height(Pixels(theme::tokens::TOPBAR_HEIGHT))
+    .padding_top(Pixels(theme::tokens::TOPBAR_PAD))
+    .padding_bottom(Pixels(theme::tokens::TOPBAR_ROW_GAP));
     top_bar_row2(cx, s);
 }
 
@@ -3809,7 +3815,10 @@ fn top_bar_row2(cx: &mut Context, s: Signals) {
             .display(shown.map(|on| if *on { Display::Flex } else { Display::None }))
             .help(side::HELP);
     })
-    .class("topbar-row2");
+    .class("topbar-row2")
+    // AL1: the top bar's padding under its last row (tokens).
+    .height(Pixels(theme::tokens::TOPBAR_ROW2_H))
+    .padding_bottom(Pixels(theme::tokens::TOPBAR_PAD));
 }
 
 

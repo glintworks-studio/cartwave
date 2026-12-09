@@ -144,7 +144,11 @@ fn screens() -> Vec<(&'static str, Setup)> {
             fixable(app);
             app.send(AppEvent::ShowMixer(true));
         }),
-        ("browser", |app| app.send(AppEvent::ToggleBrowser)),
+        ("browser closed", |app| {
+            if app.s.browser_open.get_untracked() {
+                app.send(AppEvent::ToggleBrowser);
+            }
+        }),
         ("Settings", |app| app.send(AppEvent::OpenModal(Modal::Settings(SettingsTab::Audio)))),
         ("Project Settings", |app| app.send(AppEvent::OpenModal(Modal::ProjectSettings))),
         ("About", |app| app.send(AppEvent::OpenModal(Modal::About))),

@@ -1043,9 +1043,10 @@ use super::header_layout::{row, HeaderLayout, COL_A_W, COL_B_W, NUMBER_W_2, NUMB
 const NUMBER_PX: f32 = 40.0;
 const NUMBER_TOP: f32 = 16.0;
 const NUMBER_TRACKING: f32 = -0.02;
-/// Name: Inter 600 14, its line box (normal line height) from y 14.5.
+/// Name: Inter 600 14, its line box (normal line height) from y 13.5: its
+/// capitals' middle on the M / S keys' (y 22; AL1, d-2026-12-09-1).
 const NAME_PX: f32 = 14.0;
-const NAME_TOP: f32 = 14.5;
+const NAME_TOP: f32 = row::KEYS_Y + KEY_SIZE * 0.5 - NAME_INK_MID;
 /// From the name's line-box top to the middle of its capitals (BA16).
 const NAME_INK_MID: f32 = 8.5;
 
@@ -1102,9 +1103,9 @@ pub fn name_top(h: f32) -> f32 {
 }
 /// The name's baseline (device px below the row's top) at scale `s`.
 pub fn name_base(h: f32, s: f32) -> f32 {
-    let (_, m) = gfx::font(Face::SemiBold, NAME_PX * s).metrics();
-    // Skia's hinting puts the ink a pixel higher than the browser's.
-    (name_top(h) * s - m.ascent).round() + s.round()
+    // The capitals' middle on the line's (AL1: measured from the face's
+    // capital height, which is where Skia puts the ink).
+    ((name_top(h) + NAME_INK_MID) * s + name_cap(s) * 0.5).round()
 }
 
 /// The name's capital height (device px) at scale `s`.

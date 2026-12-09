@@ -397,8 +397,6 @@ const LABEL_TRACKING: f32 = 0.1;
 /// Indicators: a 2×2 grid, gaps 8×8; Inter 700 11 text.
 const IND_GAP: f32 = 8.0;
 const IND_TEXT_PX: f32 = 11.0;
-/// The indicator icons' top (logical px below the display's top edge).
-const IND_ICON_TOP: f32 = 11.0;
 /// Text glow of lit indicator text (`0 0 6px .75`).
 const IND_TEXT_GLOW_A: f32 = 0.75;
 const IND_TEXT_GLOW_R: f32 = 6.0;
@@ -584,9 +582,12 @@ impl DisplayWell {
         top + (LABEL_BASELINE * s).round()
     }
 
-    /// The indicator icons' top (device px; both icons are 14 px tall).
+    /// The indicator icons' top (device px; both icons are 14 px tall): on
+    /// the value line, their middle at its middle (half the value's capital
+    /// height above its baseline; AL1, d-2026-12-09-1).
     pub fn icon_top(top: f32, s: f32) -> f32 {
-        top + (IND_ICON_TOP * s).round()
+        let mid = Self::value_base(top, s) - Self::value_cap(s) * 0.5;
+        (mid - Icon::Play.size().1 * 0.5 * s).round()
     }
 
     /// The value face's capital height (device px), the line's middle being
@@ -844,14 +845,21 @@ fn draw_tabular(canvas: &Canvas, text: &str, x: f32, base: f32, f: &vg::Font, ce
 /// The read-out's width: "MEMORY" in full and a four-digit "MB" value, on the
 /// 4 px grid (SN11; the mockup's 84 px held "MEM").
 pub const CPU_MEM_W: f32 = 112.0;
-const STAT_PX: f32 = 11.0;
-const STAT_TRACKING: f32 = 0.06;
-const STAT_ROW_GAP: f32 = 8.0;
-const STAT_LINE: f32 = 12.0;
+/// Its two columns (AL1): CPU's, then MEMORY's after the gap, each value
+/// centred over its caption.
+pub const CPU_COL_W: f32 = 40.0;
+pub const CPU_COL_GAP: f32 = SP_2;
+pub const MEM_COL_W: f32 = CPU_MEM_W - CPU_COL_W - CPU_COL_GAP;
+/// The values: Inter 600 13, `#E6E6E6`; the captions in the display's label
+/// face (Inter 600 10, tracking .1em, `#808080`).
+pub const STAT_VALUE_PX: f32 = 13.0;
 
-/// CPU (the audio callback's load) and MEMORY (the process's private memory),
-/// a 2×2 grid: labels `#808080`, values `#E6E6E6` right-aligned. A value
-/// there is none of reads "–", as the display's empty cells do.
+/// CPU (the audio callback's load) and MEMORY (the process's private memory)
+/// on the display's lines (AL1, d-2026-12-09-1): each value on the value
+/// line (with 0:00.00, 1.1.1 and 150.00), its caption under it on the label
+/// line (with TIME, POSITION and BPM); the read-out is the display's height,
+/// level with it. A value there is none of reads "–", as the display's
+/// empty cells do.
 pub struct CpuMem {
     s: Signals,
 }
@@ -865,7 +873,7 @@ impl CpuMem {
             .id("cpu-mem")
             .hoverable(true)
             .width(Pixels(CPU_MEM_W))
-            .height(Pixels(2.0 * STAT_LINE + STAT_ROW_GAP))
+            .height(Pixels(WELL_H))
             .bind(s.mem_mb, |mut h| h.needs_redraw())
             .bind(s.audio_load, move |mut h| {
                 let v = Self::values(&s);
@@ -893,12 +901,13 @@ impl CpuMem {
     /// Where CPU and MEMORY are drawn (device px, in a read-out whose
     /// snapped top is `top`): (label baseline, value baseline) of each.
     pub fn bases(top: f32, s: f32) -> [(f32, f32); 2] {
-        let f = gfx::font(Face::SemiBold, STAT_PX * s);
-        let row = |k: usize| {
-            let base = gfx::css_baseline(&f, top + k as f32 * (STAT_LINE + STAT_ROW_GAP) * s, STAT_LINE * s).round();
-            (base, base)
-        };
-        [row(0), row(1)]
+        let line = (DisplayWell::label_base(top, s), DisplayWell::value_base(top, s));
+        [line, line]
+    }
+
+    /// The columns' (left, width), logical px from the read-out's left.
+    pub fn columns() -> [(f32, f32); 2] {
+        [(0.0, CPU_COL_W), (CPU_COL_W + CPU_COL_GAP, MEM_COL_W)]
     }
 
     /// The rows as drawn, label and value (the state file's `cpu_mem`).
@@ -922,14 +931,18 @@ impl View for CpuMem {
         let _perf = crate::perf::scope(crate::perf::Span::Pills);
         let s = cx.scale_factor();
         let r = gfx::snap(cx.bounds().into());
-        let f = gfx::font(Face::SemiBold, STAT_PX * s);
-        let tr = STAT_TRACKING * STAT_PX * s;
+        let vf = gfx::font(Face::SemiBold, STAT_VALUE_PX * s);
+        let lf = gfx::font(Face::SemiBold, LABEL_PX * s);
+        let ltr = LABEL_TRACKING * LABEL_PX * s;
         let bases = Self::bases(r.top, s);
-        for (row, (label, value)) in Self::rows(&self.s).into_iter().enumerate() {
-            let base = bases[row].0;
-            gfx::draw_text_tracked(canvas, label, r.left, base, &f, tr, TEXT_LO);
-            let w = gfx::tracked_width(&value, &f, tr);
-            gfx::draw_text_tracked(canvas, &value, (r.right - w).round(), base, &f, tr, TEXT_HI);
+        let cols = Self::columns();
+        for (k, (label, value)) in Self::rows(&self.s).into_iter().enumerate() {
+            let (left, w) = cols[k];
+            let mid = r.left + (left + w * 0.5) * s;
+            let vw = gfx::text_width(&vf, &value);
+            gfx::draw_text(canvas, &value, (mid - vw * 0.5).round(), bases[k].1, &vf, TEXT_HI);
+            let lw = gfx::tracked_width(label, &lf, ltr);
+            gfx::draw_text_tracked(canvas, label, (mid - lw * 0.5).round(), bases[k].0, &lf, ltr, TEXT_LO);
         }
     }
 }

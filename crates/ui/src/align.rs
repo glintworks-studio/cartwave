@@ -155,45 +155,6 @@ impl Bar {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bar(top: f32, bottom: f32, item: (f32, f32)) -> Bar {
-        Bar::new("b", top, bottom).row(vec![Item::control("c", item.0, item.1)])
-    }
-
-    #[test]
-    fn equal_token_margins_pass() {
-        assert!(bar(0.0, 40.0, (8.0, 32.0)).failures().is_empty());
-    }
-
-    #[test]
-    fn unequal_margins_and_off_token_padding_fail() {
-        let f = bar(0.0, 40.0, (10.0, 34.0)).failures();
-        assert_eq!(f.len(), 3, "{f:?}");
-        assert!(f[0].contains("10.00 px above") && f[0].contains("6.00 px below"), "{f:?}");
-    }
-
-    #[test]
-    fn an_off_centre_control_and_an_off_line_text_fail() {
-        let b = Bar::new("b", 0.0, 40.0)
-            .row(vec![Item::control("well", 8.0, 32.0), Item::control("key", 12.0, 30.0)])
-            .line("value", vec![("a".into(), 20.0), ("b".into(), 20.4), ("c".into(), 21.0)]);
-        let f = b.failures();
-        assert_eq!(f.len(), 2, "{f:?}");
-        assert!(f.iter().any(|l| l.contains("key is not centred")), "{f:?}");
-        assert!(f.iter().any(|l| l.contains("c is not on the value line")), "{f:?}");
-    }
-
-    #[test]
-    fn text_only_rows_need_only_centring() {
-        let b = Bar::new("b", 0.0, 24.0).row(vec![Item::text("t", 5.5, 18.5)]);
-        assert!(b.failures().is_empty(), "{:?}", b.failures());
-    }
-}
-
-
 // ───────────────────────── The bars, read from the app ─────────────────────────
 
 use vizia::prelude::*;
@@ -232,14 +193,22 @@ struct Window<'a> {
     cx: EventContext<'a>,
     all: Vec<Entity>,
     s: f32,
+    tree: Tree<Entity>,
 }
 
 impl Window<'_> {
     /// (top, bottom) in device px, if laid out (the caller clears every box
     /// before the layout pass it reads).
+    /// A view under a hidden one (`display: none`) can keep a box of its
+    /// own; it counts as shown only if every view above it has one too.
     fn span(&self, e: Entity) -> Option<(f32, f32)> {
+        let laid = |e: Entity| {
+            let b = self.cx.cache.get_bounds(e);
+            b.w > 0.0 && b.h > 0.0
+        };
+        let shown = laid(e) && e.parent_iter(&self.tree).skip(1).all(|p| p == Entity::root() || laid(p));
         let b = self.cx.cache.get_bounds(e);
-        (b.w > 0.0 && b.h > 0.0).then_some((b.y, b.y + b.h))
+        shown.then_some((b.y, b.y + b.h))
     }
 
     fn x(&self, e: Entity) -> f32 {
@@ -317,7 +286,7 @@ pub fn bars(cx: &mut Context) -> Vec<Bar> {
     let lanes: Vec<f32> = cx.data::<crate::AppState>().s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.height).collect());
     let all: Vec<Entity> = (&tree).into_iter().collect();
     cx.with_current(Entity::root(), |cx| {
-        let w = Window { cx: EventContext::new(cx), all, s };
+        let w = Window { cx: EventContext::new(cx), all, s, tree: tree.clone() };
         let l = |v: f32| v / s;
         let mut out = Vec::new();
 
@@ -432,6 +401,20 @@ pub fn bars(cx: &mut Context) -> Vec<Bar> {
             out.push(bar);
         }
 
+        // Main's header: "Main" on the tracks' name line (y 10..34 under its
+        // top line, where a track's M / S keys are).
+        for e in w.of::<crate::views::main_track::MainHeader>() {
+            if let Some((t, _)) = w.span(e) {
+                let top = t.round() + gfx::hairline(s);
+                let base = top + crate::views::main_track::name_base(s);
+                let line = (l(top) + crate::views::header_layout::row::KEYS_Y, l(top) + crate::views::header_layout::row::KEYS_Y + crate::theme::tokens::KEY_SIZE);
+                let mut bar = Bar::new("Main's header, name line", line.0, line.1)
+                    .row(vec![Item::control("the tracks' key line", line.0, line.1), caps("Main", l(base), l(crate::views::main_track::name_cap(s)))]);
+                bar.no_margins = true;
+                out.push(bar);
+            }
+        }
+
         // The device header.
         for e in w.of::<DeviceView>() {
             if let Some((t, _)) = w.span(e) {
@@ -493,4 +476,42 @@ pub fn bars(cx: &mut Context) -> Vec<Bar> {
         }
         out
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(top: f32, bottom: f32, item: (f32, f32)) -> Bar {
+        Bar::new("b", top, bottom).row(vec![Item::control("c", item.0, item.1)])
+    }
+
+    #[test]
+    fn equal_token_margins_pass() {
+        assert!(bar(0.0, 40.0, (8.0, 32.0)).failures().is_empty());
+    }
+
+    #[test]
+    fn unequal_margins_and_off_token_padding_fail() {
+        let f = bar(0.0, 40.0, (10.0, 34.0)).failures();
+        assert_eq!(f.len(), 3, "{f:?}");
+        assert!(f[0].contains("10.00 px above") && f[0].contains("6.00 px below"), "{f:?}");
+    }
+
+    #[test]
+    fn an_off_centre_control_and_an_off_line_text_fail() {
+        let b = Bar::new("b", 0.0, 40.0)
+            .row(vec![Item::control("well", 8.0, 32.0), Item::control("key", 12.0, 30.0)])
+            .line("value", vec![("a".into(), 20.0), ("b".into(), 20.4), ("c".into(), 21.0)]);
+        let f = b.failures();
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(f.iter().any(|l| l.contains("key is not centred")), "{f:?}");
+        assert!(f.iter().any(|l| l.contains("c is not on the value line")), "{f:?}");
+    }
+
+    #[test]
+    fn text_only_rows_need_only_centring() {
+        let b = Bar::new("b", 0.0, 24.0).row(vec![Item::text("t", 5.5, 18.5)]);
+        assert!(b.failures().is_empty(), "{:?}", b.failures());
+    }
 }

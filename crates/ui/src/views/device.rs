@@ -74,7 +74,14 @@ pub fn macro_label(voice: VoiceKind, m: usize) -> &'static str {
 // ───────────────────────────── geometry (logical px, the device box) ─────────────────────────────
 
 const HEADER_H: f32 = 40.0;
+/// The preset keys' width (the board's places: `geometry_follows_the_board`).
 const KEY: f32 = 26.0;
+/// The preset keys and field are 24 px tall: 8 px (a spacing token) above
+/// and below them in the 40 px header (AL1; they were 26, 7 px from its edges).
+const KEY_H: f32 = HEADER_H - 2.0 * SP_2;
+/// A chevron's 8 px box centred in a key.
+const CHEVRON_X: f32 = (KEY - 8.0) * 0.5;
+const CHEVRON_Y: f32 = (KEY_H - 8.0) * 0.5;
 const FIELD_W: f32 = 260.0;
 const KEY_GAP: f32 = 6.0;
 const SEC_Y: f32 = 52.0;
@@ -551,8 +558,8 @@ impl DeviceView {
     fn preset_rects() -> [(f32, f32, f32, f32); 3] {
         let total = KEY + KEY_GAP + FIELD_W + KEY_GAP + KEY;
         let x0 = (DEVICE_W - total) * 0.5;
-        let y = (HEADER_H - KEY) * 0.5;
-        [(x0, y, KEY, KEY), (x0 + KEY + KEY_GAP, y, FIELD_W, KEY), (x0 + KEY + KEY_GAP + FIELD_W + KEY_GAP, y, KEY, KEY)]
+        let y = (HEADER_H - KEY_H) * 0.5;
+        [(x0, y, KEY, KEY_H), (x0 + KEY + KEY_GAP, y, FIELD_W, KEY_H), (x0 + KEY + KEY_GAP + FIELD_W + KEY_GAP, y, KEY, KEY_H)]
     }
 
     /// The Voice selector's rect in the OSCILLATOR title row (right-aligned).
@@ -1269,16 +1276,16 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &str, hover: Part, bw: f
     // The preset group.
     let [pr, fl, nx] = DeviceView::preset_rects();
     key_body(c, at(pr.0, pr.1, pr.2, pr.3), s, hover == Part::Prev);
-    chevron(c, "M6 1L2 4L6 7", ((pr.0 + 9.0) * s, (pr.1 + 9.0) * s), s, Rgba::hex(0x9A9A9A));
+    chevron(c, "M6 1L2 4L6 7", ((pr.0 + CHEVRON_X) * s, (pr.1 + CHEVRON_Y) * s), s, Rgba::hex(0x9A9A9A));
     key_body(c, at(nx.0, nx.1, nx.2, nx.3), s, hover == Part::Next);
-    chevron(c, "M2 1L6 4L2 7", ((nx.0 + 9.0) * s, (nx.1 + 9.0) * s), s, Rgba::hex(0x9A9A9A));
+    chevron(c, "M2 1L6 4L2 7", ((nx.0 + CHEVRON_X) * s, (nx.1 + CHEVRON_Y) * s), s, Rgba::hex(0x9A9A9A));
     let fr = at(fl.0, fl.1, fl.2, fl.3);
     field_body(c, fr, s, hover == Part::Field);
     let ff = gfx::font(Face::SemiBold, 12.0 * s);
     let fbase = gfx::baseline_for_center(&ff, fr.center_y());
     let tx = fr.left + 10.0 * s;
     gfx::draw_text_clipped(c, preset, tx.round(), fbase.round(), fr.right - 24.0 * s - tx, &ff, TEXT_HI);
-    chevron(c, "M1 2L4 6L7 2", (fr.right - 18.0 * s, fr.top + 9.0 * s), s, Rgba::hex(0x9A9A9A));
+    chevron(c, "M1 2L4 6L7 2", (fr.right - 18.0 * s, fr.top + CHEVRON_Y * s), s, Rgba::hex(0x9A9A9A));
     // ── Sections.
     let lbl = gfx::font(Face::SemiBold, 10.0 * s);
     let dim = |c: &vg::Canvas, _r: vg::Rect| c.save();

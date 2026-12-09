@@ -205,10 +205,16 @@ pub const SP_4: f32 = 16.0;
 pub const SP_5: f32 = 24.0;
 
 // Shell metrics (logical px)
-pub const TOPBAR_HEIGHT: f32 = 76.0;
+/// The top bar's padding, equal above row 1 and below row 2, and the gap
+/// between its rows (AL1, d-2026-12-09-1): spacing tokens.
+pub const TOPBAR_PAD: f32 = SP_2;
+pub const TOPBAR_ROW_GAP: f32 = SP_3;
+/// Row 1: the padding, the display well (its tallest control) and the gap
+/// to row 2 (76).
+pub const TOPBAR_HEIGHT: f32 = TOPBAR_PAD + WELL_H + TOPBAR_ROW_GAP;
 /// The top bar's second row (Studio | NES spec §2, SN1): the spectrum, then
-/// the switch; attached under the first row, one hairline (`LINE`) under it.
-pub const TOPBAR_ROW2_H: f32 = 48.0;
+/// the switch, then the padding (48); one hairline (`LINE`) under it.
+pub const TOPBAR_ROW2_H: f32 = SWITCH_H + TOPBAR_PAD;
 /// The Studio | NES switch: a well 224 × 40, two segments 108 × 32 (radius
 /// 4) inside a 4 px inset; the lit segment's lime fill (top → bottom) and ink.
 pub const SWITCH_W: f32 = 224.0;

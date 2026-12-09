@@ -70,10 +70,11 @@ impl StatusBar {
         idle_line(&s.file_path.get_untracked(), s.dirty.get_untracked(), s.recovery_offer.get_untracked())
     }
 
-    /// The text's baseline (device px) in the bar's snapped rect `r`.
+    /// The text's baseline (device px) in the bar's snapped rect `r`: its
+    /// capitals centred in the bar, as the icons are (AL1).
     pub fn text_base(r: vg::Rect, s: f32) -> f32 {
         let f = gfx::font(Face::Medium, TEXT_PX * s);
-        gfx::baseline_for_center(&f, r.center_y() + 0.5 * gfx::hairline(s)).round()
+        gfx::baseline_for_center(&f, r.center_y()).round()
     }
 
     /// The text's capital height (device px).

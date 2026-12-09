@@ -38,30 +38,29 @@ label {
     padding: 0px;
 }
 
-/* Top bar (Option D, docs/design/VISUAL-SPEC.md §2.2): 76 px, 16 px side
-   padding, three groups spaced between. Lit from a 1 px #323232 top line,
-   falling to black, over a #1A1A1A bottom hairline. */
+/* Top bar (Option D, docs/design/VISUAL-SPEC.md §2.2): 16 px side padding,
+   three groups spaced between. Its height and its padding above, below and
+   between the rows come from the spacing tokens, set in code (lib.rs
+   top_bar, tokens TOPBAR_*: AL1). Lit from a 1 px #323232 top line, falling
+   to black; the two rows read as one bar (no line between them). */
 .topbar {
-    height: 76px;
     layout-type: row;
     alignment: center;
     padding-left: 16px;
     padding-right: 16px;
     background-image: linear-gradient(to bottom, #191919, #0A0A0A);
-    shadow: 0px 1px 0px 0px #323232 inset, 0px -1px 0px 0px #1A1A1A inset;
+    shadow: 0px 1px 0px 0px #323232 inset;
 }
 
 /* The top bar's second row (Studio | NES spec §2, SN1): the spectrum, 12 px,
-   the switch, 40 px tall at the row's top (no gap under row 1), 8 px under
-   them, one hairline (#1A1A1A) at the bottom (the mockup's kit.css .top2). */
+   the switch, the top bar's padding under them (code, AL1), one hairline
+   (#1A1A1A) at the bottom (the mockup's kit.css .top2). */
 .topbar-row2 {
-    height: 48px;
     layout-type: row;
     alignment: center;
     gap: 12px;
     padding-left: 16px;
     padding-right: 16px;
-    padding-bottom: 8px;
     background-color: #0A0A0A;
     shadow: 0px -1px 0px 0px #1A1A1A inset;
 }
@@ -219,12 +218,14 @@ label {
 
 /* ───────────── Export dialog (functional) ───────────── */
 
+/* One padding all round (16, the card padding): the title as far from the
+   top as the buttons from the bottom (AL1). */
 .export-dialog {
     width: 720px;
     height: auto;
     padding-left: 16px;
     padding-right: 16px;
-    padding-top: 12px;
+    padding-top: 16px;
     padding-bottom: 16px;
     gap: 8px;
     corner-radius: 8px;
@@ -689,11 +690,14 @@ modal-backdrop {
     background-color: rgba(0, 0, 0, 0.55);
 }
 
+/* One padding all round (16), the title row as tall as its Close button
+   (24): the title bar's controls sit 16 from the top as the last row's sit
+   16 from the bottom (AL1). */
 .modal {
     height: auto;
     padding-left: 16px;
     padding-right: 16px;
-    padding-top: 12px;
+    padding-top: 16px;
     padding-bottom: 16px;
     gap: 8px;
     corner-radius: 8px;
@@ -704,7 +708,7 @@ modal-backdrop {
 }
 
 .modal-head {
-    height: 28px;
+    height: 24px;
     alignment: left;
     gap: 8px;
 }
