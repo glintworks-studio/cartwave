@@ -1,5 +1,7 @@
 # RENAME.md: ChipDAW → Cartwave, by Glintworks
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 *2026-11-27 · RENAME_PROMPT.md · branch `rename/cartwave` from `main` 8e6b4f8 · Windows PC ·
 decisions in [docs/RUNLOG.md](docs/RUNLOG.md) (RN-D1…)*
 

@@ -1,5 +1,7 @@
 # Batch 4a reference pack
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 BATCH4A_PROMPT.md §1.2 asks for the CEO's reference folder here, with `B4a-main-track.*`
 (static HTML, 1 CSS px = 1 logical px; PNGs at 1× and 2×) specifying the Main track.
 

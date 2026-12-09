@@ -1,5 +1,7 @@
 # K1: the menu bar while the song plays and the window is resized (Batch 4c §3)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Tools: [`menu_flicker_b4c.ps1`](../tools/menu_flicker_b4c.ps1) (from 4b's, plus `-Play`: audio on and
 the song playing from launch, `-Project`, `-StepMs`, the right/bottom/top edges, `-Below` to also
 capture the top 60 px of the client area, and the app's frame log), [`flicker_b4c.py`](../tools/flicker_b4c.py)

@@ -1,5 +1,7 @@
 # BATCH5.md: automation (Live's behaviour), plus four fixes from the Presets review
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Branch **`batch5/automation-2`** (from `main` 4529f1e, the Presets batch merged), pushed; the first
 branch `batch5/automation` holds a mistaken 1.4 GB commit and nothing else of value (B5-D5).
 Prompt: `BATCH5_PROMPT.md`. Decisions: [`docs/RUNLOG.md`](docs/RUNLOG.md) **B5-D1…** Spec:

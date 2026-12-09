@@ -1,5 +1,7 @@
 # PIANOROLL: the piano roll, undo and save/load (Windows)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 **Machine:** Windows 11 Pro 26200 · Ryzen 7 9800X3D · RTX 4070 SUPER (driver 610.88) · ViewSonic
 VX3211-2K at 59.951 Hz · release builds · rustc 1.100.0. The default audio output during this pass
 was the monitor's HDMI endpoint (480-frame callbacks), not the MOTU used in ENGINE.md.

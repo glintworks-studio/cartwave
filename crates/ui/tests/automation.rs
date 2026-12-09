@@ -3,7 +3,7 @@
 //! the game export with automation, its note for studio lanes, the seamless
 //! loop with automation). The editing behaviours are unit tests in
 //! `src/automation.rs` (AU-01 … AU-04, AU-06, AU-08) and the app scenarios
-//! in `docs/batch5/tools/at_b5.ps1`.
+//! in `docs/batch5/tools/at_b5.ps1` (removed in RT1; in git history).
 
 use ui::automation::{AutoOwner, Envelope, Pt};
 use ui::game_export::{self as gx, Options, Range};

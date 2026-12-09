@@ -2,7 +2,7 @@
 /target/
 **/*.rs.bk
 
-# Profiling / tracing output (keep these out of the repo; see docs/perf/tools/README.md)
+# Profiling / tracing output (keep these out of the repo)
 *.etl
 *.pdb
 *.json.gz

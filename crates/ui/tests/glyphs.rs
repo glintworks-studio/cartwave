@@ -1,6 +1,6 @@
 //! Text the app draws must use characters its bundled Inter has (BATCH4A_PROMPT.md §3.3).
 //! Inter has no "▸" (U+25B8) and no "🔒" (U+1F512): checked against the fonts' `cmap` with
-//! `docs/batch4a/tools/cmap_check.py` (results in `docs/batch4a/cmap.txt`). Menu paths in
+//! `docs/batch4a/tools/cmap_check.py` (removed in RT1; in git history; results in `docs/batch4a/cmap.txt`). Menu paths in
 //! messages use ">" as the clip panel does; the lock is drawn, not typed.
 
 const MISSING: [char; 2] = ['\u{25B8}', '\u{1F512}'];

@@ -1,5 +1,7 @@
 # UX.md: the build spec
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 *Adopted 2026-11-25 from the UX audit's [UX-DRAFT.md](docs/ux-audit/UX-DRAFT.md). **Every priority
 was accepted by the CEO as proposed** (✓ in the CEO column). [VISION.md](VISION.md) still wins on
 any conflict; this page is the build spec under it. Each line keeps its acceptance test (§6).

@@ -1,5 +1,7 @@
 # RUNLOG: stabilize/v1.1 (unattended run, STABILIZE_PROMPT.md)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Times are local (CST). Each decision taken without the user lists the options and the reason.
 
 ## 2026-11-25

@@ -1,5 +1,7 @@
 # SHELL: Batch 1 (safety) and Batch 2 (app shell)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 *2026-11-25 · unattended run of SHELL_PROMPT.md · branch `app-shell/batch-1-2` · Windows 11,
 RTX 4070 SUPER, 59.951 Hz display · decisions logged in [docs/RUNLOG.md](docs/RUNLOG.md)*
 

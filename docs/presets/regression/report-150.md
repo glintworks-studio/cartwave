@@ -1,5 +1,7 @@
 # Visual regression at 150 % (Presets + Browser batch)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Each state: the pixels that changed in place, then those that match the baseline neither in place nor 180 px (the browser's growth) to the left, sorted into the allowed regions (the browser, the bottom pane) and OTHER, every OTHER region listed. Written by `docs/presets/tools/diff_pb.py`.
 
 | State | Changed in place (px) | Changed after the shift (px) | Browser | Bottom pane | OTHER regions |

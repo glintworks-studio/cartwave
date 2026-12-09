@@ -1,5 +1,7 @@
 # VISUAL-SPEC.md: Option D
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 The approved look, as built in the design pass (branch `design/option-d`). Source of truth:
 [`mockup-D.dc.html`](mockup-D.dc.html). Where the prompt and the file disagreed, **the file
 won**; those places are marked **(file)** and listed in [DESIGNPASS.md](../../DESIGNPASS.md) §4.

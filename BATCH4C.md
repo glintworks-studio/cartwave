@@ -1,5 +1,7 @@
 # BATCH4C.md: the 4b excess profiled and fixed, K1 while playing, the authenticity A/B pass
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Branch **`batch4c/profile-ab`** (from `main` 5533b5a), pushed. Prompt: `BATCH4C_PROMPT.md`. Decisions:
 [`docs/RUNLOG.md`](docs/RUNLOG.md) **B4C-D1…D14**. Baseline: `main` in `../before-batch4c`; also
 `pre-batch4b` (d4f1afd) in `../before-batch4b`. Machine: Windows 11 Pro 26200, Ryzen 7 9800X3D,

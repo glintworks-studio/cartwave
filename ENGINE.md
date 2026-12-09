@@ -1,5 +1,7 @@
 # ENGINE: real-time NES + VRC6 chip engine in the prototype UI
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 **Question (ENGINE_PROMPT.md §1):** can Rust + vizia + a real-time chip engine play authentic
 NES + VRC6 audio glitch-free while the UI is busy, and stay responsive to edits during playback?
 

@@ -1,5 +1,7 @@
 # BATCH4B.md: visual fixups, stereo, unison, MIDI import as tracks, the mixer view
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 > *Historical report, kept as written under the working title ChipDAW. Since the rename (2026-11-27, [RENAME.md](RENAME.md)) the app is Cartwave by Glintworks: projects save as `.cartwave`, the executable is `cartwave`, and environment variables are `CARTWAVE_*` (the `CHIPDAW_*` names still work).*
 
 Branch **`batch4b/mixer`** (from `main` d4f1afd), pushed. Prompt: `BATCH4B_PROMPT.md`. Decisions:

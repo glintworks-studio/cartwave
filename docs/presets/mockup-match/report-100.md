@@ -1,5 +1,7 @@
 # The device panel against the board (100 %)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 `docs/presets/tools/mockup_match_pb.py`: each board part (a patch of the board's render) found in our screenshot by normalised cross-correlation within ±8 px of the same device-local place; offset = ours − board's (x, y). Pass: within 2 px and correlation ≥ 0.5.
 
 **47 of 47 within 2 px** (largest offset 2 px). Display colour #E8DCC0 exact in our studio displays: yes (841 exact pixels; the locked ones are at 40 %: 0).

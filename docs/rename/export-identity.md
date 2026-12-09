@@ -1,5 +1,7 @@
 # Rename gate: exports (RENAME_PROMPT.md §1.5, §3.1)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 `docs/rename/tools/export_rn.sh`: `crates/ui/examples/game_export.rs` run by the baseline (main 8e6b4f8, `../before-rename`) and `rename/cartwave` on the same inputs. WAVs compared byte for byte; each JSON compared after mapping its one renamed field back (`"format": "cartwave-loop"` → `"chipdaw-loop"`), so any other difference would show.
 
 | Input | Files | WAVs identical | JSON (after mapping the format field) |

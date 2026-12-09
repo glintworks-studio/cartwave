@@ -1,5 +1,7 @@
 # K1: the Windows menu bar during a resize (Batch 4b §3.4)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Tool: [`menu_flicker.ps1`](../tools/menu_flicker.ps1) and [`flicker.py`](../tools/flicker.py). The app is
 resized by a real mouse drag (Windows' own sizing loop) for 4 s, back and forth between 1400 and
 1312 px wide, while ffmpeg's Desktop Duplication grabber (`ddagrab`: every composed frame, up to

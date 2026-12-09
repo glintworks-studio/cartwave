@@ -1,5 +1,7 @@
 # PRESETS.md: Chip Synth, the browser, the in-instrument picker, the first preset bank
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Branch **`presets/browser`** (from `main` 1b8a288, Batch 4c merged), pushed. Prompt: `PRESETS_PROMPT.md`.
 Decisions: [`docs/RUNLOG.md`](docs/RUNLOG.md) **PB-D1…D22**. Spec: [`VISION.md`](VISION.md) ("Instruments",
 "Presets and the browser"), [`UX.md`](UX.md) §4g. Baseline: `main` exported to `../before-presets`.

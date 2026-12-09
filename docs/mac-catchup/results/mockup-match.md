@@ -1,5 +1,7 @@
 # Mockup match on macOS (POLISH2.md §4.2 method, `mockup_match_mac.py`)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 | Board | 1× (backing 1.0, main display) | 2× (backing 2.0, HiDPI mode on the second display) |
 |---|---|---|
 | E1-header (4 rows) | PASS, 48/48 elements | **PASS**, every element within 2 device px |

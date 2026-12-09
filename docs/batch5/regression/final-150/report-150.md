@@ -1,5 +1,7 @@
 # Visual regression at 150 % (Batch 5, Automation Mode off, against main)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Changed pixels in place (any channel > 2 levels; the window frame and title bar left out), grouped into regions; every region must be labelled (an intended change). Written by `docs/batch5/tools/diff_b5.py`.
 
 | State | Changed px | Regions (box in window px, pixels, label) |

@@ -1,5 +1,7 @@
 # STABILIZE: v1.1 (stabilize, per-clip instruments, game export)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 > *Historical report, kept as written under the working title ChipDAW. Since the rename (2026-11-27, [RENAME.md](RENAME.md)) the app is Cartwave by Glintworks: projects save as `.cartwave`, the executable is `cartwave`, and environment variables are `CARTWAVE_*` (the `CHIPDAW_*` names still work).*
 
 *Unattended run, 2026-11-25, 07:44–10:26 · branch `stabilize/v1.1` (from `product/v1`) · Windows 11,

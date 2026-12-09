@@ -16,7 +16,7 @@
 //! the drop and "it left". The preview still follows the cursor: between the
 //! hover and the drop the app polls the OS cursor every frame
 //! (`GetCursorPos` → client px). Verified on this machine with a scripted
-//! OLE drag (docs/batch4b/tools/drag_midi.ps1, RUNLOG B4B-D16). Elsewhere
+//! OLE drag (docs/batch4b/tools/drag_midi.ps1, removed in RT1, in git history; RUNLOG B4B-D16). Elsewhere
 //! (macOS, untested here) there is no poll: the preview shows where an
 //! import lands without a position (after the last track) until the drop.
 

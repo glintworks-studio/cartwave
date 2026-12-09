@@ -1,5 +1,7 @@
 # Batch 5 A3: studio voices' baseline, before and after (every preset)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 Written by `docs/batch5/tools/a3_table.py` from `bank_pack --dc` (before: A2's build; after: the bipolar voices). Swing: the larger of |min| and |max| of a 50 ms running mean while the preset sounds (full scale = 1). Peaks: negative / positive sample (balance: smaller / larger magnitude, 1.00 = symmetric). Locked: the same authentic preset on its locked channel (unchanged), for reference.
 
 **The measure (since B5-D17): the DC over the whole sound (the mean from the first sample above -60 dBFS to the last) is at most 0.001, and no larger than the locked render's where one exists.** The 50 ms swing below is kept for reference only: it catches the own waveform of basses, noise and DPCM.

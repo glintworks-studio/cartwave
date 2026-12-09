@@ -1,5 +1,7 @@
 # PERF — ChipDAW GUI playback CPU: findings and fixes
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 > *Historical report, kept as written under the working title ChipDAW. Since the rename (2026-11-27, [RENAME.md](RENAME.md)) the app is Cartwave by Glintworks: projects save as `.cartwave`, the executable is `cartwave`, and environment variables are `CARTWAVE_*` (the `CHIPDAW_*` names still work).*
 
 **Machine:** Windows 11 Pro 26200 · RTX 4070 SUPER (driver 610.88), OpenGL via glutin/winit ·

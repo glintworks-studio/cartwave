@@ -1,5 +1,7 @@
 # Contrast of the new text (gate 7)
 
+> Note (RT1, Run 20): most of the old scripts under `docs/*/tools` that this file names were removed; git history keeps them (`git log --diff-filter=D -- docs`).
+
 `docs/presets/tools/contrast_pb.py` on the lime scenes: per region, the ink against the region's most common colour (WCAG).
 
 **Lowest: 4.61 : 1** (PASS: every region >= 4.5 : 1)
