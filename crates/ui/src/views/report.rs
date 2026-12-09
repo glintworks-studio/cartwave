@@ -1,7 +1,8 @@
 //! The checker's report panel (T58, phase A spec §3): every mark with its
-//! rule, where it is, a jump to it and, where the spec has one, Fit; the
-//! hardware facts (Info) below, plain. Nothing is dimmed; the amber is the
-//! badge's.
+//! rule, where it is and a jump to it; the hardware facts (Info) below,
+//! plain. Nothing is dimmed; the amber is the badge's. It is the fix list's
+//! **Details…**: Fit is retired (Studio | NES spec §7; the owner,
+//! d-2026-12-08-20): the fix list's Apply and Apply all fix things now.
 
 use vizia::prelude::*;
 
@@ -22,7 +23,6 @@ pub fn build(cx: &mut Context, s: Signals) {
         Binding::new(cx, s.checked, move |cx| {
             let list: Vec<Row> = s.arrangement.with_untracked(|a| s.checked.with_untracked(|c| rows(a, c)));
             let marks = list.iter().filter(|r| r.mark).count();
-            let any_fit = list.iter().any(|r| r.fit.is_some());
             let details = s.export_details.get_untracked();
             super::dialog::begin();
             let panel = VStack::new(cx, |cx| {
@@ -49,15 +49,7 @@ pub fn build(cx: &mut Context, s: Signals) {
                 })
                 .height(Pixels(360.0));
                 HStack::new(cx, |cx| {
-                    // Close is the panel's one white default button (Enter); Fit all
-                    // changes the song, so it is a plain button, never the default.
-                    if any_fit {
-                        let b = Button::new(cx, |cx| Label::new(cx, "Fit all to hardware"))
-                            .class("btn")
-                            .on_press(|cx| cx.emit(AppEvent::ReportFit(None)))
-                            .help("Fit every note that has a Fit: the last note wins (N-01), out-of-range notes move by octaves (N-02), notes with no sample go (N-08). One undo step.");
-                        super::dialog::place(b);
-                    }
+                    // Close is the panel's one white default button (Enter).
                     super::dialog::default_button(cx, "Close", Some(|cx| cx.emit(AppEvent::ReportClose))).help("Close (Esc or Enter).");
                 })
                 .gap(Pixels(8.0))
@@ -89,15 +81,6 @@ fn row(cx: &mut Context, r: Row) {
                 .class("btn")
                 .on_press(move |cx| cx.emit(AppEvent::ReportJump(index)))
                 .help("Select it: a note opens in the piano roll, a device or strip selects its track.");
-            super::dialog::place(b);
-        }
-        if let Some(fit) = r.fit {
-            let (text, why) = match fit {
-                crate::checker::Fit::LastNoteWins => ("Fit", "The last note wins: the earlier one is cut where the next starts."),
-                crate::checker::Fit::FoldOctaves => ("Fit", "Move this note by octaves into the channel's range."),
-                crate::checker::Fit::RemoveNote => ("Fit", "Remove this note (it has no sample)."),
-            };
-            let b = Button::new(cx, move |cx| Label::new(cx, text)).class("btn").on_press(move |cx| cx.emit(AppEvent::ReportFit(Some(index)))).help(why);
             super::dialog::place(b);
         }
     })

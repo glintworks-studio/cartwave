@@ -1404,9 +1404,9 @@ fn draw_badge(canvas: &Canvas, k: &RowTextKey, l: &HeaderLayout, r: vg::Rect, up
     let name_right = l.name_x() + l.name_w();
     let badge = badge_rect(l, &k.badge, up, s);
     let badge = vg::Rect::from_xywh(r.left + badge.left, r.top + badge.top, badge.width(), badge.height());
-    // The warning mark sits after the name (AR-90); on the NES side a part
-    // with a row in the fix list gets the amber ring (spec §2, SN4 job 2).
-    gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(if k.badge.1 { WARN_INK } else { STROKE }));
+    // The warning mark sits after the name (AR-90); the badge itself is
+    // never amber (the owner, d-2026-12-08-20: no ring).
+    gfx::ring(canvas, &gfx::rrect(badge, RADIUS_KEY * s), hl, &gfx::fill(STROKE));
     let bf = gfx::font(Face::SemiBold, BADGE_PX * s);
     let bb = (r.top + (BADGE_BASELINE - up) * s).round();
     let tx = badge.left + hl + BADGE_PAD * s;
@@ -1592,6 +1592,20 @@ impl TrackRow {
         x >= b.left && x < b.right && y >= b.top && y < b.bottom
     }
 
+    /// Whether row-local (`x`, `y`) is on the warning mark after the name.
+    fn on_warn(&self, x: f32, y: f32) -> bool {
+        let l = self.s.header.get_untracked();
+        self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).is_some_and(|t| on_warn_mark(&l, self.row_h(), &t.name, x, y)))
+    }
+
+    /// Whether the pointer is on the ⚠ of a part with a row in the fix list
+    /// (the NES side): a click there opens the list.
+    fn fix_on_warn(&self, cx: &EventContext) -> bool {
+        let (_, fixes, warn) = badge_of(&self.s, self.lane);
+        let (x, y) = local_mouse(cx);
+        fixes && warn && self.on_warn(x, y)
+    }
+
     /// What the checker's warning mark on this track means (the mark's and
     /// the badge's hover line, AR-90): its findings in its words.
     fn warning(&self) -> String {
@@ -1663,15 +1677,13 @@ impl View for TrackRow {
                     let l = self.s.header.get_untracked();
                     let target = self.s.target.get_untracked();
                     let (channel, voice, console) = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or((None, chip::voice::VoiceKind::Pulse, None), |t| (t.channel, t.voice, a.console(t, target))));
-                    let (_, ring, warn) = badge_of(&self.s, self.lane);
-                    let help = if self.badge_hover && ring {
-                        let w = self.warning();
-                        if w.is_empty() { crate::nes_marks::BADGE_HELP.to_string() } else { format!("{w} \u{B7} {}", crate::nes_marks::BADGE_HELP) }
-                    } else if self.badge_hover {
+                    let (_, fixes, warn) = badge_of(&self.s, self.lane);
+                    let help = if self.badge_hover {
                         let badge = crate::help_words::badge(channel, voice);
                         if warn { format!("{} \u{B7} {badge}", self.warning()) } else { badge }
-                    } else if warn && self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).is_some_and(|t| on_warn_mark(&l, self.row_h(), &t.name, x, y))) {
-                        self.warning()
+                    } else if warn && self.on_warn(x, y) {
+                        // The ⚠ opens the fix list at the part's row (NES side).
+                        if fixes { format!("{} \u{B7} {}", self.warning(), crate::nes_marks::WARN_HELP) } else { self.warning() }
                     } else {
                         row_help(&l, self.row_h(), x, y, console)
                     };
@@ -1689,6 +1701,16 @@ impl View for TrackRow {
                 WindowEvent::MouseDown(MouseButton::Left) if self.on_badge(cx) => {
                     self.press = Some((cx.mouse().cursor_y / cx.scale_factor(), true));
                     cx.capture();
+                    meta.consume();
+                }
+                // The ⚠ after the name of a part with a fix (the NES side)
+                // opens the fix list at the part's first row (the owner,
+                // d-2026-12-08-20; spec §4).
+                WindowEvent::MouseDown(MouseButton::Left) if self.fix_on_warn(cx) => {
+                    if let Some(k) = self.s.nes.with_untracked(|m| m.lane_row(self.lane)) {
+                        cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
+                        cx.emit(AppEvent::FixOpenAt(k));
+                    }
                     meta.consume();
                 }
                 // T1: a click selects the track (Shift / Ctrl / Cmd adds); a
@@ -1730,14 +1752,6 @@ impl View for TrackRow {
                         cx.focus();
                         if from != to {
                             cx.emit(AppEvent::MoveTrack(from, to));
-                        }
-                    } else if badge && self.on_badge(cx) && self.s.nes.with_untracked(|m| m.lane_row(self.lane)).is_some() && marks_shown(&self.s) {
-                        // A ringed badge (the NES side) opens the fix list at the
-                        // part's row (spec §4, SN4 job 2).
-                        let k = self.s.nes.with_untracked(|m| m.lane_row(self.lane));
-                        if let Some(k) = k {
-                            cx.emit(AppEvent::SelectTrack(self.lane, crate::edit::TrackPick::Only));
-                            cx.emit(AppEvent::FixOpenAt(k));
                         }
                     } else if badge && self.on_badge(cx) {
                         let sc = cx.scale_factor();
@@ -1999,11 +2013,12 @@ pub(crate) fn marks_shown(s: &Signals) -> bool {
 }
 
 /// What a track's badge shows (phase A spec §2): its channel ("2A03 P1")
-/// or, as a studio track, its voice type ("PULSE"); never a lock. Then the
-/// amber ring (the NES side, when the part has a row in the fix list: SN4
-/// job 2, spec §2) and the warning mark when the checker marks the track
-/// (its header, notes, devices or strip) or its channel is one the target
-/// lacks. The Studio side shows neither.
+/// or, as a studio track, its voice type ("PULSE"); never a lock. Then
+/// whether the part has a row in the fix list (the NES side: its ⚠ opens
+/// the list; the badge is never ringed, d-2026-12-08-20) and the warning
+/// mark when the checker marks the track (its header, notes, devices or
+/// strip), its channel is one the target lacks, or it has a fix. The Studio
+/// side shows neither.
 pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
     if !marks_shown(s) {
         return s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
@@ -2013,11 +2028,11 @@ pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
     }
     let target = s.target.get_untracked();
     let marked = s.checked.with_untracked(|c| c.track_marked(lane));
-    let ring = s.nes.with_untracked(|m| m.lane_row(lane).is_some());
+    let fixes = s.nes.with_untracked(|m| m.lane_row(lane).is_some());
     s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
         Some(l) => match l.channel {
-            Some(c) => (crate::tracks::channel_badge(c), ring, marked || !target.has_channel(c)),
-            None => (crate::tracks::kind_badge(l.voice), ring, marked),
+            Some(c) => (crate::tracks::channel_badge(c), fixes, fixes || marked || !target.has_channel(c)),
+            None => (crate::tracks::kind_badge(l.voice), fixes, fixes || marked),
         },
         None => ("", false, false),
     })
@@ -2029,6 +2044,16 @@ pub fn badge_box(s: &Signals, lane: usize) -> (f32, f32, f32, f32) {
     let h = s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or(crate::state::ROW_H_DEFAULT, |l| l.height));
     let b = badge_rect(&s.header.get_untracked(), &badge_of(s, lane), row::badge_up(h), 1.0);
     (b.left, b.top, b.width(), b.height())
+}
+
+/// Track `lane`'s warning mark (x, y, w, h), logical px in its header row
+/// (the state file and tests click it); `None` when it doesn't show.
+pub fn warn_box(s: &Signals, lane: usize) -> Option<(f32, f32, f32, f32)> {
+    if !badge_of(s, lane).2 {
+        return None;
+    }
+    let l = s.header.get_untracked();
+    s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|t| warn_mark_rect(&l, t.height, warn_name_w(&l, &t.name))))
 }
 
 /// The amber warning mark (the status bar's, polish 2 §6.4: not lime).

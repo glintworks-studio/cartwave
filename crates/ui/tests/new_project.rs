@@ -2,7 +2,7 @@
 //! Each choice's parts, voices and sounds; File ▸ New and the first start
 //! open the screen; Create, Enter, Cancel, Esc, Start from a MIDI file and
 //! Open an example song; the console read-only in Project Settings. The
-//! whole app runs without a window, as in `report_panel.rs`.
+//! whole app runs without a window, as in `fix_list_owner_changes.rs`.
 
 mod common;
 

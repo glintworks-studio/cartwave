@@ -127,7 +127,7 @@ fn the_switch_words_and_where_it_is_shown() {
     assert!(!side::shown(Target::None), "no switch in a \"Just music\" project");
     assert!(side::shown(Target::Nes2A03) && side::shown(Target::FamicomVrc6));
     assert_eq!(side::console_word(Target::Nes2A03), "NES");
-    assert_eq!(side::console_word(Target::FamicomVrc6), "NES+");
+    assert_eq!(side::console_word(Target::FamicomVrc6), "NES + CHIP"); // design's pick, d-2026-12-08-20 (was "NES+")
     assert_eq!(side::flipped(Side::Studio), Side::Nes);
     assert_eq!(side::flipped(Side::Nes), Side::Studio);
     assert_eq!(side::HELP, "Studio: hear your song with no limits. NES: hear it the way a real NES plays it.");

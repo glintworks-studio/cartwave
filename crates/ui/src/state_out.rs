@@ -58,9 +58,9 @@ pub const VOICE_REGIONS: [&str; 14] = [
 ];
 
 /// The fix list (SN4): the panel, its first rows' first choice, Listen and
-/// Apply (`fix-listen-<row>`), Apply all and Close, listed by their id while
-/// it shows.
-pub const FIX_REGIONS: [&str; 16] = [
+/// Apply (`fix-listen-<row>`), a single fix's sentence (`fix-one-<row>`),
+/// Apply all and Close, listed by their id while it shows.
+pub const FIX_REGIONS: [&str; 20] = [
     "fix-panel",
     "fix-apply-all",
     "fix-details",
@@ -77,6 +77,10 @@ pub const FIX_REGIONS: [&str; 16] = [
     "fix-listen-3",
     "fix-apply-3",
     "fix-opt-3-1",
+    "fix-one-0",
+    "fix-one-1",
+    "fix-one-2",
+    "fix-one-3",
 ];
 
 /// The banner and its Show me (SN4 job 2), listed by their id while they show.
@@ -92,9 +96,11 @@ pub struct Nes {
     /// The amber tags drawn on the lanes: their words and rectangles
     /// (physical px), in the fix list's order.
     pub tags: Vec<Tag>,
-    /// The tracks whose voice badge has the amber ring, with the badge's
-    /// rectangle (physical px; [0, 0, 0, 0] when the row is out of view).
-    pub badges: Vec<(usize, [i32; 4])>,
+    /// The tracks with a row in the fix list: the track, its ⚠'s rectangle
+    /// (a click opens the list there) and its voice badge's (the voice menu;
+    /// never ringed, d-2026-12-08-20). Physical px; [0, 0, 0, 0] when the
+    /// row is out of view.
+    pub warns: Vec<(usize, [i32; 4], [i32; 4])>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

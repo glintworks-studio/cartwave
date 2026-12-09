@@ -103,7 +103,7 @@ Screens 2 and 3. Replaces the right-hand group of row 1 (UX.md TB5, TB8).
 - **Row 1** loses the spectrum; CPU / MEM move left by its width; **the export key** (§6) sits right of them.
 - **The switch:** a well 224 × 40 (`#0C0C0C`, 1 px `#323232`, radius 8, the inset shadow), two segments
   108 × 32 (radius 4) inside a 4 px inset, no gap. Text Inter 700 12, tracking .06em, uppercase:
-  **STUDIO** and the console's short name (**NES**; NES+ with the extra chip; later GENESIS, GAME BOY, SNES:
+  **STUDIO** and the console's short name (**NES**; **NES + CHIP** with the extra chip (design's pick, 2026-12-08: "NES+" didn't say what the plus is); later GENESIS, GAME BOY, SNES:
   108 px fits the longest, so the bar never shifts between projects). The lit segment: the canvas's lime fill
   (`#D6E464 → #B9C845`, text `#141414`, 10.0:1 at its darkest); the other: text `#9A9A9A` (6.9:1).
   Lime here is a toggle on-state (VISUAL-SPEC §1); a *filled* lime segment is new: owner question Q4.
@@ -126,8 +126,9 @@ Screens 2 and 3. Replaces the right-hand group of row 1 (UX.md TB5, TB8).
   per part*, §4), never the checker's raw mark count.
 - **On the NES side the lanes show the difference:** a note the NES won't play is drawn at 30 % opacity
   (the chord's other notes, a part with no voice); an amber tag sits on the clip where it starts ("Chord: the
-  NES plays 1 note"; "8 chords: the NES plays 1 note each"); the part's voice badge gets the amber mark and
-  ring (VISUAL-SPEC §4c). The Studio side shows no marks at all (you're writing freely).
+  NES plays 1 note"; "8 chords: the NES plays 1 note each"); the part gets the amber mark after its name, and a click on it
+  opens the fix list at its row (the owner, 2026-12-08: no ring on the voice badge; the badge stays the
+  voice menu on both sides). The Studio side shows no marks at all (you're writing freely).
 
 ## 3. Voices are assigned automatically; more parts than voices
 
@@ -174,14 +175,15 @@ list offers a fix. You can change any part's voice later in its header."
 Screens 4 and 5. Replaces the checker report panel's face (VISUAL-SPEC §4c; UX.md CK-02, CK-03) for everything
 that has a fix; the checker's rules (`checker/`) are unchanged and stay the source.
 
-- **Opens** from the banner's Show me, from a click on an amber tag or badge (scrolled to that row), and from the
+- **Opens** from the banner's Show me, from a click on an amber tag or on the mark after a part's name (scrolled to that row), and from the
   status bar's checker item. A panel 640 px wide at the right, under the banner, over the lanes, so the parts
   stay in view. Title: "3 things sound different on the NES"; under it "Listen to a fix first. Nothing changes
   until you apply it."
 - **One row per kind of thing per part** (eight chords in one part are one row, "8 chords, bars 1 to 8"). Each
   row: the part's name (amber) and where; one sentence that says what the NES does, in words; the fix choices
-  as radio buttons; **Listen** and **Apply**; at the right, in `#9A9A9A`, why the default was chosen ("Melodies
-  keep the top note").
+  as radio buttons (a row with one fix says it as a sentence instead: "The fix: play one voice."); **Listen**
+  and **Apply**; at the right, in `#9A9A9A`, why the default was chosen, in the role's words ("Bass: the lowest
+  note keeps the line"; no checker IDs).
 - **Listen** plays the fixed version from the row's place, looped over its bars, on the NES side, until
   **Stop** (the same button) or another Listen. Nothing is written to the song. The status bar says "Listening
   to the fix: Harmony as fast arpeggios. Nothing has changed yet."
@@ -351,7 +353,8 @@ rendered pages, annotations excluded), first screen where each appears; then the
 | 4 | Play it as a fast arpeggio (the notes take turns) · Play them as fast arpeggios (the notes take turns) | ✓ | "arpeggio" glossed in place |
 | 4 | A wide sound (3 voices per note). The NES plays one voice. · Play one voice | ✓ | today "Unison" in the message: ✗ |
 | 4 | ▶ Listen · ■ Stop · Apply · Apply all 3 · Close | ✓ | |
-| 4 | Melodies keep the top note · Pads and harmonies play arpeggios | ✓ | why the default |
+| 4 | Melody: the top note carries the tune · Bass: the lowest note keeps the line · Harmony: an arpeggio keeps every note | ✓ | why the default, in role words |
+| 4 | The fix: play one voice. | ✓ | a row with one fix: a sentence, no lone radio |
 | 4 | Every fix keeps a copy of your original part. Go back to it anytime (right-click the part). | ✓ | |
 | 4 | Listening to the fix: Harmony as fast arpeggios. Nothing has changed yet. | ✓ | status bar |
 | 5 | Fixed · original kept | ✓ | |

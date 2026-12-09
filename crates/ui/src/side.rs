@@ -2,9 +2,10 @@
 //! a console project the editor plays.
 //!
 //! - **NES:** exactly what the NES plays, today's console path: the parts on
-//!   the console's channels play through it (our 6502 engine live), the rest
-//!   as studio tracks. Nothing changes on this side, so the golden render and
-//!   the corpus stay bit-identical.
+//!   the console's channels play through it (our 6502 engine live); a part
+//!   with no voice is silent in the editor (`voiced`, d-2026-12-08-21). The
+//!   offline renders are unchanged, so the golden render and the corpus stay
+//!   bit-identical.
 //! - **Studio:** every part as written, with no limits: the console is left
 //!   out and every part (console parts too) plays on the studio path, each on
 //!   its own chip voice (chords, any number of parts).
@@ -32,6 +33,17 @@ pub fn heard(target: Target, side: Side) -> Target {
     }
 }
 
+/// Which parts the editor plays, given `audible` (mute and solo,
+/// `tracks::audible`) and the target it hears (`heard`): on the NES side a
+/// part with no voice (no console channel) is silent, as the spec (§2, §3)
+/// and the NES export say; on the Studio side, and in a project with no
+/// console, every part plays (the owner, d-2026-12-08-21). Only the live
+/// engine's parts follow it; the console's own channels and the offline
+/// renders are untouched.
+pub fn voiced(a: &crate::state::Arrangement, heard: Target, audible: &[bool]) -> Vec<bool> {
+    a.lanes.iter().zip(audible).map(|(l, &h)| h && (heard == Target::None || a.console(l, heard).is_some())).collect()
+}
+
 /// Whether the project has the switch: only a console project ("Just music"
 /// has none; the spectrum takes the whole row).
 pub fn shown(target: Target) -> bool {
@@ -39,12 +51,14 @@ pub fn shown(target: Target) -> bool {
 }
 
 /// The console segment's word: the console's short name (spec §2; 108 px
-/// fits the longest, so the bar never shifts between projects).
+/// fits the longest, so the bar never shifts between projects). With the
+/// extra chip it says so in words, "NES + CHIP" (the owner left the pick to
+/// design, d-2026-12-08-20: "NES+" alone didn't say what the plus is).
 pub fn console_word(target: Target) -> &'static str {
     match target {
         Target::None => "",
         Target::Nes2A03 => "NES",
-        Target::FamicomVrc6 => "NES+",
+        Target::FamicomVrc6 => "NES + CHIP",
     }
 }
 

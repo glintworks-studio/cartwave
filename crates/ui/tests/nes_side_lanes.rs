@@ -2,7 +2,7 @@
 //! window, drawn and clicked. On the NES side the banner shows (40 px under
 //! the top bar, over the parts and lanes) when something differs, with the
 //! fix list's row count, and Show me opens the list; a chord's other notes
-//! are drawn at 30 %; a click on a tag or a ringed badge opens the list
+//! are drawn at 30 %; a click on a tag or on the part's ⚠ opens the list
 //! scrolled to that row, and a picked choice keeps the list where it was.
 //! The Studio side shows no banner and no marks at all.
 
@@ -239,7 +239,7 @@ fn a_faint_note_is_drawn_at_30_percent() {
 }
 
 /// On the NES side the chord's C and E are faint (their ids), its clip
-/// carries the tag in words, and the part's badge is ringed; the Studio side
+/// carries the tag in words, and the part has a row (its ⚠); the Studio side
 /// draws no amber anywhere under the top bar (no tag, no ring, no mark).
 #[test]
 fn the_studio_side_shows_no_marks_and_the_nes_side_does() {
@@ -264,8 +264,9 @@ fn the_studio_side_shows_no_marks_and_the_nes_side_does() {
     assert_eq!(amber_in(&px, (0.0, top, W, H - 24.0)), 0, "the Studio side shows no marks at all");
 }
 
-/// A click on the tag opens the list at the chord's row; a click on the
-/// ringed badge opens it at the part's first row.
+/// A click on the tag opens the list at the chord's row; a click on the ⚠
+/// after the part's name opens it at the part's first row (the badge is the
+/// voice menu: d-2026-12-08-20, tested in `fix_list_owner_changes.rs`).
 #[test]
 fn a_click_on_a_tag_or_a_badge_opens_the_list_at_its_row() {
     let mut app = App::chord();
@@ -278,17 +279,17 @@ fn a_click_on_a_tag_or_a_badge_opens_the_list_at_its_row() {
     app.send(AppEvent::FixClose);
     app.draw("closed");
     assert!(!app.s.fix_open.get_untracked());
-    let (bx, by, bw, bh) = app.bounds_badge(0);
-    app.click((bx + bw * 0.5, by + bh * 0.5));
-    assert!(app.s.fix_open.get_untracked(), "the ringed badge opens the list");
+    let (wx, wy, ww, wh) = app.bounds_warn(0);
+    app.click((wx + ww * 0.5, wy + wh * 0.5));
+    assert!(app.s.fix_open.get_untracked(), "the part's ⚠ opens the list");
 }
 
 impl App {
-    /// Track `lane`'s badge on screen (the header row's own geometry).
-    fn bounds_badge(&mut self, lane: usize) -> (f32, f32, f32, f32) {
+    /// Track `lane`'s ⚠ after its name on screen (the header row's own geometry).
+    fn bounds_warn(&mut self, lane: usize) -> (f32, f32, f32, f32) {
         let id = format!("track-row-{lane}");
         let (x, y, _, _) = self.bounds(&id).unwrap_or_else(|| panic!("{id}"));
-        let b = ui::views::chrome::badge_box(&self.s, lane);
+        let b = ui::views::chrome::warn_box(&self.s, lane).expect("the part's ⚠");
         (x + b.0, y + b.1, b.2, b.3)
     }
 }
@@ -325,9 +326,11 @@ fn the_list_opens_scrolled_to_the_row_and_stays_there_on_a_pick() {
     assert!(app.s.fix_goto.get_untracked().is_none(), "done once");
     // The row is in view (the boxes are laid out where they show).
     assert!(ry >= sy - 1.0 && ry + rh <= sy + sh + 1.0, "the row is in view: {ry} in {sy}..{}", sy + sh);
-    // A pick on that row: the list doesn't jump back to the top.
-    app.press(&format!("fix-opt-{last}-0"));
-    assert!(app.s.fix_choices.with_untracked(|v| v.iter().any(|p| p.0 == k)), "the pick landed on the row");
+    // A pick near it (the last row with choices: a single fix is a
+    // sentence, d-2026-12-08-20): the list doesn't jump back to the top.
+    let pick = rows.iter().rposition(|r| r.choices.len() > 1).expect("a row with choices");
+    app.press(&format!("fix-opt-{pick}-1"));
+    assert!(app.s.fix_choices.with_untracked(|v| v.iter().any(|p| p.0 == rows[pick].key)), "the pick landed on the row");
     app.draw("picked");
     let after = app.s.fix_scroll.get_untracked();
     assert!((after - y).abs() < 0.05, "the list stays where it was: {y} then {after}");

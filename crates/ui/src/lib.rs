@@ -249,7 +249,7 @@ pub struct Signals {
     /// until the panel has scrolled there.
     pub fix_goto: Signal<Option<fixes::Key>>,
     /// What the lanes show on the NES side (spec §2, SN4 job 2): the
-    /// banner's count, the faint notes, the tags and the ringed badges. Empty
+    /// banner's count, the faint notes, the tags and the parts with a fix. Empty
     /// on the Studio side. Worked out once per check (`sync_nes_marks`).
     pub nes: Signal<std::sync::Arc<nes_marks::NesMarks>>,
     /// The NES file's details (size, CPU per frame, start-up, loop) from the
@@ -709,7 +709,9 @@ pub enum AppEvent {
     /// The status line's Show me (SN4): the export dialog closes (its
     /// choices kept) and the fix list opens.
     ExportShowFixes,
-    /// The checker's report panel (T58): open, close, go to a finding's place, Fit one or all.
+    /// The checker's report panel (T58): open, close, go to a finding's place. `ReportFit`
+    /// has no button any more (Fit is retired, d-2026-12-08-20); tests still use it as
+    /// the checker's own fix.
     ReportOpen,
     ReportClose,
     ReportJump(usize),
@@ -2663,6 +2665,8 @@ impl AppState {
             let heard = self.s.mute.with_untracked(|m| self.s.solo.with_untracked(|so| tracks::audible(a, m, so)));
             let t = self.heard_target();
             let mute = tracks::console_mute(a, t, &heard);
+            // On the NES side a part with no voice is silent (d-2026-12-08-21).
+            let heard = side::voiced(a, t, &heard);
             (heard, mute, a.console_params(t))
         });
         if self.sent_mute != Some(mute) {
@@ -6228,16 +6232,20 @@ impl AppState {
                         },
                     })
                     .collect(),
-                badges: m
+                warns: m
                     .lanes
                     .iter()
                     .map(|&(lane, _)| {
                         let row = cx.resolve_entity_identifier(&format!("track-row-{lane}")).map(|e| cx.cache.get_bounds(e)).filter(|b| b.w > 0.0 && b.h > 0.0);
-                        let r = row.map_or([0; 4], |b| {
+                        let r = match (row, views::chrome::warn_box(&self.s, lane)) {
+                            (Some(b), Some(k)) => px(b.x + k.0 * scale, b.y + k.1 * scale, k.2 * scale, k.3 * scale),
+                            _ => [0; 4],
+                        };
+                        let badge = row.map_or([0; 4], |b| {
                             let k = views::chrome::badge_box(&self.s, lane);
                             px(b.x + k.0 * scale, b.y + k.1 * scale, k.2 * scale, k.3 * scale)
                         });
-                        (lane, r)
+                        (lane, r, badge)
                     })
                     .collect(),
             })

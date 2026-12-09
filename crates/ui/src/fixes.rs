@@ -98,7 +98,8 @@ pub struct Row {
     pub says: String,
     /// The fix choices, the default first (empty: nothing to choose here).
     pub choices: Vec<Choice>,
-    /// Why the default was chosen ("Melodies keep the top note"; may be empty).
+    /// Why the default was chosen, in the role's words ("Bass: the lowest
+    /// note keeps the line"; empty when there is nothing to choose).
     pub why: String,
     /// The marked notes: (clip id, note id).
     pub notes: Vec<(u32, u32)>,
@@ -209,6 +210,15 @@ impl Row {
         format!("Fixed: {}, {}: {what}. Your original is kept (right-click the part).", self.part, self.place)
     }
 
+    /// A row with a single fix says it as a sentence (no lone radio button;
+    /// d-2026-12-08-20): "The fix: play one voice."
+    pub fn sentence(&self, c: Choice) -> String {
+        let l = self.label(c);
+        let mut ch = l.chars();
+        let low = ch.next().map_or(String::new(), |f| f.to_lowercase().collect::<String>() + ch.as_str());
+        format!("The fix: {low}.")
+    }
+
     /// The choice in effect: `picked` if it is one of the row's, else the default.
     pub fn chosen(&self, picked: Option<Choice>) -> Option<Choice> {
         picked.filter(|c| self.choices.contains(c)).or_else(|| self.choices.first().copied())
@@ -217,7 +227,10 @@ impl Row {
     /// Every word the row shows, in reading order (the state file and tests).
     pub fn words(&self) -> Vec<String> {
         let mut v = vec![self.part.clone(), self.place.clone(), self.says.clone()];
-        v.extend(self.choices.iter().map(|c| self.label(*c)));
+        match self.choices.as_slice() {
+            [one] => v.push(self.sentence(*one)),
+            many => v.extend(many.iter().map(|c| self.label(*c))),
+        }
         v.push(self.why.clone());
         v.retain(|s| !s.is_empty());
         v
@@ -226,19 +239,43 @@ impl Row {
 
 // ───────────────────────────── Defaults by role ─────────────────────────────
 
-/// A chord row's choices, default first, and why (the owner's defaults).
-pub fn chord_default(role: Option<Role>, name: &str) -> (Choice, &'static str) {
-    let named_chords = name.to_lowercase().contains("chord");
+/// The grey line: "Bass: the lowest note keeps the line" with the part's
+/// role ("Chords" for a part with no role named as chords); a part with no
+/// role gets the reason alone, as a sentence ("The top note is the one
+/// heard most").
+fn in_role_words(role: Option<Role>, named_chords: bool, why: &str) -> String {
     match role {
-        Some(Role::Melody | Role::Lead2) => (Choice::KeepTop, "Melodies keep the top note"),
-        Some(Role::Bass) => (Choice::KeepBottom, "Basses keep the bottom note"),
-        Some(Role::Harmony | Role::Pad) => (Choice::Arpeggio, "Pads and harmonies play arpeggios"),
-        _ if named_chords => (Choice::Arpeggio, "Chord parts play arpeggios"),
-        _ => (Choice::KeepTop, "Other parts keep the top note"),
+        Some(r) => format!("{}: {why}", r.name()),
+        None if named_chords => format!("Chords: {why}"),
+        None => {
+            let mut c = why.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+        }
     }
 }
 
-fn chord_choices(role: Option<Role>, name: &str) -> (Vec<Choice>, &'static str) {
+/// A chord row's default and why, in the role's words (the owner's
+/// defaults; d-2026-12-08-20: "Bass: the lowest note keeps the line").
+pub fn chord_default(role: Option<Role>, name: &str) -> (Choice, String) {
+    let named_chords = name.to_lowercase().contains("chord");
+    let (c, why) = match role {
+        Some(Role::Melody | Role::Lead2) => (Choice::KeepTop, "the top note carries the tune"),
+        Some(Role::Bass) => (Choice::KeepBottom, "the lowest note keeps the line"),
+        Some(Role::Harmony | Role::Pad) => (Choice::Arpeggio, "an arpeggio keeps every note"),
+        _ if named_chords => (Choice::Arpeggio, "an arpeggio keeps every note"),
+        _ => (Choice::KeepTop, "the top note is the one heard most"),
+    };
+    (c, in_role_words(role, named_chords, why))
+}
+
+/// A range row's why: moving keeps every note (the default over leaving
+/// them out), in the role's words.
+fn range_why(role: Option<Role>, name: &str, up: bool) -> String {
+    let why = if up { "an octave up keeps every note" } else { "an octave down keeps every note" };
+    in_role_words(role, name.to_lowercase().contains("chord"), why)
+}
+
+fn chord_choices(role: Option<Role>, name: &str) -> (Vec<Choice>, String) {
     let (d, why) = chord_default(role, name);
     let mut v = vec![d];
     v.extend([Choice::KeepTop, Choice::KeepBottom, Choice::Arpeggio].into_iter().filter(|c| *c != d));
@@ -510,7 +547,7 @@ fn finish(a: &Arrangement, r: &mut Row) {
             r.span = bars_span(first, ch.iter().map(|c| c.1).max().unwrap_or(first));
             let (choices, why) = chord_choices(l.and_then(|l| l.role), l.map_or("", |l| &l.name));
             r.choices = choices;
-            r.why = why.into();
+            r.why = why;
         }
         Kind::TooLow | Kind::TooHigh | Kind::NoSample => {
             let ns: Vec<_> = abs_notes(a, &clips_of(&r.notes)).into_iter().filter(|n| r.notes.contains(&(n.3, n.4))).collect();
@@ -529,12 +566,14 @@ fn finish(a: &Arrangement, r: &mut Row) {
                 let worst = ns.iter().map(|n| n.2).min().unwrap_or(lo);
                 r.octaves = (lo.saturating_sub(worst)).div_ceil(12).max(1);
                 r.choices = vec![Choice::UpOctave, Choice::LeaveOut];
+                r.why = range_why(l.and_then(|l| l.role), l.map_or("", |l| &l.name), true);
             } else {
                 let hi = osc.map_or(127, checker::highest_note);
                 r.says = format!("Too high for the {}: the NES can't play above {}.", voice_word(voice), crate::notes::note_name(hi));
                 let worst = ns.iter().map(|n| n.2).max().unwrap_or(hi);
                 r.octaves = (worst.saturating_sub(hi)).div_ceil(12).max(1);
                 r.choices = vec![Choice::DownOctave, Choice::LeaveOut];
+                r.why = range_why(l.and_then(|l| l.role), l.map_or("", |l| &l.name), false);
             }
         }
         _ => {

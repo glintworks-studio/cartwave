@@ -197,14 +197,14 @@ fn chord_row_as(role: Option<Role>, name: &str) -> Row {
 fn a_melody_keeps_the_top_note() {
     for (role, name) in [(Role::Melody, "Melody"), (Role::Lead2, "Lead 2")] {
         let r = chord_row_as(Some(role), name);
-        assert_eq!((r.choices[0], r.why.as_str()), (Choice::KeepTop, "Melodies keep the top note"));
+        assert_eq!((r.choices[0], r.why.as_str()), (Choice::KeepTop, format!("{name}: the top note carries the tune").as_str()));
     }
 }
 
 #[test]
 fn a_bass_keeps_the_bottom_note() {
     let r = chord_row_as(Some(Role::Bass), "Bass");
-    assert_eq!((r.choices[0], r.why.as_str()), (Choice::KeepBottom, "Basses keep the bottom note"));
+    assert_eq!((r.choices[0], r.why.as_str()), (Choice::KeepBottom, "Bass: the lowest note keeps the line"));
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn harmony_and_pads_play_arpeggios() {
         let r = chord_row_as(role, name);
         assert_eq!(r.choices[0], Choice::Arpeggio, "{name}");
     }
-    assert_eq!(chord_row_as(Some(Role::Harmony), "Harmony").why, "Pads and harmonies play arpeggios");
+    assert_eq!(chord_row_as(Some(Role::Harmony), "Harmony").why, "Harmony: an arpeggio keeps every note");
 }
 
 #[test]

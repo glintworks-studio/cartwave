@@ -152,25 +152,31 @@ fn row(cx: &mut Context, s: Signals, i: usize, r: Row, pick: Option<fixes::Choic
         if r.choices.is_empty() {
             return;
         }
-        VStack::new(cx, |cx| {
-            for (j, c) in r.choices.iter().copied().enumerate() {
-                let on = Some(c) == chosen;
-                let text = r.label(c);
-                let b = Button::new(cx, move |cx| {
-                    HStack::new(cx, move |cx| {
-                        Element::new(cx).class("np-radio").toggle_class("on", on);
-                        Label::new(cx, text).class("fix-opt-text");
+        // A single fix is said as a sentence, not a lone radio button
+        // (d-2026-12-08-20).
+        if let [one] = r.choices.as_slice() {
+            Label::new(cx, r.sentence(*one)).class("fix-says").class("fix-one").id(format!("fix-one-{i}"));
+        } else {
+            VStack::new(cx, |cx| {
+                for (j, c) in r.choices.iter().copied().enumerate() {
+                    let on = Some(c) == chosen;
+                    let text = r.label(c);
+                    let b = Button::new(cx, move |cx| {
+                        HStack::new(cx, move |cx| {
+                            Element::new(cx).class("np-radio").toggle_class("on", on);
+                            Label::new(cx, text).class("fix-opt-text");
+                        })
+                        .class("fix-opt-row")
                     })
-                    .class("fix-opt-row")
-                })
-                .class("fix-opt")
-                .checked(on)
-                .id(format!("fix-opt-{i}-{j}"))
-                .on_press(move |cx| cx.emit(AppEvent::FixChoose(key, c)));
-                super::dialog::place(b);
-            }
-        })
-        .class("fix-opts");
+                    .class("fix-opt")
+                    .checked(on)
+                    .id(format!("fix-opt-{i}-{j}"))
+                    .on_press(move |cx| cx.emit(AppEvent::FixChoose(key, c)));
+                    super::dialog::place(b);
+                }
+            })
+            .class("fix-opts");
+        }
         let is_playing = playing == Some(key);
         HStack::new(cx, move |cx| {
             let l = Button::new(cx, move |cx| Label::new(cx, if is_playing { fixes::STOP } else { fixes::LISTEN }))

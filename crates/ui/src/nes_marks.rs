@@ -1,7 +1,7 @@
 //! What the lanes show on the NES side (Studio | NES spec §2, SN4 job 2):
 //! the banner's count, the notes the NES won't play (drawn faint), the
 //! amber tags on the clips where a chord row starts, and the parts whose
-//! voice badge carries the amber ring. **The Studio side shows none of it**
+//! ⚠ after the name opens the list (no ring on the badge, d-2026-12-08-20). **The Studio side shows none of it**
 //! (you're writing freely): `of` gives an empty set there.
 //!
 //! Everything comes from the fix list's rows (`fixes::rows`, so the banner's
@@ -40,7 +40,7 @@ pub struct NesMarks {
     /// (sorted); `None` for the ids: every note of the clip.
     faint: Vec<(u32, Option<Vec<u32>>)>,
     pub tags: Vec<Tag>,
-    /// Per lane with a row, its first row (the badge's ring; a click opens it).
+    /// Per lane with a row, its first row (its ⚠ after the name opens it).
     pub lanes: Vec<(usize, Key)>,
 }
 
@@ -56,9 +56,10 @@ pub fn chord_tag(n: usize) -> String {
 
 /// The banner's first sentence.
 pub const BANNER: &str = "You're hearing your song the way a real NES plays it.";
-/// A ringed badge's hover help (the click opens the fix list at its row;
-/// the Studio side keeps the voice menu).
-pub const BADGE_HELP: &str = "click to see what the NES plays differently and how to fix it (on the Studio side, the badge picks the voice)";
+/// The hover help of the ⚠ after a part's name, when the part has a row in
+/// the fix list (the click opens the list at that row; the badge beside it
+/// picks the voice on both sides).
+pub const WARN_HELP: &str = "click to see what the NES plays differently and how to fix it";
 /// The banner's button.
 pub const SHOW_ME: &str = "Show me";
 
@@ -83,7 +84,7 @@ impl NesMarks {
         }
     }
 
-    /// The first row of lane `lane`, if it has one (its badge is ringed).
+    /// The first row of lane `lane`, if it has one (a click on its ⚠ opens it).
     pub fn lane_row(&self, lane: usize) -> Option<Key> {
         self.lanes.iter().find(|l| l.0 == lane).map(|l| l.1)
     }
