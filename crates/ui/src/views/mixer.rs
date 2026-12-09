@@ -1096,6 +1096,36 @@ pub fn strip_line(console: Option<usize>, voices: u16, cap: impl Into<u32>) -> S
     }
 }
 
+/// The budget bar's status at the right with the parts that play on no
+/// voice counted (`studio`): never "Every part has a voice" while a part is
+/// Studio only (the owner, d-2026-12-09-3).
+pub fn bar_status(chip: crate::state::Target, over: bool, studio: usize) -> String {
+    match studio {
+        _ if chip == crate::state::Target::None || over => budget_status(chip, over).into(),
+        0 => budget_status(chip, over).into(),
+        1 => "1 part has no voice: it plays in Studio only".into(),
+        n => format!("{n} parts have no voice: they play in Studio only"),
+    }
+}
+
+/// `bar_status`'s short form, for a narrow mixer.
+pub fn bar_status_short(chip: crate::state::Target, over: bool, studio: usize) -> String {
+    match studio {
+        _ if chip == crate::state::Target::None || over => budget_status_short(chip, over).into(),
+        0 => budget_status_short(chip, over).into(),
+        n => format!("{n} in Studio only"),
+    }
+}
+
+/// The parts that play on no voice under `chip` (none in a "just music"
+/// project: there are no voices to have).
+pub fn studio_parts(a: &crate::state::Arrangement, chip: crate::state::Target) -> usize {
+    if chip == crate::state::Target::None {
+        return 0;
+    }
+    a.lanes.iter().filter(|l| a.console(l, chip).is_none()).count()
+}
+
 /// The budget bar's status at the right (no lock wording: VISION "No locks").
 pub fn budget_status(chip: crate::state::Target, over: bool) -> &'static str {
     if chip == crate::state::Target::None {
@@ -1202,7 +1232,7 @@ impl View for BudgetBar {
         let mut x = r.left + 16.0 * s;
         let title = if chip == crate::state::Target::None { "JUST MUSIC" } else { crate::side::console_word(chip) };
         x += gfx::draw_text_tracked(canvas, title, x.round(), base, &f, 0.1 * 11.0 * s, INK_LO) + 16.0 * s - 0.1 * 11.0 * s;
-        let budget = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
+        let (budget, studio) = self.s.arrangement.with_untracked(|a| (crate::tracks::budget(a, chip), studio_parts(a, chip)));
         let parts = budget.parts(false);
         let over = budget.over();
         for (i, (text, over_part)) in parts.iter().enumerate() {
@@ -1225,12 +1255,15 @@ impl View for BudgetBar {
         // else its short form, else nothing (an over-budget count is red anyway).
         let sf = gfx::font(Face::Medium, 11.0 * s);
         let room = r.right - 16.0 * s - (x + 24.0 * s);
-        let fit = [budget_status(chip, over), budget_status_short(chip, over)]
+        let fit = [bar_status(chip, over, studio), bar_status_short(chip, over, studio)]
             .into_iter()
-            .map(|t| (t, gfx::text_width(&sf, t)))
+            .map(|t| {
+                let w = gfx::text_width(&sf, &t);
+                (t, w)
+            })
             .find(|(_, w)| *w <= room);
         if let Some((status, sw)) = fit {
-            gfx::draw_text(canvas, status, (r.right - 16.0 * s - sw).round(), base, &sf, if over { OVER_INK } else { INK_LO });
+            gfx::draw_text(canvas, &status, (r.right - 16.0 * s - sw).round(), base, &sf, if over { OVER_INK } else { INK_LO });
         }
     }
 }

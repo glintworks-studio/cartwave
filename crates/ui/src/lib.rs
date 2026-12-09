@@ -6407,6 +6407,10 @@ impl AppState {
                     open: self.s.view_mixer.get_untracked(),
                     scroll: self.s.mixer_scroll.get_untracked(),
                     selected: Some(self.s.lane_sel.get_untracked()).filter(|l| *l < a.lanes.len()),
+                    status: {
+                        let t = self.s.target.get_untracked();
+                        views::mixer::bar_status(t, tracks::budget(a, t).over(), views::mixer::studio_parts(a, t))
+                    },
                 },
                 browser: so::Browser {
                     open: self.s.browser_open.get_untracked(),

@@ -374,6 +374,8 @@ pub struct Mixer {
     pub scroll: f32,
     /// The selected track (the device panel's), if any.
     pub selected: Option<usize>,
+    /// The budget bar's status in full (PO1).
+    pub status: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]

@@ -7,6 +7,8 @@
 //! 2. The console never changes after a project is created: a sound or a
 //!    band made for another console loads as Studio only, with no question
 //!    (the questions' "Switch the console" answer is gone).
+//! 3. The mixer's budget bar never says "Every part has a voice" while a
+//!    part is Studio only.
 
 use std::sync::Once;
 
@@ -215,4 +217,27 @@ fn no_question_switches_the_console() {
     let old = vec!["expansion-chip=fit".to_string(), "expansion-chip=unlock".to_string()];
     assert_eq!(ui::warn::rows(&old).count(), 0, "Settings > Warnings lists no such question");
     assert_eq!(ui::warn::remembered(&["no-free-channel=fit".to_string()], ui::warn::WarnKind::Budget), None);
+}
+
+/// 3: the start-up song with one more part, Studio only (as FI-15 leaves it).
+#[test]
+fn the_budget_bar_counts_studio_only_parts() {
+    use ui::views::mixer::{bar_status, bar_status_short, studio_parts};
+    let mut app = App::new();
+    let t = app.s.target.get_untracked();
+    let words = |app: &App| app.s.arrangement.with_untracked(|a| (bar_status(t, ui::tracks::budget(a, t).over(), studio_parts(a, t)), studio_parts(a, t)));
+    assert_eq!(words(&app), ("Every part has a voice".to_string(), 0));
+    app.send(AppEvent::ImportMidiFile(one_part("bar.mid")));
+    app.send(AppEvent::VoiceImport);
+    assert_eq!(words(&app), ("1 part has no voice: it plays in Studio only".to_string(), 1));
+    app.s.arrangement.update(|a| a.make_studio(1));
+    assert_eq!(words(&app).0, "2 parts have no voice: they play in Studio only");
+    for n in 1..4 {
+        assert!(!bar_status(t, false, n).contains("Every part"), "{n}");
+        assert_eq!(bar_status_short(t, false, n), format!("{n} in Studio only"));
+    }
+    // Just music has no voices: its words stay.
+    assert_eq!(bar_status(Target::None, false, 0), "Just music: no voice limits");
+    let none = app.s.arrangement.with_untracked(|a| studio_parts(a, Target::None));
+    assert_eq!(none, 0);
 }
