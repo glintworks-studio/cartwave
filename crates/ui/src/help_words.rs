@@ -16,7 +16,7 @@ pub const DISPLAY_TIME: &str = "TIME: where the playhead is, in minutes and seco
 pub const DISPLAY_POSITION: &str = "POSITION: where the playhead is, as bar . beat . sixteenth note (1.1.1 is the start)";
 pub const DISPLAY_START: &str = "START: where the selection begins (bar . beat . sixteenth) · \u{2013} means nothing is selected";
 pub const DISPLAY_LENGTH: &str = "LENGTH: how long the selection is (bars . beats . sixteenths)";
-pub const BPM: &str = "Tempo in BPM (beats per minute): the song's speed · drag up or down, or scroll (Shift: finer) · double-click to type a number";
+pub const BPM: &str = "Tempo in BPM (beats per minute): the song's speed · drag up or down, or scroll (Shift: finer) · click to type a number";
 
 /// TAP (its key from the shortcut table).
 pub fn tap() -> String {

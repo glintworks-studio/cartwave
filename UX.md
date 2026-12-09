@@ -207,7 +207,7 @@ See [docs/design/VISUAL-SPEC.md](docs/design/VISUAL-SPEC.md) §2.
 |---|---|---|---|---|
 | TB1 | Arrangement / Mixer keys | Switch the main view (Tab toggles, §4f S6); the shown view's key is lit (a toggle on-state). *Until 4b: Mixer disabled with its reason* | S | done (4b) |
 | TB2 | Play, Stop, Record, Loop | Play starts (does nothing while playing, ours); Stop stops, again goes to the start; Record disabled ("Recording arrives with MIDI input"); Loop switches the song loop. The keys never light: the display shows the state | M | done |
-| TB3 | The display | Read-only: indicators (playing, looping, the project's rate and bit depth, lime while active), TIME, POSITION, START and LENGTH (the time selection or the selected clips' span), BPM. **BPM**: drag (Shift: finer) or wheel; double-click to type | M | done |
+| TB3 | The display | Read-only: indicators (playing, looping, the project's rate and bit depth, lime while active), TIME, POSITION, START and LENGTH (the time selection or the selected clips' span), BPM. **BPM**: drag (Shift: finer) or wheel; click (or double-click) to type (MS4) | M | done |
 | TB4 | TAP (key **T**, ours) | Each tap sets BPM from the average of the last 4 intervals; taps more than 2 s apart start over; one sequence is one undo step | S | done |
 | TB5 | The spectrum | The mix; right-click: Bars, LED Segments, Line, Peak Dots (remembered in settings.json) | S | done |
 | TB7 | Lock Envelopes key | After Automation Arm and Re-Enable (manual 26.9.2, R112): the same toggle as Edit ▸ Lock Envelopes (a setting: not in undo, never an unsaved change), lit warm white while on. Shown at every width. Test: `views::lockkey::tests`, `barfit_tests` | S | done |

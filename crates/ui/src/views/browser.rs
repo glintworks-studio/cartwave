@@ -537,16 +537,18 @@ impl LibraryView {
             let key = self.section.key();
             push_folder(&mut rows, &f, &[key], 0, &|k| self.open.contains(k), None);
         } else {
+            // Name matches first (F6): each section by its best match.
+            let mut parts: Vec<(u8, Vec<Row>)> = Vec::new();
             for sec in [Section::Sounds, Section::Drums, Section::Hardware, Section::Clips, Section::Samples, Section::User] {
                 let f = self.folder_of(sec);
-                let keep = |it: &Item| self.matches(*it, &words);
-                let mut part = Vec::new();
-                push_folder(&mut part, &f, &[sec.key()], 1, &|_| true, Some(&keep));
-                if !part.is_empty() {
-                    rows.push(Row::Folder { path: vec![sec.key()], depth: 0, open: true });
-                    rows.extend(part);
+                let rank = |it: &Item| self.matches(*it, &words).then(|| name_rank(&item_name(&self.s, *it), &words));
+                let mut part = vec![Row::Folder { path: vec![sec.key()], depth: 0, open: true }];
+                if let Some(r) = push_ranked(&mut part, &f, &[sec.key()], 1, &rank) {
+                    parts.push((r, part));
                 }
             }
+            parts.sort_by_key(|p| p.0);
+            rows.extend(parts.into_iter().flat_map(|p| p.1));
         }
         self.rows = rows;
         self.hover = None;
@@ -727,6 +729,10 @@ impl LibraryView {
 /// then items. `keep` (search): only items it keeps, folders that hold any,
 /// all open.
 fn push_folder(rows: &mut Vec<Row>, f: &Folder, path: &[String], depth: usize, open: &dyn Fn(&str) -> bool, keep: Option<&dyn Fn(&Item) -> bool>) {
+    if let Some(k) = keep {
+        push_ranked(rows, f, path, depth, &|it| k(it).then_some(0));
+        return;
+    }
     for sub in &f.folders {
         let mut p = path.to_vec();
         p.push(sub.name.clone());
@@ -753,12 +759,69 @@ fn push_folder(rows: &mut Vec<Row>, f: &Folder, path: &[String], depth: usize, o
     }
 }
 
+/// How well a name answers a search (F6, Live 4.2: every word must match):
+/// 0 when each word starts a word of the name ("round tri" for Round
+/// Triangle Bass), 1 when each is somewhere in the name, 2 otherwise (the
+/// match is in its tags, blurb or folder). Lower comes first.
+pub(crate) fn name_rank(name: &str, words: &[String]) -> u8 {
+    let name = name.to_lowercase();
+    let parts: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if words.iter().all(|w| parts.iter().any(|p| p.starts_with(w.as_str()))) {
+        0
+    } else if words.iter().all(|w| name.contains(w.as_str())) {
+        1
+    } else {
+        2
+    }
+}
+
+/// A search's rows below `path`, all folders open: the items `rank` keeps,
+/// best first, and the folders that hold any, by their best item; ties keep
+/// the library's order. Returns the best rank found.
+fn push_ranked(rows: &mut Vec<Row>, f: &Folder, path: &[String], depth: usize, rank: &dyn Fn(&Item) -> Option<u8>) -> Option<u8> {
+    let mut blocks: Vec<(u8, Vec<Row>)> = Vec::new();
+    for sub in &f.folders {
+        let mut p = path.to_vec();
+        p.push(sub.name.clone());
+        let mut inner = vec![Row::Folder { path: p.clone(), depth, open: true }];
+        if let Some(r) = push_ranked(&mut inner, sub, &p, depth + 1, rank) {
+            blocks.push((r, inner));
+        }
+    }
+    for it in &f.items {
+        if let Some(r) = rank(it) {
+            blocks.push((r, vec![Row::Item { item: *it, depth }]));
+        }
+    }
+    blocks.sort_by_key(|b| b.0);
+    let best = blocks.first().map(|b| b.0);
+    rows.extend(blocks.into_iter().flat_map(|b| b.1));
+    best
+}
+
+/// The first item row (Down from the search field selects it, F6).
+fn first_item(rows: &[Row]) -> Option<usize> {
+    rows.iter().position(|r| matches!(r, Row::Item { .. }))
+}
+
 impl View for LibraryView {
     fn element(&self) -> Option<&'static str> {
         Some("preset-list")
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|msg, _| match msg {
+            ListMsg::FirstResult => {
+                cx.focus();
+                if let Some(i) = first_item(&self.rows) {
+                    if let Row::Item { item, .. } = self.rows[i] {
+                        self.select(cx, item, true);
+                        self.keep_visible(i, cx.bounds().h / cx.scale_factor());
+                    }
+                }
+                cx.needs_redraw();
+            }
+        });
         event.map(|we, meta| match we {
             WindowEvent::KeyDown(code, _) if self.s.rename.with_untracked(|r| r.is_none()) && !self.rows.is_empty() && !self.s.menu_open() => {
                 let cur = self.cur_row().or(self.hover);
@@ -1115,6 +1178,34 @@ pub fn find_on_build() {
     FIND_ON_BUILD.with(|f| f.set(true));
 }
 
+/// A message to the browser's list.
+enum ListMsg {
+    /// Down in the search field (F6, Live 4.2): the list takes the keys and
+    /// selects the first result.
+    FirstResult,
+}
+
+/// The search field's row: Down while typing jumps to the results (F6, Live
+/// 4.2), where Up/Down move and Enter loads onto the selected part.
+struct SearchRow;
+
+impl View for SearchRow {
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|we, meta| {
+            if let WindowEvent::KeyDown(Code::ArrowDown, _) = we {
+                let field = cx.get_entities_by_class(SEARCH_FIELD).first().copied();
+                // The list is a sibling: looked up from the root (the lookup searches below `current`).
+                let list = cx.with_current(Entity::root(), |cx| cx.get_entities_by_class("preset-list").first().copied());
+                if let (Some(field), Some(list)) = (field, list) {
+                    cx.emit_custom(Event::new(TextEvent::EndEdit).target(field).origin(field).propagate(Propagation::Direct));
+                    cx.emit_custom(Event::new(ListMsg::FirstResult).target(list).origin(list).propagate(Propagation::Direct));
+                    meta.consume();
+                }
+            }
+        });
+    }
+}
+
 /// The magnifier in the search field (the board's 12 px glyph).
 pub struct SearchGlyph;
 
@@ -1147,7 +1238,7 @@ pub fn browser(cx: &mut Context, s: Signals) {
             });
         })
         .class("browser-head");
-        HStack::new(cx, |cx| {
+        SearchRow.build(cx, |cx| {
             SearchGlyph.build(cx, |_| {}).width(Pixels(12.0)).height(Stretch(1.0)).hoverable(false);
             Textbox::new(cx, s.browser_query)
                 .placeholder("Search sounds and clips")
@@ -1165,6 +1256,8 @@ pub fn browser(cx: &mut Context, s: Signals) {
                 .class(SEARCH_FIELD)
                 .width(Stretch(1.0));
         })
+        .layout_type(LayoutType::Row)
+        .role(Role::GenericContainer)
         .class("field")
         .class("browser-search");
         LibraryView::new(cx, s).height(Stretch(1.0)).width(Stretch(1.0));
@@ -1450,3 +1543,7 @@ mod tests {
         assert!(found.iter().all(|r| !matches!(r, Row::Folder { open: false, .. })));
     }
 }
+
+#[cfg(test)]
+#[path = "browser_search_tests.rs"]
+mod search_tests;

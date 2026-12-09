@@ -402,6 +402,20 @@ const IND_TEXT_GLOW_A: f32 = 0.75;
 const IND_TEXT_GLOW_R: f32 = 6.0;
 /// BPM drag: change per logical px (Shift: 10× finer).
 pub(super) const BPM_PER_PX: f32 = 0.25;
+/// BPM press: moves under this (logical px) are a click, which opens the
+/// field to type a tempo in (F8, Live 3.1: click the field, type, Enter).
+pub(super) const BPM_CLICK_SLOP: f32 = 3.0;
+
+/// The tempo a press on the BPM asks for after the pointer moved from `y0`
+/// to `y`: none while it is still a click (within the slop, never once a
+/// drag has begun: `dragging`), else `bpm0` plus the drag (`fine`: Shift).
+pub(super) fn bpm_scrub(y0: f32, y: f32, bpm0: f32, fine: bool, dragging: bool) -> Option<f32> {
+    if !dragging && (y - y0).abs() < BPM_CLICK_SLOP {
+        return None;
+    }
+    let bpm = bpm0 + (y0 - y) * BPM_PER_PX * if fine { 0.1 } else { 1.0 };
+    Some((bpm * 100.0).round() / 100.0)
+}
 
 /// What the display shows (one value per cell, plus the indicator states).
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -472,7 +486,8 @@ struct Overhang {
 /// double-click it to type.
 pub struct DisplayWell {
     s: Signals,
-    scrub: Option<(f32, f32)>,
+    /// A press on the BPM: (y at the press, the BPM then, dragged yet).
+    scrub: Option<(f32, f32, bool)>,
     wheel: crate::input::WheelSteps,
     hover_bpm: bool,
     overhang: RefCell<Option<Overhang>>,
@@ -620,6 +635,19 @@ impl DisplayWell {
         [w::DISPLAY_LIGHTS, w::DISPLAY_TIME, w::DISPLAY_POSITION, w::DISPLAY_START, w::DISPLAY_LENGTH, w::BPM][cell]
     }
 
+    /// Opens the BPM's text field over its cell, unless it is open: a
+    /// double-click's release must not open a second field over the first
+    /// (the first one's late blur would close it).
+    fn edit_bpm(&self, cx: &mut EventContext) {
+        if self.s.rename.with_untracked(|r| r.as_ref().is_some_and(|r| r.target == crate::edit::RenameTarget::Bpm)) {
+            return;
+        }
+        let s = cx.scale_factor();
+        let b = cx.bounds();
+        let l = Self::cell_lefts()[5];
+        cx.emit(AppEvent::EditBpm(b.x / s + l - DIVIDER_MARGIN, b.y / s + (WELL_H - crate::edit::RENAME_H) * 0.5, CELL_W[5] + 2.0 * DIVIDER_MARGIN));
+    }
+
     fn over_bpm(x: f32) -> bool {
         let l = Self::cell_lefts()[5];
         x >= l - DIVIDER_MARGIN && x <= l + CELL_W[5] + DIVIDER_MARGIN
@@ -696,17 +724,18 @@ impl View for DisplayWell {
         event.map(|we, meta| match we {
             WindowEvent::MouseDown(MouseButton::Left) if Self::over_bpm(local_mouse(cx).0) => {
                 let bpm = crate::tempo::shown_bpm(&self.s);
-                self.scrub = Some((local_mouse(cx).1, bpm));
+                self.scrub = Some((local_mouse(cx).1, bpm, false));
                 cx.emit(AppEvent::GestureBegin);
                 cx.capture();
                 meta.consume();
             }
             WindowEvent::MouseMove(_, _) => {
                 let (x, y) = local_mouse(cx);
-                if let Some((y0, bpm0)) = self.scrub {
-                    let fine = if cx.modifiers().shift() { 0.1 } else { 1.0 };
-                    let bpm = bpm0 + (y0 - y) * BPM_PER_PX * fine;
-                    cx.emit(AppEvent::SetBpm((bpm * 100.0).round() / 100.0));
+                if let Some((y0, bpm0, dragging)) = self.scrub {
+                    if let Some(bpm) = bpm_scrub(y0, y, bpm0, cx.modifiers().shift(), dragging) {
+                        self.scrub = Some((y0, bpm0, true));
+                        cx.emit(AppEvent::SetBpm(bpm));
+                    }
                 } else {
                     cx.emit(AppEvent::HoverHelp(Self::help_at(x).into()));
                     let over = Self::over_bpm(x);
@@ -717,16 +746,17 @@ impl View for DisplayWell {
                 }
             }
             WindowEvent::MouseUp(MouseButton::Left) => {
-                if self.scrub.take().is_some() {
+                if let Some((_, _, dragging)) = self.scrub.take() {
                     cx.emit(AppEvent::GestureEnd);
                     cx.release();
+                    // A click (no drag) opens the field: type a tempo, Enter (F8).
+                    if !dragging && Self::over_bpm(local_mouse(cx).0) {
+                        self.edit_bpm(cx);
+                    }
                 }
             }
             WindowEvent::MouseDoubleClick(MouseButton::Left) if Self::over_bpm(local_mouse(cx).0) => {
-                let s = cx.scale_factor();
-                let b = cx.bounds();
-                let l = Self::cell_lefts()[5];
-                cx.emit(AppEvent::EditBpm(b.x / s + l - DIVIDER_MARGIN, b.y / s + (WELL_H - crate::edit::RENAME_H) * 0.5, CELL_W[5] + 2.0 * DIVIDER_MARGIN));
+                self.edit_bpm(cx);
                 meta.consume();
             }
             WindowEvent::MouseScroll(_, y) if Self::over_bpm(local_mouse(cx).0) => {
@@ -977,3 +1007,7 @@ mod tests {
         assert!((l[0] - (DISPLAY_W - right)).abs() <= 1.0, "{l:?} {right}");
     }
 }
+
+#[cfg(test)]
+#[path = "topbar_bpm_tests.rs"]
+mod bpm_tests;

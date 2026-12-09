@@ -9,7 +9,10 @@ use crate::edit::RENAME_H;
 use crate::{AppEvent, Signals};
 
 /// Wraps the field to catch Tab (the field itself moves focus with it).
-struct RenameBox;
+struct RenameBox {
+    /// Laid out once (the pointer's view found again, below).
+    placed: bool,
+}
 
 impl View for RenameBox {
     fn element(&self) -> Option<&'static str> {
@@ -18,9 +21,22 @@ impl View for RenameBox {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| {
-            if let WindowEvent::KeyDown(Code::Tab, _) = we {
-                cx.emit(AppEvent::RenameCommit(true));
-                meta.consume();
+            match we {
+                WindowEvent::KeyDown(Code::Tab, _) => {
+                    cx.emit(AppEvent::RenameCommit(true));
+                    meta.consume();
+                }
+                // The field opened under a still pointer (a click on the BPM,
+                // MS4): the toolkit finds the view under the pointer only when
+                // it moves, so a second click on the field counted as a click
+                // elsewhere and closed it. Once the box has its place, one
+                // move where the pointer is finds it (as `row_edge`).
+                WindowEvent::GeometryChanged(_) if !self.placed => {
+                    self.placed = true;
+                    let (x, y) = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+                    cx.emit_custom(Event::new(WindowEvent::MouseMove(x, y)).origin(Entity::root()).direct(Entity::root()));
+                }
+                _ => {}
             }
         });
     }
@@ -31,7 +47,7 @@ pub fn build(cx: &mut Context, s: Signals) {
         let Some(spec) = s.rename.get() else { return };
         let text = Signal::new(spec.text.clone());
         let target = spec.target;
-        RenameBox
+        RenameBox { placed: false }
             .build(cx, |cx| {
                 Textbox::new(cx, text)
                     .class("rename-field")
