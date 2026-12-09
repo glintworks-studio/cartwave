@@ -206,6 +206,9 @@ fn compact_in_its_own_process() {
     // old 72 px floor until every one fits, as Live's Optimize Arrangement
     // Height does, and a new track still comes at 72 px.
     let mut app = App::open(1000.0, 1200.0);
+    // The Studio side: no banner (SN4 job 2), so the lanes keep the whole
+    // height this test measures H against.
+    app.send(AppEvent::SetSide(crate::parts::Side::Studio));
     for _ in 0..12 {
         app.send(AppEvent::Run(Action::InsertTrack));
     }
