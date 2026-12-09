@@ -39,6 +39,21 @@ pub fn arrangement_at() -> Option<(f32, f32, f32)> {
 
 /// The clip under a window position (physical px), on a lane the browser
 /// knows the row of; the newest (topmost) clip wins.
+/// Where a double-click at `x` (logical px) makes its one-bar clip (F2): on
+/// the bar under the pointer while the grid follows the zoom, so a new clip
+/// starts on the bar line, as Live's do; on the grid line at or before the
+/// pointer when the person chose a fixed grid; at the pointer with the
+/// grid off (or the bypass key held).
+pub fn new_clip_start(a: &state::Arrangement, x: f32, no_snap: bool) -> u32 {
+    let t = a.view.x_to_tick(x as f64).max(0.0) as i64;
+    let step = a.step_held(no_snap);
+    if !step.on {
+        return t as u32;
+    }
+    let g = if a.grid_opts.adaptive { TICKS_PER_BAR as i64 } else { step.ticks as i64 };
+    (t.div_euclid(g) * g) as u32
+}
+
 pub fn clip_at(a: &state::Arrangement, x: f32, y: f32) -> Option<u32> {
     let (left, right, s) = ARRANGEMENT_AT.with(|c| c.get())?;
     if x < left || x > right {
@@ -93,6 +108,9 @@ struct Drag {
     /// Ctrl/Cmd-click on a selected clip (R28): it leaves the selection on
     /// release, unless the press turned into a drag.
     toggle_off: Option<u32>,
+    /// The view's left edge (ticks) at the press: a drag held at the
+    /// view's edge scrolls it, and what is dragged goes along (F10).
+    scroll0: f64,
     /// Ctrl-drag (Option-drag on macOS) copies: the copies are made when the
     /// drag starts moving, so a Ctrl-click alone copies nothing.
     duplicate: bool,
@@ -163,7 +181,12 @@ pub struct Arrangement {
     wheel: crate::input::WheelSteps,
     /// Batch 5: the automation lanes' editor (Automation Mode).
     auto: super::autolanes::Editor,
+    /// Steps the view while a drag is held at its edge (F10).
+    edge_timer: Option<Timer>,
 }
+
+/// The edge timer's step (F10): sent to the view itself.
+struct EdgeStep;
 
 #[derive(Clone, Copy, Debug)]
 struct TimeDrag {
@@ -283,6 +306,7 @@ impl Arrangement {
             #[cfg(target_os = "macos")]
             wheel: Default::default(),
             auto: Default::default(),
+            edge_timer: None,
         }
         .build(cx, |_| {})
         .navigable(true)
@@ -551,7 +575,9 @@ impl Arrangement {
 
         cx.emit(crate::AppEvent::GestureBegin);
         let press_at = self.tick_lane_at(mx, my, !crate::input::bypass_snap(&mods));
+        let scroll0 = arr.with_untracked(|a| a.view.scroll_ticks);
         self.drag = Some(Drag {
+            scroll0,
             mode,
             press: (mx, my),
             anchor,
@@ -638,7 +664,7 @@ impl Arrangement {
 
         self.s.arrangement.update(|a| {
             let snap = a.grid();
-            let d_ticks = a.view.px_to_ticks(dx as f64);
+            let d_ticks = super::edge_scroll::drag_ticks(&a.view, dx, drag.scroll0);
             let snap_t = |t: f64| -> i64 {
                 if no_snap {
                     t.round() as i64
@@ -707,7 +733,54 @@ impl Arrangement {
         });
     }
 
+    fn start_edge_timer(&mut self, cx: &mut EventContext) {
+        let t = *self.edge_timer.get_or_insert_with(|| {
+            cx.add_timer(super::edge_scroll::STEP_EVERY, None, |cx, action| {
+                if let TimerAction::Tick(_) = action {
+                    cx.emit(EdgeStep);
+                }
+            })
+        });
+        cx.start_timer(t);
+    }
+
+    /// One step of the edge timer: while a clip, its edge or a time
+    /// selection is dragged at the view's left or right edge, the view
+    /// scrolls and the drag follows the pointer's new place in time (F10).
+    fn edge_step(&mut self, cx: &mut EventContext) {
+        if self.drag.is_none() && self.time_drag.is_none() {
+            if let Some(t) = self.edge_timer {
+                cx.stop_timer(t);
+            }
+            return;
+        }
+        let (mx, _) = self.local_mouse(cx);
+        let w = cx.bounds().w / cx.scale_factor();
+        if super::edge_scroll::step_px(mx, w) == 0.0 {
+            return;
+        }
+        // Only a gesture that has started moving drags the view along.
+        if !self.drag.as_ref().is_some_and(|d| d.moved) && !self.time_drag.is_some_and(|t| t.moved) {
+            return;
+        }
+        let before = self.s.arrangement.with_untracked(|a| a.view.scroll_ticks);
+        let after = self.s.arrangement.with_untracked(|a| super::edge_scroll::scrolled(&a.view, mx, w));
+        if after == before {
+            return;
+        }
+        self.s.arrangement.update(|a| a.view.scroll_ticks = after);
+        if self.drag.is_some() {
+            self.on_drag(cx);
+        } else {
+            self.on_time_drag(cx);
+        }
+        cx.needs_redraw();
+    }
+
     fn on_release(&mut self, cx: &mut EventContext) {
+        if let Some(t) = self.edge_timer {
+            cx.stop_timer(t);
+        }
         if self.pan.take().is_some() {
             cx.release();
             self.set_cursor(cx, CursorIcon::Default);
@@ -1036,6 +1109,10 @@ impl View for Arrangement {
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|_: &EdgeStep, meta| {
+            meta.consume();
+            self.edge_step(cx);
+        });
         event.map(|k: &crate::edit::KeyMenu, _| {
             if k.0 == crate::shortcuts::Ctx::Arrangement {
                 self.key_menu(cx);
@@ -1049,6 +1126,9 @@ impl View for Arrangement {
                 }
                 if !self.bar_press(cx) && !self.tag_press(cx) {
                     self.on_press(cx);
+                    if self.drag.is_some() || self.time_drag.is_some() {
+                        self.start_edge_timer(cx);
+                    }
                 }
                 meta.consume();
             }
@@ -1091,10 +1171,8 @@ impl View for Arrangement {
                         if let Some(lane) = lane {
                             let random = self.s.settings.with_untracked(|st| st.new_clip_colour == "random");
                             self.s.arrangement.update(|a| {
-                                let t = a.view.x_to_tick(mx as f64).max(0.0) as i64;
-                                let g = a.grid().ticks as i64;
-                                let start = if no_snap { t } else { t.div_euclid(g) * g };
-                                let id = a.add_clip(lane, start as u32, TICKS_PER_BAR);
+                                let start = new_clip_start(a, mx, no_snap);
+                                let id = a.add_clip(lane, start, TICKS_PER_BAR);
                                 a.colour_new_clips(&[id], random);
                                 a.selection = vec![id];
                             });

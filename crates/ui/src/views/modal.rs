@@ -318,6 +318,8 @@ fn look_and_feel(cx: &mut Context, st: &Settings) {
 
 fn editing(cx: &mut Context, st: &Settings) {
     row(cx, "Arrangement grid", |cx| {
+        let a = crate::snap::ADAPTIVE;
+        choice(cx, a, st.arrangement_grid == a, true, set(Set::ArrangementGrid(a.into())));
         for g in [Snap::Sixteenth, Snap::Quarter, Snap::Bar] {
             choice(cx, g.label(), st.arrangement_grid == g.label(), true, set(Set::ArrangementGrid(g.label().into())));
         }

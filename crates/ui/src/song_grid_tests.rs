@@ -1,0 +1,140 @@
+//! MS2 (make-a-song frictions F2, F10, F12): the arrangement's grid can
+//! follow the zoom (Settings ▸ Editing ▸ Adaptive, Ctrl+5), a new clip lands
+//! on the bar then, a drag held at the view's edge scrolls the view, and the
+//! piano roll's ruler reads the song's bar numbers.
+
+use crate::file::Settings;
+use crate::snap::ADAPTIVE;
+use crate::state::{Arrangement, Snap, Viewport, PPQ, TICKS_PER_BAR};
+use crate::views::arrangement::new_clip_start;
+use crate::views::edge_scroll::{drag_ticks, scrolled, step_px, EDGE_BAND};
+use crate::views::piano_roll::ruler_bars;
+
+const BAR: u32 = TICKS_PER_BAR;
+
+/// The arrangement with Settings ▸ Editing ▸ Arrangement grid: Adaptive.
+fn at_zoom(px_per_bar: f64) -> Arrangement {
+    let mut a = Arrangement::new_project();
+    a.use_default_grid(ADAPTIVE);
+    a.view.px_per_tick = px_per_bar / BAR as f64;
+    a
+}
+
+/// F2, manual 6.10: the adaptive grid follows the zoom; its lines are
+/// never closer than a person can hit, and at the zooms the song run used
+/// (60 and 18 px a bar) it is no longer a 1/16 of 4 px and 1 px.
+#[test]
+fn the_adaptive_grid_follows_the_zoom() {
+    assert!(at_zoom(92.0).grid_opts.adaptive);
+    for (ppb, want) in [(18.0, BAR), (60.0, BAR / 2), (92.0, PPQ), (200.0, PPQ / 2), (640.0, PPQ / 8)] {
+        let a = at_zoom(ppb);
+        let g = a.grid();
+        assert_eq!(g.ticks, want, "{ppb} px a bar");
+        assert!(g.on);
+        assert!(g.ticks as f64 * a.view.px_per_tick >= 16.0 || g.ticks == BAR, "{ppb} px a bar: lines {} px apart", g.ticks as f64 * a.view.px_per_tick);
+    }
+    assert_eq!(at_zoom(92.0).grid_label(), "Adaptive 1/4");
+}
+
+/// A size the person picks in Settings ▸ Editing stays at every zoom; an
+/// older settings file's size reads the same as before.
+#[test]
+fn a_chosen_fixed_grid_stays_fixed() {
+    for (label, want) in [("1/16", PPQ / 4), ("1/4", PPQ), ("Bar", TICKS_PER_BAR)] {
+        for ppb in [18.0, 60.0, 92.0, 640.0] {
+            let mut a = at_zoom(ppb);
+            a.use_default_grid(label);
+            assert!(!a.grid_opts.adaptive);
+            assert_eq!(a.grid().ticks, want, "{label} at {ppb} px a bar");
+        }
+    }
+    let mut a = at_zoom(92.0);
+    a.use_default_grid("1/16");
+    assert_eq!(a.grid_label(), "1/16");
+    a.use_default_grid(ADAPTIVE);
+    assert_eq!(a.grid_label(), "Adaptive 1/4");
+}
+
+/// The default stays as it was (a fixed 1/16; moving it is MS2b's, for
+/// the owner): the app opens with the setting's size, not adaptive.
+#[test]
+fn the_default_setting_is_still_a_fixed_1_16() {
+    let mut a = Arrangement::new_project();
+    a.use_default_grid(&Settings::default().arrangement_grid);
+    assert!(!a.grid_opts.adaptive);
+    assert_eq!(a.grid_label(), "1/16");
+}
+
+/// F2: a double-click anywhere in a bar makes the clip on that bar's line
+/// (the song run got 1.1.3 and 1.1.4); a fixed grid floors to its own line;
+/// the bypass key puts it at the pointer.
+#[test]
+fn a_new_clip_lands_on_the_bar() {
+    for ppb in [18.0, 60.0, 92.0, 200.0, 640.0] {
+        let a = at_zoom(ppb);
+        for tick in [0, 480, 720, BAR - 1, 2 * BAR + 300] {
+            let x = a.view.tick_to_x(tick as f64) as f32;
+            assert_eq!(new_clip_start(&a, x, false), tick / BAR * BAR, "{ppb} px a bar, click at {tick}");
+        }
+    }
+    let mut a = at_zoom(92.0);
+    a.snap = Snap::Eighth;
+    a.grid_opts.adaptive = false;
+    let x = a.view.tick_to_x(1000.0) as f32;
+    assert_eq!(new_clip_start(&a, x, false), 960, "a chosen 1/8 grid");
+    assert_eq!(new_clip_start(&a, x, true), 1000, "the bypass key");
+}
+
+/// F2: an edge dragged at 60 px a bar ends on the grid (half bars there),
+/// never at a sixteenth past the bar.
+#[test]
+fn an_edge_drag_ends_on_the_zooms_grid() {
+    let a = at_zoom(60.0);
+    let g = a.grid();
+    // The song run's drag stopped a hair past bar 9 (8 bars + a sixteenth).
+    let end = 8 * BAR + PPQ / 4;
+    assert_eq!(g.round(end as i64), 8 * BAR as i64);
+}
+
+/// F10: the view steps only inside the edge bands, the right one forward and
+/// the left one back, faster deeper in, and never before the song's start.
+#[test]
+fn a_drag_at_the_edge_scrolls_the_view() {
+    let w = 800.0;
+    assert_eq!(step_px(w / 2.0, w), 0.0);
+    assert_eq!(step_px(EDGE_BAND + 1.0, w), 0.0);
+    assert_eq!(step_px(w - EDGE_BAND - 1.0, w), 0.0);
+    let (near, deep, past) = (step_px(w - EDGE_BAND + 2.0, w), step_px(w - 2.0, w), step_px(w + 200.0, w));
+    assert!(near > 0.0 && deep > near && past >= deep, "{near} {deep} {past}");
+    assert!(step_px(2.0, w) < 0.0 && step_px(-100.0, w) < 0.0);
+    let v = Viewport::default();
+    assert!(scrolled(&v, w - 1.0, w) > 0.0);
+    assert_eq!(scrolled(&v, 1.0, w), 0.0, "not before the song's start");
+}
+
+/// F10: what is dragged follows the pointer's place in time while the view
+/// scrolls under a still pointer.
+#[test]
+fn the_dragged_clip_goes_along_with_the_scroll() {
+    let mut v = Viewport::default();
+    let at_press = v.scroll_ticks;
+    assert_eq!(drag_ticks(&v, 0.0, at_press), 0.0);
+    v.scroll_ticks += 2.0 * BAR as f64;
+    assert_eq!(drag_ticks(&v, 0.0, at_press), 2.0 * BAR as f64);
+    let dx = 46.0;
+    assert!((drag_ticks(&v, dx, at_press) - (2.5 * BAR as f64)).abs() < 1e-6);
+}
+
+/// F12: the ruler of a clip off the bar reads the song's whole bar numbers
+/// at the song's bar lines; a clip on the bar reads as before.
+#[test]
+fn the_piano_rulers_numbers_are_song_bars() {
+    // A clip at 1.1.4 (tick 720), four bars long.
+    let marks = ruler_bars(720, 0.0, 4.0 * BAR as f64);
+    assert_eq!(marks, vec![(3120.0, 2), (6960.0, 3), (10800.0, 4), (14640.0, 5)]);
+    // A clip on bar 5.
+    let marks = ruler_bars(4 * BAR, 0.0, 2.0 * BAR as f64);
+    assert_eq!(marks, vec![(0.0, 5), (3840.0, 6), (7680.0, 7)]);
+    // Scrolled into the clip.
+    assert_eq!(ruler_bars(720, 5000.0, 7000.0), vec![(6960.0, 3)]);
+}

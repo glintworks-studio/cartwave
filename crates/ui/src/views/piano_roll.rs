@@ -1798,7 +1798,8 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         let mut t = (t0 / step).floor() * step;
         while t <= t1 {
             let x = px(m.x_of(t)).round();
-            let ti = t.round() as u32;
+            // Bars and beats are the song's (F12), as the ruler's numbers.
+            let ti = t.round() as u32 + c.start_ticks;
             let (alpha, show) = if ti.is_multiple_of(TICKS_PER_BAR) {
                 (0.16, true)
             } else if ti.is_multiple_of(PPQ) {
@@ -1813,13 +1814,11 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         }
         // Bars even when the grid is too dense to draw.
         if grid_px < MIN_LINE_GAP {
-            let mut bt = (t0 / TICKS_PER_BAR as f64).floor() * TICKS_PER_BAR as f64;
-            while bt <= t1 {
+            for (bt, _) in ruler_bars(c.start_ticks, t0, t1) {
                 let x = px(m.x_of(bt)).round();
                 if x >= gx0 {
                     canvas.draw_rect(vg::Rect::from_ltrb(x, top, x + s, bottom), &gfx::fill(Rgba::white(0.16)));
                 }
-                bt += TICKS_PER_BAR as f64;
             }
         }
     };
@@ -1841,20 +1840,13 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         let bar_px = (TICKS_PER_BAR as f64 * m.ppt) as f32;
         let every = if bar_px >= 40.0 { 1 } else if bar_px >= 16.0 { 4 } else { 16 };
         let t0 = m.tick_at(g.grid_x0).max(0.0);
-        let mut bt = (t0 / TICKS_PER_BAR as f64).floor() * TICKS_PER_BAR as f64;
-        while bt <= m.tick_at(g.w).min(c.len_ticks as f64) {
-            let song_bar = (c.start_ticks as f64 + bt) / TICKS_PER_BAR as f64;
+        let first = first_song_bar(c.start_ticks);
+        for (bt, bar) in ruler_bars(c.start_ticks, t0, m.tick_at(g.w).min(c.len_ticks as f64)) {
             let x = px(m.x_of(bt)).round();
-            if (bt / TICKS_PER_BAR as f64) as i64 % every == 0 && x >= gx0 {
+            if (bar - first) % every == 0 && x >= gx0 {
                 canvas.draw_rect(vg::Rect::from_ltrb(x, gy0 * 0.45, x + s, gy0), &gfx::fill(TEXT_LO));
-                let label = if c.start_ticks.is_multiple_of(TICKS_PER_BAR) {
-                    format!("{}", song_bar.round() as i64 + 1)
-                } else {
-                    format!("{:.2}", song_bar + 1.0)
-                };
-                gfx::draw_text(canvas, &label, x + px(3.0), gy0 - px(5.0), &f, TEXT_LO);
+                gfx::draw_text(canvas, &bar.to_string(), x + px(3.0), gy0 - px(5.0), &f, TEXT_LO);
             }
-            bt += TICKS_PER_BAR as f64;
         }
     }
 
@@ -1862,6 +1854,27 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
 
     // Keys column divider.
     canvas.draw_rect(vg::Rect::from_ltrb(gx0 - s, 0.0, gx0, px(g.h)), &gfx::fill(LINE));
+}
+
+/// The first whole song bar (1-based) at or after a clip's start.
+fn first_song_bar(clip_start: u32) -> i64 {
+    clip_start.div_ceil(TICKS_PER_BAR) as i64 + 1
+}
+
+/// The song's bar lines from clip tick `t0` to `t1` (F12): each one's place
+/// in the clip (ticks from its start) and its bar number in the song, so a
+/// clip that starts off the bar reads 2, 3, 4 as the arrangement does, not
+/// "1.19", "2.19".
+pub(crate) fn ruler_bars(clip_start: u32, t0: f64, t1: f64) -> Vec<(f64, i64)> {
+    let bar = TICKS_PER_BAR as f64;
+    let start = clip_start as f64;
+    let mut song = ((start + t0.max(0.0)) / bar).ceil() * bar;
+    let mut v = Vec::new();
+    while song - start <= t1 {
+        v.push((song - start, (song / bar).round() as i64 + 1));
+        song += bar;
+    }
+    v
 }
 
 /// The notes and their volume-lane bars, for the notes `keep` accepts

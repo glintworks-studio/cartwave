@@ -71,6 +71,8 @@ pub mod testing;
 #[cfg(test)]
 mod arr_view_tests;
 #[cfg(test)]
+mod song_grid_tests;
+#[cfg(test)]
 mod row_edge_tests;
 #[cfg(test)]
 mod row_edge_rs2_tests;
@@ -3162,10 +3164,10 @@ pub fn build_ui(cx: &mut Context) {
     }
     let s = Signals {
         // Opens with nothing selected: the full-height arrangement of the prototype.
-        arrangement: Signal::new(state::Arrangement {
-            selection: Vec::new(),
-            snap: Snap::from_label(&settings.arrangement_grid),
-            ..mock::demo_arrangement()
+        arrangement: Signal::new({
+            let mut a = state::Arrangement { selection: Vec::new(), ..mock::demo_arrangement() };
+            a.use_default_grid(&settings.arrangement_grid);
+            a
         }),
         transport: Signal::new(Transport {
             playing: false,
@@ -5552,9 +5554,8 @@ impl AppState {
                 cx.emit(WindowEvent::SetUserScaleFactor(f));
             }
             Set::ArrangementGrid(g) => {
-                let snap = Snap::from_label(&g);
+                self.s.arrangement.update(|a| a.use_default_grid(&g));
                 st.arrangement_grid = g;
-                self.s.arrangement.update(|a| a.snap = snap);
             }
             Set::PianoGrid(g) => {
                 let grid = notes::Grid::from_label(&g);
@@ -6404,7 +6405,7 @@ impl AppState {
                     ticks_per_bar: TICKS_PER_BAR,
                     insert: [a.insert.0, a.insert.1 as u32],
                     automation: a.auto_mode,
-                    snap: a.snap.label().into(),
+                    snap: a.grid_label(),
                 },
                 piano: so::Piano {
                     open: piano_open,

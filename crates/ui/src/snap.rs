@@ -2,9 +2,23 @@
 //! (Live 12 manual 6.10 and 26.6.2): a view setting, never in the file, in
 //! undo or in the unsaved mark.
 
-use crate::state::{Arrangement, Step};
+use crate::state::{Arrangement, Snap, Step};
+
+/// Settings ▸ Editing's arrangement grid that follows the zoom (Live 12
+/// manual 6.10; F2: a fixed 1/16 put new clips and edges off the bar at
+/// the usual zooms).
+pub const ADAPTIVE: &str = "Adaptive";
 
 impl Arrangement {
+    /// The grid Settings ▸ Editing names: `ADAPTIVE` follows the zoom; a
+    /// size ("1/16", "1/4", "Bar") is the person's fixed choice and stays.
+    pub fn use_default_grid(&mut self, label: &str) {
+        self.grid_opts.adaptive = label == ADAPTIVE;
+        if !self.grid_opts.adaptive {
+            self.snap = Snap::from_label(label);
+        }
+    }
+
     /// The grid for one gesture. `key`: the bypass key (Alt, Cmd on macOS;
     /// `input::bypass_snap`) is held: it suspends the grid while it is on and
     /// turns it on while it is off (manual 6.10).

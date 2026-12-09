@@ -10,6 +10,7 @@ pub mod gfx;
 pub mod header_layout;
 pub mod barfit;
 pub mod device;
+pub mod edge_scroll;
 pub mod lane_draw;
 pub mod lane_gesture;
 pub mod lane_grid;
