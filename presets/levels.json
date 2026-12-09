@@ -24,7 +24,7 @@
       "Thump Kick": "2026-12-02",
       "Tight Noise Kit": "2026-12-02",
       "Triangle Kick": "2026-12-02",
-      "VRC6 Glass Lead": "2026-12-02",
+      "Glass Lead": "2026-12-02",
       "Zap Laser": "2026-12-02"
     },
     "reason": "each one is at its voice's maximum level (no level control has room left: see voice_maximum) and still short of its category's target. Closing the gap would change the sound's character (duty, decay, voice or sample), so the target is lowered to where it measures instead; the sound is unchanged. Decided by Mika for Music Box, Pizzicato and Menu Blip (2026-11-30, thin pulses with a fast decay, raised in Batch 5 A2); extended by the owner on 2026-12-02 to every preset the level report shows at its voice's maximum.",
@@ -52,7 +52,7 @@
       "Thump Kick": -31.3,
       "Tight Noise Kit": -28.1,
       "Triangle Kick": -31.2,
-      "VRC6 Glass Lead": -30.0,
+      "Glass Lead": -30.0,
       "Zap Laser": -32.4
     },
     "voice_maximum": {
@@ -79,7 +79,7 @@
       "Thump Kick": "Volume 15, loudest volume step 15",
       "Tight Noise Kit": "Volume 15, loudest volume step 15",
       "Triangle Kick": "Triangle: no level control",
-      "VRC6 Glass Lead": "Volume 15, loudest volume step 15",
+      "Glass Lead": "Volume 15, loudest volume step 15",
       "Zap Laser": "Volume 15, loudest volume step 15"
     }
   },
@@ -182,9 +182,9 @@
     "Triangle Kick Bass": 0.1,
     "Triangle Octave Arp": 0.1462070228285931,
     "Triangle Slide Bass": 0.4159533861852337,
-    "VRC6 Glass Lead": 4.0,
-    "VRC6 Hollow Lead": 0.7754587440384825,
-    "VRC6 Width Sweep": 0.8755343642458067,
+    "Glass Lead": 4.0,
+    "Hollow Square Lead": 0.7754587440384825,
+    "Width Sweep Lead": 0.8755343642458067,
     "Vibraphone": 0.9412097872959884,
     "Warp Down": 0.7517434767200242,
     "Wide Pulse Bass": 0.6945019515166051,

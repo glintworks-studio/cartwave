@@ -61,7 +61,7 @@ pub fn load() -> Vec<UserPreset> {
 fn unique_name(base: &str, user: &[UserPreset]) -> String {
     let base = base.trim().trim_end_matches('*').trim();
     let base = if base.is_empty() { "My Instrument" } else { base };
-    let taken = |n: &str| crate::bank::all().iter().any(|p| p.name.eq_ignore_ascii_case(n)) || user.iter().any(|u| u.name.eq_ignore_ascii_case(n));
+    let taken = |n: &str| crate::bank::all().iter().any(|p| p.answers_to(n)) || user.iter().any(|u| u.name.eq_ignore_ascii_case(n));
     if !taken(base) {
         return base.to_string();
     }

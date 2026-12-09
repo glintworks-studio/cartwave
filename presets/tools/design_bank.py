@@ -121,6 +121,16 @@ def duty_loop(steps):
     return seq(steps, 0, None)
 
 
+def scoop(vals):
+    """A relative pitch move that ends on a looped 0 step. The pitch macro
+    accumulates (1/16 semitone per frame), and a macro with no loop repeats its
+    last step every frame: without the held 0 a scoop that ends on +6 keeps
+    rising while the note is held (Run 19 finding; the classic presets' rule,
+    crates/chip/src/presets.rs). `vals` must sum to 0 unless the move is meant
+    to stay (Hop's jump)."""
+    return seq(list(vals) + [0], len(vals), None)
+
+
 def ramp(a, b, n):
     return [round(a + (b - a) * i / max(1, n - 1)) for i in range(n)]
 
@@ -131,17 +141,18 @@ PRESETS = []
 
 
 def P(name, path, voice, blurb, tags, phrase, *, vol="", arpeggio="", pitch="", duty="", vib=(0, 0, 0), arp_speed=1,
-      params=None, unison=None, profile=None, kit=None, octave=0):
+      params=None, unison=None, profile=None, kit=None, octave=0, formerly=()):
     """One preset. `path` is its browser folder; `voice` its Chip Synth voice
     (pulse, triangle, noise, dpcm, vrc6_pulse, saw); `profile` (2A03 / VRC6)
     makes it an authentic preset (Hardware); `phrase` and `octave` pick what the
-    listening pack plays."""
+    listening pack plays; `formerly` lists its old names (a project or a
+    collection that names one still finds it)."""
     inst = {"name": name, "volume": vol, "arpeggio": arpeggio, "pitch": pitch, "duty": duty, "vibrato": list(vib)}
     if arp_speed != 1:
         inst["arp_speed"] = arp_speed
     if kit:
         inst["kit"] = kit
-    PRESETS.append({
+    entry = {
         "name": name,
         "path": path,
         "voice": voice,
@@ -158,7 +169,10 @@ def P(name, path, voice, blurb, tags, phrase, *, vol="", arpeggio="", pitch="", 
         "author": AUTHOR,
         "date": DATE,
         "tool": TOOL,
-    })
+    }
+    if formerly:
+        entry["formerly"] = list(formerly)
+    PRESETS.append(entry)
 
 
 def piece(name, top, pitch=None, **kw):
@@ -216,7 +230,7 @@ P("Saw Lead", L + ["Saw"], "saw", "Plain VRC6 saw with a soft decay and delayed 
   ["lead", "saw", "bright"], "lead", vol=env(0, 15, 8, 11, 10), vib=(16, 6, 22), params=SAW)
 P("Scoop Lead", L + ["Expressive"], "pulse", "Each note scoops up from below into a 25% tone",
   ["lead", "pulse", "scoop", "expressive"], "lead", vol=env(1, 15, 6, 11, 8),
-  pitch=seq([-40, 8, 8, 8, 8, 8]), duty=seq([4]), vib=(16, 6, 20), params=SQ)
+  pitch=scoop([-40, 8, 8, 8, 8, 8]), duty=seq([4]), vib=(16, 6, 20), params=SQ)
 P("Trill Lead", L + ["Expressive"], "pulse", "A whole-tone trill (the arpeggio at speed 3): ornamented and lively",
   ["lead", "pulse", "trill", "arpeggio"], "lead", vol=env(0, 14, 6, 11, 8), arpeggio=arp([0, 2]), arp_speed=3,
   duty=seq([4]), params=SQ)
@@ -225,13 +239,13 @@ P("Soft Triangle Lead", L + ["Soft"], "triangle", "Pure triangle with a gentle v
 
 # ── Basses (14)
 P("Round Triangle Bass", B + ["Triangle"], "triangle", "Triangle bass with a tiny dip on the attack: round and deep",
-  ["bass", "triangle", "deep"], "bass", pitch=seq([-6, 3, 3]), octave=0)
+  ["bass", "triangle", "deep"], "bass", pitch=scoop([-6, 3, 3]), octave=0)
 P("Kick-Drop Triangle Bass", B + ["Triangle"], "triangle", "The classic triangle kick-drop: a fast pitch dive into every bass note",
   ["bass", "triangle", "kick drop", "punchy"], "bass", arpeggio=seq([24, 12, 5, 0]))
 P("Staccato Triangle Bass", B + ["Triangle"], "triangle", "Short gated triangle notes for bouncing basslines",
   ["bass", "triangle", "short"], "bass", vol=gate(7))
 P("Triangle Slide Bass", B + ["Triangle"], "triangle", "Slides up a semitone into each note",
-  ["bass", "triangle", "slide"], "bass", pitch=seq([-16, 4, 4, 4, 4]))
+  ["bass", "triangle", "slide"], "bass", pitch=scoop([-16, 4, 4, 4, 4]))
 P("Thick Pulse Bass", B + ["Pulse"], "pulse", "50% pulse bass, a firm attack settling to a full sustain",
   ["bass", "pulse", "thick"], "bass", vol=env(0, 15, 6, 12, 6), duty=seq([8]), params=SQ)
 P("Pluck Pulse Bass", B + ["Pulse"], "pulse", "25% pluck that dies quickly: tight and funky",
@@ -251,8 +265,8 @@ P("Detuned Saw Bass", B + ["Detuned"], "saw", "Two saws 8 cents apart: a fat, mo
   ["bass", "saw", "detuned", "fat", "studio"], "bass", vol=env(0, 15, 6, 12, 6), params=SAW, unison=(2, 8, 1))
 P("Wide Pulse Bass", B + ["Detuned"], "pulse", "Three detuned 50% pulses: a wide, chorused bass (studio only)",
   ["bass", "pulse", "detuned", "wide", "studio"], "bass", vol=env(0, 15, 6, 12, 6), duty=seq([8]), params=SQ, unison=(3, 10, 2))
-P("Rubber Bass", B + ["Pulse"], "pulse", "Each note bends down a little after the attack: bouncy and elastic",
-  ["bass", "pulse", "bend", "bouncy"], "bass", vol=env(0, 15, 8, 10, 6), pitch=seq([0, 0, -3, -3, -2, -2, -1, -1]),
+P("Rubber Bass", B + ["Pulse"], "pulse", "Each note dips a little after the attack and springs back: bouncy and elastic",
+  ["bass", "pulse", "bend", "bouncy"], "bass", vol=env(0, 15, 8, 10, 6), pitch=scoop([0, 0, -3, -3, -2, -2, 2, 2, 3, 3]),
   duty=seq([6]), params=SQ)
 
 # ── Arps (14)
@@ -352,7 +366,7 @@ P("Heartbeat", FX + ["Tones"], "triangle", "Two soft thumps: a triangle double k
 P("Coin Chime", G, "pulse", "Pick-up chime: a short note leaps a fourth and rings (try B5)",
   ["game", "pulse", "coin", "pickup"], "game", vol=seq([13] * 5 + ramp(13, 0, 18)), arpeggio=seq([0, 0, 0, 0, 5]), duty=seq([8]), params=SQ, octave=1)
 P("Hop", G, "pulse", "Jump: a quick upward sweep",
-  ["game", "pulse", "jump"], "game", vol=decay(13, 14, 1.2), pitch=seq([20, 18, 16, 14, 12, 10, 8, 6, 4]), duty=seq([4]), params=SQ)
+  ["game", "pulse", "jump"], "game", vol=decay(13, 14, 1.2), pitch=scoop([20, 18, 16, 14, 12, 10, 8, 6, 4]), duty=seq([4]), params=SQ)
 P("Impact Crunch", G, "noise", "Hit: a crunchy short-mode impact",
   ["game", "noise", "hit", "impact"], "game", vol=decay(15, 9, 1.5), arpeggio=seq([3, -2, -6]), duty=seq([1, 1, 0]), params=NZ)
 P("Cursor Blip", G, "pulse", "Menu blip: one tiny 12.5% tick",
@@ -515,23 +529,23 @@ P("DPCM Low Tom", N + ["DPCM"], "dpcm", "The tom sample played at a lower rate",
 P("DPCM Drum Map", N + ["DPCM"], "dpcm", "The note picks the sample: C kick, C# snare, D tom, D# crash",
   ["drums", "dpcm", "authentic", "kit"], "dpcm_map", params={"sample": -1, "rate": 15, "loop": 0}, profile=HW)
 # VRC6 pulse (7)
-P("VRC6 Reed Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "A 3/16 reed lead with vibrato",
-  ["lead", "vrc6", "authentic", "reed"], "lead", vol=env(1, 14, 5, 11, 8, start=8), duty=seq([3]), vib=(16, 6, 16), params=VP, profile=VR)
-P("VRC6 Hollow Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "A hollow 8/16 square lead",
-  ["lead", "vrc6", "authentic", "hollow"], "lead", vol=env(0, 15, 6, 11, 8), duty=seq([8]), vib=(14, 6, 22), params=VP, profile=VR)
-P("VRC6 Glass Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "The thinnest 1/16 pulse: piercing glass",
-  ["lead", "vrc6", "authentic", "glassy"], "lead", vol=env(0, 15, 8, 9, 8), duty=seq([1]), vib=(10, 6, 16), params=VP, profile=VR)
-P("VRC6 Width Sweep", V + ["VRC6 Pulse"], "vrc6_pulse", "The width sweeps through all eight VRC6 duties",
-  ["lead", "vrc6", "authentic", "duty sweep"], "lead", vol=env(0, 15, 6, 11, 8), duty=seq([1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2], 0), params=VP, profile=VR)
-P("VRC6 Chord", V + ["VRC6 Pulse"], "vrc6_pulse", "A fast major-seventh arpeggio",
-  ["arp", "vrc6", "authentic", "major seventh"], "arp", vol=env(0, 14, 4, 11, 6), arpeggio=arp([0, 4, 7, 11]), duty=seq([5]), params=VP, profile=VR)
-P("VRC6 Bell", V + ["VRC6 Pulse"], "vrc6_pulse", "A two-octave strike and a ringing decay",
-  ["bell", "vrc6", "authentic"], "keys", vol=decay(15, 44, 1.2), arpeggio=seq([24, 12, 0]), duty=seq([2]), params=VP, profile=VR)
-P("VRC6 Pad", V + ["VRC6 Pulse"], "vrc6_pulse", "A slow swell at 7/16 with vibrato",
-  ["pad", "vrc6", "authentic", "soft"], "pad", vol=env(16, 12, 2, 11, 14, start=1), duty=seq([7]), vib=(12, 8, 24), params=VP, profile=VR)
+P("Reed Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "A 3/16 reed lead with vibrato",
+  ["lead", "vrc6", "authentic", "reed"], "lead", vol=env(1, 14, 5, 11, 8, start=8), duty=seq([3]), vib=(16, 6, 16), params=VP, profile=VR, formerly=["VRC6 Reed Lead"])
+P("Hollow Square Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "A hollow 8/16 square lead",
+  ["lead", "vrc6", "authentic", "hollow"], "lead", vol=env(0, 15, 6, 11, 8), duty=seq([8]), vib=(14, 6, 22), params=VP, profile=VR, formerly=["VRC6 Hollow Lead"])
+P("Glass Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "The thinnest 1/16 pulse: piercing glass",
+  ["lead", "vrc6", "authentic", "glassy"], "lead", vol=env(0, 15, 8, 9, 8), duty=seq([1]), vib=(10, 6, 16), params=VP, profile=VR, formerly=["VRC6 Glass Lead"])
+P("Width Sweep Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "The width sweeps through all eight VRC6 duties",
+  ["lead", "vrc6", "authentic", "duty sweep"], "lead", vol=env(0, 15, 6, 11, 8), duty=seq([1, 2, 3, 4, 5, 6, 7, 8, 7, 6, 5, 4, 3, 2], 0), params=VP, profile=VR, formerly=["VRC6 Width Sweep"])
+P("Seventh Chord", V + ["VRC6 Pulse"], "vrc6_pulse", "A fast major-seventh arpeggio",
+  ["arp", "vrc6", "authentic", "major seventh"], "arp", vol=env(0, 14, 4, 11, 6), arpeggio=arp([0, 4, 7, 11]), duty=seq([5]), params=VP, profile=VR, formerly=["VRC6 Chord"])
+P("Two-Octave Bell", V + ["VRC6 Pulse"], "vrc6_pulse", "A two-octave strike and a ringing decay",
+  ["bell", "vrc6", "authentic"], "keys", vol=decay(15, 44, 1.2), arpeggio=seq([24, 12, 0]), duty=seq([2]), params=VP, profile=VR, formerly=["VRC6 Bell"])
+P("Slow Swell Pad", V + ["VRC6 Pulse"], "vrc6_pulse", "A slow swell at 7/16 with vibrato",
+  ["pad", "vrc6", "authentic", "soft"], "pad", vol=env(16, 12, 2, 11, 14, start=1), duty=seq([7]), vib=(12, 8, 24), params=VP, profile=VR, formerly=["VRC6 Pad"])
 # VRC6 saw (5)
 P("Saw Brass", V + ["VRC6 Saw"], "saw", "A swelling saw with a scoop: brassy",
-  ["lead", "saw", "authentic", "brass"], "lead", vol=env(3, 15, 4, 12, 8, start=8), pitch=seq([-24, 6, 6, 6, 6]), vib=(14, 6, 24), params=SAW, profile=VR)
+  ["lead", "saw", "authentic", "brass"], "lead", vol=env(3, 15, 4, 12, 8, start=8), pitch=scoop([-24, 6, 6, 6, 6]), vib=(14, 6, 24), params=SAW, profile=VR)
 P("Fat Saw Bass", V + ["VRC6 Saw"], "saw", "The VRC6 saw as a fat bass",
   ["bass", "saw", "authentic", "fat"], "bass", vol=env(0, 15, 6, 12, 6), params=SAW, profile=VR)
 P("Saw Pluck", V + ["VRC6 Saw"], "saw", "A bright saw pluck",
@@ -594,6 +608,8 @@ def main():
     a = ap.parse_args()
     names = [p["name"] for p in PRESETS]
     assert len(names) == len(set(names)), "duplicate names"
+    old = [o for p in PRESETS for o in p.get("formerly", [])]
+    assert not set(n.lower() for n in names) & set(o.lower() for o in old), "an old name is a preset's name"
     if a.levels:
         with open(a.levels, encoding="utf-8") as f:
             gains = json.load(f).get("gains", {})

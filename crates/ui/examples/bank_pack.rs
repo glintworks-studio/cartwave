@@ -124,8 +124,18 @@ fn whole_dc(x: &[f32]) -> f64 {
 fn change_line(name: &str) -> &'static str {
     match name {
         "Music Box" | "Pizzicato" | "Menu Blip" => "; **changed 2026-11-28** (Batch 5 A2): level only, raised to the voice's maximum (channel Volume 15, the volume macro scaled up to a loudest step of 15, its shape kept); duty, pitch, arpeggio and vibrato unchanged",
+        "Saw Brass" | "Scoop Lead" | "Round Triangle Bass" | "Triangle Slide Bass" | "Hop" => "; **changed 2026-12-09** (PB1): the pitch macro ends on a held 0 step (it kept rising while a note was held); its move at the attack, level, volume, duty and vibrato unchanged",
+        "Rubber Bass" => "; **changed 2026-12-09** (PB1): the pitch dips after the attack and springs back to the note, then holds (it used to keep falling while a note was held); level, volume and duty unchanged",
         _ => "",
     }
+}
+
+/// A renamed preset's line: its old names.
+fn renamed_line(p: &Preset) -> String {
+    if p.formerly.is_empty() {
+        return String::new();
+    }
+    format!("; **renamed 2026-12-09** (PB1, no chip name in a preset's name): was {}", p.formerly.join(", "))
 }
 
 fn html_escape(s: &str) -> String {
@@ -402,7 +412,7 @@ table{border-collapse:collapse;width:100%}td{padding:4px 8px;border-bottom:1px s
             auth,
             p.author,
             p.date,
-            change_line(&p.name),
+            change_line(&p.name).to_string() + &renamed_line(p),
             p.tool,
             p.tags.join(", "),
             rel_path(p)

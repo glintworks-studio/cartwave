@@ -538,7 +538,7 @@
     "name": "Scoop Lead",
     "volume": "15 14 13 12 12 11 11 / 9 7 6 4 3 2 1 0 0",
     "arpeggio": "",
-    "pitch": "-40 8 8 8 8 8",
+    "pitch": "-40 8 8 8 8 8 | 0",
     "duty": "4",
     "vibrato": [
      16,
@@ -666,7 +666,7 @@
     "name": "Round Triangle Bass",
     "volume": "",
     "arpeggio": "",
-    "pitch": "-6 3 3",
+    "pitch": "-6 3 3 | 0",
     "duty": "",
     "vibrato": [
      0,
@@ -784,7 +784,7 @@
     "name": "Triangle Slide Bass",
     "volume": "",
     "arpeggio": "",
-    "pitch": "-16 4 4 4 4",
+    "pitch": "-16 4 4 4 4 | 0",
     "duty": "",
     "vibrato": [
      0,
@@ -1205,14 +1205,14 @@
     "bend",
     "bouncy"
    ],
-   "blurb": "Each note bends down a little after the attack: bouncy and elastic",
+   "blurb": "Each note dips a little after the attack and springs back: bouncy and elastic",
    "phrase": "bass",
    "octave": 0,
    "instrument": {
     "name": "Rubber Bass",
     "volume": "15 14 13 12 12 11 11 10 10 / 8 6 4 2 1 0 0",
     "arpeggio": "",
-    "pitch": "0 0 -3 -3 -2 -2 -1 -1",
+    "pitch": "0 0 -3 -3 -2 -2 2 2 3 3 | 0",
     "duty": "6",
     "vibrato": [
      0,
@@ -2936,7 +2936,7 @@
     "name": "Hop",
     "volume": "15 14 13 12 10 9 8 7 6 5 3 2 1 1 0",
     "arpeggio": "",
-    "pitch": "20 18 16 14 12 10 8 6 4",
+    "pitch": "20 18 16 14 12 10 8 6 4 | 0",
     "duty": "4",
     "vibrato": [
      0,
@@ -5949,7 +5949,7 @@
    "tool": "presets/tools/design_bank.py"
   },
   {
-   "name": "VRC6 Reed Lead",
+   "name": "Reed Lead",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -5967,7 +5967,7 @@
    "phrase": "lead",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Reed Lead",
+    "name": "Reed Lead",
     "volume": "14 13 12 12 11 11 / 9 7 6 4 3 2 1 0 0",
     "arpeggio": "",
     "pitch": "",
@@ -5988,10 +5988,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Reed Lead"
+   ]
   },
   {
-   "name": "VRC6 Hollow Lead",
+   "name": "Hollow Square Lead",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -6009,7 +6012,7 @@
    "phrase": "lead",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Hollow Lead",
+    "name": "Hollow Square Lead",
     "volume": "15 14 13 12 12 11 11 / 9 7 6 4 3 2 1 0 0",
     "arpeggio": "",
     "pitch": "",
@@ -6030,10 +6033,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Hollow Lead"
+   ]
   },
   {
-   "name": "VRC6 Glass Lead",
+   "name": "Glass Lead",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -6051,7 +6057,7 @@
    "phrase": "lead",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Glass Lead",
+    "name": "Glass Lead",
     "volume": "15 14 13 12 11 10 10 9 9 / 7 6 5 3 2 1 0 0 0",
     "arpeggio": "",
     "pitch": "",
@@ -6072,10 +6078,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Glass Lead"
+   ]
   },
   {
-   "name": "VRC6 Width Sweep",
+   "name": "Width Sweep Lead",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -6093,7 +6102,7 @@
    "phrase": "lead",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Width Sweep",
+    "name": "Width Sweep Lead",
     "volume": "15 14 13 12 12 11 11 / 9 7 6 4 3 2 1 0 0",
     "arpeggio": "",
     "pitch": "",
@@ -6114,10 +6123,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Width Sweep"
+   ]
   },
   {
-   "name": "VRC6 Chord",
+   "name": "Seventh Chord",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -6135,7 +6147,7 @@
    "phrase": "arp",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Chord",
+    "name": "Seventh Chord",
     "volume": "14 13 12 11 11 / 9 6 4 2 1 0 0",
     "arpeggio": "| 0 4 7 11",
     "pitch": "",
@@ -6156,10 +6168,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Chord"
+   ]
   },
   {
-   "name": "VRC6 Bell",
+   "name": "Two-Octave Bell",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -6176,7 +6191,7 @@
    "phrase": "keys",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Bell",
+    "name": "Two-Octave Bell",
     "volume": "15 15 14 14 13 13 13 12 12 11 11 11 10 10 9 9 9 8 8 8 7 7 7 6 6 5 5 5 4 4 4 3 3 3 3 2 2 2 1 1 1 1 0 0 0",
     "arpeggio": "24 12 0",
     "pitch": "",
@@ -6197,10 +6212,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Bell"
+   ]
   },
   {
-   "name": "VRC6 Pad",
+   "name": "Slow Swell Pad",
    "path": [
     "Hardware",
     "Famicom + VRC6",
@@ -6218,7 +6236,7 @@
    "phrase": "pad",
    "octave": 0,
    "instrument": {
-    "name": "VRC6 Pad",
+    "name": "Slow Swell Pad",
     "volume": "2 2 3 4 4 5 6 6 7 8 9 9 10 11 11 12 11 11 / 10 9 8 7 6 5 4 3 3 2 1 1 0 0 0",
     "arpeggio": "",
     "pitch": "",
@@ -6239,7 +6257,10 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "VRC6 Pad"
+   ]
   },
   {
    "name": "Saw Brass",
@@ -6263,7 +6284,7 @@
     "name": "Saw Brass",
     "volume": "10 13 15 14 13 12 12 / 10 8 6 5 3 2 1 0 0",
     "arpeggio": "",
-    "pitch": "-24 6 6 6 6",
+    "pitch": "-24 6 6 6 6 | 0",
     "duty": "",
     "vibrato": [
      14,

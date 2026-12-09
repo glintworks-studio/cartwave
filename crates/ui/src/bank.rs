@@ -67,9 +67,17 @@ pub struct Preset {
     pub tool: String,
     /// One of the 60 classic presets (Batch 1), folded in.
     pub classic: bool,
+    /// Its old names (renamed: PB1, no chip name in a preset's name). A
+    /// project's track or a collection that still names one finds it.
+    pub formerly: Vec<String>,
 }
 
 impl Preset {
+    /// Whether `name` is this preset's name or one of its old names (any case).
+    pub fn answers_to(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name) || self.formerly.iter().any(|o| o.eq_ignore_ascii_case(name))
+    }
+
     /// Whether it plays on a voice type.
     pub fn fits_voice(&self, v: VoiceKind) -> bool {
         self.kinds & lane_kind(v.lane()) != 0
@@ -181,6 +189,8 @@ struct Entry {
     author: String,
     date: String,
     tool: String,
+    #[serde(default)]
+    formerly: Vec<String>,
 }
 
 fn voice_of(key: &str) -> Result<VoiceKind, String> {
@@ -248,6 +258,7 @@ fn parse_entry(e: Entry) -> Result<Preset, String> {
         date: e.date,
         tool: e.tool,
         classic: false,
+        formerly: e.formerly,
     })
 }
 
@@ -312,6 +323,7 @@ fn classic(p: &chip::presets::Preset) -> Preset {
         date: "2026-11-25".into(),
         tool: "crates/chip/src/presets.rs (written by hand, Batch 1)".into(),
         classic: true,
+        formerly: Vec::new(),
     }
 }
 
@@ -326,6 +338,12 @@ pub fn parse(text: &str) -> Result<Vec<Preset>, String> {
     for (i, a) in out.iter().enumerate() {
         if out[i + 1..].iter().any(|b| b.name.eq_ignore_ascii_case(&a.name)) {
             return Err(format!("two presets are named \"{}\"", a.name));
+        }
+        // An old name stays the preset's own: no other preset has it.
+        for old in &a.formerly {
+            if out.iter().enumerate().any(|(j, b)| j != i && b.answers_to(old)) || a.name.eq_ignore_ascii_case(old) {
+                return Err(format!("\"{}\"'s old name \"{old}\" is taken", a.name));
+            }
         }
     }
     Ok(out)
@@ -346,10 +364,12 @@ pub fn get(i: usize) -> Option<&'static Preset> {
     all().get(i)
 }
 
-/// A factory preset's index by name (any case).
+/// A factory preset's index by name (any case), or by an old name of a
+/// renamed preset (a project saved before the rename names its tracks'
+/// sounds by the old name).
 pub fn index_of(name: &str) -> Option<usize> {
     let n = name.trim_end_matches('*');
-    all().iter().position(|p| p.name.eq_ignore_ascii_case(n))
+    all().iter().position(|p| p.name.eq_ignore_ascii_case(n)).or_else(|| all().iter().position(|p| p.answers_to(n)))
 }
 
 pub fn find(name: &str) -> Option<&'static Preset> {
