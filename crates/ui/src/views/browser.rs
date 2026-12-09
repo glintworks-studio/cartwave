@@ -288,6 +288,11 @@ impl Section {
     pub fn key(self) -> String {
         match self {
             Section::Collection(k) => format!("Collection {k}"),
+            // The saved names stay today's (settings files): only the
+            // shown words changed (SN10).
+            Section::Hardware => "Hardware".into(),
+            Section::User => "User Library".into(),
+            Section::Project => "Current Project".into(),
             s => s.label().to_string(),
         }
     }
@@ -296,7 +301,7 @@ impl Section {
         if let Some(n) = k.strip_prefix("Collection ").and_then(|n| n.parse().ok()) {
             return Section::Collection(n);
         }
-        [Section::Sounds, Section::Drums, Section::Instruments, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::Project].into_iter().find(|s| s.label() == k).unwrap_or(Section::Sounds)
+        [Section::Sounds, Section::Drums, Section::Instruments, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::Project].into_iter().find(|s| s.key() == k).unwrap_or(Section::Sounds)
     }
 
     pub fn label(self) -> &'static str {
@@ -305,11 +310,11 @@ impl Section {
             Section::Sounds => "Sounds",
             Section::Drums => "Drums",
             Section::Instruments => "Instruments",
-            Section::Hardware => "Hardware",
+            Section::Hardware => bank::NES_SOUNDS,
             Section::Clips => "Clips",
             Section::Samples => "Samples",
-            Section::User => "User Library",
-            Section::Project => "Current Project",
+            Section::User => crate::views::picker::MY_SOUNDS,
+            Section::Project => "This project",
         }
     }
 }
@@ -373,7 +378,7 @@ fn item_name(s: &Signals, it: Item) -> String {
         Item::Sample(i) => sample_name(s, i),
         Item::ImportAudio => {
             let free = s.arrangement.with_untracked(|a| crate::dpcm::free_bytes(&a.samples));
-            format!("Import audio as DPCM…  ·  {:.1} KB free", free as f32 / 1024.0)
+            format!("Import audio as a sample…  ·  {:.1} KB free", free as f32 / 1024.0)
         }
     }
 }
@@ -392,17 +397,17 @@ fn item_help(s: &Signals, it: Item) -> String {
     match it {
         Item::Preset(i) => bank::get(i).map_or(String::new(), |p| {
             let target = match p.profile {
-                Some(pr) => format!(" · authentic ({}): loading it puts the track on a channel", pr.label()),
-                None if p.studio_only() => " · studio only (Unison, Detune or Drift)".into(),
+                Some(pr) => format!(" · made for the {}: loading it puts the part on its voice", pr.label()),
+                None if p.studio_only() => " · Studio only (Unison, Detune or Drift)".into(),
                 None => String::new(),
             };
             format!("{}: {} · {}{target} · {load}", p.name, p.blurb, bank::voice_name(p.voice))
         }),
         Item::User(u) => format!("{}: your preset · {load} · right-click to rename or delete", item_name(s, Item::User(u))),
-        Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or(String::new(), |l| format!("{}: {} · a whole band, each part on its own channel · double-click or drag to load", l.name, l.blurb)),
-        Item::Clip(i) => bank::PHRASES.get(i).map_or(String::new(), |p| format!("{}: a {}-bar MIDI clip · double-click: on the selected track at the insert marker · drag onto a track, or onto empty space", p.name, p.bars)),
-        Item::Sample(i) => format!("{}: a DPCM sample · click to hear it · double-click or drag onto a DPCM Sampler track (empty space: a new one)", sample_name(s, i)),
-        Item::ImportAudio => "Import a WAV file as a DPCM sample (into a free user slot)".into(),
+        Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or(String::new(), |l| format!("{}: {} · a whole band, each part on its own voice · double-click or drag to load", l.name, l.blurb)),
+        Item::Clip(i) => bank::PHRASES.get(i).map_or(String::new(), |p| format!("{}: a {}-bar MIDI clip · double-click: on the selected part at the insert marker · drag onto a part, or onto empty space", p.name, p.bars)),
+        Item::Sample(i) => format!("{}: a sample · click to hear it · double-click or drag onto a Samples part (empty space: a new one)", sample_name(s, i)),
+        Item::ImportAudio => "Import a WAV file as a sample (into a free slot)".into(),
     }
 }
 
@@ -445,7 +450,7 @@ impl LibraryView {
         self.s.browser_query.with_untracked(|q| q.split_whitespace().map(|w| w.to_lowercase()).collect())
     }
 
-    /// The sidebar: COLLECTIONS (Favourites, and any that has items),
+    /// The sidebar: COLLECTIONS (Favorites, and any that has items),
     /// LIBRARY, PLACES.
     fn side_entries(&self) -> Vec<Side> {
         let lists = self.s.settings.with_untracked(|st| st.collections.clone());
@@ -483,7 +488,7 @@ impl LibraryView {
                 f.items.push(Item::ImportAudio);
                 f
             }
-            Section::User => Folder { name: "User Library".into(), items: (0..self.s.user_presets.with_untracked(|u| u.len())).map(Item::User).collect(), ..Default::default() },
+            Section::User => Folder { name: crate::views::picker::MY_SOUNDS.into(), items: (0..self.s.user_presets.with_untracked(|u| u.len())).map(Item::User).collect(), ..Default::default() },
             Section::Project => {
                 // The presets the project's tracks play, in track order.
                 let names: Vec<String> = self.s.arrangement.with_untracked(|a| (0..a.lanes.len()).filter_map(|l| a.instruments.lane(l).map(|i| i.name.clone())).collect());
@@ -497,7 +502,7 @@ impl LibraryView {
                 let b = chip::samples::BUILTIN_COUNT;
                 let used: Vec<usize> = self.s.arrangement.with_untracked(|a| a.samples.iter().enumerate().filter(|(_, x)| x.is_some()).map(|(i, _)| b + i).collect());
                 items.extend(used.into_iter().map(Item::Sample));
-                Folder { name: "Current Project".into(), items, ..Default::default() }
+                Folder { name: Section::Project.label().into(), items, ..Default::default() }
             }
             Section::Collection(k) => {
                 let lists = self.s.settings.with_untracked(|st| st.collections.clone());
@@ -913,7 +918,7 @@ impl View for LibraryView {
                             Some(Row::Item { item, .. }) => item_help(&self.s, item),
                             Some(Row::Folder { path, .. }) => folder_help(&path),
                             None => match hs.map(|i| self.side[i].clone()) {
-                                Some(Side::Entry(Section::Hardware)) => "Hardware: authentic presets by target and channel; loading one puts the track on its channel".into(),
+                                Some(Side::Entry(Section::Hardware)) => "NES sounds: sounds made for the NES's voices; loading one puts the part on its voice".into(),
                                 Some(Side::Entry(Section::Collection(_))) => "A collection: right-click any item to add it".into(),
                                 Some(Side::Entry(sec)) => sec.label().to_string(),
                                 _ => String::new(),

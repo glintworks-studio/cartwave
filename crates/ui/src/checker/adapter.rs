@@ -366,11 +366,13 @@ mod tests {
         let k = check_project(&a, Target::FamicomVrc6, 0.0, false);
         assert!(k.track_marks(2).any(|f| f.rule == Rule::C03));
         assert!(check_project(&a, Target::None, 0.0, false).report.findings.is_empty());
-        // The report lines: a summary, the marks, then the Info lines.
+        // The report lines: a summary, then the marks in words; rule IDs and
+        // Info lines only in the report's Details… (SN10, spec §7.2).
         let lines = crate::checker_lines(&k.report);
-        assert!(lines[0].starts_with("The checker: 1 mark(s)"), "{lines:?}");
-        assert!(lines[1].starts_with("C-03 · "));
-        assert!(lines[2..].iter().all(|l| l.contains(" · Info · ")));
+        assert!(lines[0].starts_with("1 thing sounds different on the NES"), "{lines:?}");
+        assert_eq!(lines[1], k.report.marks().next().unwrap().message, "{lines:?}");
+        assert_eq!(lines.len(), 2, "the marks only: {lines:?}");
+        assert!(lines.iter().all(|l| !l.contains("C-03") && !l.contains("Info")), "{lines:?}");
         assert!(crate::checker_lines(&check_project(&Arrangement::empty(), Target::FamicomVrc6, 0.0, false).report).is_empty(), "no mark: no problem line");
     }
 

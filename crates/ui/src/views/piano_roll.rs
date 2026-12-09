@@ -1371,7 +1371,7 @@ fn hover_text(kind: RowKind, row: u32, chan: Chan, s: Signals) -> String {
             let name = notes::note_name(kind.pitch_of(row));
             match kind.tuning(row) {
                 Some((cents, t)) => format!("{name}   period {t}   {cents:+.1} cents"),
-                None => format!("{name}   not playable on this channel"),
+                None => format!("{name}   not playable on this voice"),
             }
         }
         RowKind::Noise => {

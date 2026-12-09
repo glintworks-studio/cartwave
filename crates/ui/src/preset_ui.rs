@@ -16,6 +16,11 @@ use crate::user_presets::PresetView;
 use crate::warn::{Choice, WarnKind};
 use crate::{bank, tracks, AppState};
 
+/// The questions' button that takes a part off its voice (SN10: plain words).
+pub const MAKE_STUDIO_ONLY: &str = "Make it Studio only";
+/// The questions' button that loads a sound on a part with no voice.
+pub const LOAD_STUDIO_ONLY: &str = "Load as Studio only";
+
 /// Puts a preset (factory or user) on track `lane`: its instrument and
 /// channel controls; on a studio track its voice (when it doesn't suit the
 /// track's) and its Unison / Detune / Drift.
@@ -107,7 +112,7 @@ impl AppState {
         }
         let (name, lock) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.channel)).unwrap_or_default());
         self.set_status(match lock {
-            Some(c) if pr.profile.is_some() => format!("{} loaded on \"{name}\", on the {}", pr.name, tracks::channel_name(c)),
+            Some(c) if pr.profile.is_some() => format!("{} loaded on \"{name}\", on {}", pr.name, tracks::channel_name(c)),
             _ => format!("{} loaded on \"{name}\"", pr.name),
         });
         if crate::dev::enabled() {
@@ -128,14 +133,14 @@ impl AppState {
                 let why = if !pr.fits(c) {
                     format!("plays on the {} voice", bank::voice_name(pr.voice))
                 } else {
-                    "uses Unison, Detune or Drift, studio-only controls".to_string()
+                    "uses Unison, Detune or Drift, controls for Studio only".to_string()
                 };
                 let text = format!(
-                    "\"{}\" {why}: the {} can't play it as it is.\n\nMake \"{name}\" a studio track to load it (polyphony and every control; the hardware export won't play it the same way). Or cancel and choose an authentic preset for this channel.",
+                    "\"{}\" {why}: {} can't play it as it is.\n\nMake \"{name}\" Studio only to load it (chords and every control; the NES leaves the part out). Or cancel and choose a sound from NES sounds for this voice.",
                     pr.name,
                     tracks::channel_name(c)
                 );
-                let q = crate::warn::Ask { title: "A studio preset on a channel track", text: &text, unlock: Some("Make studio track"), fit: None, default: None };
+                let q = crate::warn::Ask { title: "A Studio sound on a part with a voice", text: &text, unlock: Some(MAKE_STUDIO_ONLY), fit: None, default: None };
                 match self.warn(WarnKind::StudioPreset, &q) {
                     Choice::Studio => self.s.arrangement.update(|a| a.make_studio(lane)),
                     _ => return false,
@@ -159,7 +164,7 @@ impl AppState {
         // A track on another type of channel can't take it.
         if let Some(c) = lock {
             if !chans.contains(&c) {
-                self.set_status(format!("{} is for the {} channel; \"{tname}\" plays on the {}. Drop it on empty space for a new track, or on a {} track.", pr.name, bank::voice_name(pr.voice), tracks::channel_name(c), bank::voice_name(pr.voice)));
+                self.set_status(format!("{} is for a {} voice; \"{tname}\" plays on {}. Drop it on empty space for a new part, or on a {} part.", pr.name, bank::voice_name(pr.voice), tracks::channel_name(c), bank::voice_name(pr.voice)));
                 return false;
             }
         }
@@ -169,14 +174,14 @@ impl AppState {
             if cur != Target::None {
                 // Another chip setup (§5.5): switch, load as a studio track, or cancel.
                 let text = format!(
-                    "\"{}\" is an authentic preset for {}. This project's hardware target is {}.\n\nSwitch the target to {} and put the track on its channel, or load the preset on the track as a studio track.",
+                    "\"{}\" is made for the {}. This project's console is the {}.\n\nSwitch the console to the {} and put the part on its voice, or load the sound on the part as Studio only.",
                     pr.name,
                     want.label(),
                     cur.label(),
                     want.label()
                 );
                 let fit = format!("Switch to {}", want.label());
-                let q = crate::warn::Ask { title: "A preset for another chip setup", text: &text, unlock: Some("Load as studio track"), fit: Some(&fit), default: None };
+                let q = crate::warn::Ask { title: "A sound for another console", text: &text, unlock: Some(LOAD_STUDIO_ONLY), fit: Some(&fit), default: None };
                 match self.warn(WarnKind::Expansion, &q) {
                     Choice::Fit => {}
                     Choice::Studio => return self.load_unlocked(lane, pr),
@@ -199,12 +204,12 @@ impl AppState {
                     None => {
                         let owners: Vec<String> = self.s.arrangement.with_untracked(|a| chans.iter().filter_map(|&c| a.channel_owner(Chan(c)).map(|o| format!("\"{}\" ({})", a.lanes[o.0].name, tracks::channel_name(c)))).collect());
                         let text = format!(
-                            "\"{}\" puts its track on a {} channel, and every one the target has is taken:\n\n{}\n\nLoad it on \"{tname}\" as a studio track, or cancel and move one of those tracks to Studio first.",
+                            "\"{}\" puts its part on a {} voice, and every one the console has is taken:\n\n{}\n\nLoad it on \"{tname}\" as Studio only, or cancel and make one of those parts Studio only first.",
                             pr.name,
                             bank::voice_name(pr.voice),
                             owners.join("\n")
                         );
-                        let q = crate::warn::Ask { title: "No free channel", text: &text, unlock: Some("Load as studio track"), fit: None, default: None };
+                        let q = crate::warn::Ask { title: "No free voice", text: &text, unlock: Some(LOAD_STUDIO_ONLY), fit: None, default: None };
                         return match self.warn(WarnKind::Budget, &q) {
                             Choice::Studio => self.load_unlocked(lane, pr),
                             _ => false,
@@ -257,7 +262,7 @@ impl AppState {
             !on_channel || self.preset(p).is_some_and(|v| self.preset_fits(&v, lane))
         });
         let Some(next) = next else {
-            return self.set_status("No other preset in this folder plays on this channel track.".into());
+            return self.set_status("No other sound in this folder plays on this part's voice.".into());
         };
         // One undo step for a run of steps on the same track: the first
         // commits, the others fold into it while nothing else was committed.
@@ -394,7 +399,7 @@ impl AppState {
         };
         let ok = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.voice == VoiceKind::Dpcm));
         if !ok {
-            return self.set_status("Samples play on a DPCM Sampler track: drop it on one, or on empty space for a new one.".into());
+            return self.set_status("Samples play on a Samples part: drop it on one, or on empty space for a new one.".into());
         }
         self.s.arrangement.update(|a| {
             if let Some(l) = a.lanes.get_mut(lane) {
@@ -404,7 +409,7 @@ impl AppState {
         self.sync_tracks();
         self.commit();
         let name = chip::samples::NAMES.get(slot).copied().unwrap_or("the sample");
-        self.set_status(format!("{name} on the DPCM Sampler"));
+        self.set_status(format!("{name} on the Sampler"));
     }
 }
 

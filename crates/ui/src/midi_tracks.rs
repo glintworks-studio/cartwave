@@ -73,7 +73,7 @@ pub enum Conflict {
 impl Conflict {
     pub fn text(&self) -> String {
         match self {
-            Conflict::NoChannel => "no free channel".into(),
+            Conflict::NoChannel => "no free voice".into(),
             Conflict::Chords => "chords".into(),
             Conflict::Range(n) => format!("{n} notes out of range"),
         }
@@ -376,9 +376,9 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Targe
                     a.set_channel(lane, c);
                     how.push_str(&format!("on {}", crate::tracks::channel_name(c)));
                 }
-                None => how.push_str("no free channel: a studio track"),
-                // The part's own track (dropped onto) can't take the channel.
-                Some(_) => how.push_str("its track can't take that channel: a studio track"),
+                None => how.push_str("no free voice: Studio only"),
+                // The part's own track (dropped onto) can't take the voice.
+                Some(_) => how.push_str("its part can't take that voice: Studio only"),
             }
         }
         let first = part.first;
@@ -518,6 +518,6 @@ mod tests {
         let locks: Vec<Option<usize>> = lanes.iter().map(|&l| a.lanes[l].channel).collect();
         assert_eq!(locks, vec![Some(0), Some(1), Some(5), Some(6), Some(7)], "{rep}");
         assert_eq!(a.lanes[lanes[4]].voice, VoiceKind::Saw);
-        assert!(rep.contains("on 2A03 Pulse 1"), "{rep}");
+        assert!(rep.contains("on Pulse 1") && rep.contains("on Extra pulse 1"), "{rep}");
     }
 }

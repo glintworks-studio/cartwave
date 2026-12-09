@@ -794,7 +794,7 @@ impl Strip {
             let l = &a.lanes[self.lane.min(a.lanes.len().saturating_sub(1))];
             let badge = match l.channel {
                 Some(c) => crate::tracks::channel_badge(c).to_string(),
-                None => crate::tracks::kind_badge(l.voice).to_uppercase(),
+                None => crate::tracks::STUDIO_ONLY_BADGE.to_string(),
             };
             StaticKey { main: false, colour: crate::state::rgb_hex(l.color), number: format!("{}", self.lane + 1), name: l.name.clone(), badge, w: w.round() as i32, h: h.round() as i32, s: (s * 100.0).round() as u32 }
         })
@@ -1083,12 +1083,11 @@ impl View for Strip {
     }
 }
 
-/// The line under PEAK: the channel a console track plays on ("2A03 ·
-/// PULSE 1"), or VOICES n / cap on a studio track (∞ for no cap; VISION
-/// "The mixer view").
+/// The line under PEAK: the voice a part plays on ("PULSE 1"), or VOICES
+/// n / cap on a part with no voice (∞ for no cap; VISION "The mixer view").
 pub fn strip_line(console: Option<usize>, voices: u16, cap: impl Into<u32>) -> String {
     match console {
-        Some(c) => crate::tracks::channel_name(c).to_uppercase().replacen(' ', " \u{B7} ", 1),
+        Some(c) => crate::tracks::channel_name(c).to_uppercase(),
         None => {
             let cap: u32 = cap.into();
             let cap = if cap == 0 { "\u{221E}".to_string() } else { cap.to_string() };
@@ -1100,11 +1099,11 @@ pub fn strip_line(console: Option<usize>, voices: u16, cap: impl Into<u32>) -> S
 /// The budget bar's status at the right (no lock wording: VISION "No locks").
 pub fn budget_status(chip: crate::state::Target, over: bool) -> &'static str {
     if chip == crate::state::Target::None {
-        "Studio tracks only: no channel budget"
+        "Just music: no voice limits"
     } else if over {
-        "Over budget: some tracks have no channel"
+        "More parts than voices: some play in Studio only"
     } else {
-        "All tracks within the target's channels"
+        "Every part has a voice"
     }
 }
 
@@ -1151,7 +1150,7 @@ thread_local! {
 /// The status's short form, for a narrow mixer.
 pub fn budget_status_short(chip: crate::state::Target, over: bool) -> &'static str {
     if chip == crate::state::Target::None {
-        "Studio only"
+        "No limits"
     } else if over {
         "Over budget"
     } else {
@@ -1185,7 +1184,7 @@ impl View for BudgetBar {
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, _| {
             if let WindowEvent::MouseMove(..) = we {
-                cx.emit(AppEvent::HoverHelp("The channel budget: how many of the hardware target's channels the tracks use · the target is in File > Project Settings".into()));
+                cx.emit(AppEvent::HoverHelp("The voices: how many of the console's voices the parts use · the console is in File > Project Settings".into()));
             }
         });
     }
@@ -1201,9 +1200,8 @@ impl View for BudgetBar {
         let f = gfx::font(Face::SemiBold, 11.0 * s);
         let base = budget_base(r, s);
         let mut x = r.left + 16.0 * s;
-        let title = chip.label().to_uppercase();
-        let title = if chip == crate::state::Target::None { "NO HARDWARE PROFILE".to_string() } else { title.replace("NES (2A03)", "NES \u{B7} 2A03") };
-        x += gfx::draw_text_tracked(canvas, &title, x.round(), base, &f, 0.1 * 11.0 * s, INK_LO) + 16.0 * s - 0.1 * 11.0 * s;
+        let title = if chip == crate::state::Target::None { "JUST MUSIC" } else { crate::side::console_word(chip) };
+        x += gfx::draw_text_tracked(canvas, title, x.round(), base, &f, 0.1 * 11.0 * s, INK_LO) + 16.0 * s - 0.1 * 11.0 * s;
         let budget = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
         let parts = budget.parts(false);
         let over = budget.over();
@@ -1489,9 +1487,10 @@ mod tests {
     fn console_strips_show_their_channel_studio_strips_voices() {
         let mut a = Arrangement::empty();
         let line = |a: &Arrangement, i: usize, t: Target| strip_line(a.console(&a.lanes[i], t), 2, a.lanes[i].voices);
-        assert_eq!(line(&a, 0, Target::FamicomVrc6), "2A03 \u{B7} PULSE 1");
-        assert_eq!(line(&a, 2, Target::FamicomVrc6), "2A03 \u{B7} TRIANGLE");
-        assert_eq!(line(&a, 7, Target::FamicomVrc6), "VRC6 \u{B7} SAW");
+        assert_eq!(line(&a, 0, Target::FamicomVrc6), "PULSE 1");
+        assert_eq!(line(&a, 2, Target::FamicomVrc6), "TRIANGLE");
+        assert_eq!(line(&a, 5, Target::FamicomVrc6), "EXTRA PULSE 1");
+        assert_eq!(line(&a, 7, Target::FamicomVrc6), "SAW");
         for i in 0..8 {
             assert!(!line(&a, i, Target::FamicomVrc6).contains("VOICES"), "track {i}");
         }
@@ -1507,7 +1506,7 @@ mod tests {
     /// T58b: the budget bar's status has no lock wording.
     #[test]
     fn budget_status_has_no_lock_wording() {
-        assert_eq!(budget_status(Target::FamicomVrc6, false), "All tracks within the target's channels");
+        assert_eq!(budget_status(Target::FamicomVrc6, false), "Every part has a voice");
         for t in [Target::None, Target::Nes2A03, Target::FamicomVrc6] {
             for over in [false, true] {
                 assert!(!budget_status(t, over).to_lowercase().contains("lock"), "{t:?} {over}");

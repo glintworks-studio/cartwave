@@ -93,6 +93,8 @@ mod reopen_tests;
 mod session_tests;
 #[cfg(test)]
 mod keys_tests;
+#[cfg(test)]
+mod plain_words_tests;
 pub mod theme;
 pub mod views;
 
@@ -2061,7 +2063,7 @@ impl AppState {
         }
         if self.s.transport.with_untracked(|t| t.playing) {
             // B2: no preview voice yet; say why nothing plays.
-            return self.set_status("Presets play on click while the song is stopped: the channels are busy playing it. Stop (Space) to hear this one.".into());
+            return self.set_status("Presets play on click while the song is stopped: the voices are busy playing it. Stop (Space) to hear this one.".into());
         }
         let Some(pr) = self.preset(p) else { return };
         // Auditions play on the console channel of the selected track when
@@ -2245,14 +2247,14 @@ impl AppState {
             // §5.5: a layout (an authentic band) for another chip setup asks:
             // put the project under its profile, or load it on studio tracks.
             let text = format!(
-                "The layout \"{}\" is made for {}. This project's hardware target is {}.\n\nFit to hardware switches the target to {} and puts the tracks on its channels. Or load it on studio tracks: the presets, no channels.",
+                "The band \"{}\" is made for the {}. This project's console is the {}.\n\nSwitch the console to the {} and put the parts on its voices. Or load it as Studio only parts: the sounds, no voices.",
                 l.name,
                 want.label(),
                 cur.label(),
                 want.label()
             );
             let fit = format!("Switch to {}", want.label());
-            let q = warn::Ask { title: "A layout for another chip setup", text: &text, unlock: Some("Load on studio tracks"), fit: Some(&fit), default: None };
+            let q = warn::Ask { title: "A band for another console", text: &text, unlock: Some("Load as Studio only parts"), fit: Some(&fit), default: None };
             match self.warn(warn::WarnKind::Expansion, &q) {
                 warn::Choice::Fit => self.set_target(want),
                 warn::Choice::Studio => studio = true,
@@ -2271,7 +2273,7 @@ impl AppState {
                 }
             }
             self.commit();
-            self.set_status(format!("Layout: {} (on studio tracks)", l.name));
+            self.set_status(format!("Band: {} (Studio only parts)", l.name));
             return;
         }
         // A layout is an authentic band (Batch 4a §5.4, VISION.md): each of the
@@ -2909,21 +2911,23 @@ impl AppState {
             if dropouts && running {
                 problems.push(format!("Audio dropouts: {} buffer underruns so far. A larger buffer (Settings > Audio) helps.", self.underruns_seen.0));
             }
-            // Batch 4a §5.5: a project over its hardware profile's budget
-            // (an old file can arrive that way) is a persistent problem.
-            let chip = self.s.target.get_untracked();
-            let b = self.s.arrangement.with_untracked(|a| tracks::budget(a, chip));
-            if b.over() {
-                let mut m = format!("Over the {} channel budget: {}.", chip.label(), b.text(false));
-                if b.stray > 0 {
-                    m += &format!(" {} track(s) are on channels the target doesn't have and play as studio tracks (their badges show a mark).", b.stray);
+            // What sounds different on the NES is a warning on the NES side
+            // only: the Studio side plays everything and warns of nothing
+            // (Studio | NES spec §2; SN10).
+            if self.s.side.get_untracked() != crate::parts::Side::Studio {
+                // Batch 4a §5.5: a project over its console's voices (an old
+                // file can arrive that way) is a persistent problem. A part on
+                // a voice the console lacks is silent on the NES side since
+                // SN4 job 3 (NW2).
+                let chip = self.s.target.get_untracked();
+                let b = self.s.arrangement.with_untracked(|a| tracks::budget(a, chip));
+                if b.over() {
+                    problems.push(budget_line(chip, &b));
                 }
-                problems.push(m);
+                // T45: the checker's marks (phase A spec §3), in words, no
+                // rule IDs (those are in the report's Details…).
+                problems.extend(checker_lines(&self.s.checked.get_untracked().report));
             }
-            // T45: the checker's report (phase A spec §3). Its marks are
-            // warnings (the export won't play these the same way); the
-            // report lists them with their rule, then the hardware facts.
-            problems.extend(checker_lines(&self.s.checked.get_untracked().report));
             self.s.problems.set_if_changed(problems);
             let _ = &self.device_notice;
             // The stats change on every refresh and only the F3 overlay shows
@@ -4281,7 +4285,7 @@ impl AppState {
     fn import_sample(&mut self, path: &std::path::Path) {
         let (slot, free) = self.s.arrangement.with_untracked(|a| (dpcm::free_slot(&a.samples), dpcm::free_bytes(&a.samples)));
         let Some(slot) = slot else {
-            return self.set_status("All four DPCM sample slots are used: remove one first.".into());
+            return self.set_status("All four sample slots are used: remove one first.".into());
         };
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
@@ -4292,7 +4296,7 @@ impl AppState {
         match result {
             Ok((sample, truncated)) => {
                 let msg = format!(
-                    "{name} → DPCM slot {}: {:.2} s at {:.1} kHz{}. Play it on the DPCM row \"{name}\".",
+                    "{name} → sample slot {}: {:.2} s at {:.1} kHz{}. Play it on the Samples row \"{name}\".",
                     slot + 1,
                     sample.seconds(),
                     sample.hz() / 1000.0,
@@ -6507,10 +6511,21 @@ pub fn checker_lines(r: &checker::Report) -> Vec<String> {
     if marks.is_empty() {
         return Vec::new();
     }
-    let mut out = vec![format!("The checker: {} mark(s): the hardware export won't play these as you hear them.", marks.len())];
-    out.extend(marks.iter().map(|f| format!("{} · {}", f.rule.id(), f.message)));
-    out.extend(r.infos().map(|f| format!("{} · Info · {}", f.rule.id(), f.message)));
+    let n = marks.len();
+    let mut out = vec![format!("{n} {} different on the NES: the fix list shows {} and offers fixes.", if n == 1 { "thing sounds" } else { "things sound" }, if n == 1 { "it" } else { "them" })];
+    out.extend(marks.iter().map(|f| f.message.clone()));
     out
+}
+
+/// The status bar's line for a project over its console's voices (the NES
+/// side only): which kinds are over, and the parts on a voice the console
+/// lacks, silent on the NES and heard on the Studio side (NW2).
+pub fn budget_line(chip: crate::state::Target, b: &tracks::Budget) -> String {
+    let mut m = format!("More parts than the {}'s voices: {}.", chip.label(), b.text(false));
+    if b.stray > 0 {
+        m += &format!(" {} part(s) on a voice the {} doesn't have: silent on the NES, heard on the Studio side.", b.stray, chip.label());
+    }
+    m
 }
 
 /// The worker building a live console (`offline::live_console`'s result).

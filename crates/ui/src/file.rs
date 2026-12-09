@@ -960,7 +960,7 @@ fn mute_silenced(p: &mut Project) {
         if !p.mute.contains(l.id) {
             p.mute.set(l.id, true);
             p.load_report.push(format!(
-                "{}: on {}, which {} doesn't have, so it was silent; it plays as a studio track now, so it opens muted and the song sounds the same (unmute it to hear it).",
+                "{}: on {}, a voice the {} doesn't have, so it was silent. It is still silent on the NES and plays on the Studio side, so it opens muted and the song sounds the same (unmute it to hear it on the Studio side).",
                 l.name,
                 crate::tracks::channel_name(c),
                 p.target.label(),
@@ -1008,7 +1008,7 @@ fn legacy_tracks(p: &mut Project, params: &Params, mute: u8, solo: u8) {
             // Pan isn't heard yet (Batch 4b): only a fader changes the sound.
             if l.vol_db != 0.0 {
                 p.load_report.push(format!(
-                    "{}: on its channel, so it plays at the chip's level now (its fader was at {}, not kept: format 12).",
+                    "{}: on its voice, so it plays at the chip's level now (its fader was at {}, not kept: format 12).",
                     l.name,
                     crate::state::format_db(l.vol_db)
                 ));
@@ -1026,7 +1026,7 @@ fn before_lock_dropped(name: &str, db: f32, pan: i8) -> String {
         p if p < 0 => format!("{}L", -(p as i32)),
         p => format!("{p}R"),
     };
-    format!("{name}: the fader and pan saved from before it was put on its channel ({}, {pan}) were never heard and aren't kept (format 12).", crate::state::format_db(db))
+    format!("{name}: the fader and pan saved from before it was put on its voice ({}, {pan}) were never heard and aren't kept (format 12).", crate::state::format_db(db))
 }
 
 /// Reads and checks the clips (any version) against the tracks.
@@ -1169,7 +1169,7 @@ fn load_samples(samples: &[SampleV2]) -> Result<Vec<Option<crate::dpcm::UserSamp
         });
     }
     if crate::dpcm::used_bytes(&out) > chip::samples::USER_ROM {
-        return Err("The project's DPCM samples don't fit in the sample memory.".into());
+        return Err("The project's samples don't fit in the NES's sample memory.".into());
     }
     if out.iter().all(|s| s.is_none()) {
         out.clear();
@@ -1193,8 +1193,8 @@ fn from_v7(text: &str) -> Result<Project, String> {
         (Some(_), false) => return Err(damaged("`side` is a version 13 field.")),
     };
     let chip = match (v12, &f.profile, &f.target) {
-        (false, Some(k), None) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
-        (true, None, Some(k)) => Target::of_key(k).ok_or_else(|| format!("Unknown hardware target \"{k}\"."))?,
+        (false, Some(k), None) => Target::of_key(k).ok_or_else(|| format!("Unknown console \"{k}\"."))?,
+        (true, None, Some(k)) => Target::of_key(k).ok_or_else(|| format!("Unknown console \"{k}\"."))?,
         (false, _, _) => return Err(damaged("a version 7–11 file has one `profile` and no `target`.")),
         (true, _, _) => return Err(damaged("a version 12 file has one `target` and no `profile`.")),
     };
@@ -1444,7 +1444,7 @@ pub fn migrate_v2(a: &mut Arrangement, params: &mut Params, report: &mut Vec<Str
         let v = exact.unwrap_or_else(|| (0..=15u8).min_by_key(|&v| (saw_rate_for_volume(v) as i32 - r as i32).abs()).unwrap_or(15));
         if exact.is_none() {
             report.push(format!(
-                "VRC6 Saw: the Rate control ({r}) can't be kept exactly next to per-note volumes; notes without a volume now play at rate {}.",
+                "Saw: the Rate control ({r}) can't be kept exactly next to per-note volumes; notes without a volume now play at rate {}.",
                 saw_rate_for_volume(v)
             ));
         }

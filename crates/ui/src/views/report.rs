@@ -27,7 +27,7 @@ pub fn build(cx: &mut Context, s: Signals) {
             super::dialog::begin();
             let panel = VStack::new(cx, |cx| {
                 super::dialog::Keys.build(cx);
-                let head = if marks == 0 { "CHECKER · nothing to fix: the export plays what you hear".to_string() } else { format!("CHECKER · {marks} mark(s): the export won't play these as you hear them") };
+                let head = if marks == 0 { "DETAILS · nothing sounds different: the NES plays what you hear".to_string() } else { format!("DETAILS · {marks} {} different on the NES", if marks == 1 { "thing sounds" } else { "things sound" }) };
                 Label::new(cx, head).class("section-title");
                 ScrollView::new(cx, move |cx| {
                     VStack::new(cx, move |cx| {

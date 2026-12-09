@@ -54,9 +54,9 @@ fn midi_many_tracks_fill_the_channels_and_report_the_rest() {
     let imp = midi::arrange(&midi::parse(&smf(1, 480, &tracks)).unwrap(), true);
     let used: Vec<usize> = (0..8).filter(|&l| !lane_notes(&imp, l).is_empty()).collect();
     assert_eq!(used, [0, 1, 2, 5, 6, 7], "6 melodic channels with VRC6");
-    assert_eq!(imp.report.matches("no free channel").count(), 6, "{}", imp.report);
+    assert_eq!(imp.report.matches("no free voice").count(), 6, "{}", imp.report);
     let base = midi::arrange(&midi::parse(&smf(1, 480, &tracks)).unwrap(), false);
-    assert_eq!(base.report.matches("no free channel").count(), 9, "2A03 only: 3 channels");
+    assert_eq!(base.report.matches("no free voice").count(), 9, "2A03 only: 3 channels");
 }
 
 #[test]

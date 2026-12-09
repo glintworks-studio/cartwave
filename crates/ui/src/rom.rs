@@ -583,7 +583,7 @@ pub fn refusal_message(r: &Refused) -> String {
     match r {
         Refused::TooBig { over, .. } => format!("The ROM holds 32 KB. Engine, song, samples and the player shell are {over} bytes over."),
         Refused::Unsupported(w) => format!("The ROM's engine can't play this yet: {w}."),
-        Refused::Marks(m) => format!("Strict export refused: {} mark(s) remain. Fix them or export with Warn.", m.len()),
+        Refused::Marks(m) => format!("Not exported: {} thing(s) sound different on the NES. Fix them first, or choose Export the NES version in More options.", m.len()),
         Refused::Player(e) => format!("The exported ROM didn't play on our 6502 core: {e}."),
     }
 }

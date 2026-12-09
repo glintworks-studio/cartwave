@@ -476,27 +476,27 @@ fn project_settings(cx: &mut Context, s: Signals) {
     });
     Binding::new(cx, budget, move |cx| {
         let b = budget.get();
-        row(cx, "Channel budget", |cx| {
+        row(cx, "Voices", |cx| {
             if b.rows.is_empty() {
-                Label::new(cx, "None: every track is a studio track.").class("field-label");
+                Label::new(cx, "None: every part plays in Studio.").class("field-label");
             }
             for (t, over) in b.parts(false) {
                 Label::new(cx, t).class("field-label").toggle_class("budget-over", over);
             }
         });
         if b.stray > 0 {
-            note(cx, format!("{} track(s) are on channels this target doesn't have: they play as studio tracks, marked. Pick another channel or Studio from their badges.", b.stray));
+            note(cx, format!("{} part(s) on a voice this console doesn't have: silent on the NES, heard on the Studio side. Pick another voice or Studio only from their badges.", b.stray));
         } else if b.over() {
-            note(cx, "Over budget: more tracks than real channels of a type.");
+            note(cx, "More parts than voices of a kind.");
         } else if !b.rows.is_empty() {
-            note(cx, "Every track on a channel and within budget: the song plays on the real hardware.");
+            note(cx, "Every part on a voice and within the console's voices: the song plays on a real NES.");
         }
     });
     Binding::new(cx, s.filter_state, move |cx| {
         dialog::scope(2 * dialog::ROWS);
         let (mode, auto) = s.filter_state.get();
         row(cx, "Output filter", |cx| {
-            let follows = format!("Follow the target ({})", filter_name(crate::tracks::default_filter(s.target.get_untracked())));
+            let follows = format!("Follow the console ({})", filter_name(crate::tracks::default_filter(s.target.get_untracked())));
             choice(cx, follows, auto, true, || AppEvent::SetFilter(FilterPick(None)));
             for m in FilterMode::ALL {
                 choice(cx, filter_name(m), !auto && m == mode, true, move || AppEvent::SetFilter(FilterPick(Some(m))));

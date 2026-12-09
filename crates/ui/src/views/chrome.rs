@@ -1575,8 +1575,8 @@ impl TrackRow {
             let inst = a.instruments.lane(self.lane).map(|i| i.label()).unwrap_or_default();
             let Some(l) = a.lanes.get(self.lane) else { return String::new() };
             let kind = match l.channel {
-                Some(c) => format!("on the {}", crate::tracks::channel_name(c)),
-                None => format!("studio {}", crate::tracks::kind_name(l.voice)),
+                Some(c) => format!("plays on {}", crate::tracks::channel_name(c)),
+                None => format!("{}, Studio only", crate::tracks::kind_name(l.voice)),
             };
             format!("{} \u{B7} {kind} \u{B7} {inst}", l.name)
         })
@@ -2023,8 +2023,8 @@ pub(crate) fn marks_shown(s: &Signals) -> bool {
     s.side.get_untracked() != crate::parts::Side::Studio
 }
 
-/// What a track's badge shows (phase A spec §2): its channel ("2A03 P1")
-/// or, as a studio track, its voice type ("PULSE"); never a lock. Then
+/// What a part's badge shows (Studio | NES spec §7.1): its voice ("Pulse 1")
+/// or, with no voice, "Studio only"; never a lock. Then
 /// whether the part has a row in the fix list (the NES side: its ⚠ opens
 /// the list; the badge is never ringed, d-2026-12-08-20) and the warning
 /// mark when the checker marks the track (its header, notes, devices or
@@ -2033,7 +2033,7 @@ pub(crate) fn marks_shown(s: &Signals) -> bool {
 pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
     if !marks_shown(s) {
         return s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
-            Some(l) => (l.channel.map_or_else(|| crate::tracks::kind_badge(l.voice), crate::tracks::channel_badge), false, false),
+            Some(l) => (l.channel.map_or(crate::tracks::STUDIO_ONLY_BADGE, crate::tracks::channel_badge), false, false),
             None => ("", false, false),
         });
     }
@@ -2043,7 +2043,7 @@ pub(crate) fn badge_of(s: &Signals, lane: usize) -> (&'static str, bool, bool) {
     s.arrangement.with_untracked(|a| match a.lanes.get(lane) {
         Some(l) => match l.channel {
             Some(c) => (crate::tracks::channel_badge(c), fixes, fixes || marked || !target.has_channel(c)),
-            None => (crate::tracks::kind_badge(l.voice), fixes, fixes || marked),
+            None => (crate::tracks::STUDIO_ONLY_BADGE, fixes, fixes || marked),
         },
         None => ("", false, false),
     })
@@ -2979,7 +2979,7 @@ mod compact_row_tests {
         }
         let t = crate::help_words::track_warning(&["\"Pulse 16\" has no channel.".into(), "two".into()]);
         assert!(t.starts_with('\u{26A0}') && t.contains("\"Pulse 16\" has no channel.") && t.contains("(+1)") && t.contains("status bar"), "{t}");
-        assert!(crate::help_words::track_warning(&[]).contains("console"));
+        assert!(crate::help_words::track_warning(&[]).contains("NES"));
     }
 
     /// BA19 item 8: a compact row's level meter, 4 px after the volume box,

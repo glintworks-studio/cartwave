@@ -17,29 +17,21 @@ use chip::voice::VoiceKind;
 use engine::{ClipInput, SongSnapshot, StudioLane};
 use std::sync::Arc;
 
-/// The type's name ("Pulse", "VRC6 Pulse"…): new tracks are named after it.
+/// The type's name ("Pulse", "Extra pulse"…): new parts are named after it.
 pub fn kind_name(k: VoiceKind) -> &'static str {
     match k {
         VoiceKind::Pulse => "Pulse",
         VoiceKind::Triangle => "Triangle",
         VoiceKind::Noise => "Noise",
-        VoiceKind::Dpcm => "DPCM",
-        VoiceKind::Vrc6Pulse => "VRC6 Pulse",
+        VoiceKind::Dpcm => "Samples",
+        VoiceKind::Vrc6Pulse => "Extra pulse",
         VoiceKind::Saw => "Saw",
     }
 }
 
-/// A studio badge: the voice type in capitals, no lock ("PULSE").
-pub fn kind_badge(k: VoiceKind) -> &'static str {
-    match k {
-        VoiceKind::Pulse => "PULSE",
-        VoiceKind::Triangle => "TRIANGLE",
-        VoiceKind::Noise => "NOISE",
-        VoiceKind::Dpcm => "DPCM",
-        VoiceKind::Vrc6Pulse => "VRC6 PULSE",
-        VoiceKind::Saw => "SAW",
-    }
-}
+/// The badge of a part with no voice (Studio | NES spec §7.1, SN10): it
+/// plays in Studio only, whatever its type.
+pub const STUDIO_ONLY_BADGE: &str = "Studio only";
 
 /// Short names for clip names ("PUL 12").
 pub fn kind_short(k: VoiceKind) -> &'static str {
@@ -62,14 +54,16 @@ pub fn short_for(l: &Lane) -> &'static str {
     }
 }
 
-/// The badge of a track on a channel: the channel ("2A03 P1", "VRC6 SAW"), no lock.
+/// The badge of a part on a voice: the voice's name ("Pulse 1", "Saw"), no
+/// lock and no chip code (Studio | NES spec §7.2, SN10).
 pub fn channel_badge(c: usize) -> &'static str {
-    ["2A03 P1", "2A03 P2", "2A03 TRI", "2A03 NOI", "2A03 DPCM", "VRC6 P1", "VRC6 P2", "VRC6 SAW"][c.min(7)]
+    crate::voices::voice_name(c)
 }
 
-/// A channel's full name ("2A03 Pulse 1"): the channel menu and hover help.
+/// A voice's name ("Pulse 1", "Extra pulse 1"): the Plays on menu and hover
+/// help (spec §7.2).
 pub fn channel_name(c: usize) -> &'static str {
-    ["2A03 Pulse 1", "2A03 Pulse 2", "2A03 Triangle", "2A03 Noise", "2A03 DPCM", "VRC6 Pulse 1", "VRC6 Pulse 2", "VRC6 Saw"][c.min(7)]
+    crate::voices::voice_name(c)
 }
 
 /// The console channels of type `k`.
@@ -136,8 +130,8 @@ impl Budget {
             (VoiceKind::Pulse, false) => "Pulse",
             (VoiceKind::Triangle, false) => "Triangle",
             (VoiceKind::Noise, false) => "Noise",
-            (VoiceKind::Dpcm, false) => "DPCM",
-            (VoiceKind::Vrc6Pulse, false) => "VRC6 Pulse",
+            (VoiceKind::Dpcm, false) => "Samples",
+            (VoiceKind::Vrc6Pulse, false) => "Extra pulse",
             (VoiceKind::Saw, false) => "Saw",
             (VoiceKind::Pulse, true) => "P",
             (VoiceKind::Triangle, true) => "T",
@@ -153,20 +147,17 @@ impl Budget {
         self.rows.iter().map(|r| (format!("{} {}/{}", Self::label(r.kind, compact), r.used, r.avail), r.over())).collect()
     }
 
-    /// The TRACKS cell's form (BA20, the owner: it counts every part or
-    /// says nothing): "P 10/2" when ten pulse tracks sit over two pulse
-    /// channels, studio tracks included; red as the budget's (a type with
-    /// more tracks on channels than it has).
-    pub fn part_counts(&self) -> Vec<(String, bool)> {
-        self.rows.iter().map(|r| (format!("{} {}/{}", Self::label(r.kind, true), r.parts, r.avail), r.over())).collect()
-    }
-
-    /// The TRACKS cell's hover line in full: "Pulse 10/2 (8 studio) · …".
+    /// The PARTS cell's hover line in words (Studio | NES spec §7.2):
+    /// "Pulse: 2 of 2 used (8 more parts in Studio only) · …".
     pub fn part_text(&self) -> String {
         let row = |r: &BudgetRow| {
             let studio = r.parts.saturating_sub(r.used);
-            let extra = if studio > 0 { format!(" ({studio} studio)") } else { String::new() };
-            format!("{} {}/{}{extra}", Self::label(r.kind, false), r.parts, r.avail)
+            let extra = match studio {
+                0 => String::new(),
+                1 => " (1 more part in Studio only)".to_string(),
+                n => format!(" ({n} more parts in Studio only)"),
+            };
+            format!("{}: {} of {} used{extra}", Self::label(r.kind, false), r.used.min(r.avail), r.avail)
         };
         self.rows.iter().map(row).collect::<Vec<_>>().join(" · ")
     }
@@ -706,13 +697,14 @@ mod tests {
     use super::*;
     use crate::theme::tokens::Rgba;
 
-    /// T68 (Run 10 §0.7): the badge names the channel (VISUAL-SPEC §4b), a
-    /// studio track's its type; no badge says "LOCKED" or has a lock.
+    /// T68 (Run 10 §0.7): the badge names the voice in plain words (Studio |
+    /// NES spec §7.2, SN10), a part with no voice says "Studio only"; no
+    /// badge says "LOCKED" or has a lock.
     #[test]
     fn the_badge_names_the_channel_never_a_lock() {
         let chans: Vec<&str> = (0..8).map(channel_badge).collect();
-        assert_eq!(chans, ["2A03 P1", "2A03 P2", "2A03 TRI", "2A03 NOI", "2A03 DPCM", "VRC6 P1", "VRC6 P2", "VRC6 SAW"]);
-        let kinds: Vec<&str> = VoiceKind::ALL.iter().map(|&k| kind_badge(k)).collect();
+        assert_eq!(chans, ["Pulse 1", "Pulse 2", "Triangle", "Noise", "Samples", "Extra pulse 1", "Extra pulse 2", "Saw"]);
+        let kinds: Vec<&str> = vec![STUDIO_ONLY_BADGE];
         for t in chans.iter().chain(&kinds) {
             assert!(!t.to_uppercase().contains("LOCK") && !t.contains('\u{1F512}'), "{t}");
         }
@@ -876,7 +868,7 @@ mod tests {
     fn the_budget_counts_locked_tracks_per_type() {
         let mut a = Arrangement::empty();
         let b = budget(&a, Target::FamicomVrc6);
-        assert_eq!(b.text(false), "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · DPCM 1/1 · VRC6 Pulse 2/2 · Saw 1/1");
+        assert_eq!(b.text(false), "Pulse 2/2 · Triangle 1/1 · Noise 1/1 · Samples 1/1 · Extra pulse 2/2 · Saw 1/1");
         assert_eq!(b.text(true), "P 2/2 · T 1/1 · N 1/1 · D 1/1 · V 2/2 · S 1/1");
         assert!(!b.over());
         // NES: the VRC6 tracks are strays (over).
@@ -890,26 +882,27 @@ mod tests {
         assert!(budget(&a, Target::None).rows.is_empty());
     }
 
-    /// BA20 (the owner, 2026-12-06c-2): the TRACKS cell counts every part,
-    /// studio tracks included: ten pulse parts over two pulse channels
-    /// read "P 10/2", never "P 2/2"; the channel budget itself is unchanged.
+    /// BA20 (the owner, 2026-12-06c-2): the PARTS cell counts every part,
+    /// Studio only parts included: ten pulse parts over two pulse voices
+    /// say 8 more parts in Studio only, never "2 of 2" alone; the budget
+    /// itself is unchanged. Since SN10 the counts are its hover line, in words.
     #[test]
     fn the_tracks_cell_counts_every_part() {
         let mut a = Arrangement::empty();
-        assert_eq!(budget(&a, Target::Nes2A03).part_counts().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["P 2/2", "T 1/1", "N 1/1", "D 1/1"]);
+        assert_eq!(budget(&a, Target::Nes2A03).part_text(), "Pulse: 2 of 2 used · Triangle: 1 of 1 used · Noise: 1 of 1 used · Samples: 1 of 1 used");
         for _ in 0..8 {
             a.insert_track(0, VoiceKind::Pulse, Rgba::hex(0x123456));
         }
         let pulses = a.lanes.iter().filter(|l| l.voice == VoiceKind::Pulse).count();
         assert_eq!(pulses, 10);
         let b = budget(&a, Target::Nes2A03);
-        assert_eq!(b.part_counts()[0], ("P 10/2".to_string(), false), "every part; not over: studio tracks are never limited");
+        assert!(b.part_text().starts_with("Pulse: 2 of 2 used (8 more parts in Studio only) · Triangle: 1 of 1 used · "), "{}", b.part_text());
+        assert!(!b.rows[0].over(), "every part; not over: Studio only parts are never limited");
         assert_eq!(b.rows[0].used, 2, "the channel budget still counts the channels");
         assert_eq!(b.text(true).split(" · ").next(), Some("P 2/2"));
-        assert!(b.part_text().starts_with("Pulse 10/2 (8 studio) · Triangle 1/1 · "), "{}", b.part_text());
         let v = budget(&a, Target::FamicomVrc6);
-        assert_eq!(v.part_counts().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["P 10/2", "T 1/1", "N 1/1", "D 1/1", "V 2/2", "S 1/1"]);
-        assert!(budget(&a, Target::None).part_counts().is_empty(), "no target: says nothing");
+        assert_eq!(v.part_text(), "Pulse: 2 of 2 used (8 more parts in Studio only) · Triangle: 1 of 1 used · Noise: 1 of 1 used · Samples: 1 of 1 used · Extra pulse: 2 of 2 used · Saw: 1 of 1 used");
+        assert!(budget(&a, Target::None).part_text().is_empty(), "no target: says nothing");
     }
 
     #[test]

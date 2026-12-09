@@ -45,9 +45,9 @@ impl Target {
 
     pub fn label(self) -> &'static str {
         match self {
-            Target::None => "None (studio only)",
-            Target::Nes2A03 => "NES (2A03)",
-            Target::FamicomVrc6 => "Famicom + VRC6",
+            Target::None => "Just music",
+            Target::Nes2A03 => "NES",
+            Target::FamicomVrc6 => "NES with an extra sound chip",
         }
     }
 

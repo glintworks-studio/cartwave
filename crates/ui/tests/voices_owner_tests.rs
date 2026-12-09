@@ -212,7 +212,7 @@ fn an_old_settings_file_with_the_midi_import_answer_loads() {
     assert_eq!(s.silenced.len(), 4, "kept in the file, unused");
     // Settings > Warnings lists only the question that still asks.
     let rows: Vec<String> = warn::rows(&s.silenced).map(|e| warn::describe(e)).collect();
-    assert_eq!(rows, ["A studio preset chosen for a channel track: always Make studio track"]);
+    assert_eq!(rows, ["A Studio sound chosen for a part with a voice: always Make it Studio only"]);
     assert!(WarnKind::ALL.iter().all(|k| k.id() != "midi-import"));
     for k in WarnKind::ALL {
         if k != WarnKind::StudioPreset {

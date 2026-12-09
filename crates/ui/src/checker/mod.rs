@@ -553,14 +553,14 @@ fn channels(song: &Song, out: &mut Vec<Finding>) -> Vec<bool> {
                 out.push(Finding::mark(
                     Rule::C02,
                     Place::Track(i),
-                    format!("\"{}\" has no channel: {} is already taken by another track, so it isn't in the hardware export.", t.name, channel_name(c)),
+                    format!("\"{}\" has no voice: {} is already taken by another part, so the NES leaves it out.", t.name, channel_name(c)),
                 ));
             }
             _ if available == 0 => {
                 out.push(Finding::mark(
                     Rule::C01,
                     Place::Track(i),
-                    format!("\"{}\" is a {} track, and the {} has no {} channel: it isn't in the hardware export.", t.name, voice_name(t.voice), target_name(target), voice_name(t.voice)),
+                    format!("\"{}\" is a {} part, and the {} has no {} voice: the NES leaves it out.", t.name, voice_name(t.voice), target_name(target), voice_name(t.voice)),
                 ));
             }
             Some(c) => {
@@ -569,7 +569,7 @@ fn channels(song: &Song, out: &mut Vec<Finding>) -> Vec<bool> {
                 out.push(Finding::mark(
                     Rule::C01,
                     Place::Track(i),
-                    format!("\"{}\" ({}) can't play on channel {}: the {} plays a {} track on {}.", t.name, voice_name(t.voice), c, target_name(target), voice_name(t.voice), channel_list(target, t.voice)),
+                    format!("\"{}\" ({}) can't play on voice {}: the {} plays a {} part on {}.", t.name, voice_name(t.voice), c, target_name(target), voice_name(t.voice), channel_list(target, t.voice)),
                 ));
             }
             None => {}
@@ -588,13 +588,13 @@ fn channels(song: &Song, out: &mut Vec<Finding>) -> Vec<bool> {
             out.push(Finding::mark(
                 Rule::C02,
                 Place::Track(i),
-                format!("\"{}\" has no channel: {} {} tracks for the {}'s {} {} channel{}. It isn't in the hardware export.", t.name, wanted, voice_name(t.voice), target_name(target), have, voice_name(t.voice), if have == 1 { "" } else { "s" }),
+                format!("\"{}\" has no voice: {} {} parts for the {}'s {} {} voice{}. The NES leaves it out.", t.name, wanted, voice_name(t.voice), target_name(target), have, voice_name(t.voice), if have == 1 { "" } else { "s" }),
             ));
         } else {
             out.push(Finding::mark(
                 Rule::C03,
                 Place::Track(i),
-                format!("\"{}\" is a studio track: heard in the editor, not in the hardware export.", t.name),
+                format!("\"{}\" plays in Studio only: you hear it on the Studio side; the NES leaves it out.", t.name),
             ));
         }
     }
@@ -658,13 +658,13 @@ fn one_note_at_a_time(i: usize, t: &Track, out: &mut Vec<Finding>) {
     }
     if let Some(d) = chord_at {
         out.push(
-            Finding::studio(Rule::N01, Place::Device { track: i, device: d }, format!("\"{}\": the Chord makes chords, and a channel plays one note at a time.", t.name))
+            Finding::studio(Rule::N01, Place::Device { track: i, device: d }, format!("\"{}\": the Chord makes chords, and the NES plays one note at a time on a part.", t.name))
                 .with_fit(Fit::LastNoteWins),
         );
     }
     for n in overlapping {
         out.push(
-            Finding::studio(Rule::N01, Place::Note { track: i, note: n }, format!("\"{}\": this note overlaps another, and a channel plays one note at a time.", t.name))
+            Finding::studio(Rule::N01, Place::Note { track: i, note: n }, format!("\"{}\": this note overlaps another, and the NES plays one note at a time on a part.", t.name))
                 .with_fit(Fit::LastNoteWins),
         );
     }
@@ -697,7 +697,7 @@ fn ranges(i: usize, t: &Track, out: &mut Vec<Finding>) {
                 let f = Finding::mark(
                     rule,
                     Place::Note { track: i, note: n },
-                    format!("\"{}\": {} is outside the {} channel's range ({} to {}).", t.name, note_name(note.pitch), voice_name(t.voice), note_name(lowest_note(osc)), note_name(highest_note(osc))),
+                    format!("\"{}\": {} is outside the {} voice's range ({} to {}).", t.name, note_name(note.pitch), voice_name(t.voice), note_name(lowest_note(osc)), note_name(highest_note(osc))),
                 );
                 out.push(match fit {
                     Some(fit) => f.with_fit(fit),
@@ -775,26 +775,26 @@ fn controls(i: usize, t: &Track, out: &mut Vec<Finding>) {
     }
     // K-06: studio-only controls (each one heard).
     if t.unison > 1 {
-        out.push(Finding::studio(Rule::K06, Place::Track(i), format!("\"{}\": Unison ({} voices) is a studio control; the channel plays one voice.", t.name, t.unison)));
+        out.push(Finding::studio(Rule::K06, Place::Track(i), format!("\"{}\": Unison ({} voices) is for Studio only; the NES plays one voice.", t.name, t.unison)));
     }
     if t.unison > 1 && t.detune > 0 {
-        out.push(Finding::studio(Rule::K06, Place::Track(i), format!("\"{}\": Detune ({} cents) is a studio control; the channel plays the period table's pitch.", t.name, t.detune)));
+        out.push(Finding::studio(Rule::K06, Place::Track(i), format!("\"{}\": Detune ({} cents) is for Studio only; the NES plays the note's own pitch.", t.name, t.detune)));
     }
     if t.drift > 0 {
-        out.push(Finding::studio(Rule::K06, Place::Track(i), format!("\"{}\": Drift ({} cents) is a studio control; the channel plays the period table's pitch.", t.name, t.drift)));
+        out.push(Finding::studio(Rule::K06, Place::Track(i), format!("\"{}\": Drift ({} cents) is for Studio only; the NES plays the note's own pitch.", t.name, t.drift)));
     }
     // K-07: audio effects (the real chip has none).
     for (d, fx) in t.audio_effects.iter().enumerate() {
-        out.push(Finding::studio(Rule::K07, Place::Device { track: i, device: d }, format!("\"{}\": {} is an audio effect; the console has none.", t.name, fx.name())));
+        out.push(Finding::studio(Rule::K07, Place::Device { track: i, device: d }, format!("\"{}\": {} is an audio effect; the NES has none.", t.name, fx.name())));
     }
     // K-08: fader not at 0 dB (Mark), pan not centred (Mark (S)), or automated.
     let fader_moves = t.automation.contains(&Automated::Fader);
     if t.fader_db != 0.0 || fader_moves {
         let what = if fader_moves { "is automated".to_string() } else { format!("is at {:+.1} dB", t.fader_db) };
-        out.push(Finding::mark(Rule::K08, Place::Strip(i), format!("\"{}\": the fader {what}; the hardware export plays the channel at full level (0 dB).", t.name)));
+        out.push(Finding::mark(Rule::K08, Place::Strip(i), format!("\"{}\": the fader {what}; the NES plays the voice at its own level (0 dB).", t.name)));
     }
     if t.pan != 0 || t.automation.contains(&Automated::Pan) {
-        out.push(Finding::studio(Rule::K08, Place::Strip(i), format!("\"{}\": pan isn't centered; the console is mono.", t.name)));
+        out.push(Finding::studio(Rule::K08, Place::Strip(i), format!("\"{}\": pan isn't centered; the NES plays in the middle.", t.name)));
     }
     // K-09: control automation is quantised and lands on the frame tick.
     if t.automation.contains(&Automated::Control) {
@@ -819,7 +819,7 @@ fn project_infos(song: &Song, console: &[bool], out: &mut Vec<Finding>) {
     }
     out.push(Finding::info(Rule::T01, Place::Project, "Timing: NTSC, CPU 1.789773 MHz, a frame every 29,780.5 cycles (60.0988 Hz).".into()));
     if console.iter().any(|&c| c) {
-        out.push(Finding::info(Rule::T02, Place::Project, "Notes and parameter changes on console tracks land on frame ticks.".into()));
+        out.push(Finding::info(Rule::T02, Place::Project, "Notes and control changes on parts with a voice land on frame ticks.".into()));
     }
 }
 
@@ -843,7 +843,7 @@ fn samples(song: &Song, out: &mut Vec<Finding>) {
 fn main(song: &Song, out: &mut Vec<Finding>) {
     let m = &song.main;
     if m.gain_db != 0.0 || m.devices > 0 || m.output_filter {
-        out.push(Finding::info(Rule::K10, Place::Main, "Main (its gain and devices) and the output filter come after the chip mix; the hardware export bypasses them.".into()));
+        out.push(Finding::info(Rule::K10, Place::Main, "Main (its gain and devices) and the output filter come after the chip mix; the NES file leaves them out.".into()));
     }
 }
 
@@ -891,17 +891,17 @@ fn voice_name(v: VoiceKind) -> &'static str {
         VoiceKind::Pulse => "Pulse",
         VoiceKind::Triangle => "Triangle",
         VoiceKind::Noise => "Noise",
-        VoiceKind::Dpcm => "DPCM",
-        VoiceKind::Vrc6Pulse => "VRC6 Pulse",
+        VoiceKind::Dpcm => "Samples",
+        VoiceKind::Vrc6Pulse => "Extra pulse",
         VoiceKind::Saw => "Saw",
     }
 }
 
 fn target_name(t: Target) -> &'static str {
     match t {
-        Target::None => "studio project",
-        Target::Nes2A03 => "NES (2A03)",
-        Target::FamicomVrc6 => "Famicom + VRC6",
+        Target::None => "just-music project",
+        Target::Nes2A03 => "NES",
+        Target::FamicomVrc6 => "NES with an extra sound chip",
     }
 }
 
@@ -911,11 +911,11 @@ fn channel_name(c: usize) -> &'static str {
         LANE_P2 => "Pulse 2",
         LANE_TRI => "Triangle",
         LANE_NOISE => "Noise",
-        LANE_DMC => "DPCM",
-        LANE_V1 => "VRC6 Pulse 1",
-        LANE_V2 => "VRC6 Pulse 2",
+        LANE_DMC => "Samples",
+        LANE_V1 => "Extra pulse 1",
+        LANE_V2 => "Extra pulse 2",
         LANE_SAW => "Saw",
-        _ => "an unknown channel",
+        _ => "an unknown voice",
     }
 }
 

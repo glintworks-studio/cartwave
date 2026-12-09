@@ -81,10 +81,11 @@ pub fn pan_now(track: &str, pan: i8) -> String {
     }
 }
 
-/// A console track's fader: it works while you edit; the hardware export
-/// plays the channel at 0 dB (phase A spec §2, §9 answer 2; the checker's K-08).
+/// A part on a voice: its fader works while you edit; the NES plays the
+/// voice at its own level (phase A spec §2, §9 answer 2; K-08), and the NES
+/// side says so (Studio | NES spec §7.1).
 pub fn channel_volume(c: usize) -> String {
-    format!("Volume in dB (decibels), lower is quieter \u{B7} drag, scroll or double-click to type \u{B7} the hardware export plays the {} at 0 dB; the checker flags other levels", tracks::channel_name(c))
+    format!("Volume in dB (decibels), lower is quieter \u{B7} drag, scroll or double-click to type \u{B7} the NES plays {} at its own level (0 dB)", tracks::channel_name(c))
 }
 
 // The piano roll's header (PR-65).
@@ -113,11 +114,11 @@ pub const MAIN_PEAK: &str = "PEAK: the loudest the whole mix has been since the 
 /// The compact row's level meter (BA20, AR-95).
 pub const COMPACT_METER: &str = "Level: how loud this track plays now, after its volume (the box beside it); the full-height row adds the too-loud light";
 
-/// The checker's warning mark on a track (after its name, and the badge's
-/// line, AR-90): what it found, in its words, and where the rest is.
+/// The warning mark on a part (after its name, and the badge's line, AR-90;
+/// the NES side only): what sounds different, in words, and where the rest is.
 pub fn track_warning(messages: &[String]) -> String {
     let more = messages.len().saturating_sub(1);
-    let first = messages.first().map_or("this track won't play on the console as it is.", |m| m.as_str());
+    let first = messages.first().map_or("this part sounds different on the NES.", |m| m.as_str());
     let rest = if more > 0 { format!(" (+{more})") } else { String::new() };
     format!("\u{26A0} {first}{rest} \u{B7} the status bar's \u{26A0} lists all")
 }
@@ -129,36 +130,33 @@ fn voice_words(k: VoiceKind) -> &'static str {
         VoiceKind::Triangle => "a soft, round tone, often the bass",
         VoiceKind::Noise => "hiss, for drums and effects",
         VoiceKind::Dpcm => "short recorded samples, often drums",
-        VoiceKind::Vrc6Pulse => "a square wave from the VRC6 chip",
+        VoiceKind::Vrc6Pulse => "a square wave from the extra sound chip",
         VoiceKind::Saw => "a bright, brassy wave",
     }
 }
 
-/// The chip of a console channel, in plain words.
+/// Where a voice comes from, in plain words.
 fn chip_words(c: usize) -> &'static str {
     if c < 5 {
-        "the 2A03, the NES's sound chip"
+        "one of the NES's own voices"
     } else {
-        "the VRC6, an extra sound chip on some Famicom cartridges"
+        "a voice of the extra sound chip"
     }
 }
 
-/// The track badge: "2A03 P1" (on a console channel) or "PULSE" (Studio).
+/// The part's badge: "Pulse 1" (on a voice) or "Studio only" (Studio | NES
+/// spec §7.1, SN10).
 pub fn badge(channel: Option<usize>, voice: VoiceKind) -> String {
     match channel {
-        Some(c) => {
-            let name = tracks::channel_name(c);
-            let chan = name.split_once(' ').map_or(name, |(_, rest)| rest);
-            format!("{}: this track plays on {chan} of {} · click to pick another channel, or Studio", tracks::channel_badge(c), chip_words(c))
-        }
-        None => format!("{}: {} · a Studio track, on no console channel · click to put it on one", tracks::kind_badge(voice), voice_words(voice)),
+        Some(c) => format!("{}: the voice this part plays on, {} · click to pick another voice, or Studio only", tracks::channel_badge(c), chip_words(c)),
+        None => format!("{}: a {} part ({}) with no NES voice: you hear it on the Studio side · click to give it a voice", tracks::STUDIO_ONLY_BADGE, tracks::kind_name(voice), voice_words(voice)),
     }
 }
 
-/// The TRACKS cell (BA20): `text` counts every part of each type over the
-/// console's channels ("Pulse 10/2 (8 studio) · Triangle 1/1 · …").
+/// The PARTS cell (BA20, SN10): `text` says how many of each kind of voice
+/// the parts use ("Pulse: 2 of 2 used (8 more parts in Studio only) · …").
 pub fn part_budget(chip: &str, text: &str, over: bool) -> String {
-    format!("Tracks by type, of the {chip}'s channels: {text}{}", if over { " · more on channels than it has" } else { "" })
+    format!("Parts \u{B7} the {chip}'s voices: {text}{}", if over { " \u{B7} more parts than voices" } else { "" })
 }
 
 /// A clip under the pointer in the arrangement (FX1, CL-07): its whole name
@@ -274,11 +272,13 @@ mod tests {
 
     #[test]
     fn the_badge_names_the_chip_and_the_channel() {
+        // SN10: the voice in plain words, and where it comes from.
         let b = badge(Some(0), VoiceKind::Pulse);
-        assert!(b.starts_with("2A03 P1:") && b.contains("Pulse 1") && b.contains("NES"), "{b}");
+        assert!(b.starts_with("Pulse 1:") && b.contains("the NES's own voices"), "{b}");
         let b = badge(Some(7), VoiceKind::Saw);
-        assert!(b.starts_with("VRC6 SAW:") && b.contains("Saw of the VRC6"), "{b}");
-        assert!(badge(None, VoiceKind::Noise).starts_with("NOISE: hiss"));
+        assert!(b.starts_with("Saw:") && b.contains("the extra sound chip"), "{b}");
+        let b = badge(None, VoiceKind::Noise);
+        assert!(b.starts_with("Studio only: a Noise part (hiss"), "{b}");
     }
 
     /// One line that fits the status bar of the narrowest window, beside

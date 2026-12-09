@@ -1827,7 +1827,7 @@ impl View for HeaderColumn {
     }
 }
 
-/// The cell beside the ruler: "TRACKS" (Inter 600 11, tracking .08em,
+/// The cell beside the ruler: "PARTS" (Inter 600 11, tracking .08em,
 /// #808080, 16 px in) on the ruler's #0F0F0F, over its one #1E1E1E hairline.
 pub struct TracksCell {
     s: Signals,
@@ -1846,6 +1846,9 @@ fn band_cell(canvas: &Canvas, r: vg::Rect, s: f32, _l: &super::header_layout::He
 /// starts after its 1 px divider.
 const CELL_LABEL_X: f32 = 16.0;
 
+/// The cell's label (Studio | NES spec §7.1: today's TRACKS).
+pub const PARTS_CELL: &str = "PARTS";
+
 impl View for TracksCell {
     fn element(&self) -> Option<&'static str> {
         Some("tracks-cell")
@@ -1858,30 +1861,10 @@ impl View for TracksCell {
         let f = gfx::font(Face::SemiBold, 11.0 * s);
         let base = super::ruler::label_base(r.top, r.height(), s);
         let off = self.s.header.get_untracked().row_off();
-        gfx::draw_text_tracked(canvas, "TRACKS", (r.left + (CELL_LABEL_X - off) * s).round(), base, &f, 0.08 * 11.0 * s, TEXT_LO);
-        // The channel budget, compact (Batch 4a §5.4), right-aligned 16 px in
-        // like "24 BARS"; a type over budget in the record red (not lime).
-        let chip = self.s.target.get_untracked();
-        let b = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
-        // BA20: every part of each type, studio tracks included ("P 10/2").
-        let parts = b.part_counts();
-        if !parts.is_empty() {
-            let f2 = gfx::font(Face::SemiBold, 10.0 * s);
-            let tr = 0.1 * 10.0 * s;
-            let sep = " · ";
-            let total: f32 = parts.iter().map(|p| gfx::tracked_width(&p.0, &f2, tr)).sum::<f32>() + gfx::tracked_width(sep, &f2, tr) * (parts.len() - 1) as f32;
-            let lay = self.s.header.get_untracked();
-            let right = r.left + (lay.row_w() - CELL_LABEL_X - off) * s;
-            let mut x = (right - total).round();
-            for (i, (t, over)) in parts.iter().enumerate() {
-                if i > 0 {
-                    gfx::draw_text_tracked(canvas, sep, x, base, &f2, tr, TEXT_LO);
-                    x += gfx::tracked_width(sep, &f2, tr);
-                }
-                gfx::draw_text_tracked(canvas, t, x, base, &f2, tr, if *over { BUDGET_OVER } else { TEXT_LO });
-                x += gfx::tracked_width(t, &f2, tr);
-            }
-        }
+        gfx::draw_text_tracked(canvas, PARTS_CELL, (r.left + (CELL_LABEL_X - off) * s).round(), base, &f, 0.08 * 11.0 * s, TEXT_LO);
+        // SN10 (Studio | NES spec §7.2): the voice counts moved to the
+        // cell's hover help, in words; what's over shows on the NES side's
+        // banner, never in red here.
     }
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
@@ -1890,7 +1873,7 @@ impl View for TracksCell {
                 let chip = self.s.target.get_untracked();
                 let b = self.s.arrangement.with_untracked(|a| crate::tracks::budget(a, chip));
                 let help = if b.rows.is_empty() {
-                    "Tracks · no hardware target: every track is a studio track (File > Project Settings…)".to_string()
+                    "Parts · just music: every part plays in Studio, with no limits".to_string()
                 } else {
                     crate::help_words::part_budget(chip.label(), &b.part_text(), b.over())
                 };

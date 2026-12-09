@@ -161,7 +161,7 @@ pub fn convert(name: &str, pcm: &[f32], sr: u32, free: usize) -> Result<(UserSam
     }
     let limit = free.min(MAX_SAMPLE_BYTES);
     if limit < 17 {
-        return Err("The DPCM sample memory is full: remove a sample first.".into());
+        return Err("The NES's sample memory is full: remove a sample first.".into());
     }
     let secs = pcm.len() as f64 / sr as f64;
     // Highest rate whose encoding fits; else the lowest rate, truncated.

@@ -63,12 +63,12 @@ impl WarnKind {
     /// The Settings > Warnings row.
     pub fn label(self) -> &'static str {
         match self {
-            WarnKind::Chord => "A chord or overlapping notes on a channel track",
-            WarnKind::Range => "A note outside a channel's range",
-            WarnKind::Expansion => "A layout for another expansion chip",
-            WarnKind::Dpcm => "DPCM notes with no sample on a channel track",
-            WarnKind::StudioPreset => "A studio preset chosen for a channel track",
-            WarnKind::Budget => "An authentic preset with no free channel",
+            WarnKind::Chord => "A chord or overlapping notes on a part with a voice",
+            WarnKind::Range => "A note outside a voice's range",
+            WarnKind::Expansion => "A band for another console",
+            WarnKind::Dpcm => "Sample notes with no sample on a part with a voice",
+            WarnKind::StudioPreset => "A Studio sound chosen for a part with a voice",
+            WarnKind::Budget => "A sound from NES sounds with no free voice",
         }
     }
 
@@ -112,14 +112,14 @@ pub fn rows(silenced: &[String]) -> impl Iterator<Item = &String> {
     })
 }
 
-/// Settings > Warnings: a stored entry as text ("… (always Fit to hardware)").
+/// Settings > Warnings: a stored entry as text ("…: always Switch the console").
 pub fn describe(entry: &str) -> String {
     let (id, c) = entry.split_once('=').unwrap_or((entry, ""));
     let label = WarnKind::ALL.iter().find(|k| k.id() == id).map_or(id, |k| k.label());
     match c {
-        "unlock" if id == WarnKind::Budget.id() => format!("{label}: always Load as studio track"),
-        "unlock" => format!("{label}: always Make studio track"),
-        "fit" => format!("{label}: always Fit to hardware"),
+        "unlock" if id == WarnKind::Budget.id() => format!("{label}: always {}", crate::preset_ui::LOAD_STUDIO_ONLY),
+        "unlock" => format!("{label}: always {}", crate::preset_ui::MAKE_STUDIO_ONLY),
+        "fit" => format!("{label}: always Switch the console"),
         _ => label.to_string(),
     }
 }
@@ -243,7 +243,7 @@ mod tests {
         let s = vec![silenced_entry(WarnKind::Chord, Choice::Fit), "old-id".to_string()];
         assert_eq!(remembered(&s, WarnKind::Chord), Some(Choice::Fit));
         assert_eq!(remembered(&s, WarnKind::Range), None);
-        assert!(describe(&s[0]).contains("always Fit to hardware"));
+        assert!(describe(&s[0]).contains("always Switch the console"));
         assert_eq!(describe("old-id"), "old-id");
     }
 
@@ -260,7 +260,7 @@ mod tests {
             "old-id".to_string(),
         ];
         let rows: Vec<String> = rows(&s).map(|e| describe(e)).collect();
-        assert_eq!(rows, vec!["A studio preset chosen for a channel track: always Make studio track", "An authentic preset with no free channel: always Load as studio track"]);
+        assert_eq!(rows, vec!["A Studio sound chosen for a part with a voice: always Make it Studio only", "A sound from NES sounds with no free voice: always Load as Studio only"]);
         assert!(s[3].ends_with("=unlock"), "the stored key stays \"unlock\" (settings files)");
         for k in WarnKind::ALL {
             assert!(!k.label().to_lowercase().contains("lock"), "{k:?}");

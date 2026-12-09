@@ -116,6 +116,7 @@ impl Preset {
         let full = peak.is_none_or(|p| p >= 15);
         match self.voice {
             VoiceKind::Triangle => Some("Triangle: no level control".into()),
+            // The level docs' own words (presets/levels.json), not shown in the app.
             VoiceKind::Dpcm => Some("DPCM: no level control".into()),
             VoiceKind::Saw => {
                 let r = param(ParamId::Rate);
@@ -146,9 +147,9 @@ pub fn voice_name(v: VoiceKind) -> &'static str {
         VoiceKind::Pulse => "Pulse",
         VoiceKind::Triangle => "Triangle",
         VoiceKind::Noise => "Noise",
-        VoiceKind::Dpcm => "DPCM",
-        VoiceKind::Vrc6Pulse => "VRC6 Pulse",
-        VoiceKind::Saw => "VRC6 Saw",
+        VoiceKind::Dpcm => "Samples",
+        VoiceKind::Vrc6Pulse => "Extra pulse",
+        VoiceKind::Saw => "Saw",
     }
 }
 
@@ -260,7 +261,7 @@ fn classic_path(p: &chip::presets::Preset) -> Vec<&'static str> {
         (Strings, "Pizzicato") => ["Sounds", "Bells & Keys"],
         (Strings | Brass, _) => ["Sounds", "Leads"],
         (Keys, _) => ["Sounds", "Bells & Keys"],
-        (Chords, _) => ["Sounds", "Arps"],
+        (Chords, _) => ["Sounds", "Arpeggios"],
         (Drums, _) => ["Drums", "Hits"],
         (Kits, _) => return vec!["Drums", "Kits"],
         (Sfx, "Coin" | "Jump" | "Power Up" | "1-Up" | "Menu Blip" | "Hit") => ["Sounds", "Game Sounds"],
@@ -474,7 +475,28 @@ pub struct Library {
 }
 
 /// The order of the role folders (VISION.md's list).
-const SOUND_ORDER: [&str; 7] = ["Leads", "Basses", "Arps", "Pads", "Bells & Keys", "FX", "Game Sounds"];
+const SOUND_ORDER: [&str; 7] = ["Leads", "Basses", "Arpeggios", "Pads", "Bells & Keys", "FX", "Game Sounds"];
+
+/// The browser's name for a folder the preset bank names in chip words
+/// (Studio | NES spec §7.1, §7.2, SN10): the bank's data keeps its own.
+pub fn folder_name(bank: &str) -> &str {
+    match bank {
+        "Hardware" => NES_SOUNDS,
+        "Arps" => "Arpeggios",
+        "NES (2A03)" => "NES",
+        "Famicom + VRC6" => "NES with an extra sound chip",
+        "DPCM" => "Samples",
+        "VRC6 Pulse" => "Extra pulse",
+        "VRC6 Saw" => "Saw",
+        "VRC6" => "Extra chip",
+        other => other,
+    }
+}
+
+/// The section of sounds made for the NES's voices (today's "Hardware").
+pub const NES_SOUNDS: &str = "NES sounds";
+/// The sampler instrument (the NES's sample voice).
+pub const SAMPLER: &str = "Sampler";
 
 fn order_folders(f: &mut Folder, order: &[&str]) {
     f.folders.sort_by_key(|g| {
@@ -490,7 +512,8 @@ fn build() -> Library {
         if p.authentic() {
             continue;
         }
-        root.at(&p.path).items.push(Item::Preset(i));
+        let path: Vec<String> = p.path.iter().map(|s| folder_name(s).to_string()).collect();
+        root.at(&path).items.push(Item::Preset(i));
     }
     let mut sounds = root.folders.iter().find(|f| f.name == "Sounds").cloned().unwrap_or_else(|| Folder::new("Sounds"));
     order_folders(&mut sounds, &SOUND_ORDER);
@@ -503,17 +526,18 @@ fn build() -> Library {
         order_folders(f, &["Noise", "Triangle", "Samples"]);
     }
     // Hardware: the authentic presets by profile and channel, and the bands.
-    let mut hardware = Folder::new("Hardware");
+    let mut hardware = Folder::new(NES_SOUNDS);
     for (i, p) in all().iter().enumerate().filter(|(_, p)| p.authentic()) {
-        hardware.at(&p.path[1..]).items.push(Item::Preset(i));
+        let path: Vec<String> = p.path[1..].iter().map(|s| folder_name(s).to_string()).collect();
+        hardware.at(&path).items.push(Item::Preset(i));
     }
     for (i, l) in LAYOUTS.iter().enumerate() {
-        let prof = if l.vrc6 { "Famicom + VRC6" } else { "NES (2A03)" };
+        let prof = folder_name(if l.vrc6 { "Famicom + VRC6" } else { "NES (2A03)" });
         hardware.at(&[prof.to_string(), "Bands".to_string()]).items.push(Item::Band(i));
     }
-    order_folders(&mut hardware, &["NES (2A03)", "Famicom + VRC6"]);
+    order_folders(&mut hardware, &["NES", "NES with an extra sound chip"]);
     for f in &mut hardware.folders {
-        order_folders(f, &["Pulse", "Triangle", "Noise", "DPCM", "VRC6 Pulse", "VRC6 Saw", "Bands"]);
+        order_folders(f, &["Pulse", "Triangle", "Noise", "Samples", "Extra pulse", "Saw", "Bands"]);
     }
     // Instruments: the two instruments, then each voice's presets.
     let mut instruments = Folder::new("Instruments");
@@ -523,7 +547,7 @@ fn build() -> Library {
         f.items = all().iter().enumerate().filter(|(_, p)| p.voice == v).map(|(i, _)| Item::Preset(i)).collect();
         synth.folders.push(f);
     }
-    let mut dpcm = Folder::new("DPCM Sampler");
+    let mut dpcm = Folder::new(SAMPLER);
     dpcm.items = all().iter().enumerate().filter(|(_, p)| p.voice == VoiceKind::Dpcm).map(|(i, _)| Item::Preset(i)).collect();
     instruments.folders = vec![synth, dpcm];
     let mut clips = Folder::new("Clips");
@@ -542,7 +566,7 @@ pub fn library() -> &'static Library {
 pub fn home_of(i: usize) -> Option<(Vec<String>, &'static Folder)> {
     let lib = library();
     let p = get(i)?;
-    let (section, name) = if p.authentic() { (&lib.hardware, "Hardware") } else if p.path.first().is_some_and(|s| s == "Drums") { (&lib.drums, "Drums") } else { (&lib.sounds, "Sounds") };
+    let (section, name) = if p.authentic() { (&lib.hardware, NES_SOUNDS) } else if p.path.first().is_some_and(|s| s == "Drums") { (&lib.drums, "Drums") } else { (&lib.sounds, "Sounds") };
     section.parent_of(Item::Preset(i)).map(|(mut path, f)| {
         path.insert(0, name.to_string());
         (path, f)
@@ -683,9 +707,9 @@ mod tests {
         }
         assert_eq!(j, i, "stepping wraps around the folder");
         assert_eq!(step(step(i, 1).unwrap(), -1), Some(i));
-        // Authentic presets live under Hardware only.
+        // Authentic presets live under NES sounds (today's Hardware, SN10) only.
         let h = index_of("Duty Lead").unwrap();
-        assert_eq!(home_of(h).unwrap().0[0], "Hardware");
+        assert_eq!(home_of(h).unwrap().0[0], "NES sounds");
         assert!(lib.sounds.flatten().iter().all(|it| !matches!(it, Item::Preset(p) if get(*p).unwrap().authentic())));
         // Bands are the channel layouts.
         assert_eq!(lib.hardware.flatten().iter().filter(|i| matches!(i, Item::Band(_))).count(), LAYOUTS.len());

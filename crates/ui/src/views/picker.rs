@@ -22,6 +22,11 @@ const W: f32 = 320.0;
 const MAX_H: f32 = 432.0;
 /// The picker's size (logical px): the list scrolls inside it.
 pub const WIDTH: f32 = W;
+
+/// The user's own presets (today's "User Library", Studio | NES spec §7.1).
+pub const MY_SOUNDS: &str = "My sounds";
+/// The root of a part's own voice's presets.
+const FOR_VOICE: &str = "For this voice";
 pub const HEIGHT: f32 = MAX_H;
 const ROW_H: f32 = 24.0;
 const PAD: f32 = 4.0;
@@ -75,22 +80,22 @@ impl PickerView {
         let mut roots: Vec<(String, Folder)> = Vec::new();
         // A locked track: its channel's authentic presets first (§6.3).
         if let Some(c) = lock {
-            let mut f = Folder { name: format!("For this channel ({})", crate::tracks::channel_name(c)), ..Default::default() };
+            let mut f = Folder { name: format!("For this voice ({})", crate::tracks::channel_name(c)), ..Default::default() };
             f.items = bank::all().iter().enumerate().filter(|(_, p)| p.authentic() && p.voice == voice).map(|(i, _)| Item::Preset(i)).collect();
-            roots.push(("Channel".into(), f));
+            roots.push((FOR_VOICE.into(), f));
         }
-        let user = Folder { name: "User Library".into(), items: (0..s.user_presets.with_untracked(|u| u.len())).map(Item::User).collect(), ..Default::default() };
-        for (k, f) in [("Sounds", &lib.sounds), ("Drums", &lib.drums), ("Instruments", &lib.instruments), ("Hardware", &lib.hardware)] {
+        let user = Folder { name: MY_SOUNDS.into(), items: (0..s.user_presets.with_untracked(|u| u.len())).map(Item::User).collect(), ..Default::default() };
+        for (k, f) in [("Sounds", &lib.sounds), ("Drums", &lib.drums), ("Instruments", &lib.instruments), (bank::NES_SOUNDS, &lib.hardware)] {
             roots.push((k.into(), f.clone()));
         }
         if !user.items.is_empty() {
-            roots.push(("User Library".into(), user));
+            roots.push((MY_SOUNDS.into(), user));
         }
         let lane_name = s.arrangement.with_untracked(|a| a.instruments.lane(lane).map(|i| i.name.clone())).unwrap_or_default();
         let current = bank::index_of(&lane_name);
         let mut open = HashSet::new();
         if lock.is_some() {
-            open.insert("Channel".to_string());
+            open.insert(FOR_VOICE.to_string());
         }
         // The current preset's folder, open.
         if let Some((path, _)) = current.and_then(bank::home_of) {
@@ -270,7 +275,7 @@ impl View for PickerView {
                         Some(Row::Folder { .. }) => "Click to open or close the folder".into(),
                         None => match hc {
                             Some(0) => "Show this preset in the browser".into(),
-                            Some(_) => "Save this instrument as a preset in your User Library".into(),
+                            Some(_) => "Save this instrument as a preset in My sounds".into(),
                             None => String::new(),
                         },
                     };

@@ -899,7 +899,7 @@ impl AppState {
                     MenuItem::new(MenuAction::DuplicateTrack(lane), "Duplicate Track"),
                     MenuItem::new(MenuAction::DeleteTrack(lane), "Delete Track").off_if(n <= 1, "A project keeps at least one track."),
                     MenuItem::sep(),
-                    MenuItem::new(MenuAction::Sub(SubMenu::Channel(lane)), "Channel"),
+                    MenuItem::new(MenuAction::Sub(SubMenu::Channel(lane)), "Plays on"),
                 ];
                 // A studio track's polyphony cap (a locked track is monophonic: no row).
                 if !locked {

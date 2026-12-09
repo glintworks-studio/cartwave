@@ -51,8 +51,8 @@ impl AppState {
         self.commit();
         let (name, chan) = self.s.arrangement.with_untracked(|a| (a.lanes[i].name.clone(), a.lanes[i].channel));
         match chan {
-            Some(c) => self.set_status(format!("Inserted \"{name}\" on the {}.", tracks::channel_name(c))),
-            None => self.set_status(format!("Inserted the studio track \"{name}\".")),
+            Some(c) => self.set_status(format!("Inserted \"{name}\": it plays on {}.", tracks::channel_name(c))),
+            None => self.set_status(format!("Inserted \"{name}\": it plays in Studio only.")),
         }
         if crate::dev::enabled() {
             eprintln!("dev: insert track {i} {kind:?} {name}");
@@ -87,7 +87,7 @@ impl AppState {
             a.selection.clear();
         });
         self.commit();
-        self.set_status(format!("Duplicated {} track(s); a copy of a track on a channel is a studio track.", targets.len()));
+        self.set_status(format!("Duplicated {} part(s); a copy of a part on a voice plays in Studio only.", targets.len()));
     }
 
     pub(crate) fn delete_tracks(&mut self, only: Option<usize>) {
@@ -141,11 +141,11 @@ impl AppState {
             let chans: Vec<usize> = target.channels_of(t.voice).collect();
             if chans.is_empty() {
                 let why = if target == crate::state::Target::None {
-                    "The project has no hardware target: pick one in File > Project Settings… to put tracks on channels.".to_string()
+                    "A just-music project has no console voices: every part plays in Studio.".to_string()
                 } else {
-                    format!("{} has no {} channel.", target.label(), tracks::kind_name(t.voice))
+                    format!("The {} has no {} voice.", target.label(), tracks::kind_name(t.voice))
                 };
-                v.push(MenuItem::new(MenuAction::Info, "No channel of this type").off_if(true, &why));
+                v.push(MenuItem::new(MenuAction::Info, "No voice of this kind").off_if(true, &why));
             }
             for c in chans {
                 let owner = a.channel_owner(Chan(c)).filter(|&o| o != TrackIx(lane));
@@ -155,12 +155,12 @@ impl AppState {
                 };
                 let mut it = MenuItem::new(MenuAction::SetChannel(lane, Some(c)), label).checked(t.channel == Some(c));
                 if let Some(o) = owner {
-                    it = it.off_if(true, &format!("\"{}\" plays on it: move that track to another channel first.", a.lanes[o.0].name));
+                    it = it.off_if(true, &format!("\"{}\" plays on it: move that part to another voice first.", a.lanes[o.0].name));
                 }
                 v.push(it);
             }
             v.push(MenuItem::sep());
-            v.push(MenuItem::new(MenuAction::SetChannel(lane, None), "Studio").checked(t.channel.is_none()));
+            v.push(MenuItem::new(MenuAction::SetChannel(lane, None), tracks::STUDIO_ONLY_BADGE).checked(t.channel.is_none()));
             v
         })
     }
@@ -177,7 +177,7 @@ impl AppState {
                 }
                 self.s.arrangement.update(|a| a.make_studio(lane));
                 self.commit();
-                self.set_status(format!("\"{name}\" is a studio track now: heard in the editor, not in the hardware export."));
+                self.set_status(format!("\"{name}\" plays in Studio only now: you hear it on the Studio side; the NES leaves it out."));
             }
             Some(c) => {
                 if self.s.arrangement.with_untracked(|a| a.lanes.get(lane).is_some_and(|l| l.voiceless)) {
@@ -187,11 +187,11 @@ impl AppState {
                     return;
                 }
                 if self.s.arrangement.with_untracked(|a| a.channel_owner(Chan(c)).is_some_and(|o| o != TrackIx(lane))) {
-                    return self.set_status(format!("{} is taken: move its track to another channel first.", tracks::channel_name(c)));
+                    return self.set_status(format!("{} is taken: move its part to another voice first.", tracks::channel_name(c)));
                 }
                 self.s.arrangement.update(|a| a.set_channel(lane, c));
                 self.commit();
-                self.set_status(format!("\"{name}\" plays on the {}.", tracks::channel_name(c)));
+                self.set_status(format!("\"{name}\" plays on {}.", tracks::channel_name(c)));
             }
         }
         if crate::dev::enabled() {
@@ -360,7 +360,7 @@ impl AppState {
         let mut done = 0;
         // Every fix keeps the part's original (Studio | NES spec §4, SN5).
         self.s.arrangement.update(|a| done = crate::parts::apply_fit_keeping(a, &plan));
-        self.set_status(format!("Fitted {done} note(s) to the hardware. Your original is kept."));
+        self.set_status(format!("Fixed {done} note(s) for the NES. Your original is kept."));
     }
 
     fn track_name(&self, lane: usize) -> String {

@@ -467,7 +467,7 @@ pub fn studio_automation_note(p: &Project) -> Option<String> {
     }
     (!parts.is_empty()).then(|| {
         format!(
-            "Studio-track automation is rendered into the audio but has no hardware equivalent (it can't play on a console): {}. Automation on a track on a channel plays as the chip's per-frame register writes.",
+            "Automation on Studio only parts is in the audio, but the NES can't play it: {}. Automation on a part with a voice plays as the chip's own changes, once a frame.",
             parts.join("; ")
         )
     })

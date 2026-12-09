@@ -149,7 +149,7 @@ fn version_2_files_render_bit_identically_after_migration() {
 fn the_inexact_case_is_reported_not_hidden() {
     let (name, want_r, _) = INEXACT;
     let p = file::load(&dir().join(format!("{name}.chipdaw"))).unwrap();
-    assert!(p.load_report.iter().any(|l| l.contains("VRC6 Saw") && l.contains("can't be kept exactly")), "{:?}", p.load_report);
+    assert!(p.load_report.iter().any(|l| l.starts_with("Saw: the Rate control") && l.contains("can't be kept exactly")), "{:?}", p.load_report);
     // It does differ (otherwise the report would be wrong).
     assert_ne!(render::hash(&render::render(&p, secs(&p))), want_r);
 }
@@ -969,7 +969,7 @@ fn a_dropped_before_lock_is_listed_in_the_load_report() {
     let text = std::fs::read_to_string(v7_dir().join("v6_rows_pan_mute.chipdaw")).unwrap();
     assert!(text.contains("before_lock"));
     let p = file::from_str(&text).unwrap();
-    let lines: Vec<&String> = p.load_report.iter().filter(|l| l.contains("before it was put on its channel") && l.contains("aren't kept")).collect();
+    let lines: Vec<&String> = p.load_report.iter().filter(|l| l.contains("before it was put on its voice") && l.contains("aren't kept")).collect();
     assert_eq!(lines.len(), text.matches("\"before_lock\"").count(), "{:?}", p.load_report);
     let (r, e, ..) = V7.iter().copied().find(|v| v.0 == "v6_rows_pan_mute").map(|v| (v.1, v.2, 0)).unwrap();
     assert_eq!((render::hash(&render::render(&p, secs(&p))), render::hash(&export::render(&p))), (r, e));

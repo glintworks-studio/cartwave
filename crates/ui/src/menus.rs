@@ -83,7 +83,7 @@ impl Cmd {
             Cmd::Action(a) => shortcuts::get(a).name.into(),
             Cmd::NewFromMidi => "New from MIDI File…".into(),
             Cmd::ImportMidi => "MIDI File…".into(),
-            Cmd::ImportAudio => "Audio as DPCM Sample…".into(),
+            Cmd::ImportAudio => "Audio as a Sample…".into(),
             Cmd::ProjectSettings => "Project Settings…".into(),
             Cmd::OpenRecent(i) => format!("Recent {i}"),
             Cmd::ClearRecent => "Clear Menu".into(),

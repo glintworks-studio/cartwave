@@ -986,7 +986,7 @@ fn more(cx: &mut Context, d: &ExportDialog) {
                     .class("btn")
                     .id("export-details")
                     .on_press(|cx| cx.emit(AppEvent::ExportShowMe))
-                    .help("The checker's report: what sounds different, and the file's size and the console's work per frame.");
+                    .help("Details: what sounds different on the NES, and the file's size and the console's work per frame.");
                 super::dialog::place(b);
             })
             .class("export-row");

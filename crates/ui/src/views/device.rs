@@ -398,9 +398,9 @@ fn knob_words(ctl: Ctl, saw: bool) -> &'static str {
         Ctl::Param(ParamId::Sweep) => "Sweep: the chip slides the pitch up or down by itself",
         Ctl::Param(ParamId::SweepRate) => "Sweep rate: how fast that pitch slide moves",
         Ctl::Param(_) => "A sound chip control",
-        Ctl::Uni(0) => "Unison: copies of each note, 1–4, for a thicker sound (Studio tracks only)",
-        Ctl::Uni(1) => "Detune: copies tuned apart, for a wider sound (Studio tracks only)",
-        Ctl::Uni(_) => "Drift: pitch wanders slowly, like an old synth (Studio tracks only)",
+        Ctl::Uni(0) => "Unison: copies of each note, 1–4, for a thicker sound (Studio only)",
+        Ctl::Uni(1) => "Detune: copies tuned apart, for a wider sound (Studio only)",
+        Ctl::Uni(_) => "Drift: pitch wanders slowly, like an old synth (Studio only)",
         Ctl::Vib(0) => "Vibrato depth: how far the pitch wobbles",
         Ctl::Vib(1) => "Vibrato rate: how fast the pitch wobbles",
         Ctl::Vib(_) => "Vibrato delay: how long a note stays steady before it starts to wobble",
@@ -672,8 +672,8 @@ impl DeviceView {
             Part::Prev => "Previous preset in this folder: loads it now, even while playing (one undo step for a run of steps)".into(),
             Part::Next => "Next preset in this folder: loads it now, even while playing (one undo step for a run of steps)".into(),
             Part::Field => "Preset: click to choose (the browser's folders, Show in Browser, Save Preset As…)".into(),
-            Part::Voice if d.on_channel() => format!("Voice: the {}'s, the channel this track plays on · to change it, pick another channel or Studio from the track's badge", crate::tracks::channel_name(d.chan)),
-            Part::Voice => "Voice: the sound source (Pulse, Triangle, Noise, VRC6 Pulse, VRC6 Saw) · one undo step".into(),
+            Part::Voice if d.on_channel() => format!("Voice: {}, the voice this part plays on · to change it, pick another voice or Studio only from the part's badge", crate::tracks::channel_name(d.chan)),
+            Part::Voice => "Voice: the sound source (Pulse, Triangle, Noise, Extra pulse, Saw) · one undo step".into(),
             Part::Tab(m) => format!("{} envelope: one value per frame (60 Hz)", macro_label(d.voice, m).to_lowercase()),
             Part::Graph => "Drag to draw the envelope · Shift-click: loop point · Alt-click: release point · double-click a marker to remove it".into(),
             Part::Knob(ctl) => knobs(d).into_iter().find(|k| k.ctl == ctl).map_or(String::new(), |k| ctl_help(d, &k)),
@@ -971,7 +971,7 @@ impl View for DeviceView {
             let tabs: Vec<&str> = (0..4).filter(|m| macro_used(d.voice, *m)).map(|m| macro_label(d.voice, m)).collect();
             let line = format!(
                 "dev: device {} {:?} {} preset {:?}: knobs {} · tabs {}",
-                if d.voice == VoiceKind::Dpcm { "DPCM Sampler" } else { "Chip Synth" },
+                if d.voice == VoiceKind::Dpcm { crate::bank::SAMPLER } else { "Chip Synth" },
                 d.voice,
                 if d.on_channel() { "channel" } else { "studio" },
                 preset,
@@ -1237,10 +1237,10 @@ fn waveform(d: &Dev, w: f32, h: f32) -> Vec<(f32, f32)> {
     pts
 }
 
-/// The header's badge: the track's channel ("2A03 NOI", VISUAL-SPEC §4b's
-/// abbreviations), or STUDIO off a channel. Never a lock (Run 10 §0.7).
+/// The header's badge: the part's voice ("Noise"), or "Studio only" with no
+/// voice (Studio | NES spec §7.2, SN10). Never a lock (Run 10 §0.7).
 fn header_badge(d: &Dev) -> &'static str {
-    d.channel.map_or("STUDIO", crate::tracks::channel_badge)
+    d.channel.map_or(crate::tracks::STUDIO_ONLY_BADGE, crate::tracks::channel_badge)
 }
 
 /// Draws the whole device but the meter's lit segments into an image: a GPU surface made from
@@ -1262,7 +1262,7 @@ fn render(canvas: &Canvas, d: &Dev, tab: usize, preset: &str, hover: Part, bw: f
     let tab_r = at(12.0, 10.0, 4.0, 20.0);
     c.draw_rrect(gfx::rrect(tab_r, 2.0 * s), &gfx::fill(d.color));
     let fname = gfx::font(Face::SemiBold, 13.0 * s);
-    let name = if d.voice == VoiceKind::Dpcm { "DPCM Sampler" } else { "Chip Synth" };
+    let name = if d.voice == VoiceKind::Dpcm { crate::bank::SAMPLER } else { "Chip Synth" };
     let base = gfx::baseline_for_center(&fname, HEADER_H * 0.5 * s);
     gfx::draw_text(c, name, (28.0 * s).round(), base.round(), &fname, TEXT_HI);
     let fb = gfx::font(Face::SemiBold, 10.0 * s);
@@ -1630,14 +1630,14 @@ mod tests {
         assert_eq!(osc_small(VoiceKind::Pulse, 0), ["DRIFT", "SWEEP", "SWEEP RATE"]);
     }
 
-    /// T68 (Run 10 §0.7): the header's badge is the track's channel
-    /// ("2A03 NOI"), STUDIO off a channel; never "LOCKED".
+    /// T68 (Run 10 §0.7): the header's badge is the part's voice in plain
+    /// words ("Noise", SN10), "Studio only" with no voice; never "LOCKED".
     #[test]
     fn the_device_badge_is_the_channel() {
-        let want = [(VoiceKind::Pulse, 0, "2A03 P1"), (VoiceKind::Pulse, 1, "2A03 P2"), (VoiceKind::Triangle, 2, "2A03 TRI"), (VoiceKind::Noise, 3, "2A03 NOI"), (VoiceKind::Dpcm, 4, "2A03 DPCM"), (VoiceKind::Vrc6Pulse, 5, "VRC6 P1"), (VoiceKind::Vrc6Pulse, 6, "VRC6 P2"), (VoiceKind::Saw, 7, "VRC6 SAW")];
+        let want = [(VoiceKind::Pulse, 0, "Pulse 1"), (VoiceKind::Pulse, 1, "Pulse 2"), (VoiceKind::Triangle, 2, "Triangle"), (VoiceKind::Noise, 3, "Noise"), (VoiceKind::Dpcm, 4, "Samples"), (VoiceKind::Vrc6Pulse, 5, "Extra pulse 1"), (VoiceKind::Vrc6Pulse, 6, "Extra pulse 2"), (VoiceKind::Saw, 7, "Saw")];
         for (v, ch, text) in want {
             assert_eq!(header_badge(&dev(v, Some(ch))), text);
-            assert_eq!(header_badge(&dev(v, None)), "STUDIO");
+            assert_eq!(header_badge(&dev(v, None)), "Studio only");
         }
     }
 

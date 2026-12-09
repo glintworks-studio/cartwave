@@ -318,7 +318,7 @@ pub fn arrange(song: &MidiSong, vrc6: bool) -> Imported {
         }
     }
     for p in parts.iter().skip(room) {
-        report.push(format!("skipped {} ({} notes): no free channel", part_name(p.0, p.1), p.2.len()));
+        report.push(format!("skipped {} ({} notes): no free voice", part_name(p.0, p.1), p.2.len()));
     }
 
     if song.tempo_events > 1 {

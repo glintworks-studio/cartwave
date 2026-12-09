@@ -79,7 +79,7 @@ fn panel(cx: &mut Context, s: Signals) {
                 .class("btn")
                 .id("fix-details")
                 .on_press(|cx| cx.emit(AppEvent::ReportOpen))
-                .help("The checker's report: every rule it checks, and the NES file's numbers.");
+                .help("Details: every check, and the NES file's numbers.");
             super::dialog::place(d);
             Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
             super::dialog::default_button(cx, fixes::CLOSE, Some(|cx| cx.emit(AppEvent::FixClose))).id("fix-close").help("Close (Esc or Enter). Nothing changes.");
