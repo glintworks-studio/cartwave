@@ -1100,6 +1100,18 @@ pub fn name_top(h: f32) -> f32 {
         row::LINE_MID - NAME_INK_MID
     }
 }
+/// The name's baseline (device px below the row's top) at scale `s`.
+pub fn name_base(h: f32, s: f32) -> f32 {
+    let (_, m) = gfx::font(Face::SemiBold, NAME_PX * s).metrics();
+    // Skia's hinting puts the ink a pixel higher than the browser's.
+    (name_top(h) * s - m.ascent).round() + s.round()
+}
+
+/// The name's capital height (device px) at scale `s`.
+pub fn name_cap(s: f32) -> f32 {
+    gfx::font(Face::SemiBold, NAME_PX * s).metrics().1.cap_height
+}
+
 /// The channel badge: 16 px inside a 1 px border (18 px), radius 4, the
 /// channel or voice type, after the checker's mark when it has one (Inter 600 11, #A8A8A8) with 4 px padding and gap.
 const BADGE_Y: f32 = 40.0;
@@ -1345,10 +1357,8 @@ fn render_row_text(lane: usize, k: &RowTextKey, l: &HeaderLayout, row_h: f32, s:
     // Name (left-aligned in its column, "…" where it doesn't fit).
     let name_x = l.name_x();
     let f = gfx::font(Face::SemiBold, NAME_PX * s);
-    let (x, y) = at(name_x, name_top(row_h));
-    let (_, m) = f.metrics();
-    // Skia's hinting puts the ink a pixel higher than the browser's.
-    let base = (y - m.ascent).round() + s.round();
+    let (x, _) = at(name_x, name_top(row_h));
+    let base = r.top + name_base(row_h, s);
     // The checker's warning mark (AR-90, the owner 2026-12-06c-2): right
     // after the name, at every row height; the name stops before its slot.
     let warn = k.badge.2;

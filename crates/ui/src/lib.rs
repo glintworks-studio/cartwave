@@ -2,6 +2,7 @@
 //! inside a plugin window (baseview) as well as the standalone app.
 
 mod audio_text;
+pub mod align;
 pub mod automation;
 mod autosave;
 pub mod bank;

@@ -322,6 +322,12 @@ impl View for Ruler {
 /// (logical px); the TRACKS cell shares the baseline.
 const LABEL_PX: f32 = 11.0;
 pub const LABEL_BASELINE: f32 = 18.0;
+
+/// The bar numbers' baseline (device px) in a band whose snapped top is
+/// `top`; the TRACKS cell's label shares it.
+pub fn label_base(top: f32, _h: f32, s: f32) -> f32 {
+    (top + LABEL_BASELINE * s).round()
+}
 /// Tick heights from the bottom edge (logical px): beats, sixteenths.
 const TICK_BEAT: f32 = 8.0;
 const TICK_SIXTEENTH: f32 = 4.0;
@@ -360,7 +366,7 @@ fn draw_static(
             // A labelled bar: a line the ruler's full height, and its number.
             canvas.draw_rect(vg::Rect::from_ltrb(x, rect.top, x + hl, ticks_bottom), &major_ink);
             let label = format!("{}", bar + 1);
-            gfx::draw_text(canvas, &label, (x + 4.0 * s).round(), (rect.top + LABEL_BASELINE * s).round(), &f, TEXT_LO);
+            gfx::draw_text(canvas, &label, (x + 4.0 * s).round(), label_base(rect.top, rect.height(), s), &f, TEXT_LO);
         } else {
             canvas.draw_rect(vg::Rect::from_ltrb(x, ticks_bottom - TICK_BEAT * s, x + hl, ticks_bottom), &major_ink);
         }

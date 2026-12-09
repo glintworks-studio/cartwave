@@ -1163,6 +1163,16 @@ pub fn budget_status_short(chip: crate::state::Target, over: bool) -> &'static s
 
 /// The channel-budget bar across the top (VISION.md form: "FAMICOM + VRC6 ·
 /// Pulse 2/2 · Triangle 1/1 …"), red where over, with a status on the right.
+/// The budget bar's text: baseline and capital height (device px) in its
+/// snapped rect `r` (AL1).
+pub fn budget_base(r: vg::Rect, s: f32) -> f32 {
+    gfx::baseline_for_center(&gfx::font(Face::SemiBold, 11.0 * s), r.center_y()).round()
+}
+
+pub fn budget_cap(s: f32) -> f32 {
+    gfx::font(Face::SemiBold, 11.0 * s).metrics().1.cap_height
+}
+
 pub struct BudgetBar {
     s: Signals,
 }
@@ -1189,7 +1199,7 @@ impl View for BudgetBar {
         gfx::inner_shadow(canvas, &rr, 0.0, s, s, Rgba::black(0.7));
         let chip = self.s.target.get_untracked();
         let f = gfx::font(Face::SemiBold, 11.0 * s);
-        let base = gfx::baseline_for_center(&f, r.center_y()).round();
+        let base = budget_base(r, s);
         let mut x = r.left + 16.0 * s;
         let title = chip.label().to_uppercase();
         let title = if chip == crate::state::Target::None { "NO HARDWARE PROFILE".to_string() } else { title.replace("NES (2A03)", "NES \u{B7} 2A03") };

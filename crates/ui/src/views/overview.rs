@@ -25,6 +25,12 @@ use crate::{AppEvent, Signals};
 /// The label cell's text baseline (logical px from the top): the 11 px
 /// label's line box centred in the 32 px band.
 pub const LABEL_BASELINE: f32 = 20.0;
+
+/// The OVERVIEW label's baseline (device px) in a cell whose snapped top is
+/// `top`.
+pub fn label_base(top: f32, _h: f32, s: f32) -> f32 {
+    (top + LABEL_BASELINE * s).round()
+}
 /// Rows: from y 3, 6 px tall, 1 px apart, at least 1 px; 2 px free at the
 /// bottom (over the hairline).
 const ROWS_TOP: f32 = 3.0;

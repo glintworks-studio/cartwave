@@ -1856,7 +1856,7 @@ impl View for TracksCell {
         let r = gfx::snap(cx.bounds().into());
         band_cell(canvas, r, s, &self.s.header.get_untracked());
         let f = gfx::font(Face::SemiBold, 11.0 * s);
-        let base = (r.top + super::ruler::LABEL_BASELINE * s).round();
+        let base = super::ruler::label_base(r.top, r.height(), s);
         let off = self.s.header.get_untracked().row_off();
         gfx::draw_text_tracked(canvas, "TRACKS", (r.left + (CELL_LABEL_X - off) * s).round(), base, &f, 0.08 * 11.0 * s, TEXT_LO);
         // The channel budget, compact (Batch 4a §5.4), right-aligned 16 px in
@@ -1920,7 +1920,7 @@ impl View for OverviewCell {
         let s = cx.scale_factor();
         let r = gfx::snap(cx.bounds().into());
         band_cell(canvas, r, s, &self.s.header.get_untracked());
-        let base = (r.top + super::overview::LABEL_BASELINE * s).round();
+        let base = super::overview::label_base(r.top, r.height(), s);
         let f = gfx::font(Face::SemiBold, 11.0 * s);
         let off = self.s.header.get_untracked().row_off();
         gfx::draw_text_tracked(canvas, "OVERVIEW", (r.left + (CELL_LABEL_X - off) * s).round(), base, &f, 0.08 * 11.0 * s, TEXT_LO);

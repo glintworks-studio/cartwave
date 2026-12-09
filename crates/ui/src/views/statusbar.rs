@@ -70,6 +70,23 @@ impl StatusBar {
         idle_line(&s.file_path.get_untracked(), s.dirty.get_untracked(), s.recovery_offer.get_untracked())
     }
 
+    /// The text's baseline (device px) in the bar's snapped rect `r`.
+    pub fn text_base(r: vg::Rect, s: f32) -> f32 {
+        let f = gfx::font(Face::Medium, TEXT_PX * s);
+        gfx::baseline_for_center(&f, r.center_y() + 0.5 * gfx::hairline(s)).round()
+    }
+
+    /// The text's capital height (device px).
+    pub fn text_cap(s: f32) -> f32 {
+        gfx::font(Face::Medium, TEXT_PX * s).metrics().1.cap_height
+    }
+
+    /// The check icon's ink, top and bottom (device px), in the bar's rect `r`.
+    pub fn icon_span(r: vg::Rect, s: f32) -> (f32, f32) {
+        let top = (r.center_y() - 4.0 * s).round();
+        (top + s, top + 7.0 * s)
+    }
+
     fn warn_rect(r: vg::Rect, s: f32) -> vg::Rect {
         vg::Rect::from_xywh(r.left + PAD_X * s, r.top, WARN_W * s, r.height())
     }
@@ -117,7 +134,7 @@ impl View for StatusBar {
         canvas.draw_rect(r, &gfx::fill(RULER_BG));
         canvas.draw_rect(vg::Rect::from_xywh(r.left, r.top, r.width(), hl), &gfx::fill(LINE_SOFT));
         let f = gfx::font(Face::Medium, TEXT_PX * s);
-        let base = gfx::baseline_for_center(&f, r.center_y() + 0.5 * hl).round();
+        let base = Self::text_base(r, s);
         let mut x = r.left + PAD_X * s;
 
         // Persistent problems: an icon that stays until they're resolved.

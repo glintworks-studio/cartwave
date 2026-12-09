@@ -500,7 +500,7 @@ fn render_display_static(w: i32, h: i32, s: f32) -> Option<vg::Image> {
     }
     let lf = gfx::font(Face::SemiBold, LABEL_PX * s);
     let ltr = LABEL_TRACKING * LABEL_PX * s;
-    let lb = (LABEL_BASELINE * s).round();
+    let lb = DisplayWell::label_base(0.0, s);
     for (k, label) in ["TIME", "POSITION", "START", "LENGTH", "BPM"].into_iter().enumerate() {
         let cx_ = (lefts[k + 1] + CELL_W[k + 1] * 0.5) * s;
         let lw = gfx::tracked_width(label, &lf, ltr);
@@ -533,13 +533,13 @@ fn render_indicators(t: &DisplayText, h: f32, s: f32) -> Option<vg::Image> {
     let gx = x0 + (CELL_W[0] - c1 - IND_GAP - c2) * 0.5 * s;
     let col = [gx, gx + (c1 + IND_GAP) * s];
     let cw = [c1, c2];
-    let iy = (IND_ICON_TOP * s).round();
+    let iy = DisplayWell::icon_top(0.0, s);
     for (k, (icon, on)) in [(Icon::Play, t.playing), (Icon::Loop, t.looping)].into_iter().enumerate() {
         let w = icon.size().0;
         let o = ((col[k] + (cw[k] - w) * 0.5 * s).round(), iy);
         icon.draw(canvas, o, s, if on { ACCENT } else { INDICATOR_OFF }, on.then_some(ICON_GLOW_A));
     }
-    let lb = (LABEL_BASELINE * s).round();
+    let lb = DisplayWell::label_base(0.0, s);
     for (k, (text, w)) in [(&t.rate, rw), (&t.bits, bw)].into_iter().enumerate() {
         let x = (col[k] + (cw[k] * s - w) * 0.5).round();
         if t.format_on {
@@ -570,6 +570,29 @@ impl DisplayWell {
             // every model change: a clip drag changes the arrangement on each
             // mouse move, and START / LENGTH follow it (polish pass §2.5).
             .bind(s.frame, redraw)
+    }
+
+    /// The value line's baseline (device px) in a display whose snapped
+    /// top is `top` (device px): TIME, POSITION, START, LENGTH and BPM.
+    pub fn value_base(top: f32, s: f32) -> f32 {
+        (top + VALUE_BASELINE * s).round()
+    }
+
+    /// The label line's baseline (device px): the cells' labels and the
+    /// indicators' rate and bit depth.
+    pub fn label_base(top: f32, s: f32) -> f32 {
+        top + (LABEL_BASELINE * s).round()
+    }
+
+    /// The indicator icons' top (device px; both icons are 14 px tall).
+    pub fn icon_top(top: f32, s: f32) -> f32 {
+        top + (IND_ICON_TOP * s).round()
+    }
+
+    /// The value face's capital height (device px), the line's middle being
+    /// half of it above the baseline.
+    pub fn value_cap(s: f32) -> f32 {
+        gfx::font(Face::SemiBold, VALUE_PX * s).metrics().1.cap_height
     }
 
     /// The cells' left edges (logical px from the display's left), centred
@@ -742,7 +765,7 @@ impl View for DisplayWell {
         }
         let t = DisplayText::of(&self.s);
         let lefts = Self::cell_lefts();
-        let vb = (r.top + VALUE_BASELINE * s).round();
+        let vb = Self::value_base(r.top, s);
 
         // 1. Indicators: play and loop icons over the format. Their glows are
         // blurs, so the cell is rendered once per state, not per time tick.
@@ -867,6 +890,17 @@ impl CpuMem {
         (cpu, mem)
     }
 
+    /// Where CPU and MEMORY are drawn (device px, in a read-out whose
+    /// snapped top is `top`): (label baseline, value baseline) of each.
+    pub fn bases(top: f32, s: f32) -> [(f32, f32); 2] {
+        let f = gfx::font(Face::SemiBold, STAT_PX * s);
+        let row = |k: usize| {
+            let base = gfx::css_baseline(&f, top + k as f32 * (STAT_LINE + STAT_ROW_GAP) * s, STAT_LINE * s).round();
+            (base, base)
+        };
+        [row(0), row(1)]
+    }
+
     /// The rows as drawn, label and value (the state file's `cpu_mem`).
     pub fn rows(s: &Signals) -> [(&'static str, String); 2] {
         let (cpu, mem) = Self::values(s);
@@ -890,9 +924,9 @@ impl View for CpuMem {
         let r = gfx::snap(cx.bounds().into());
         let f = gfx::font(Face::SemiBold, STAT_PX * s);
         let tr = STAT_TRACKING * STAT_PX * s;
+        let bases = Self::bases(r.top, s);
         for (row, (label, value)) in Self::rows(&self.s).into_iter().enumerate() {
-            let top = r.top + row as f32 * (STAT_LINE + STAT_ROW_GAP) * s;
-            let base = gfx::css_baseline(&f, top, STAT_LINE * s).round();
+            let base = bases[row].0;
             gfx::draw_text_tracked(canvas, label, r.left, base, &f, tr, TEXT_LO);
             let w = gfx::tracked_width(&value, &f, tr);
             gfx::draw_text_tracked(canvas, &value, (r.right - w).round(), base, &f, tr, TEXT_HI);

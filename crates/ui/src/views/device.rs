@@ -530,6 +530,23 @@ impl DeviceView {
         ((cx.mouse().cursor_x - b.x) / s, (cx.mouse().cursor_y - b.y) / s)
     }
 
+    /// The header band's height and what is in it, each (name, top, bottom)
+    /// in logical px below the panel's top, as drawn at scale `s` (AL1).
+    pub fn header_items(s: f32) -> (f32, Vec<(&'static str, f32, f32)>) {
+        let fname = gfx::font(Face::SemiBold, 13.0 * s);
+        let base = gfx::baseline_for_center(&fname, HEADER_H * 0.5 * s).round() / s;
+        let cap = fname.metrics().1.cap_height / s;
+        let [pr, fl, nx] = Self::preset_rects();
+        let items = vec![
+            ("colour tab", 10.0, 30.0),
+            ("device name", base - cap, base),
+            ("preset previous", pr.1, pr.1 + pr.3),
+            ("preset field", fl.1, fl.1 + fl.3),
+            ("preset next", nx.1, nx.1 + nx.3),
+        ];
+        (HEADER_H, items)
+    }
+
     /// The preset group's three rects: ◀, the field, ▶ (centred in the header).
     fn preset_rects() -> [(f32, f32, f32, f32); 3] {
         let total = KEY + KEY_GAP + FIELD_W + KEY_GAP + KEY;
