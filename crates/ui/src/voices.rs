@@ -99,6 +99,20 @@ pub fn role_of_voice(c: usize) -> Role {
     }
 }
 
+/// The role a new part of type `k` with no free voice is named by (Insert
+/// Track, IN1): the role whose voice is of that type (rule 2 backwards; a
+/// pulse is a Melody, the extra chip's pulse a Lead 2).
+pub fn role_of_kind(k: VoiceKind) -> Role {
+    match k {
+        VoiceKind::Pulse => Role::Melody,
+        VoiceKind::Triangle => Role::Bass,
+        VoiceKind::Noise => Role::Drums,
+        VoiceKind::Dpcm => Role::Samples,
+        VoiceKind::Vrc6Pulse => Role::Lead2,
+        VoiceKind::Saw => Role::Brass,
+    }
+}
+
 /// The voice type a part's track is made with when it has no voice (a
 /// Studio only part keeps the sound its role suggests).
 pub fn studio_kind(role: Role) -> VoiceKind {

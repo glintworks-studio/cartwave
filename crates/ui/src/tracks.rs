@@ -286,6 +286,18 @@ impl Arrangement {
             .unwrap_or_else(|| base.to_string())
     }
 
+    /// A new part's name by its role (IN1): the role's word ("Melody"), or
+    /// with the lowest number from 2 no other track has ("Melody 2").
+    /// `but`: the track being named (its own name doesn't count).
+    pub fn role_name(&self, role: crate::parts::Role, but: usize) -> String {
+        let base = role.name();
+        let taken = |n: &str| self.lanes.iter().enumerate().any(|(i, l)| i != but && l.name == n);
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..).map(|n| format!("{base} {n}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
+    }
+
     /// Insert Track: a new studio track of `k` at index `at` (below the
     /// selected track), with `color`. Clips below move down. Returns its index.
     pub fn insert_track(&mut self, at: usize, k: VoiceKind, color: crate::theme::tokens::Rgba) -> usize {
@@ -436,12 +448,17 @@ impl Arrangement {
 
     /// Insert Track under `target` (spec §2): a new track of `k` at `at`,
     /// on the first free channel of its type (none free: a studio track).
+    /// It is named by role (IN1, d-2026-12-09b-6): its voice's role, or with
+    /// no voice the role its type suggests (`voices::role_of_kind`), never
+    /// the voice's name ("Pulse 1" beside a Melody on Pulse 1).
     pub fn insert_track_on(&mut self, target: Target, at: usize, k: VoiceKind, color: crate::theme::tokens::Rgba) -> usize {
         let free = self.first_free_channel(target, k);
         let i = self.insert_track(at, k, color);
         if let Some(c) = free {
             self.set_channel(i, c);
         }
+        let role = self.lanes[i].channel.map_or_else(|| crate::voices::role_of_kind(k), crate::voices::role_of_voice);
+        self.lanes[i].name = self.role_name(role, i);
         i
     }
 
