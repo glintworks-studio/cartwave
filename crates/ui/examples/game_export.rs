@@ -52,11 +52,9 @@ fn main() -> Result<(), String> {
     let (out, inputs) = args.split_last().ok_or("usage: game_export [options] <song> [samples] <out dir>")?;
     let first = inputs.first().ok_or("no input")?;
     let mut p = if first.ends_with(".mid") || first.ends_with(".midi") {
-        let imp = midi::arrange(&midi::parse(&std::fs::read(first).map_err(|e| e.to_string())?)?, true);
-        let mut p = file::Project::new_legacy();
-        p.arrangement = imp.arrangement;
-        p.bpm = imp.bpm.unwrap_or(p.bpm);
-        p.loop_end_ticks = imp.loop_end;
+        // As File > New from MIDI File… makes it, under the VRC6.
+        let song = midi::parse(&std::fs::read(first).map_err(|e| e.to_string())?)?;
+        let (mut p, _) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).ok_or("the MIDI file has no notes")?;
         p.loop_start_ticks = 0;
         p
     } else {

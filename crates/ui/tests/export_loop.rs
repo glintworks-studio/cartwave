@@ -14,11 +14,8 @@ use ui::{dpcm, file, midi};
 fn showcase() -> file::Project {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/songs");
     let song = midi::parse(&std::fs::read(root.join("showcase.mid")).unwrap()).unwrap();
-    let imp = midi::arrange(&song, true);
-    let mut p = file::Project::new_legacy();
-    p.arrangement = imp.arrangement;
-    p.bpm = imp.bpm.unwrap();
-    p.loop_end_ticks = imp.loop_end;
+    // As File > New from MIDI File… makes it, under the VRC6 (its six voices).
+    let (mut p, _) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).unwrap();
     let (pcm, sr) = dpcm::read_wav(&std::fs::read(root.join("hey.wav")).unwrap()).unwrap();
     let (hey, _) = dpcm::convert("hey", &pcm, sr, chip::samples::USER_ROM).unwrap();
     p.arrangement.samples = vec![Some(hey), None, None, None];

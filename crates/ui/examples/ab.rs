@@ -91,11 +91,8 @@ fn project(name: &str) -> ui::file::Project {
             // As `examples/render.rs` makes docs/screens/product/showcase.wav:
             // the MIDI tune plus our own `hey.wav` as a DPCM sample.
             let song = ui::midi::parse(&std::fs::read("docs/songs/showcase.mid").unwrap()).unwrap();
-            let imp = ui::midi::arrange(&song, true);
-            let mut p = ui::file::Project::new_legacy();
-            p.arrangement = imp.arrangement;
-            p.bpm = imp.bpm.unwrap_or(p.bpm);
-            p.loop_end_ticks = imp.loop_end;
+            // As File > New from MIDI File… makes it, under the VRC6 (RT1: was the old arranger).
+            let (mut p, _) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).unwrap();
             let (pcm, sr) = ui::dpcm::read_wav(&std::fs::read("docs/songs/hey.wav").unwrap()).unwrap();
             let slot = ui::dpcm::free_slot(&p.arrangement.samples).unwrap();
             let (s, _) = ui::dpcm::convert("hey", &pcm, sr, ui::dpcm::free_bytes(&p.arrangement.samples)).unwrap();

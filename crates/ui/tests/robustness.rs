@@ -217,12 +217,9 @@ fn midi_seeds() -> Vec<Vec<u8>> {
 
 fn check_midi(b: Vec<u8>) {
     if let Ok(song) = midi::parse(&b) {
-        for vrc6 in [false, true] {
-            let imp = midi::arrange(&song, vrc6);
-            let mut p = file::Project::new_legacy();
-            p.arrangement = imp.arrangement;
-            p.bpm = imp.bpm.unwrap_or(p.bpm).clamp(40.0, 300.0);
-            p.loop_end_ticks = imp.loop_end;
+        for console in [ui::state::Target::Nes2A03, ui::state::Target::FamicomVrc6] {
+            // A file with no notes makes no song (the app says so).
+            let Some((p, _)) = ui::voices::project_from_midi(&song, console) else { continue };
             let _ = p.arrangement.song_snapshot(p.target, 1);
             let _ = export::render_limited(&p, 0.05);
             // What the import writes must load back.
@@ -400,7 +397,7 @@ fn project_loader_never_panics_or_hangs() {
 }
 
 #[test]
-fn midi_notes_past_the_song_limit_are_dropped_and_reported() {
+fn midi_notes_past_the_song_limit_are_dropped() {
     // 40 maximal deltas (0x0FFFFFFF each) at 96 PPQ: ~10^11 song ticks.
     let mut ev: Vec<(u32, Vec<u8>)> = vec![(0, vec![0x90, 60, 100]), (96, vec![0x80, 60, 0])];
     for _ in 0..40 {
@@ -409,18 +406,19 @@ fn midi_notes_past_the_song_limit_are_dropped_and_reported() {
     ev.push((0, vec![0x90, 62, 100]));
     ev.push((96, vec![0x80, 62, 0]));
     let song = midi::parse(&smf(1, 96, &[trk(&ev)])).unwrap();
-    let imp = midi::arrange(&song, true);
-    assert!(imp.report.contains("dropped"), "{}", imp.report);
-    let notes: usize = imp.arrangement.clips.iter().map(|c| c.notes.len()).sum();
+    // The import the app uses (`voices::project_from_midi`; RT1 moved this
+    // test off the old arranger). It drops them without a report line.
+    let (p, _) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).unwrap();
+    let notes: usize = p.arrangement.clips.iter().map(|c| c.notes.len()).sum();
     assert_eq!(notes, 1);
-    assert!(imp.loop_end <= ui::state::MAX_SONG_TICKS);
+    assert!(p.loop_end_ticks <= ui::state::MAX_SONG_TICKS);
 }
 
 #[test]
 fn midi_unclosed_notes_end_with_their_track() {
     let song = midi::parse(&smf(1, 480, &[trk(&[(0, vec![0x90, 60, 100]), (960, vec![0xB0, 7, 1])])])).unwrap();
-    let imp = midi::arrange(&song, true);
-    let c = &imp.arrangement.clips[0];
+    let (p, _) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).unwrap();
+    let c = &p.arrangement.clips[0];
     assert_eq!((c.notes[0].start, c.notes[0].len), (0, 1920));
 }
 

@@ -413,3 +413,25 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
     p.loop_end_ticks = end.div_ceil(TICKS_PER_BAR).max(1) * TICKS_PER_BAR;
     (p, report)
 }
+
+/// File ▸ New from MIDI File… without the app (the tests and the
+/// command-line examples): `song` as a new song under `console`, each part
+/// with the voice the rule gives it (a part with no voice stays Studio only,
+/// as the voice table's Enter leaves it) and the automatic track colours.
+/// Returns the project and the status line's report; `None` for a file
+/// with no notes (the app says so and makes no song).
+pub fn project_from_midi(song: &crate::midi::MidiSong, console: Console) -> Option<(crate::file::Project, String)> {
+    let parts = crate::midi_tracks::plan(song);
+    if parts.is_empty() {
+        return None;
+    }
+    let assign = Assignment::new(&parts, console, &[]);
+    let mut all = Vec::new();
+    let mut pick = move |_| {
+        let lo = all.len().saturating_sub(2);
+        let c = crate::theme::palette::next_track_color(&all, &all[lo..], false);
+        all.push(c);
+        c
+    };
+    Some(new_project(&parts, &assign, song.bpm, &mut pick))
+}

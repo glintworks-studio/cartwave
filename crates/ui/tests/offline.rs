@@ -397,11 +397,8 @@ fn the_corpus_game_exports_are_their_own_loop() {
 
     let showcase = {
         let (root, midi) = (docs.join("songs"), |f: &str| std::fs::read(docs.join("songs").join(f)).unwrap());
-        let imp = ui::midi::arrange(&ui::midi::parse(&midi("showcase.mid")).unwrap(), true);
-        let mut p = Project::new_legacy();
-        p.arrangement = imp.arrangement;
-        p.bpm = imp.bpm.unwrap_or(p.bpm);
-        p.loop_end_ticks = imp.loop_end;
+        // As File > New from MIDI File… makes it, under the VRC6 (RT1: was the old arranger).
+        let (mut p, _) = ui::voices::project_from_midi(&ui::midi::parse(&midi("showcase.mid")).unwrap(), ui::state::Target::FamicomVrc6).unwrap();
         p.loop_start_ticks = p.loop_end_ticks.saturating_sub(8 * TICKS_PER_BAR);
         let (pcm, sr) = ui::dpcm::read_wav(&std::fs::read(root.join("hey.wav")).unwrap()).unwrap();
         let slot = ui::dpcm::free_slot(&p.arrangement.samples).unwrap();
