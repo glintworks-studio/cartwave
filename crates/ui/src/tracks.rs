@@ -33,7 +33,8 @@ pub fn kind_name(k: VoiceKind) -> &'static str {
 /// plays in Studio only, whatever its type.
 pub const STUDIO_ONLY_BADGE: &str = "Studio only";
 
-/// Short names for clip names ("PUL 12").
+/// A voice type's short name ("PUL"): a new clip's name on a part with no
+/// name.
 pub fn kind_short(k: VoiceKind) -> &'static str {
     match k {
         VoiceKind::Pulse => "PUL",
@@ -45,7 +46,7 @@ pub fn kind_short(k: VoiceKind) -> &'static str {
     }
 }
 
-/// A track's short name (clip names): its channel's when locked ("P1"),
+/// A track's short name (a new clip's name when the part has none): its channel's when locked ("P1"),
 /// its type's when not ("PUL").
 pub fn short_for(l: &Lane) -> &'static str {
     match l.channel {

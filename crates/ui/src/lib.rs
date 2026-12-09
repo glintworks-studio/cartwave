@@ -100,6 +100,8 @@ mod session_tests;
 mod keys_tests;
 #[cfg(test)]
 mod plain_words_tests;
+#[cfg(test)]
+mod song_frictions_tests;
 pub mod theme;
 pub mod views;
 

@@ -1006,14 +1006,25 @@ impl Arrangement {
     }
 
     /// A new empty clip of `len` ticks on `lane` at `start` (the newest clip:
-    /// it wins overlaps). Returns its id.
+    /// it wins overlaps). Returns its id. It is named after its part
+    /// ("Melody"), as Live shows a new clip by its track's name (MS6, F11).
     pub fn add_clip(&mut self, lane: usize, start: u32, len: u32) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
-        let name = format!("{} {id}", self.lanes.get(lane).map_or("?", |l| l.short));
+        let name = self.new_clip_name(lane);
         self.push_clip(Clip::new(id, lane, start, len, name, Vec::new()));
         self.resolve_overlaps(&[id]);
         id
+    }
+
+    /// The name of a new clip on `lane`: its part's name, or the voice's
+    /// short name for a part with no name.
+    pub fn new_clip_name(&self, lane: usize) -> String {
+        match self.lanes.get(lane) {
+            Some(l) if !l.name.trim().is_empty() => l.name.trim().to_string(),
+            Some(l) => l.short.to_string(),
+            None => "Clip".to_string(),
+        }
     }
 
     /// Monophonic overlap rule: each clip in `winners` trims, splits or
