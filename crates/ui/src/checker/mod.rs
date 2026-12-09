@@ -866,6 +866,27 @@ fn size(song: &Song, out: &mut Vec<Finding>) {
     }
 }
 
+/// The engine's CPU budget per frame, (average, peak), in cycles: phase A
+/// spec §6.3's, 2A03 1,500 / 3,000, with the VRC6 3,000 / 6,000.
+pub fn cpu_budget(vrc6: bool) -> (u32, u32) {
+    if vrc6 {
+        (3000, 6000)
+    } else {
+        (1500, 3000)
+    }
+}
+
+/// The ROM's busiest frame over the engine's peak budget (RB1, the owner's
+/// d-2026-12-09b-4): a mark under S-03 that the app's live check adds from
+/// the ROM's measure (`rom_cpu`), so the fix list counts it as something that
+/// sounds different on the NES. The export's own S-03 is unchanged (the
+/// budget is Info there; the mark is the frame's limit). `None`: within budget.
+pub fn rom_over_budget(cycles_per_frame: &[u32], vrc6: bool) -> Option<Finding> {
+    let (_, budget) = cpu_budget(vrc6);
+    let (frame, &peak) = cycles_per_frame.iter().enumerate().max_by_key(|&(i, c)| (*c, std::cmp::Reverse(i)))?;
+    (peak > budget).then(|| Finding::mark(Rule::S03, Place::Project, format!("The cartridge's engine needs {peak} cycles on its busiest frame (frame {frame}); its budget is {budget}.")))
+}
+
 /// S-03: the engine's CPU per frame. The budget is phase A spec §6.3's
 /// (2A03 1,500 / 3,000, VRC6 3,000 / 6,000); the mark is the frame's limit.
 fn cpu(song: &Song, out: &mut Vec<Finding>) {
@@ -875,7 +896,7 @@ fn cpu(song: &Song, out: &mut Vec<Finding>) {
     }
     let peak = *p.cycles_per_frame.iter().max().unwrap_or(&0);
     let avg = p.cycles_per_frame.iter().map(|&c| c as u64).sum::<u64>() / p.cycles_per_frame.len() as u64;
-    let (b_avg, b_peak) = if song.target == Target::FamicomVrc6 { (3000, 6000) } else { (1500, 3000) };
+    let (b_avg, b_peak) = cpu_budget(song.target == Target::FamicomVrc6);
     out.push(Finding::info(Rule::S03, Place::Project, format!("Engine CPU per frame: average {avg}, peak {peak} cycles (budget {b_avg} / {b_peak}).")));
     if peak > FRAME_CYCLES {
         out.push(Finding::mark(Rule::S03, Place::Project, format!("The engine needs {peak} cycles on its busiest frame; a frame has {FRAME_CYCLES}.")));

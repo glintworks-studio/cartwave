@@ -588,6 +588,21 @@ pub fn refusal_message(r: &Refused) -> String {
     }
 }
 
+/// The ROM's CPU profile (S-03): PLAY on every compiled frame as the NSF
+/// player runs it, plus the shell's NMI around it; and INIT's cycles, kept
+/// apart (it runs once, from the reset code before the frame interrupt: SN9).
+/// The export's measure, and the fix list's (`rom_cpu`, RB1).
+pub fn cpu_profile(built: &nsf::Built) -> Result<(Vec<u32>, u32), Refused> {
+    let nsf_file = nsf::write_nsf(&built.image, &Meta::default());
+    let mut player = nsf::Player::load(&nsf_file).map_err(Refused::Player)?;
+    let mut cycles = Vec::with_capacity(built.frames);
+    let init_cycles = player.init().map_err(Refused::Player)?;
+    for _ in 0..built.frames {
+        cycles.push(player.play().map_err(Refused::Player)? + NMI_OVERHEAD);
+    }
+    Ok((cycles, init_cycles))
+}
+
 /// Exports `p` as a ROM with `meta`'s title and artist on its screen: like
 /// [`nsf::export`] (the song's loop and stop included), with the ROM's
 /// layout (S-02) and the shell's NMI in the CPU profile (S-03). A song that
@@ -608,15 +623,7 @@ pub fn export(p: &Project, mode: Mode, mut song: checker::Song, meta: &Meta) -> 
     if over > 0 {
         return Err(Refused::TooBig { over, report: checker::check(&song) });
     }
-    // The CPU profile: PLAY as the NSF player runs it, plus the shell's NMI around it.
-    let nsf_file = nsf::write_nsf(img, &Meta::default());
-    let mut player = nsf::Player::load(&nsf_file).map_err(Refused::Player)?;
-    let mut cycles = Vec::with_capacity(built.frames);
-    // INIT runs once, from the reset code before the frame interrupt: kept apart (SN9).
-    let init_cycles = player.init().map_err(Refused::Player)?;
-    for _ in 0..built.frames {
-        cycles.push(player.play().map_err(Refused::Player)? + NMI_OVERHEAD);
-    }
+    let (cycles, init_cycles) = cpu_profile(&built)?;
     let cpu = checker::CpuProfile { cycles_per_frame: cycles };
     song.cpu = Some(cpu.clone());
     let report = checker::check(&song);

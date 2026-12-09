@@ -58,6 +58,8 @@ pub enum Kind {
     TooBig,
     /// A sample that doesn't fit (D-02, D-03).
     Sample,
+    /// The cartridge's engine over its CPU budget on a frame (S-03; RB1).
+    TooBusy,
     /// Anything else the checker marks, said in its own words.
     Other(Rule),
 }
@@ -112,6 +114,10 @@ pub struct Row {
 }
 
 // ───────────────────────────── The words (spec §4, §7) ─────────────────────────────
+
+/// The row for a cartridge over its CPU budget (RB1; no cycle counts on
+/// screen, d-2026-12-08-6: they are in the checker's details).
+pub const TOO_BUSY: &str = "Too busy for the NES cartridge at its busiest moment: more plays at once than its sound engine is built for.";
 
 /// The panel's subtitle.
 pub const SUBTITLE: &str = "Listen to a fix first. Nothing changes until you apply it.";
@@ -375,6 +381,7 @@ pub fn rows(a: &Arrangement, c: &Checked) -> Vec<Row> {
             (Rule::C01 | Rule::C02, _) => Kind::NoVoice,
             (Rule::C03, _) => Kind::StudioOnly,
             (Rule::S01 | Rule::S02, _) => Kind::TooBig,
+            (Rule::S03, _) => Kind::TooBusy,
             (Rule::D02 | Rule::D03, _) => Kind::Sample,
             (r, _) => Kind::Other(r),
         };
@@ -444,6 +451,7 @@ fn new_row(a: &Arrangement, key: Key, lane: Option<usize>, f: &checker::Finding)
             None => "The samples don't fit the NES's sample memory.".into(),
         },
         Kind::Sample => "This sample is too long for the NES's sample memory.".into(),
+        Kind::TooBusy => TOO_BUSY.into(),
         Kind::Other(_) => own_words(&f.message),
         // Said once the notes are known.
         Kind::Chord | Kind::TooLow | Kind::TooHigh | Kind::NoSample => String::new(),

@@ -39,6 +39,7 @@ pub mod new_project;
 pub mod notes;
 pub mod nsf;
 pub mod rom;
+pub mod rom_cpu;
 pub mod offline;
 pub mod params;
 pub mod parts;
@@ -564,6 +565,9 @@ pub struct AppState {
     sent_gains: [f32; 8],
     /// The checker, frame by frame (`sync_checker`).
     checker: checker::adapter::Live,
+    /// The ROM's CPU measure on a worker (RB1): its over-budget mark joins
+    /// the live check, so the fix list and the banner count it.
+    rom_cpu: rom_cpu::Watch,
     /// Buffer underruns seen so far and when the count last rose (the
     /// status bar's dropout problem).
     underruns_seen: (u64, Option<Instant>),
@@ -2542,8 +2546,26 @@ impl AppState {
         let (main_db, filter) = (self.s.master_db.get_untracked(), self.filter != FilterMode::Off);
         let busy = self.edit_in_progress();
         let before = self.checker.checks();
-        if let Some(checked) = self.s.arrangement.with_untracked(|a| self.checker.sync(a, target, main_db, filter, busy)) {
-            self.s.checked.set(checked);
+        let fresh = self.s.arrangement.with_untracked(|a| self.checker.sync(a, target, main_db, filter, busy)).is_some();
+        // The ROM's CPU measure (RB1): when the song changed (the checker's
+        // inputs, the tempo, the loop, mute and solo), on a worker.
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let tr = self.s.transport.get_untracked();
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (self.checker.checks(), tr.bpm.to_bits(), tr.loop_start_ticks.to_bits(), tr.loop_end_ticks.to_bits(), self.s.loop_on.get_untracked()).hash(&mut h);
+            (self.clip_looping, self.loop_start_saved.to_bits(), self.loop_end_saved.to_bits()).hash(&mut h);
+            self.s.mute.with_untracked(|m| m.hash(&mut h));
+            self.s.solo.with_untracked(|m| m.hash(&mut h));
+            h.finish()
+        };
+        let mut rom = self.rom_cpu.poll().is_some();
+        if self.rom_cpu.needs(key, busy) {
+            let p = (target != Target::None).then(|| self.project());
+            rom |= self.rom_cpu.start(key, p).is_some();
+        }
+        if fresh || rom {
+            self.s.checked.set(std::sync::Arc::new(rom_cpu::with(self.checker.checked(), self.rom_cpu.result())));
         }
         if dev::enabled() && self.checker.checks() != before {
             eprintln!("dev: checker checked ({} so far)", self.checker.checks());
@@ -3374,6 +3396,7 @@ pub fn build_ui(cx: &mut Context) {
         bpm_rename_at: (0.0, 0.0, 0.0),
         sent_gains: [1.0; 8],
         checker: Default::default(),
+        rom_cpu: Default::default(),
         underruns_seen: (0, None),
         auto_rec: Default::default(),
         state_out: state_out::Writer::from_env(),
