@@ -3460,8 +3460,13 @@ pub fn build_ui(cx: &mut Context) {
                 }
                 if !mixer {
                 // The banner (spec §2, SN4 job 2) over the parts and lanes.
+                // With the Overview shown it lies over the Overview's row
+                // (built last: drawn on top), so the lanes never move when it
+                // comes and goes (MS6, F15); without it, it takes its own row.
                 VStack::new(cx, |cx| {
-                    views::banner::build(cx, s);
+                    if !overview {
+                        views::banner::build(cx, s, false);
+                    }
                     HStack::new(cx, |cx| {
                         if !headers_right {
                             track_headers(cx, s, overview);
@@ -3483,6 +3488,9 @@ pub fn build_ui(cx: &mut Context) {
                         }
                     })
                     .height(Stretch(1.0));
+                    if overview {
+                        views::banner::build(cx, s, true);
+                    }
                 })
                 // Not clipped: a clip here put the 64 headers of the stress
                 // song inside a clip layer, +650 k instructions a frame.
@@ -3499,7 +3507,7 @@ pub fn build_ui(cx: &mut Context) {
                     // Piano roll open: the arrangement gets the height the split
                     // handle sets (its lanes scroll) and the piano roll the rest.
                     let ov = if s.settings.with(|st| st.show_overview) { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 };
-                    let banner = if !s.view_mixer.get() && s.nes.with(|m| views::banner::shown(m)) { views::banner::HEIGHT } else { 0.0 };
+                    let banner = if !s.view_mixer.get() && !s.settings.with(|st| st.show_overview) && s.nes.with(|m| views::banner::shown(m)) { views::banner::HEIGHT } else { 0.0 };
                     Pixels(theme::tokens::RULER_HEIGHT + ov + banner + s.piano_pane_h.get())
                 } else {
                     Stretch(1.0)
@@ -3648,7 +3656,7 @@ pub const MIN_WINDOW_SIZE: (u32, u32) = (
 /// 2 §6, §7), as shown now, and the in-window menu bar (Linux).
 pub fn chrome_bands(s: &Signals) -> f32 {
     let st = s.settings.with_untracked(|st| st.show_overview);
-    let banner = if s.view_mixer.get_untracked() { 0.0 } else { views::banner::height(s) };
+    let banner = if s.view_mixer.get_untracked() { 0.0 } else { views::banner::taken(s) };
     menubar::height() + theme::tokens::TOPBAR_ROW2_H + banner + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
 }
 

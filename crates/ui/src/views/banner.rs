@@ -25,20 +25,39 @@ pub fn height(s: &Signals) -> f32 {
     }
 }
 
+/// Whether the banner lies over the Overview's row instead of taking a
+/// row of its own: whenever the Overview shows (MS6, F15). The lanes then
+/// stay where they are when it comes and goes, as on the Studio side.
+pub fn overlays(s: &Signals) -> bool {
+    s.settings.with_untracked(|st| st.show_overview)
+}
+
+/// The height the banner takes from the lanes now: none when it
+/// [`overlays`] the Overview, else [`height`].
+pub fn taken(s: &Signals) -> f32 {
+    if overlays(s) {
+        0.0
+    } else {
+        height(s)
+    }
+}
+
 /// Whether the banner shows for these marks (none on the Studio side: its
 /// marks are empty).
 pub fn shown(m: &NesMarks) -> bool {
     m.rows > 0
 }
 
-pub fn build(cx: &mut Context, s: Signals) {
+/// The band; `overlay`: over the Overview's row ([`overlays`]), at the top
+/// of its parent and out of its layout.
+pub fn build(cx: &mut Context, s: Signals, overlay: bool) {
     let rows = Memo::new(move |_| s.nes.with(|m| m.rows));
     Binding::new(cx, rows, move |cx| {
         let n = rows.get();
         if n == 0 {
             return;
         }
-        HStack::new(cx, move |cx| {
+        let band = HStack::new(cx, move |cx| {
             Mark.build(cx, |_| {}).width(Pixels(MARK_W)).height(Pixels(13.0)).class("nes-banner-mark");
             Label::new(cx, nes_marks::BANNER).class("nes-banner-text").id("nes-banner-text");
             Label::new(cx, nes_marks::banner_count(n)).class("nes-banner-count").id("nes-banner-count");
@@ -52,6 +71,9 @@ pub fn build(cx: &mut Context, s: Signals) {
         .class("nes-banner")
         .id("nes-banner")
         .height(Pixels(HEIGHT));
+        if overlay {
+            band.position_type(PositionType::Absolute).top(Pixels(0.0)).left(Pixels(0.0));
+        }
     });
 }
 
