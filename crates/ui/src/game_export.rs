@@ -155,6 +155,13 @@ pub fn render(p: &Project, rate: u32, solo: u8, range: Range, passes: usize, ctl
 
 /// `render` with the tracks heard given one by one (a stem per track).
 pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>) -> Result<(Vec<f32>, Layout), String> {
+    // Stereo once a studio track is panned (the mix and every stem alike, so
+    // stems still line up with the mix); mono otherwise, exactly as before.
+    render_ch(p, rate, heard, range, passes, ctl, crate::tracks::channels(&p.arrangement, p.target))
+}
+
+/// `render_heard` in `channels` channels.
+fn render_ch(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>, channels: u16) -> Result<(Vec<f32>, Layout), String> {
     let (mut m, snap) = offline::mixdown(p, rate, heard, true);
     // T49b: a stem of a console project plays the mix's console (our 6502
     // engine compiled for the mix: its writes land at the mix's cycles, the
@@ -182,9 +189,6 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
         m.player.synth.preset_gains(start);
         m.player.synth.set_gains(g);
     }
-    // Stereo once a studio track is panned (the mix and every stem alike, so
-    // stems still line up with the mix); mono otherwise, exactly as before.
-    let channels = crate::tracks::channels(&p.arrangement, p.target);
     // Progress within this track's share of the whole export.
     let report = |done: usize, total: usize| -> Result<(), String> {
         if let Some((c, from, span)) = ctl {
@@ -477,13 +481,20 @@ fn file_word(s: &str) -> String {
 /// Each rendered file and its name ("mix", a track or a group) with the
 /// tracks it plays. Batch 4a: **stems are per track** (named after it; two
 /// tracks with one name get "_2", "_3"…).
-fn tracks(p: &Project, o: &Options) -> Vec<(String, Vec<bool>)> {
+/// On the NES side a part with no voice gets no stem (d-2026-12-08-23): its
+/// name is in the second list.
+fn tracks(p: &Project, o: &Options) -> (Vec<(String, Vec<bool>)>, Vec<String>) {
     let mut t = vec![("mix".to_string(), heard_for_mask(p, 0))];
+    let mut unvoiced = Vec::new();
     match &o.stems {
         Stems::None => {}
         Stems::Channels => {
             let n = p.arrangement.lanes.len();
             for (i, l) in p.arrangement.lanes.iter().enumerate() {
+                if p.target != crate::target::Target::None && p.arrangement.console(l, p.target).is_none() {
+                    unvoiced.push(l.name.clone());
+                    continue;
+                }
                 let mut name = file_word(&l.name);
                 let mut k = 2;
                 while t.iter().any(|x| x.0 == name) {
@@ -507,17 +518,31 @@ fn tracks(p: &Project, o: &Options) -> Vec<(String, Vec<bool>)> {
     for (_, h) in &mut t {
         *h = crate::side::voiced(&p.arrangement, p.target, h);
     }
-    t
+    (t, unvoiced)
+}
+
+/// The summary's words for the parts left without a stem on the NES side.
+fn no_stem_note(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [one] => Some(format!("{one}: no voice on the NES, no stem written.")),
+        more => Some(format!("{}: no voice on the NES, no stems written.", more.join(", "))),
+    }
 }
 
 /// Renders and writes everything `o` asks for into `dir`, named after `base`.
 /// Runs on a worker thread; `ctl` reports progress and can cancel.
 pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -> Result<Report, String> {
-    let tracks = tracks(p, o);
+    let (tracks, unvoiced) = tracks(p, o);
+    // The NES side is mono (d-2026-12-08-23): what it plays is the console,
+    // centred, so the count never depends on the silent parts with no voice.
+    // The Studio side (no console here, `side::audio_export`) as before.
+    let nes = p.target != crate::target::Target::None;
+    let channels = if nes { 1 } else { crate::tracks::channels(&p.arrangement, p.target) };
     let share = 1.0 / tracks.len() as f64;
     let mut rendered = Vec::with_capacity(tracks.len());
     for (i, (name, heard)) in tracks.iter().enumerate() {
-        let (x, layout) = render_heard(p, o.rate, heard, o.range, 2, Some((ctl, i as f64 * share, share)))?;
+        let (x, layout) = render_ch(p, o.rate, heard, o.range, 2, Some((ctl, i as f64 * share, share)), channels)?;
         rendered.push((name.clone(), x, layout));
     }
     let layout = rendered[0].2;
@@ -529,6 +554,9 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     // chip's per-frame register writes (as a game's sound driver would);
     // a studio track's has no hardware equivalent: said, never dropped.
     if let Some(n) = studio_automation_note(p) {
+        report.notes.push(n);
+    }
+    if let Some(n) = no_stem_note(&unvoiced) {
         report.notes.push(n);
     }
     if gain != 1.0 {

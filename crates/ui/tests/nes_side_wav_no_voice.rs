@@ -102,11 +102,13 @@ fn the_studio_side_wav_still_plays_it() {
 
 #[test]
 fn its_stem_is_silent_on_the_nes_side_only() {
+    // NW3 (d-2026-12-08-23): on the NES side the part gets no stem file at
+    // all (was: a silent one); `nes_side_wav_mono_stems.rs` checks the note.
     let (p, _) = song();
     let name = "extra_part";
-    let stem = |files: &[(String, Vec<i16>)]| peak(&files.iter().find(|(f, _)| f.contains(name) && !f.contains("mix")).expect("the part's stem").1);
+    let stem = |files: &[(String, Vec<i16>)]| files.iter().find(|(f, _)| f.contains(name) && !f.contains("mix")).map(|f| peak(&f.1));
     let nes = export(&p, Side::Nes, Stems::Channels, "stems-nes");
     let studio = export(&p, Side::Studio, Stems::Channels, "stems-studio");
-    assert_eq!(stem(&nes), 0, "NES side: the part's stem is silent");
-    assert!(stem(&studio) > 100, "Studio side: the part's stem plays");
+    assert_eq!(stem(&nes), None, "NES side: no stem for the part");
+    assert!(stem(&studio).expect("the part's stem") > 100, "Studio side: the part's stem plays");
 }
