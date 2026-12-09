@@ -74,6 +74,10 @@ use crate::Signals;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Zone {
+    /// The clip's title strip (its name bar): a drag there moves the clip
+    /// (Live 12 manual 6.7: only the clip bar drags a clip).
+    Title,
+    /// Under the title strip: a drag there selects time (manual 6.9).
     Body,
     LeftEdge,
     RightEdge,
@@ -137,6 +141,33 @@ fn drag_rows(a: &state::Arrangement, origins: &[Origin], want: i64) -> i64 {
     (0..want.abs().min(n)).rev().map(|i| (i + 1) * want.signum()).find(|&d| fits(d)).unwrap_or(0)
 }
 
+/// Shift-click on clip `id` (F7, Live 12 manual 6.9: Shift extends an
+/// existing selection): the clips already selected stay, the range from the
+/// last selected clip to `id` joins them, and `id` ends the list so the
+/// next Shift-click ranges from it.
+pub(crate) fn extend_selection(a: &state::Arrangement, id: u32) -> Vec<u32> {
+    let mut v = a.selection.clone();
+    for c in clip_range(a, a.selection.last().copied(), id) {
+        if !v.contains(&c) {
+            v.push(c);
+        }
+    }
+    v.retain(|&c| c != id);
+    v.push(id);
+    v
+}
+
+/// Whether a point `ly` px below its lane's top (of pitch `lane_h`) is in a
+/// clip's title strip (F3): the clip's border and its 16 px header. A clip
+/// whose body is too short to drag in (8 px or less under the header, as in
+/// a name-strip row) is all title strip, so it still moves.
+pub(crate) fn in_title_strip(lane_h: f32, ly: f32) -> bool {
+    let top = CLIP_V_INSET;
+    let bottom = lane_h - CLIP_V_INSET - state::ROW_HAIRLINE;
+    let title_end = top + state::ROW_HAIRLINE + CLIP_HEADER_HEIGHT;
+    bottom - title_end <= SP_2 || ly < title_end
+}
+
 /// Shift-click's range (R28): every clip on the tracks from `anchor`'s to
 /// `id`'s that overlaps the time from the earlier start to the later end.
 /// Without an anchor, just `id`.
@@ -195,6 +226,9 @@ struct TimeDrag {
     lane: usize,
     press: (f32, f32),
     moved: bool,
+    /// Pressed in this clip's body (F3): a click selects the clip, a drag
+    /// selects time across it, as in Live.
+    clip: Option<u32>,
 }
 
 /// Which scrollbar.
@@ -402,6 +436,8 @@ impl Arrangement {
                     Zone::LeftEdge
                 } else if x1 - x <= zone_w {
                     Zone::RightEdge
+                } else if in_title_strip(lane_h, ly) {
+                    Zone::Title
                 } else {
                     Zone::Body
                 };
@@ -503,6 +539,7 @@ impl Arrangement {
                 lane,
                 press: (mx, my),
                 moved: false,
+                clip: None,
             });
             self.s.time_sel.set(None);
             cx.capture();
@@ -512,15 +549,39 @@ impl Arrangement {
         self.s.time_sel.set(None);
 
         // Selection modifiers (R28, Live 12 manual §42.5 / §42.9): Ctrl/Cmd-click
-        // adds or removes one clip; Shift-click selects the range from the
-        // last selected clip to this one (every clip on the tracks between,
+        // adds or removes one clip; Shift-click extends the selection (F7):
+        // it keeps what is selected and adds the range from the last
+        // selected clip to this one (every clip on the tracks between,
         // overlapping the time between). A plain click selects one.
         let mut collapse_to = None;
         let mut toggle_off = None;
         let toggle = crate::input::command(&mods);
+
+        // F3 (Live 12 manual 6.7, 6.9): in a clip's body, a plain press
+        // selects the clip on release and a drag selects time across it;
+        // only its title strip and edges drag it. With Shift or Ctrl/Cmd the
+        // press changes the clip selection (below) and drags nothing.
+        if zone == Zone::Body && !mods.shift() && !toggle {
+            let (tick, lane) = self.tick_lane_at(mx, my, !crate::input::bypass_snap(&mods));
+            arr.update(|a| {
+                if !a.is_selected(id) {
+                    a.selection = vec![id];
+                }
+            });
+            self.time_drag = Some(TimeDrag {
+                tick,
+                lane,
+                press: (mx, my),
+                moved: false,
+                clip: Some(id),
+            });
+            cx.capture();
+            cx.focus();
+            return;
+        }
         arr.update(|a| {
             if mods.shift() {
-                a.selection = clip_range(a, a.selection.last().copied(), id);
+                a.selection = extend_selection(a, id);
             } else if toggle {
                 if a.is_selected(id) {
                     toggle_off = Some(id);
@@ -534,13 +595,21 @@ impl Arrangement {
             }
         });
 
+        if zone == Zone::Body {
+            // Shift or Ctrl/Cmd in the body: the selection changes at once.
+            if let Some(off) = toggle_off {
+                arr.update(|a| a.selection.retain(|s| *s != off));
+            }
+            cx.focus();
+            return;
+        }
         let still_selected = arr.with_untracked(|a| a.is_selected(id));
         if !still_selected {
             return;
         }
 
         let mode = match zone {
-            Zone::Body => DragMode::Move,
+            Zone::Title | Zone::Body => DragMode::Move,
             Zone::LeftEdge => DragMode::ResizeLeft,
             Zone::RightEdge => DragMode::ResizeRight,
         };
@@ -610,8 +679,13 @@ impl Arrangement {
         if !td.moved && (mx - td.press.0).abs() < 3.0 && (my - td.press.1).abs() < 3.0 {
             return;
         }
+        let first = !td.moved;
         td.moved = true;
         let td = *td;
+        if first && td.clip.is_some() {
+            // The time selection replaces the clip the press selected.
+            self.s.arrangement.update(|a| a.selection.clear());
+        }
         let (tick, lane) = self.tick_lane_at(mx, my, snap);
         let (start, end) = (td.tick.min(tick), td.tick.max(tick));
         let grid = self.s.arrangement.with_untracked(|a| a.grid().ticks);
@@ -791,6 +865,9 @@ impl Arrangement {
             // A click (no drag) moves the insert marker; while stopped the
             // playhead goes there (playback starts from it).
             if !td.moved {
+                if let Some(id) = td.clip {
+                    self.s.arrangement.update(|a| a.selection = vec![id]);
+                }
                 cx.emit(crate::AppEvent::SetInsert(td.tick, td.lane));
             }
             return;
@@ -836,7 +913,12 @@ impl Arrangement {
             Some((id, zone)) => {
                 let name = self.s.arrangement.with_untracked(|a| a.clip(id).map(|c| c.name.clone()));
                 if let Some(name) = name {
-                    cx.emit(crate::AppEvent::HoverHelp(crate::help_words::clip(&name, zone != Zone::Body)));
+                    let words = match zone {
+                        Zone::Body => crate::help_words::clip_body(&name),
+                        Zone::Title => crate::help_words::clip(&name, false),
+                        Zone::LeftEdge | Zone::RightEdge => crate::help_words::clip(&name, true),
+                    };
+                    cx.emit(crate::AppEvent::HoverHelp(words));
                 }
             }
             None if self.hover.is_some() => cx.emit(crate::AppEvent::HoverHelp(String::new())),
@@ -845,8 +927,10 @@ impl Arrangement {
         self.hover = hit;
         let icon = match hit {
             Some((_, Zone::LeftEdge | Zone::RightEdge)) => CursorIcon::EwResize,
-            // A hand over the body, as over a note in the piano roll: it moves.
-            Some((_, Zone::Body)) => CursorIcon::Grab,
+            // A hand over the title strip, as over a note in the piano roll:
+            // it moves (F3). The body selects time: the plain pointer.
+            Some((_, Zone::Title)) => CursorIcon::Grab,
+            Some((_, Zone::Body)) => CursorIcon::Default,
             None => CursorIcon::Default,
         };
         self.set_cursor(cx, icon);

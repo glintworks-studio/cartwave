@@ -161,13 +161,19 @@ pub fn part_budget(chip: &str, text: &str, over: bool) -> String {
 
 /// A clip under the pointer in the arrangement (FX1, CL-07): its whole name
 /// (the clip truncates it with "…"), then what the part under the pointer
-/// does: the body moves (A5) and opens (A7), an edge resizes (A5).
+/// does: the title strip moves (A5, F3) and opens (A7), an edge resizes (A5).
 pub fn clip(name: &str, edge: bool) -> String {
     if edge {
         format!("Clip \u{201C}{name}\u{201D} \u{B7} drag this edge to make it longer or shorter")
     } else {
         format!("Clip \u{201C}{name}\u{201D} \u{B7} drag to move \u{B7} double-click to edit its notes")
     }
+}
+
+/// A clip's body under the pointer (F3): a drag there selects time, as in
+/// Live; the title strip above it moves the clip.
+pub fn clip_body(name: &str) -> String {
+    format!("Clip \u{201C}{name}\u{201D} \u{B7} drag to select time \u{B7} drag its name strip to move")
 }
 
 #[cfg(test)]

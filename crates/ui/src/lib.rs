@@ -104,6 +104,8 @@ mod keys_tests;
 mod plain_words_tests;
 #[cfg(test)]
 mod song_frictions_tests;
+#[cfg(test)]
+mod clip_title_tests;
 pub mod theme;
 pub mod views;
 
