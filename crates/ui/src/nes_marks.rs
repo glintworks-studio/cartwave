@@ -54,6 +54,10 @@ pub fn chord_tag(n: usize) -> String {
     }
 }
 
+/// A beat's tag (drum hits together on the noise voice, MS5): one for the
+/// part, in drum words.
+pub const HITS_TAG: &str = "Hits at the same time: the NES plays one";
+
 /// The banner's first sentence.
 pub const BANNER: &str = "You're hearing your song the way a real NES plays it.";
 /// The hover help of the ⚠ after a part's name, when the part has a row in
@@ -181,11 +185,13 @@ fn dropped_notes(a: &Arrangement, target: Target) -> Vec<(u32, u32)> {
     out
 }
 
-/// A chord row's tag: on the clip where its first chord starts.
+/// A chord or beat row's tag: on the clip where its first chord starts.
 fn tag(a: &Arrangement, r: &Row) -> Option<Tag> {
-    if r.key.1 != Kind::Chord {
-        return None;
-    }
+    let text = match r.key.1 {
+        Kind::Chord => chord_tag(r.count),
+        Kind::Hits => HITS_TAG.to_string(),
+        _ => return None,
+    };
     let (at, clip) = r
         .notes
         .iter()
@@ -196,7 +202,7 @@ fn tag(a: &Arrangement, r: &Row) -> Option<Tag> {
         })
         .min()?;
     let lane = a.clip(clip)?.lane;
-    Some(Tag { key: r.key, clip, lane, at, text: chord_tag(r.count) })
+    Some(Tag { key: r.key, clip, lane, at, text })
 }
 
 /// Where the chord that holds a note starting at `t` (clip ticks) starts:

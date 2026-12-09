@@ -34,6 +34,9 @@ use crate::state::{Arrangement, Unison, TICKS_PER_BAR};
 pub enum Kind {
     /// Notes that sound together on one voice (N-01).
     Chord,
+    /// Drum hits that sound together on the noise voice (N-01 on a noise
+    /// part): a beat, not chords (MS5).
+    Hits,
     /// The Chord effect makes chords (N-01 on a device).
     ChordEffect,
     /// Notes below the voice's range (N-02, N-03, N-05).
@@ -150,6 +153,13 @@ pub fn apply_all_label(n: usize) -> String {
 impl Row {
     /// A choice's words on its radio button.
     pub fn label(&self, c: Choice) -> String {
+        if self.key.1 == Kind::Hits {
+            match c {
+                Choice::KeepBottom => return "Keep the lower drum (the kick and snare before the hat)".into(),
+                Choice::KeepTop => return "Keep the higher drum (the hat)".into(),
+                _ => {}
+            }
+        }
         let many = self.count > 1;
         let (it, them) = ("it", "them");
         let obj = if many { them } else { it };
@@ -177,6 +187,8 @@ impl Row {
     /// fast arpeggios. Nothing has changed yet."
     pub fn listening(&self, c: Choice) -> String {
         let how = match c {
+            Choice::KeepTop if self.key.1 == Kind::Hits => "keeping the higher drum".to_string(),
+            Choice::KeepBottom if self.key.1 == Kind::Hits => "keeping the lower drum".to_string(),
             Choice::KeepTop => "keeping the top note".to_string(),
             Choice::KeepBottom => "keeping the bottom note".into(),
             Choice::Arpeggio => "as fast arpeggios".into(),
@@ -202,6 +214,8 @@ impl Row {
     /// note. Your original is kept (right-click the part)."
     pub fn applied(&self, c: Choice) -> String {
         let what = match c {
+            Choice::KeepTop if self.key.1 == Kind::Hits => "kept the higher drum".to_string(),
+            Choice::KeepBottom if self.key.1 == Kind::Hits => "kept the lower drum".to_string(),
             Choice::KeepTop => "kept the top note".to_string(),
             Choice::KeepBottom => "kept the bottom note".into(),
             Choice::Arpeggio => "played as fast arpeggios".into(),
@@ -279,6 +293,14 @@ pub fn chord_default(role: Option<Role>, name: &str) -> (Choice, String) {
 fn range_why(role: Option<Role>, name: &str, up: bool) -> String {
     let why = if up { "an octave up keeps every note" } else { "an octave down keeps every note" };
     in_role_words(role, name.to_lowercase().contains("chord"), why)
+}
+
+/// A beat's choices and why: the noise voice plays one drum at a time, and
+/// NES drum writing keeps the kick or snare over the hat on a shared step.
+/// The kits' zones run kick, snare, hat, cymbal from the lowest row up, and
+/// a lower noise row is a deeper sound, so the lower drum is kept.
+fn hits_choices(role: Option<Role>, name: &str) -> (Vec<Choice>, String) {
+    (vec![Choice::KeepBottom, Choice::KeepTop], in_role_words(role, name.to_lowercase().contains("chord"), "the kick and snare keep the beat"))
 }
 
 fn chord_choices(role: Option<Role>, name: &str) -> (Vec<Choice>, String) {
@@ -360,6 +382,7 @@ pub fn rows(a: &Arrangement, c: &Checked) -> Vec<Row> {
         let pitch = note.and_then(|(clip, nid)| a.clip(clip).and_then(|cl| cl.notes.iter().find(|n| n.id == nid)).map(|n| n.pitch));
         let l = lane.map(|i| &a.lanes[i]);
         let kind = match (f.rule, f.place) {
+            (Rule::N01, Place::Note { .. }) if l.is_some_and(|l| l.voice == VoiceKind::Noise) => Kind::Hits,
             (Rule::N01, Place::Note { .. }) => Kind::Chord,
             (Rule::N01, _) => Kind::ChordEffect,
             (Rule::N02 | Rule::N03 | Rule::N05, Place::Note { .. }) => {
@@ -454,7 +477,7 @@ fn new_row(a: &Arrangement, key: Key, lane: Option<usize>, f: &checker::Finding)
         Kind::TooBusy => TOO_BUSY.into(),
         Kind::Other(_) => own_words(&f.message),
         // Said once the notes are known.
-        Kind::Chord | Kind::TooLow | Kind::TooHigh | Kind::NoSample => String::new(),
+        Kind::Chord | Kind::Hits | Kind::TooLow | Kind::TooHigh | Kind::NoSample => String::new(),
     };
     r.place = match key.1 {
         Kind::Wide | Kind::Drift => "the sound".into(),
@@ -554,6 +577,19 @@ fn finish(a: &Arrangement, r: &mut Row) {
             r.place = bars_text(ch.len(), "chords", first, last);
             r.span = bars_span(first, ch.iter().map(|c| c.1).max().unwrap_or(first));
             let (choices, why) = chord_choices(l.and_then(|l| l.role), l.map_or("", |l| &l.name));
+            r.choices = choices;
+            r.why = why;
+        }
+        Kind::Hits => {
+            // One thing for the part, however many steps have two hits.
+            let ch = chords(a, &r.notes);
+            r.count = 1;
+            r.says = "Hits at the same time, like a kick and a hat: the NES plays one drum at a time.".into();
+            let (first, last) = (ch.first().map_or(0, |c| c.0), ch.last().map_or(0, |c| c.0));
+            let (b0, b1) = (bar_of(first), bar_of(last));
+            r.place = if b0 == b1 { format!("the beat, bar {b0}") } else { format!("the beat, bars {b0} to {b1}") };
+            r.span = bars_span(first, ch.iter().map(|c| c.1).max().unwrap_or(first));
+            let (choices, why) = hits_choices(l.and_then(|l| l.role), l.map_or("", |l| &l.name));
             r.choices = choices;
             r.why = why;
         }
@@ -750,7 +786,7 @@ pub fn apply(a: &mut Arrangement, r: &Row, c: Choice, bpm: f32) -> bool {
 pub fn apply_all(a: &mut Arrangement, rows: &[Row], pick: &dyn Fn(&Row) -> Option<Choice>, bpm: f32) -> usize {
     let order = |r: &Row| match r.key.1 {
         Kind::TooLow | Kind::TooHigh | Kind::NoSample => 0,
-        Kind::Chord => 1,
+        Kind::Chord | Kind::Hits => 1,
         _ => 2,
     };
     let mut list: Vec<&Row> = rows.iter().filter(|r| !r.choices.is_empty()).collect();
