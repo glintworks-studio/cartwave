@@ -86,6 +86,8 @@ mod cpu_mem_columns_tests;
 #[cfg(test)]
 mod piano_scroll_tests;
 #[cfg(test)]
+mod ruler_scrub_tests;
+#[cfg(test)]
 mod home_path_tests;
 #[cfg(test)]
 mod reopen_tests;

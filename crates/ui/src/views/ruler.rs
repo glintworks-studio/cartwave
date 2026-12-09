@@ -11,9 +11,11 @@ use crate::{AppEvent, Signals};
 pub struct Ruler {
     s: Signals,
     scrubbing: bool,
-    /// A press away from the brace: a click (under 3 px) sets the playhead
-    /// as before; a drag navigates (polish 2 §7.1: vertical zooms, anchored
-    /// at the grabbed bar; horizontal scrolls). Shift+drag scrubs (P2-R).
+    /// A press away from the brace, above the scrub area: a click (under
+    /// 3 px) sets the playhead as before; a drag navigates (polish 2 §7.1:
+    /// vertical zooms, anchored at the grabbed bar; horizontal scrolls).
+    /// Shift+drag scrubs (P2-R), as a press in the scrub area or on the
+    /// playhead marker does (PH1).
     nav: Option<super::overview::NavDrag>,
     /// Loop brace drag: what's grabbed, press x, and the loop at press.
     brace: Option<(BracePart, f32, f64, f64)>,
@@ -44,10 +46,11 @@ const BRACE_OFF: [Rgba; 2] = [Rgba::hex(0x5A5A5A), Rgba::hex(0x404040)];
 const BRACE_GLOW_A: f32 = 0.45;
 const BRACE_GLOW_R: f32 = 6.0;
 
-/// The playhead marker: the mockup's 12 × 18 pentagon-with-stem, its top
-/// 10 px below the ruler's top (logical px).
-const HANDLE_W: f32 = 12.0;
-const HANDLE_TOP: f32 = 10.0;
+/// The playhead marker: the mockup's 12 × 18 pentagon-with-stem, its stem
+/// ending at the ruler's bottom (logical px; in the arrangement's 28 px ruler
+/// its top is 10 px down). The piano roll's ruler draws the same marker.
+pub const HANDLE_W: f32 = 12.0;
+pub const HANDLE_H: f32 = 18.0;
 /// Padding around the handle image (its 1 px stroke).
 const HANDLE_PAD: f32 = 2.0;
 
@@ -116,6 +119,17 @@ impl Ruler {
         cx.emit(AppEvent::SetLoop(start, end));
     }
 
+    /// The press is in the scrub area (the ruler's bottom band) or on the
+    /// playhead marker (PH1).
+    fn scrub_at(&self, cx: &EventContext) -> bool {
+        let b = cx.bounds();
+        let s = cx.scale_factor();
+        let (x, y) = ((cx.mouse().cursor_x - b.x) / s, (cx.mouse().cursor_y - b.y) / s);
+        let view = self.s.arrangement.with_untracked(|a| a.view);
+        let ph = view.tick_to_x(self.s.transport.with_untracked(|t| t.playhead_ticks)) as f32;
+        in_scrub(x, y, b.h / s, ph)
+    }
+
     fn set_from_mouse(&self, cx: &mut EventContext) {
         let b = cx.bounds();
         let s = cx.scale_factor();
@@ -128,6 +142,23 @@ impl Ruler {
         cx.emit(AppEvent::SetPlayhead(t));
     }
 }
+
+/// Whether (x, y), logical px from a ruler's top left, is in its scrub area:
+/// the bottom [`RULER_SCRUB_H`] px, or on the playhead marker at `playhead_x`
+/// (PH1). The arrangement's and the piano roll's rulers share it.
+pub fn in_scrub(x: f32, y: f32, ruler_h: f32, playhead_x: f32) -> bool {
+    in_scrub_band(y, ruler_h) || ((x - playhead_x).abs() <= HANDLE_W * 0.5 && y >= ruler_h - HANDLE_H && y < ruler_h)
+}
+
+/// Whether `y` is in a ruler's bottom band, the scrub area proper: there a
+/// double-click is two clicks, not Zoom to Fit (above it, on the marker, the
+/// second click of a double-click lands on the marker the first one placed).
+pub fn in_scrub_band(y: f32, ruler_h: f32) -> bool {
+    y >= ruler_h - RULER_SCRUB_H && y < ruler_h
+}
+
+/// The scrub area's hover help (PH1).
+pub const SCRUB_HELP: &str = "Scrub area: click to place the playhead (while playing, playback jumps there) · drag to move it";
 
 /// The beat-time ruler's hover help (polish 2 §6.5, §7.1).
 pub const RULER_HELP: &str = "Ruler: click to place the playhead · drag up or down to zoom, sideways to scroll · Shift+drag scrubs · double-click to fit";
@@ -158,7 +189,9 @@ impl View for Ruler {
                     self.brace = Some((part, x, ls, le));
                     // One brace drag is one undo step (F-33).
                     cx.emit(AppEvent::GestureBegin);
-                } else if cx.modifiers().shift() {
+                } else if cx.modifiers().shift() || self.scrub_at(cx) {
+                    // PH1: the scrub area places the playhead at once, stopped
+                    // or playing, and a drag moves it with the pointer.
                     self.scrubbing = true;
                     self.set_from_mouse(cx);
                 } else {
@@ -178,7 +211,7 @@ impl View for Ruler {
             }
             // A14, R32: a double-click on the ruler zooms to the time
             // selection, or with none to the whole song.
-            WindowEvent::MouseDoubleClick(MouseButton::Left) => {
+            WindowEvent::MouseDoubleClick(MouseButton::Left) if !in_scrub_band((cx.mouse().cursor_y - cx.bounds().y) / cx.scale_factor(), cx.bounds().h / cx.scale_factor()) => {
                 cx.emit(AppEvent::Run(crate::shortcuts::Action::ZoomToFit));
                 meta.consume();
             }
@@ -216,6 +249,8 @@ impl View for Ruler {
                 let (icon, help) = match self.brace_at(cx) {
                     Some(BracePart::Start | BracePart::End) => (CursorIcon::EwResize, "Loop brace: drag an end to resize · double-click to switch the loop"),
                     Some(BracePart::Body) => (CursorIcon::Grab, "Loop brace: drag to move · double-click to switch the loop"),
+                    // PH1: the arrow over the scrub area.
+                    None if self.scrub_at(cx) => (CursorIcon::Default, SCRUB_HELP),
                     // §7.1: the zoom cursor over the beat-time ruler.
                     None => (CursorIcon::ZoomIn, RULER_HELP),
                 };
@@ -307,11 +342,7 @@ impl View for Ruler {
                 *handle = render_handle(s).map(|img| (s, img));
             }
             if let Some((_, img)) = handle.as_ref() {
-                // The marker's centre sits on the playhead line's centre.
-                let pad = HANDLE_PAD * s;
-                let left = (px + 0.5 * gfx::hairline(s) - HANDLE_W * 0.5 * s - pad).round();
-                let top = (rect.top + HANDLE_TOP * s - pad).round();
-                canvas.draw_image(img, (left, top), None);
+                draw_handle(canvas, img, px, rect.top, RULER_HEIGHT, s);
             }
         }
         canvas.restore();
@@ -404,11 +435,22 @@ fn draw_static(
     canvas.draw_rect(vg::Rect::from_ltrb(rect.left, rect.bottom - hl, rect.right, rect.bottom), &gfx::fill(LINE_SOFT));
 }
 
-/// The playhead marker: a pentagon (`#E6E6E6`, 1 px white stroke) with a
-/// 1 px stem down to the ruler's bottom, rendered once per scale.
-fn render_handle(s: f32) -> Option<vg::Image> {
+/// Draws the marker image at the playhead's device x `px` in a ruler whose
+/// top is `top` (device px) and height `ruler_h` (logical px); the marker's
+/// centre sits on the playhead line's centre.
+pub fn draw_handle(canvas: &Canvas, img: &vg::Image, px: f32, top: f32, ruler_h: f32, s: f32) {
     let pad = HANDLE_PAD * s;
-    let stem_end = (RULER_HEIGHT - HANDLE_TOP) * s;
+    let left = (px + 0.5 * gfx::hairline(s) - HANDLE_W * 0.5 * s - pad).round();
+    let top = (top + (ruler_h - HANDLE_H) * s - pad).round();
+    canvas.draw_image(img, (left, top), None);
+}
+
+/// The playhead marker: a pentagon (`#E6E6E6`, 1 px white stroke) with a
+/// 1 px stem down to the ruler's bottom ([`HANDLE_H`] in all), rendered once
+/// per scale.
+pub fn render_handle(s: f32) -> Option<vg::Image> {
+    let pad = HANDLE_PAD * s;
+    let stem_end = HANDLE_H * s;
     let iw = (HANDLE_W * s + 2.0 * pad).ceil() as i32;
     let ih = (stem_end + 2.0 * pad).ceil() as i32;
     let mut surface = vg::surfaces::raster_n32_premul((iw, ih))?;

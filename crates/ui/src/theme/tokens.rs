@@ -244,6 +244,9 @@ pub const LANE_STRIP_W: f32 = 16.0;
 /// `state::LANE_H_NORMAL`, 73).
 pub const LANE_HEIGHT: f32 = 72.0;
 pub const RULER_HEIGHT: f32 = 28.0;
+/// The scrub area: the bottom band of the arrangement's and the piano roll's
+/// rulers (PH1, as Live's scrub area under the beat-time ruler).
+pub const RULER_SCRUB_H: f32 = 8.0;
 /// The Overview strip above the ruler (polish 2 §7) and the status bar
 /// along the window's bottom (§6).
 pub const OVERVIEW_HEIGHT: f32 = 32.0;

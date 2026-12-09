@@ -18,7 +18,7 @@ use vizia::vg;
 use super::arrangement::{draw_scroll_bar, BAR_HIT, BAR_INSET, BAR_MIN_THUMB, BAR_THICK};
 use super::gfx::{self, Face};
 use super::overview::{CLICK_SLOP, ZOOM_PER_PX};
-use super::ruler::RULER_HELP;
+use super::ruler::{RULER_HELP, SCRUB_HELP};
 use crate::ids::{Chan, TrackIx};
 use crate::input;
 use crate::notes::{self, Note, RowKind, MIN_NOTE_TICKS};
@@ -318,7 +318,8 @@ enum Drag {
     Key,
     /// The ruler (BA2, as the arrangement's, UX.md N1–N3): a click places
     /// the playhead; a drag up or down zooms around the grabbed tick, sideways
-    /// scrolls; with Shift it scrubs.
+    /// scrolls; with Shift, in the scrub area (the bottom band) or on the
+    /// playhead marker it scrubs (PH1).
     Ruler { press: (f32, f32), anchor: f64, ppt0: f64, moved: bool, scrub: bool },
     /// The scroll bar's thumb: the press's y and `top` then.
     Bar { press: f32, start: f32, rows_per_px: f32 },
@@ -336,11 +337,14 @@ pub struct PianoRoll {
     bar_hot: bool,
     /// The pointer is over the horizontal scroll bar.
     hbar_hot: bool,
-    /// The pointer is over the ruler (its zoom cursor and hover help show).
-    ruler_hot: bool,
+    /// The pointer is over the ruler (its zoom cursor and hover help show):
+    /// `Some(true)` over its scrub area (PH1).
+    ruler_hot: Option<bool>,
     /// Alt + wheel: whole row-height steps from a trackpad's fractions.
     row_steps: input::WheelSteps,
     layer: RefCell<Layer>,
+    /// The playhead marker image (the arrangement ruler's) and its scale.
+    handle: RefCell<Option<(f32, vg::Image)>>,
 }
 
 #[derive(Default)]
@@ -360,9 +364,10 @@ impl PianoRoll {
             cursor: CursorIcon::Default,
             bar_hot: false,
             hbar_hot: false,
-            ruler_hot: false,
+            ruler_hot: None,
             row_steps: input::WheelSteps::default(),
             layer: RefCell::new(Layer::default()),
+            handle: RefCell::new(None),
         }
             .build(cx, |_| {})
             .navigable(true)
@@ -466,6 +471,13 @@ impl PianoRoll {
         cx.emit(AppEvent::Preview { lane, note: pitch.map(|p| (p, volume)) });
     }
 
+    /// (x, y), view px, is in the ruler's scrub area or on the playhead
+    /// marker (PH1; as the arrangement's ruler, `ruler::in_scrub`).
+    fn scrub_at(&self, m: &Map, clip_start: u32, x: f32, y: f32) -> bool {
+        let ph = self.s.transport.with_untracked(|t| t.playhead_ticks) - clip_start as f64;
+        x >= m.geo.grid_x0 && super::ruler::in_scrub(x, y, m.geo.grid_y0, m.x_of(ph))
+    }
+
     fn on_press(&mut self, cx: &mut EventContext) {
         let Some((cid, lane, clip_start, clip_len, p)) = self.open() else { return };
         let (x, y) = Self::local(cx);
@@ -509,9 +521,11 @@ impl PianoRoll {
             return;
         }
 
-        // Ruler: a click places the playhead, a drag navigates, Shift scrubs.
+        // Ruler: a click places the playhead, a drag navigates; Shift, the
+        // scrub area and the playhead marker scrub (PH1): the playhead goes
+        // under the pointer at once, stopped or playing, and follows it.
         if y < m.geo.grid_y0 {
-            let scrub = mods.shift() || x < m.geo.grid_x0;
+            let scrub = mods.shift() || x < m.geo.grid_x0 || self.scrub_at(&m, clip_start, x, y);
             if scrub {
                 let t = Self::snap(cx, p.grid, m.tick_at(x)).clamp(0, clip_len as i64);
                 cx.emit(AppEvent::SetPlayhead((clip_start as i64 + t) as f64));
@@ -848,8 +862,15 @@ impl PianoRoll {
                     self.s.piano.update(|p| p.paste_at = Some((t as u32).min(clip_len.saturating_sub(1))));
                 }
             }
-            Drag::Ruler { moved: true, .. } => self.dev_scroll(-1.0),
-            Drag::Ruler { .. } | Drag::Marquee { .. } | Drag::Bar { .. } | Drag::HBar { .. } => {}
+            Drag::Ruler { moved: true, scrub: false, .. } => self.dev_scroll(-1.0),
+            Drag::Ruler { scrub: true, .. } => {
+                // The next paste lands where the scrub left the playhead (PR-47).
+                if let Some((_, _, clip_start, clip_len, _)) = open {
+                    let t = self.s.transport.with_untracked(|t| t.playhead_ticks) - clip_start as f64;
+                    self.s.piano.update(|p| p.paste_at = Some((t.max(0.0) as u32).min(clip_len.saturating_sub(1))));
+                }
+            }
+            Drag::Marquee { .. } | Drag::Bar { .. } | Drag::HBar { .. } => {}
             Drag::Volume { .. } => cx.emit(AppEvent::GestureEnd),
             Drag::Draw { id, .. } => {
                 self.finish_drag(&[id]);
@@ -936,12 +957,20 @@ impl PianoRoll {
         self.hover_zone = zone;
         // The ruler (BA2): the zoom cursor and its hover help, as the
         // arrangement's ruler.
+        // PH1: over the scrub area, the arrow and its own help.
         let on_ruler = y >= 0.0 && y < m.geo.grid_y0 && x >= m.geo.grid_x0;
-        if on_ruler != self.ruler_hot {
-            self.ruler_hot = on_ruler;
-            cx.emit(AppEvent::HoverHelp(if on_ruler { RULER_HELP.into() } else { String::new() }));
+        let clip_start = self.s.arrangement.with_untracked(|a| a.clip(cid).map_or(0, |c| c.start_ticks));
+        let hot = on_ruler.then(|| self.scrub_at(&m, clip_start, x, y));
+        if hot != self.ruler_hot {
+            self.ruler_hot = hot;
+            cx.emit(AppEvent::HoverHelp(match hot {
+                Some(true) => SCRUB_HELP.into(),
+                Some(false) => RULER_HELP.into(),
+                None => String::new(),
+            }));
         }
         let icon = match zone {
+            _ if hot == Some(true) => CursorIcon::Default,
             _ if on_ruler => CursorIcon::ZoomIn,
             Some(Zone::Left | Zone::Right) => CursorIcon::EwResize,
             Some(Zone::Body) => CursorIcon::Grab,
@@ -1431,7 +1460,7 @@ impl View for PianoRoll {
                             self.edit(cid, |c| notes::set_volume(&mut c.notes, &targets, None));
                             cx.emit(AppEvent::Commit);
                         }
-                    } else if y < m.geo.grid_y0 && x >= m.geo.grid_x0 && !cx.modifiers().shift() {
+                    } else if y < m.geo.grid_y0 && x >= m.geo.grid_x0 && !cx.modifiers().shift() && !super::ruler::in_scrub_band(y, m.geo.grid_y0) {
                         // BA2, PR-24: a double-click on the ruler zooms to the
                         // selected notes, or the whole clip (X goes back).
                         self.drag = None;
@@ -1471,8 +1500,8 @@ impl View for PianoRoll {
                 self.hover_row = None;
                 self.bar_hot = false;
                 self.hbar_hot = false;
-                if self.ruler_hot {
-                    self.ruler_hot = false;
+                if self.ruler_hot.is_some() {
+                    self.ruler_hot = None;
                     cx.emit(AppEvent::HoverHelp(String::new()));
                 }
                 self.s.piano.update(|p| p.hover.clear());
@@ -1637,16 +1666,38 @@ impl View for PianoRoll {
                 canvas.draw_rect(r, &gfx::stroke(NEUTRAL_HI.with_alpha(0.8), s));
             }
 
-            // Playhead.
-            let rel = playhead - c.start_ticks as f64;
-            if rel >= 0.0 && rel <= c.len_ticks as f64 {
-                let x = rect.left + px(m.x_of(rel)).round();
-                if x >= rect.left + px(KEYS_W) && x <= rect.right {
-                    let alpha = if playing { 0.95 } else { 0.6 };
+            // PH1: the playhead and the start marker as the arrangement draws
+            // them: the ruler's marker, a 1 px #E6E6E6 line at 85 % down the
+            // notes and the volume lane, and while playing the insert marker
+            // (where Space starts) as a 70 % line across the notes.
+            let gx0 = rect.left + px(m.geo.grid_x0);
+            let x_at = |t: f64| (rect.left + px(m.x_of(t - c.start_ticks as f64))).round();
+            let in_clip = |t: f64| t >= c.start_ticks as f64 && t <= c.end_ticks() as f64;
+            if playing {
+                let ins = a.insert.0 as f64;
+                let ix = x_at(ins);
+                if in_clip(ins) && ix >= gx0 && ix <= rect.right {
                     canvas.draw_rect(
-                        vg::Rect::from_xywh(x, rect.top, s, rect.height()),
-                        &gfx::fill(Rgba::hex(0xD8E47A).with_alpha(alpha)),
+                        vg::Rect::from_ltrb(ix, rect.top + px(m.geo.grid_y0), ix + s, rect.top + px(m.geo.grid_y1)),
+                        &gfx::fill(TEXT_HI.with_alpha(0.7)),
                     );
+                }
+            }
+            let x = x_at(playhead);
+            if in_clip(playhead) && x >= gx0 && x <= rect.right {
+                canvas.draw_rect(
+                    vg::Rect::from_ltrb(x, rect.top + px(m.geo.grid_y0), x + gfx::hairline(s), rect.bottom),
+                    &gfx::fill(NEUTRAL_HI.with_alpha(0.85)),
+                );
+                let mut handle = self.handle.borrow_mut();
+                if handle.as_ref().is_none_or(|(hs, _)| *hs != s) {
+                    *handle = super::ruler::render_handle(s).map(|img| (s, img));
+                }
+                if let Some((_, img)) = handle.as_ref() {
+                    canvas.save();
+                    canvas.clip_rect(vg::Rect::from_ltrb(gx0, rect.top, rect.right, rect.top + px(m.geo.grid_y0)), None, None);
+                    super::ruler::draw_handle(canvas, img, x, rect.top, m.geo.grid_y0, s);
+                    canvas.restore();
                 }
             }
 
