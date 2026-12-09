@@ -124,7 +124,11 @@ pub fn velocity(volume: Option<u8>) -> u8 {
 /// A noise kit row (the import's `midi::drum_pitch`) as a GM drum key that
 /// maps back to it; another noise row takes the nearest kit row's key.
 pub fn drum_key(pitch: u8) -> u8 {
-    const KIT: [(u8, u8); 7] = [(40, 36), (48, 45), (56, 38), (72, 42), (76, 76), (84, 46), (92, 49)];
+    // Each of the 16 rows (36, 40 … 96) and a key `drum_pitch` maps to it.
+    const KIT: [(u8, u8); 16] = [
+        (36, 35), (40, 36), (44, 41), (48, 45), (52, 48), (56, 38), (60, 39), (64, 60),
+        (68, 44), (72, 42), (76, 76), (80, 56), (84, 46), (88, 51), (92, 49), (96, 52),
+    ];
     KIT.iter().min_by_key(|(row, _)| (row.abs_diff(pitch), *row)).map_or(pitch, |k| k.1)
 }
 

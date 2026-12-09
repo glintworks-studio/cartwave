@@ -4,7 +4,7 @@
 //! onto the lanes rather than copied:
 //!
 //! - Notes on MIDI channel 10 (GM drums) go to the noise lane, mapped onto
-//!   the kit rows (kick, snare/toms, closed hat, open hat, cymbals).
+//!   all 16 kit rows (kick, toms and snare, hats, open hat, cymbals: `drum_pitch`).
 //! - Every other (track, channel) pair is a *part*. Parts are ranked by note
 //!   count; with two or more, the lowest-pitched main part becomes the triangle bass and
 //!   the rest fill Pulse 1, Pulse 2, then VRC6 Pulse 1, Pulse 2 and Saw.
@@ -224,15 +224,28 @@ pub fn parse(bytes: &[u8]) -> Result<MidiSong, String> {
     Ok(song)
 }
 
-/// GM drum key -> noise kit row pitch (see the Standard Kit zones).
+/// GM drum key -> noise kit row pitch. All 16 rows (row `r` is pitch
+/// `36 + 4r`, `RowKind::Noise`) are used, low to high in the Standard Kit's
+/// zones: kick (rows 0-2), snare and toms (3-7), hat (8-10), open hat
+/// (11-12), crash (13-15) (IN1, d-2026-12-09b-6; it used 7 rows).
 pub fn drum_pitch(key: u8) -> u8 {
     match key {
-        35 | 36 => 40,                       // kick
-        37..=40 => 56,                       // snare, clap
-        41 | 43 | 45 | 47 | 48 | 50 => 48,   // toms
-        42 | 44 | 54 | 69 | 70 => 72,        // closed hat, pedal, shakers
-        46 => 84,                            // open hat
-        49 | 51 | 52 | 53 | 55 | 57 | 59 => 92, // cymbals
+        35 => 36,                 // acoustic bass drum
+        36 => 40,                 // bass drum
+        41 | 43 => 44,            // floor toms
+        45 | 47 => 48,            // low toms
+        48 | 50 => 52,            // high toms
+        38 | 40 => 56,            // snares
+        37 | 39 => 60,            // side stick, clap
+        60..=66 => 64,            // bongos, congas, timbales
+        44 => 68,                 // pedal hat
+        42 => 72,                 // closed hat
+        54 | 69 | 70 => 76,       // tambourine, cabasa, maracas
+        56 | 80 | 81 => 80,       // cowbell, triangles
+        46 => 84,                 // open hat
+        51 | 53 | 59 => 88,       // rides, ride bell
+        49 | 55 | 57 => 92,       // crashes, splash
+        52 => 96,                 // china
         _ => 76,
     }
 }
