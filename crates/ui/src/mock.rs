@@ -191,12 +191,23 @@ pub fn demo_arrangement() -> Arrangement {
         })
         .collect::<Vec<_>>();
     let next_id = clips.len() as u32 + 1;
-    Arrangement {
+    let mut a = Arrangement {
         clips,
         selection: vec![2],
         next_id,
         ..Arrangement::empty()
+    };
+    // Each part takes its role's colour, as a new project's parts do (the
+    // owner, d-2026-12-09b-7; `Role::colour`, the one set of d-2026-12-08-2).
+    // Part `i` is named by the role of voice `i`; its clips show its colour.
+    // Only the colours: the legacy layout (`default_lanes`), which older
+    // files open with, keeps its own.
+    for (i, l) in a.lanes.iter_mut().enumerate() {
+        if let Some(c) = crate::voices::role_of_voice(i).colour() {
+            l.color = c;
+        }
     }
+    a
 }
 
 /// 200 clips packed into the visible range, for the performance test (F4).
