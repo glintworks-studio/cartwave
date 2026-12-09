@@ -499,6 +499,14 @@ fn tracks(p: &Project, o: &Options) -> Vec<(String, Vec<bool>)> {
             }
         }
     }
+    // The WAV sounds like what you hear (d-2026-12-08-21): on the NES side
+    // a part with no voice is silent, in the mix and in its stem, as in the
+    // editor (`side::voiced`). The Studio side (`p.target` is none there,
+    // `side::audio_export`) plays every part. Only the dialog's export:
+    // `render` and the corpus's `export::render_channels` are unchanged.
+    for (_, h) in &mut t {
+        *h = crate::side::voiced(&p.arrangement, p.target, h);
+    }
     t
 }
 

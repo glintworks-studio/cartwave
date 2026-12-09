@@ -3,9 +3,9 @@
 //!
 //! - **NES:** exactly what the NES plays, today's console path: the parts on
 //!   the console's channels play through it (our 6502 engine live); a part
-//!   with no voice is silent in the editor (`voiced`, d-2026-12-08-21). The
-//!   offline renders are unchanged, so the golden render and the corpus stay
-//!   bit-identical.
+//!   with no voice is silent in the editor and in the dialog's WAV export
+//!   (`voiced`, d-2026-12-08-21; `game_export::export`). The golden render
+//!   and the corpus's render are unchanged, so they stay bit-identical.
 //! - **Studio:** every part as written, with no limits: the console is left
 //!   out and every part (console parts too) plays on the studio path, each on
 //!   its own chip voice (chords, any number of parts).
@@ -37,9 +37,10 @@ pub fn heard(target: Target, side: Side) -> Target {
 /// `tracks::audible`) and the target it hears (`heard`): on the NES side a
 /// part with no voice (no console channel) is silent, as the spec (§2, §3)
 /// and the NES export say; on the Studio side, and in a project with no
-/// console, every part plays (the owner, d-2026-12-08-21). Only the live
-/// engine's parts follow it; the console's own channels and the offline
-/// renders are untouched.
+/// console, every part plays (the owner, d-2026-12-08-21). The live
+/// engine's parts and the dialog's WAV export (`game_export::export`, NW1)
+/// follow it; the console's own channels, the golden render and the
+/// corpus's render are untouched.
 pub fn voiced(a: &crate::state::Arrangement, heard: Target, audible: &[bool]) -> Vec<bool> {
     a.lanes.iter().zip(audible).map(|(l, &h)| h && (heard == Target::None || a.console(l, heard).is_some())).collect()
 }
