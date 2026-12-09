@@ -188,7 +188,7 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
         Range::Song | Range::Selection { .. } => {
             let (start, end) = match range {
                 Range::Selection { start, end } => (start, end.max(start + 1)),
-                _ => (0, p.loop_end_ticks.max(PPQ)),
+                _ => (0, ui::export::song_end_ticks(p).max(PPQ)),
             };
             m.player.set_loop_end(1.0e12);
             m.player.seek(start as f64);
