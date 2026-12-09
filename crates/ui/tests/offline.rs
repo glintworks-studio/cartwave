@@ -150,7 +150,9 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
         m.player.synth.set_gains(g);
     }
     let channels = tracks::channels(&p.arrangement, p.target);
-    let samples = |ticks: f64| (ticks / (p.bpm as f64 / 60.0 * PPQ as f64) * rate as f64).round() as usize;
+    // T5: the samples between two song positions follow the tempo
+    // automation (song.tempo) where the song has one, else `p.bpm`.
+    let samples = |from: f64, to: f64| ui::tempo::samples(p, from, to, rate);
     let run = |pl: &mut engine::Mixdown, out: &mut Vec<f32>, n: usize| {
         let mut done = 0;
         let (mut l, mut r) = (vec![0f32; 4096], vec![0f32; 4096]);
@@ -171,8 +173,8 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
     match range {
         Range::Loop => {
             let (ls, le) = gx::loop_ticks(p);
-            let intro = samples(ls as f64);
-            let len = samples((le - ls) as f64).max(1);
+            let intro = samples(0.0, ls as f64);
+            let len = samples(ls as f64, le as f64).max(1);
             m.player.set_loop_start(ls as f64);
             m.player.set_loop_end(le as f64);
             m.player.play();
@@ -193,7 +195,7 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
             m.player.set_loop_end(1.0e12);
             m.player.seek(start as f64);
             m.player.play();
-            let body = samples((end - start) as f64);
+            let body = samples(start as f64, end as f64);
             ui::offline::console_engine(p, &mut m, &snap, body + 2 * rate as usize, Some(body));
             run(&mut m, &mut out, body);
             m.player.stop();

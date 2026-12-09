@@ -1,0 +1,29 @@
+# The song files saved since Batch 5 (CP1, asked by the owner), which corpus-hashes-b5.tsv and
+# docs/tempo/corpus-saved.tsv do not list: path, render::render hash, export::render_channels hash and
+# channels, as the gates' corpus check recorded them for main 6b1dd8eb (the same on macOS and Windows), and
+# the hash of the text main 6b1dd8eb saves for the file (`fnv` of `as_v10`, crates/ui/tests/corpus.rs, which
+# checks them all). A new song file gets its line here.
+docs/songs/v10/demo_band.cartwave	0x2dfaafae1934b8b9	0x718e7038e7ea2392	1	0xff908618b514d5bf
+docs/songs/v10/v10_locked_automation.cartwave	0x4b13d5e85c71ac3f	0x5ec9b959b7159274	1	0x987dbbcf68962978
+docs/songs/v10/v10_studio_automation.cartwave	0x217a572ad8943656	0x5b763b8a7f29e280	2	0x7496b4b20b798d2e
+docs/songs/v10/v7_studio_demo.cartwave	0x7a4d382d59dfa361	0x80a4ffe0a991ff94	1	0x972aba3e67d56a10
+docs/songs/v10/v8_studio_unison_panned.cartwave	0x06d49548ea826b7d	0xdc8b77c99f9abe05	2	0x651ed0e2cc2ad21d
+docs/songs/v10/v9_vrc6_presets.cartwave	0x57a338208f904710	0xd2ede8ff0fff750c	1	0x588062e6b2b0435a
+docs/songs/v11/v11_tempo_locked.cartwave	0x38b4deccc4c76178	0xc98c98854a908a67	1	0x53d773ed363db31c
+docs/songs/v11/v11_tempo_studio.cartwave	0x994821b874de8fe3	0xf8071a393015af72	2	0x6ddcd91fe8273133
+docs/songs/v12/demo_band.cartwave	0x2dfaafae1934b8b9	0x718e7038e7ea2392	1	0xff908618b514d5bf
+docs/songs/v12/v10_locked_automation.cartwave	0x4b13d5e85c71ac3f	0x5ec9b959b7159274	1	0x987dbbcf68962978
+docs/songs/v12/v10_studio_automation.cartwave	0x217a572ad8943656	0x5b763b8a7f29e280	2	0x7496b4b20b798d2e
+docs/songs/v12/v11_tempo_locked.cartwave	0x38b4deccc4c76178	0xc98c98854a908a67	1	0x53d773ed363db31c
+docs/songs/v12/v11_tempo_studio.cartwave	0x994821b874de8fe3	0xf8071a393015af72	2	0x6ddcd91fe8273133
+docs/songs/v12/v7_studio_demo.cartwave	0x7a4d382d59dfa361	0x80a4ffe0a991ff94	1	0x972aba3e67d56a10
+docs/songs/v12/v8_studio_unison_panned.cartwave	0x06d49548ea826b7d	0xdc8b77c99f9abe05	2	0x651ed0e2cc2ad21d
+docs/songs/v12/v9_vrc6_presets.cartwave	0x57a338208f904710	0xd2ede8ff0fff750c	1	0x588062e6b2b0435a
+docs/songs/v13/demo_band.cartwave	0x2dfaafae1934b8b9	0x718e7038e7ea2392	1	0xff908618b514d5bf
+docs/songs/v13/v10_locked_automation.cartwave	0x4b13d5e85c71ac3f	0x5ec9b959b7159274	1	0x987dbbcf68962978
+docs/songs/v13/v10_studio_automation.cartwave	0x217a572ad8943656	0x5b763b8a7f29e280	2	0x7496b4b20b798d2e
+docs/songs/v13/v11_tempo_locked.cartwave	0x38b4deccc4c76178	0xc98c98854a908a67	1	0x53d773ed363db31c
+docs/songs/v13/v11_tempo_studio.cartwave	0x994821b874de8fe3	0xf8071a393015af72	2	0x6ddcd91fe8273133
+docs/songs/v13/v7_studio_demo.cartwave	0x7a4d382d59dfa361	0x80a4ffe0a991ff94	1	0x972aba3e67d56a10
+docs/songs/v13/v8_studio_unison_panned.cartwave	0x06d49548ea826b7d	0xdc8b77c99f9abe05	2	0x651ed0e2cc2ad21d
+docs/songs/v13/v9_vrc6_presets.cartwave	0x57a338208f904710	0xd2ede8ff0fff750c	1	0x588062e6b2b0435a
