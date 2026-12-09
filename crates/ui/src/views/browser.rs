@@ -1259,7 +1259,8 @@ pub fn browser(cx: &mut Context, s: Signals) {
         .layout_type(LayoutType::Row)
         .role(Role::GenericContainer)
         .class("field")
-        .class("browser-search");
+        .class("browser-search")
+        .id(crate::state_out::BROWSER_SEARCH);
         LibraryView::new(cx, s).height(Stretch(1.0)).width(Stretch(1.0));
         BrowserEdge { s, drag: None }
             .build(cx, |_| {})

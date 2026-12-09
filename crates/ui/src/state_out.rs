@@ -111,6 +111,9 @@ pub struct Tag {
 
 /// The export key (SN7), listed by its id.
 pub const EXPORT_KEY: &str = "key-export";
+/// The browser's search field, while the browser shows (QT1: the basics
+/// line BR-13 clicks it where it is drawn, not at a fixed point).
+pub const BROWSER_SEARCH: &str = "browser-search";
 
 /// The export dialog's parts, listed by their id while it shows (SN7).
 pub const EXPORT_REGIONS: [&str; 10] = [

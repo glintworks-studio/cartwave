@@ -6232,6 +6232,7 @@ impl AppState {
         }
         ids.extend(so::BANNER_REGIONS);
         ids.push(so::EXPORT_KEY);
+        ids.push(so::BROWSER_SEARCH);
         if self.s.export_dlg.with_untracked(|d| d.is_some()) {
             ids.extend(so::EXPORT_REGIONS);
         }
