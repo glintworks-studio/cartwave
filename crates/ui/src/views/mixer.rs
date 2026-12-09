@@ -226,6 +226,37 @@ fn draw_panel(c: &vg::Canvas, r: vg::Rect, s: f32, top: Rgba, bottom: Rgba) {
     gfx::top_highlight(c, &rr.with_inset((gfx::hairline(s), gfx::hairline(s))), gfx::hairline(s), Rgba::white(0.08));
 }
 
+/// The name plate's two baselines (device px, from the strip's padding box
+/// at scale `s`): line 1 (number and name; Main: its name) and line 2 (the
+/// badge, capitals). Line 2 sits as before, its box 1 px under line 1's; the
+/// two lines' ink, line 1's capitals to line 2's baseline, is centred
+/// between the 4 px colour bar and the plate's bottom (IN1; AL1 measured it
+/// 1.4 px low).
+pub fn plate_baselines(main: bool, s: f32) -> (f32, f32) {
+    let (_, m1) = if main { gfx::font(Face::SemiBold, 12.0 * s).metrics() } else { gfx::font(Face::HeavyItalic, 14.0 * s).metrics() };
+    let (_, m9) = gfx::font(Face::SemiBold, 9.0 * s).metrics();
+    // From line 1's baseline to line 2's.
+    let gap = (m1.descent - m1.ascent) + 1.0 * s - m9.ascent + m1.ascent;
+    let cap1 = plate_cap(m1);
+    let (top, bottom) = (PLATE.1 + 4.0, PLATE.1 + PLATE.3);
+    let mid = (top + bottom) * 0.5 * s;
+    let base1 = (mid - (cap1 + gap) * 0.5 + cap1).round();
+    (base1, (base1 + gap).round())
+}
+
+/// A font's capital height (px), as `align` measures text.
+fn plate_cap(m: vg::FontMetrics) -> f32 {
+    if m.cap_height > 0.0 {
+        m.cap_height
+    } else {
+        -m.ascent * 0.7
+    }
+}
+
+/// The name plate (x, y, w, h) in a strip's padding box (logical px; w for
+/// a track's strip).
+pub const PLATE: (f32, f32, f32, f32) = (8.0, 8.0, STRIP_W - 16.0, 40.0);
+
 /// A recessed well (the plate, readouts): fill, inner shadow, a faint lip.
 fn recess(c: &vg::Canvas, r: vg::Rect, radius: f32, s: f32, fill: vg::Paint, shadow: f32) {
     let rr = gfx::rrect(r, radius * s);
@@ -281,16 +312,10 @@ fn render_static(k: &StaticKey, s: f32) -> Option<vg::Image> {
     }
     c.draw_rect(bar, &gfx::shaded(gfx::linear((bar.left, bar.top), (bar.right, bar.top), &stops, Some(&[0.0, 0.55, 1.0]))));
     c.restore();
-    // Number (a fixed two-digit slot, right-aligned), name, badge line.
-    // Line 1 (number and name, baseline-aligned): its box starts under the
-    // 4 px bar and 4 px padding; the 14 px number sets the baseline. Line 2
-    // (the badge, 9 px) follows 1 px under line 1's box.
-    let line1 = (8.0 + 4.0 + 4.0) * s;
+    // Number (a fixed two-digit slot, right-aligned), name, badge line:
+    // centred under the colour bar (`plate_baselines`).
     let nf = gfx::font(Face::SemiBold, 12.0 * s);
-    // Main has no number: its line is the 12 px name's.
-    let (_, m14) = if k.main { nf.metrics() } else { gfx::font(Face::HeavyItalic, 14.0 * s).metrics() };
-    let base1 = (line1 - m14.ascent).round();
-    let line2 = line1 + (m14.descent - m14.ascent) + 1.0 * s;
+    let (base1, base2) = plate_baselines(k.main, s);
     let mut x = (8.0 + 8.0) * s;
     if !k.main {
         let numf = gfx::font(Face::HeavyItalic, 14.0 * s);
@@ -310,8 +335,6 @@ fn render_static(k: &StaticKey, s: f32) -> Option<vg::Image> {
     gfx::draw_text_clipped(c, &k.name, x.round(), base1, (w - 8.0) * s - x - 8.0 * s, &nf, INK_HI);
     let bf = gfx::font(Face::SemiBold, 9.0 * s);
     let tr = 0.06 * 9.0 * s;
-    let (_, m9) = bf.metrics();
-    let base2 = (line2 - m9.ascent).round();
     let bx = (8.0 + 8.0) * s;
     c.save();
     c.clip_rect(vg::Rect::from_ltrb(plate.left, plate.top, plate.right - 8.0 * s, plate.bottom), None, None);
