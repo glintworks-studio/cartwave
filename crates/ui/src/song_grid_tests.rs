@@ -3,7 +3,7 @@
 //! on the bar then, a drag held at the view's edge scrolls the view, and the
 //! piano roll's ruler reads the song's bar numbers.
 
-use crate::file::Settings;
+use crate::file::{settings_from_str, Settings};
 use crate::snap::ADAPTIVE;
 use crate::state::{Arrangement, Snap, Viewport, PPQ, TICKS_PER_BAR};
 use crate::views::arrangement::new_clip_start;
@@ -55,14 +55,43 @@ fn a_chosen_fixed_grid_stays_fixed() {
     assert_eq!(a.grid_label(), "Adaptive 1/4");
 }
 
-/// The default stays as it was (a fixed 1/16; moving it is MS2b's, for
-/// the owner): the app opens with the setting's size, not adaptive.
+/// MS2b: Adaptive is the default setting; the app opens with the grid
+/// following the zoom.
 #[test]
-fn the_default_setting_is_still_a_fixed_1_16() {
+fn the_default_setting_is_adaptive() {
+    assert_eq!(Settings::default().arrangement_grid, ADAPTIVE);
     let mut a = Arrangement::new_project();
     a.use_default_grid(&Settings::default().arrangement_grid);
-    assert!(!a.grid_opts.adaptive);
-    assert_eq!(a.grid_label(), "1/16");
+    a.view.px_per_tick = 92.0 / BAR as f64;
+    assert_eq!(a.grid_label(), "Adaptive 1/4");
+}
+
+/// R20-D9: a settings file written before the move that holds "1/16" (the
+/// old default) becomes Adaptive, once; a 1/16 picked after the move stays,
+/// through a save and a read; other sizes are kept.
+#[test]
+fn an_old_settings_1_16_moves_to_adaptive_once() {
+    let old = settings_from_str(r#"{"arrangement_grid": "1/16", "piano_grid": "1/8"}"#).unwrap();
+    assert_eq!(old.arrangement_grid, ADAPTIVE);
+    assert!(old.grid_moved);
+    assert_eq!(old.piano_grid, "1/8", "the rest is read as it was");
+    for kept in ["1/4", "Bar"] {
+        let s = settings_from_str(&format!(r#"{{"arrangement_grid": "{kept}"}}"#)).unwrap();
+        assert_eq!(s.arrangement_grid, kept);
+    }
+    // The person picks 1/16 afterwards: it is saved with the move marked done.
+    let mut picked = old;
+    picked.arrangement_grid = "1/16".into();
+    let text = serde_json::to_string_pretty(&picked).unwrap();
+    let again = settings_from_str(&text).unwrap();
+    assert_eq!(again.arrangement_grid, "1/16");
+    assert_eq!(settings_from_str(&serde_json::to_string(&again).unwrap()).unwrap().arrangement_grid, "1/16");
+    // A first start's settings (no file) are Adaptive; once saved, a 1/16
+    // picked there stays too (the move is marked done).
+    let first = Settings { grid_moved: true, ..Settings::default() };
+    assert_eq!(first.arrangement_grid, ADAPTIVE);
+    let picked = Settings { arrangement_grid: "1/16".into(), ..first };
+    assert_eq!(settings_from_str(&serde_json::to_string(&picked).unwrap()).unwrap().arrangement_grid, "1/16");
 }
 
 /// F2: a double-click anywhere in a bar makes the clip on that bar's line

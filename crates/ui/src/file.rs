@@ -1528,8 +1528,15 @@ pub struct Settings {
     /// Frame-rate cap: 60 or 120 (0 = off, dev mode only).
     pub frame_cap: u32,
     // ── Editing ──
-    /// Default arrangement grid: "1/16", "1/4" or "Bar".
+    /// Default arrangement grid: "Adaptive" (follows the zoom, F2), or a
+    /// fixed "1/16", "1/4" or "Bar".
     pub arrangement_grid: String,
+    /// The one-time move of an older file's "1/16" (the old default) to
+    /// "Adaptive" is done (MS2, R20-D9). False in a file written before it
+    /// (and in `default()`, so an old file reads as the defaults); set when
+    /// a file is read or a first start begins, so a 1/16 picked after the
+    /// move stays.
+    pub grid_moved: bool,
     /// Default piano-roll grid: "1/4", "1/8", "1/16", "1/32" (or a triplet).
     pub piano_grid: String,
     /// The piano roll follows the playhead.
@@ -1643,7 +1650,8 @@ impl Default for Settings {
             buffer_frames: None,
             sample_rate: 48_000,
             frame_cap: 60,
-            arrangement_grid: "1/16".into(),
+            arrangement_grid: crate::snap::ADAPTIVE.into(),
+            grid_moved: false,
             piano_grid: "1/16".into(),
             follow_playhead: true,
             autosave_secs: AUTOSAVE_INTERVAL.as_secs() as u32,
@@ -1741,8 +1749,22 @@ pub fn first_start() -> bool {
 pub fn load_settings() -> Settings {
     data_dir()
         .and_then(|d| std::fs::read_to_string(d.join("settings.json")).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+        .and_then(|t| settings_from_str(&t))
+        .unwrap_or_else(|| Settings { grid_moved: true, ..Settings::default() })
+}
+
+/// A settings file's text, read: a file written before the arrangement grid
+/// could follow the zoom that holds "1/16" (the old default, nobody's
+/// choice there) gets "Adaptive", once (MS2, R20-D9).
+pub fn settings_from_str(text: &str) -> Option<Settings> {
+    let mut s: Settings = serde_json::from_str(text).ok()?;
+    if !s.grid_moved {
+        if s.arrangement_grid == "1/16" {
+            s.arrangement_grid = crate::snap::ADAPTIVE.into();
+        }
+        s.grid_moved = true;
+    }
+    Some(s)
 }
 
 pub fn save_settings(s: &Settings) {
