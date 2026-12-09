@@ -97,7 +97,7 @@ quieter repeats, as drivers did.
 | `crates/ui/src/views/browser.rs` | The browser sidebar, drag ghost and drop targets |
 | `crates/ui/src/views/instrument.rs` | The macro-graph editor and kit view |
 | `crates/ui/src/dpcm.rs` | WAV reader, DPCM conversion, sample ROM layout |
-| `crates/ui/src/midi.rs` | Standard MIDI File parser and the arranger |
+| `crates/ui/src/midi.rs` | Standard MIDI File parser (the import is `midi_tracks.rs` and `voices.rs`) |
 | `crates/ui/src/export.rs` | Offline WAV render |
 | `crates/ui/examples/render.rs` | Command-line render: `cargo run --release -p ui --example render -- tune.mid out.wav` |
 
