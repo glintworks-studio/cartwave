@@ -172,18 +172,35 @@ fn the_banner_shows_on_the_nes_side_with_the_lists_count() {
     assert!(py >= by + bh, "the list sits under the banner: {py}");
 }
 
-/// No banner on the Studio side; flipping back brings it back. Nothing
-/// differs: no banner, and the lanes sit right under the top bar.
+/// No banner on the Studio side; flipping back brings it back. While the
+/// Overview shows, the banner lies over its row and flipping sides leaves
+/// the lanes where they are (MS6 F15, hub decision R20-D17); with the
+/// Overview off, the lanes move by the band. Nothing differs: no banner,
+/// and the lanes sit right under the top bar.
 #[test]
 fn the_banner_hides_on_the_studio_side_and_when_nothing_differs() {
     let mut app = App::chord();
+    assert!(app.s.settings.with_untracked(|st| st.show_overview), "the Overview shows by default");
     let (_, with_banner, _, _) = app.bounds("arrangement").unwrap();
     app.side(Side::Studio);
     assert!(app.bounds("nes-banner").is_none(), "no banner on the Studio side");
     let (_, without, _, _) = app.bounds("arrangement").unwrap();
-    assert_eq!(with_banner - without, ui::views::banner::HEIGHT, "the lanes move up by the band");
+    assert_eq!(with_banner, without, "the Overview shows: the lanes stay where they are");
     app.side(Side::Nes);
     assert!(app.bounds("nes-banner").is_some());
+    // The Overview off (the signal only: nothing saved for the other tests).
+    app.s.settings.update(|st| st.show_overview = false);
+    app.send(AppEvent::Tick);
+    app.draw("no-overview");
+    let (_, with_banner_row, _, _) = app.bounds("arrangement").unwrap();
+    app.side(Side::Studio);
+    let (_, without_row, _, _) = app.bounds("arrangement").unwrap();
+    assert_eq!(with_banner_row - without_row, ui::views::banner::HEIGHT, "the Overview off: the lanes move up by the band");
+    app.side(Side::Nes);
+    assert!(app.bounds("nes-banner").is_some());
+    app.s.settings.update(|st| st.show_overview = true);
+    app.send(AppEvent::Tick);
+    app.draw("overview-back");
     let mut clean = App::new(|a| {
         let id = a.add_clip(0, 0, TICKS_PER_BAR);
         let c = a.clip_mut(id).unwrap();

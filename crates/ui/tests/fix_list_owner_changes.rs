@@ -217,6 +217,10 @@ fn the_warn_mark_opens_the_list_and_the_badge_the_voice_menu() {
         app.side(side);
         app.draw();
         let b = app.badge(1);
+        // Two separate clicks, not a double-click: the badge sits at the same
+        // place on both sides (MS6 F15), so wait out the double-click time
+        // (hub decision R20-D17).
+        std::thread::sleep(app.cx.environment().double_click_interval + std::time::Duration::from_millis(50));
         app.click(mid(b));
         assert!(!app.s.fix_open.get_untracked(), "{side:?}: the badge doesn't open the list");
         assert!(app.s.menu.get_untracked().is_some(), "{side:?}: the badge opens the voice menu");
