@@ -1,7 +1,7 @@
-//! PF1: the spectrum drawn with one shared gradient (and the peak marks after
-//! the bars) gives the same pixels as the old way, a gradient made per bar
-//! with each peak mark drawn beside its bar. `old` below is that code as it
-//! was on main 29a0ecd, kept only as the reference.
+//! PF1: the spectrum drawn in a few paths (the bars one path per height, the
+//! peak marks, LEDs and dots one path each) gives the same pixels as the old
+//! way, a draw per bar and per peak mark with a gradient made per bar. `old`
+//! below is that code as it was on main 29a0ecd, kept only as the reference.
 
 use super::*;
 
