@@ -138,3 +138,38 @@ fn the_guide_sits_under_the_lanes() {
     let (_, y) = guide_pos(area, 40.0, card, 24.0);
     assert_eq!(y, 124.0);
 }
+
+// REOPEN
+/// An NES song with a beat on Drums: kick and hat together on 1 and 3.
+fn beat_project() -> crate::file::Project {
+    use chip::voice::VoiceKind;
+    use crate::new_project::{arrangement, Choice};
+    use crate::state::Target;
+    let mut p = crate::file::Project::new_legacy();
+    p.target = Target::Nes2A03;
+    p.arrangement = arrangement(Choice::Nes);
+    let a = &mut p.arrangement;
+    let drums = lane_named(a, "Drums");
+    assert_eq!(a.lanes[drums].voice, VoiceKind::Noise);
+    let id = a.add_clip(drums, 0, TICKS_PER_BAR);
+    let _poly = notes::rule_scope(true);
+    let c = a.clip_mut(id).unwrap();
+    let mut next = c.next_note_id;
+    for b in [0, 2] {
+        notes::add(&mut c.notes, &mut next, b * PPQ, SIXTEENTH, 36);
+        notes::add(&mut c.notes, &mut next, b * PPQ, SIXTEENTH, 42);
+    }
+    c.next_note_id = next;
+    p
+}
+
+#[test]
+fn a_reopened_beat_is_told_in_drum_words() {
+    use crate::reopen::{message, Kept};
+    let p = beat_project();
+    let k = Kept::of_project(&p);
+    assert_eq!((k.chords, k.hits), (0, 1), "one beat with hits together, no chords: {k:?}");
+    let m = message("song.cartwave", &k);
+    assert_eq!(m, "Opened song.cartwave. Nothing was changed: 1 beat with hits at the same time (the NES plays one) is kept and marked.");
+    assert!(!m.contains("chord"));
+}

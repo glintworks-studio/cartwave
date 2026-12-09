@@ -96,7 +96,7 @@ fn save_reopen_save_is_byte_identical_and_the_marks_are_as_before() {
 fn the_reopened_project_counts_one_chord_one_wide_sound_and_one_part_left_out() {
     for target in [Target::Nes2A03, Target::FamicomVrc6] {
         let q = file::from_str(&file::to_string(&marked_project(target))).expect("reopens");
-        assert_eq!(Kept::of_project(&q), Kept { chords: 1, wide: 1, left_out: 1, other: 0 }, "{target:?}");
+        assert_eq!(Kept::of_project(&q), Kept { chords: 1, hits: 0, wide: 1, left_out: 1, other: 0 }, "{target:?}");
         assert_eq!(
             opened("My song.cartwave", &q),
             "Opened My song.cartwave. Nothing was changed: 1 chord the NES plays as one note, \
@@ -143,7 +143,7 @@ fn nothing_marked_says_only_opened() {
 
 #[test]
 fn the_message_reads_as_a_sentence() {
-    let k = |chords, wide, left_out, other| Kept { chords, wide, left_out, other };
+    let k = |chords, wide, left_out, other| Kept { chords, hits: 0, wide, left_out, other };
     assert_eq!(message("s", &k(0, 0, 0, 0)), "Opened s");
     assert_eq!(message("s", &k(2, 0, 0, 0)), "Opened s. Nothing was changed: 2 chords the NES plays as one note are kept and marked.");
     assert_eq!(message("s", &k(0, 1, 0, 0)), "Opened s. Nothing was changed: 1 wide sound the NES plays as one voice is kept and marked.");

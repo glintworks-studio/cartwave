@@ -10,6 +10,7 @@
 use crate::checker::adapter::project_song;
 use crate::checker::{check, Place, Report, Rule, Song};
 use crate::file::Project;
+use chip::voice::VoiceKind;
 
 /// What a reopened project keeps that the NES plays differently, by kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,6 +18,10 @@ pub struct Kept {
     /// Chords written on a part with a voice (N-01 on notes): each group of
     /// notes that sound together counts once.
     pub chords: usize,
+    /// Drum parts (on the noise voice) with hits at the same time (N-01 on
+    /// a noise part): one per part, as the fix list's one row for the beat
+    /// (MS5, MS6). Not chords: the words are about drums.
+    pub hits: usize,
     /// Parts with a wide sound (K-06: unison, detune or drift).
     pub wide: usize,
     /// Parts the NES leaves out (C-01, C-02, C-03: no voice).
@@ -30,10 +35,12 @@ impl Kept {
     pub fn of(song: &Song, report: &Report) -> Self {
         let mut k = Kept::default();
         let mut chord_notes: Vec<Vec<usize>> = vec![Vec::new(); song.tracks.len()];
+        let mut hits = Vec::new();
         let mut wide = Vec::new();
         let mut left_out = Vec::new();
         for f in report.marks() {
             match (f.rule, f.place) {
+                (Rule::N01, Place::Note { track, .. }) if song.tracks.get(track).is_some_and(|t| t.voice == VoiceKind::Noise) => hits.push(track),
                 (Rule::N01, Place::Note { track, note }) if track < song.tracks.len() => chord_notes[track].push(note),
                 (Rule::K06, Place::Track(t)) => wide.push(t),
                 (Rule::C01 | Rule::C02 | Rule::C03, Place::Track(t)) => left_out.push(t),
@@ -45,12 +52,13 @@ impl Kept {
                 k.chords += chords(song, t, marked);
             }
         }
-        for v in [&mut wide, &mut left_out] {
+        for v in [&mut wide, &mut left_out, &mut hits] {
             v.sort_unstable();
             v.dedup();
         }
         k.wide = wide.len();
         k.left_out = left_out.len();
+        k.hits = hits.len();
         k
     }
 
@@ -105,6 +113,9 @@ pub fn message(name: &str, kept: &Kept) -> String {
     if kept.chords > 0 {
         parts.push(counted(kept.chords, "chord", "chords", "the NES plays as one note"));
     }
+    if kept.hits > 0 {
+        parts.push(counted(kept.hits, "beat", "beats", "with hits at the same time (the NES plays one)"));
+    }
     if kept.wide > 0 {
         parts.push(counted(kept.wide, "wide sound", "wide sounds", "the NES plays as one voice"));
     }
@@ -116,7 +127,7 @@ pub fn message(name: &str, kept: &Kept) -> String {
         let rest = if kept.other == 1 { "that sounds different on the NES" } else { "that sound different on the NES" };
         parts.push(counted(kept.other, one, many, rest));
     }
-    let single = parts.len() == 1 && kept.chords + kept.wide + kept.left_out + kept.other == 1;
+    let single = parts.len() == 1 && kept.chords + kept.hits + kept.wide + kept.left_out + kept.other == 1;
     let list = match parts.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
