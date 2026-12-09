@@ -59,6 +59,13 @@ pub struct OnePole {
     a1: f32,
     x1: f32,
     y1: f32,
+    /// The output before `y1`.
+    y2: f32,
+    /// The last step's input equalled the one before it.
+    held: bool,
+    /// At rest: the input is held and the output repeats (every step, or
+    /// every other step), so the next outputs are known (see `process`).
+    rest: bool,
 }
 
 impl OnePole {
@@ -86,8 +93,24 @@ impl OnePole {
 
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
+        let same = x.to_bits() == self.x1.to_bits();
+        // With the input held, each output is a function of the one before
+        // (`y1`). Once an output equals the one two steps back, the outputs
+        // cycle through the last two (or one) values forever: give the next
+        // one without the arithmetic, bit for bit what it would compute. A
+        // decay into a held input ends in such a cycle, often on subnormals
+        // the step rounds back to themselves, and subnormal arithmetic is
+        // many times slower on some CPUs (RT1: hours of silence took the
+        // fuzz check past 20 s on the Windows machine).
+        if self.rest && same {
+            core::mem::swap(&mut self.y1, &mut self.y2);
+            return self.y1;
+        }
         let y = self.b0 * x + self.b1 * self.x1 - self.a1 * self.y1;
+        self.rest = same && self.held && y.to_bits() == self.y2.to_bits();
+        self.held = same;
         self.x1 = x;
+        self.y2 = self.y1;
         self.y1 = y;
         y
     }
@@ -98,6 +121,9 @@ impl OnePole {
         let y = if self.b1 > 0.0 { x } else { 0.0 };
         self.x1 = x;
         self.y1 = y;
+        self.y2 = y;
+        self.held = true;
+        self.rest = false;
         y
     }
 
@@ -151,6 +177,12 @@ impl OutputFilter {
             x = s.process(x);
         }
         x
+    }
+
+    /// Every stage at rest: a held input costs no arithmetic and the output
+    /// repeats as it would (`OnePole::process`).
+    pub fn resting(&self) -> bool {
+        self.stages[..self.count].iter().all(|s| s.rest)
     }
 
     /// Steady state for a constant input held forever.
