@@ -483,10 +483,15 @@ fn file_word(s: &str) -> String {
 /// tracks it plays. Batch 4a: **stems are per track** (named after it; two
 /// tracks with one name get "_2", "_3"…).
 /// On the NES side a part with no voice gets no stem (d-2026-12-08-23): its
-/// name is in the second list.
-fn tracks(p: &Project, o: &Options) -> (Vec<(String, Vec<bool>)>, Vec<String>) {
+/// name is in the second list. Group stems (IN1): the third list names the
+/// parts left out of them (no voice on the NES side), the fourth the groups
+/// with no part that plays (no file).
+#[allow(clippy::type_complexity)]
+fn files(p: &Project, o: &Options) -> (Vec<(String, Vec<bool>)>, Vec<String>, Vec<String>, Vec<String>) {
     let mut t = vec![("mix".to_string(), heard_for_mask(p, 0))];
     let mut unvoiced = Vec::new();
+    let mut group_silent = Vec::new();
+    let mut empty_groups = Vec::new();
     match &o.stems {
         Stems::None => {}
         Stems::Channels => {
@@ -505,9 +510,23 @@ fn tracks(p: &Project, o: &Options) -> (Vec<(String, Vec<bool>)>, Vec<String>) {
                 t.push((name, (0..n).map(|j| j == i).collect()));
             }
         }
+        // A group stem leaves out its silent parts (IN1, d-2026-12-09b-6):
+        // on the NES side a part with no voice is named in the note, and a
+        // group with no part that plays gets no file.
         Stems::Groups(g) => {
             for x in g.iter().filter(|x| x.lanes != 0) {
-                t.push((file_word(&x.name), heard_for_mask(p, x.lanes)));
+                let mask = heard_for_mask(p, x.lanes);
+                let heard = crate::side::voiced(&p.arrangement, p.target, &mask);
+                for (l, _) in p.arrangement.lanes.iter().zip(mask.iter().zip(&heard)).filter(|(_, (m, h))| **m && !**h) {
+                    if !group_silent.contains(&l.name) {
+                        group_silent.push(l.name.clone());
+                    }
+                }
+                if heard.iter().any(|&h| h) {
+                    t.push((file_word(&x.name), heard));
+                } else {
+                    empty_groups.push(x.name.clone());
+                }
             }
         }
     }
@@ -519,7 +538,24 @@ fn tracks(p: &Project, o: &Options) -> (Vec<(String, Vec<bool>)>, Vec<String>) {
     for (_, h) in &mut t {
         *h = crate::side::voiced(&p.arrangement, p.target, h);
     }
-    (t, unvoiced)
+    (t, unvoiced, group_silent, empty_groups)
+}
+
+/// The summary's words for group stems' silent parts and the groups left
+/// without a file (IN1).
+fn group_notes(silent: &[String], empty: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    match silent {
+        [] => {}
+        [one] => out.push(format!("{one}: no voice on the NES, left out of its group stem.")),
+        more => out.push(format!("{}: no voice on the NES, left out of their group stems.", more.join(", "))),
+    }
+    match empty {
+        [] => {}
+        [one] => out.push(format!("{one}: no part plays in this group, no stem written.")),
+        more => out.push(format!("{}: no part plays in these groups, no stems written.", more.join(", "))),
+    }
+    out
 }
 
 /// The summary's words for the parts left without a stem on the NES side.
@@ -534,7 +570,7 @@ fn no_stem_note(names: &[String]) -> Option<String> {
 /// Renders and writes everything `o` asks for into `dir`, named after `base`.
 /// Runs on a worker thread; `ctl` reports progress and can cancel.
 pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -> Result<Report, String> {
-    let (tracks, unvoiced) = tracks(p, o);
+    let (tracks, unvoiced, group_silent, empty_groups) = files(p, o);
     // The NES side is mono (d-2026-12-08-23): what it plays is the console,
     // centred, so the count never depends on the silent parts with no voice.
     // The Studio side (no console here, `side::audio_export`) as before.
@@ -557,6 +593,7 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     if let Some(n) = studio_automation_note(p) {
         report.notes.push(n);
     }
+    report.notes.extend(group_notes(&group_silent, &empty_groups));
     if let Some(n) = no_stem_note(&unvoiced) {
         report.notes.push(n);
     }
