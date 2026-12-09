@@ -280,7 +280,8 @@ pub fn measure_ch(x: &[f32], rate: u32, channels: u16) -> Result<(f64, f64, f64)
 }
 
 /// The gain the loudness option asks for, measured on the mix. Returns
-/// (gain, note for the report).
+/// (gain, note for the report): a sentence for the export's result line,
+/// empty for the default (the chip's own level: nothing to say; MS6, F13).
 pub fn loudness_gain(mix: &[f32], rate: u32, l: Loudness) -> Result<(f32, String), String> {
     loudness_gain_ch(mix, rate, 1, l)
 }
@@ -288,27 +289,27 @@ pub fn loudness_gain(mix: &[f32], rate: u32, l: Loudness) -> Result<(f32, String
 /// `loudness_gain` for `channels` interleaved channels.
 pub fn loudness_gain_ch(mix: &[f32], rate: u32, channels: u16, l: Loudness) -> Result<(f32, String), String> {
     match l {
-        Loudness::Authentic => Ok((1.0, "authentic chip level (no gain)".into())),
+        Loudness::Authentic => Ok((1.0, String::new())),
         Loudness::Peak { dbfs } => {
             let peak = mix.iter().fold(0f32, |a, v| a.max(v.abs())).max(1e-9);
             let g = 10f64.powf(dbfs / 20.0) as f32 / peak;
-            Ok((g, format!("peak normalized to {dbfs:.1} dBFS (gain {:+.2} dB)", 20.0 * (g as f64).log10())))
+            Ok((g, format!("Peak level set to {dbfs:.1} dBFS (gain {:+.2} dB).", 20.0 * (g as f64).log10())))
         }
         Loudness::Lufs { lufs, ceiling_dbtp } => {
             let (l0, tp0, _) = measure_ch(mix, rate, channels)?;
             if !l0.is_finite() {
-                return Ok((1.0, "silent: no gain".into()));
+                return Ok((1.0, "The song is silent: its level is unchanged.".into()));
             }
             let want = lufs - l0;
             let room = ceiling_dbtp - tp0;
             let db = want.min(room);
             let note = if db < want {
                 format!(
-                    "{:.1} LUFS (asked for {lufs:.1}): the true-peak ceiling of {ceiling_dbtp:.1} dBTP limits the gain to {db:+.2} dB",
+                    "Loudness set to {:.1} LUFS (asked for {lufs:.1}): the true-peak ceiling of {ceiling_dbtp:.1} dBTP limits the gain to {db:+.2} dB.",
                     l0 + db
                 )
             } else {
-                format!("{lufs:.1} LUFS integrated (gain {db:+.2} dB), true peak {:.1} dBTP", tp0 + db)
+                format!("Loudness set to {lufs:.1} LUFS (gain {db:+.2} dB), true peak {:.1} dBTP.", tp0 + db)
             };
             Ok((10f64.powf(db / 20.0) as f32, note))
         }
@@ -586,7 +587,9 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     let ch = layout.channels.max(1);
     let (gain, note) = loudness_gain_ch(&rendered[0].1, o.rate, ch, o.loudness)?;
     let mut report = Report { layout: Some(layout), ..Default::default() };
-    report.notes.push(note);
+    if !note.is_empty() {
+        report.notes.push(note);
+    }
     // Batch 5: automation is in the audio. A locked track's plays as the
     // chip's per-frame register writes (as a game's sound driver would);
     // a studio track's has no hardware equivalent: said, never dropped.

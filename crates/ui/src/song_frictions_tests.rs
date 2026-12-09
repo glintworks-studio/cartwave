@@ -103,3 +103,17 @@ fn ctrl_d_on_a_melody_bar_ending_mid_beat_lands_on_the_next_bar() {
     let first = v.iter().filter(|n| new.contains(&n.id)).map(|n| n.start).min();
     assert_eq!(first, Some(2 * TICKS_PER_BAR));
 }
+
+// F13
+#[test]
+fn the_export_line_says_nothing_about_the_default_level() {
+    use crate::game_export::{loudness_gain, Loudness};
+    let mix = vec![0.25f32; 4800];
+    let (gain, note) = loudness_gain(&mix, 48_000, Loudness::Authentic).unwrap();
+    assert_eq!(gain, 1.0);
+    assert!(note.is_empty(), "the chip's own level needs no words: {note:?}");
+    let (_, note) = loudness_gain(&mix, 48_000, Loudness::Peak { dbfs: -1.0 }).unwrap();
+    assert!(note.starts_with("Peak level set to -1.0 dBFS") && note.ends_with('.'), "a sentence: {note:?}");
+    let (_, note) = loudness_gain(&[0.0f32; 48_000], 48_000, Loudness::Lufs { lufs: -16.0, ceiling_dbtp: -1.0 }).unwrap();
+    assert_eq!(note, "The song is silent: its level is unchanged.");
+}
