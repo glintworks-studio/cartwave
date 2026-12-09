@@ -2236,31 +2236,14 @@ impl AppState {
     }
 
     /// A channel layout is a template (UX.md decision 5): it loads the
-    /// lanes' instruments, and asks before it changes the hardware profile.
+    /// lanes' instruments. The project's console never changes (the owner,
+    /// d-2026-12-09-3): a band made for another console loads on the parts
+    /// as Studio only, with no question.
     fn apply_layout(&mut self, cx: &mut EventContext, i: usize) {
         let Some(l) = chip::presets::LAYOUTS.get(i) else { return };
         let want = if l.vrc6 { Target::FamicomVrc6 } else { Target::Nes2A03 };
-        let cur = self.s.target.get_untracked();
         let _ = cx;
-        let mut studio = false;
-        if cur != want {
-            // §5.5: a layout (an authentic band) for another chip setup asks:
-            // put the project under its profile, or load it on studio tracks.
-            let text = format!(
-                "The band \"{}\" is made for the {}. This project's console is the {}.\n\nSwitch the console to the {} and put the parts on its voices. Or load it as Studio only parts: the sounds, no voices.",
-                l.name,
-                want.label(),
-                cur.label(),
-                want.label()
-            );
-            let fit = format!("Switch to {}", want.label());
-            let q = warn::Ask { title: "A band for another console", text: &text, unlock: Some("Load as Studio only parts"), fit: Some(&fit), default: None };
-            match self.warn(warn::WarnKind::Expansion, &q) {
-                warn::Choice::Fit => self.set_target(want),
-                warn::Choice::Studio => studio = true,
-                warn::Choice::Cancel => return,
-            }
-        }
+        let studio = self.s.target.get_untracked() != want;
         if studio {
             // The presets on the tracks of each type, in order, without locks.
             for (chan, name) in l.lanes.iter().enumerate() {

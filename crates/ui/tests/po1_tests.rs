@@ -4,9 +4,14 @@
 //!    adds its track, Studio only, through the voice table; Cancel says that
 //!    nothing was added, and a second file never replaces the one waiting in
 //!    the table without a word.
+//! 2. The console never changes after a project is created: a sound or a
+//!    band made for another console loads as Studio only, with no question
+//!    (the questions' "Switch the console" answer is gone).
 
 use std::sync::Once;
 
+use chip::voice::VoiceKind;
+use ui::state::Target;
 use ui::{AppEvent, AppState, Signals};
 use vizia::backend::{BackendContext, WindowDescription};
 use vizia::events::EventManager;
@@ -143,4 +148,71 @@ fn a_second_file_never_replaces_the_one_waiting_in_the_table() {
     app.send(AppEvent::VoiceImport);
     assert_eq!(app.tracks(), 9);
     assert!(app.status().starts_with("Imported first.mid as 1 tracks"), "{}", app.status());
+}
+
+/// The first sound from NES sounds made for `t`'s `voice`.
+fn nes_sound(t: Target, voice: VoiceKind) -> usize {
+    ui::bank::all().iter().position(|p| p.profile == Some(t) && p.voice == voice).expect("a NES sound for it")
+}
+
+/// The project as `t`, with part 0 Studio only (no voice).
+fn project(app: &mut App, t: Target) {
+    app.s.target.set(t);
+    app.s.arrangement.update(|a| a.make_studio(0));
+    app.send(AppEvent::Commit);
+}
+
+fn part0(app: &App) -> (Option<usize>, VoiceKind) {
+    app.s.arrangement.with_untracked(|a| (a.lanes[0].channel, a.lanes[0].voice))
+}
+
+/// A sound for the NES with the extra chip, on a NES project's Studio only
+/// part: it loads there, Studio only, and the project stays NES (before
+/// PO1 it asked, and "Switch to NES with an extra sound chip" changed it).
+#[test]
+fn a_sound_for_another_console_loads_studio_only() {
+    let mut app = App::new();
+    project(&mut app, Target::Nes2A03);
+    let p = nes_sound(Target::FamicomVrc6, VoiceKind::Vrc6Pulse);
+    app.send(AppEvent::AssignPreset { lane: Some(0), preset: p });
+    assert_eq!(app.s.target.get_untracked(), Target::Nes2A03, "the console never changes");
+    assert_eq!(part0(&app), (None, VoiceKind::Vrc6Pulse), "loaded on the part, Studio only");
+    let want = format!("{} loaded on \"{}\" as Studio only", ui::bank::all()[p].name, app.s.arrangement.with_untracked(|a| a.lanes[0].name.clone()));
+    assert_eq!(app.status(), want);
+}
+
+/// A "just music" project stays just music: a sound from NES sounds loads
+/// Studio only (before PO1 the project silently became a NES project).
+#[test]
+fn a_sound_from_nes_sounds_keeps_a_just_music_project() {
+    let mut app = App::new();
+    project(&mut app, Target::None);
+    app.send(AppEvent::AssignPreset { lane: Some(0), preset: nes_sound(Target::Nes2A03, VoiceKind::Pulse) });
+    assert_eq!(app.s.target.get_untracked(), Target::None);
+    assert_eq!(part0(&app).0, None);
+}
+
+/// A band made for another console loads as Studio only parts, with no
+/// question; the project stays NES.
+#[test]
+fn a_band_for_another_console_loads_studio_only() {
+    let mut app = App::new();
+    project(&mut app, Target::Nes2A03);
+    let i = chip::presets::LAYOUTS.iter().position(|l| l.vrc6).expect("a band for the extra chip");
+    app.send(AppEvent::ApplyLayout(i));
+    assert_eq!(app.s.target.get_untracked(), Target::Nes2A03);
+    assert_eq!(app.status(), format!("Band: {} (Studio only parts)", chip::presets::LAYOUTS[i].name));
+}
+
+/// No question offers to switch the console any more, and a "Don't ask
+/// again" answer that did is never given.
+#[test]
+fn no_question_switches_the_console() {
+    for k in ui::warn::WarnKind::ALL {
+        assert!(!k.label().contains("another console"), "{k:?}");
+        assert_ne!(k.id(), "expansion-chip");
+    }
+    let old = vec!["expansion-chip=fit".to_string(), "expansion-chip=unlock".to_string()];
+    assert_eq!(ui::warn::rows(&old).count(), 0, "Settings > Warnings lists no such question");
+    assert_eq!(ui::warn::remembered(&["no-free-channel=fit".to_string()], ui::warn::WarnKind::Budget), None);
 }

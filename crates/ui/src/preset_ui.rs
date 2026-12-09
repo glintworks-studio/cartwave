@@ -11,7 +11,6 @@ use chip::voice::VoiceKind;
 use vizia::prelude::*;
 
 use crate::ids::{Chan, TrackIx};
-use crate::state::Target;
 use crate::user_presets::PresetView;
 use crate::warn::{Choice, WarnKind};
 use crate::{bank, tracks, AppState};
@@ -113,6 +112,7 @@ impl AppState {
         let (name, lock) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.name.clone(), l.channel)).unwrap_or_default());
         self.set_status(match lock {
             Some(c) if pr.profile.is_some() => format!("{} loaded on \"{name}\", on {}", pr.name, tracks::channel_name(c)),
+            None if pr.profile.is_some() => format!("{} loaded on \"{name}\" as Studio only", pr.name),
             _ => format!("{} loaded on \"{name}\"", pr.name),
         });
         if crate::dev::enabled() {
@@ -140,7 +140,7 @@ impl AppState {
                     pr.name,
                     tracks::channel_name(c)
                 );
-                let q = crate::warn::Ask { title: "A Studio sound on a part with a voice", text: &text, unlock: Some(MAKE_STUDIO_ONLY), fit: None, default: None };
+                let q = crate::warn::Ask { title: "A Studio sound on a part with a voice", text: &text, unlock: Some(MAKE_STUDIO_ONLY), default: None };
                 match self.warn(WarnKind::StudioPreset, &q) {
                     Choice::Studio => self.s.arrangement.update(|a| a.make_studio(lane)),
                     _ => return false,
@@ -151,16 +151,16 @@ impl AppState {
         true
     }
 
-    /// An authentic preset (Hardware): the project goes under its profile
-    /// and the track is put on a free channel of its type (VISION.md).
-    /// Asks first if that would change the hardware (another expansion
-    /// chip), if no channel of the type is free, or (4a's rules) if the
-    /// track's fader or pan isn't neutral or it has chords.
+    /// A sound from NES sounds (made for a console's voice): the track is
+    /// put on a free voice of its type. The project's console never changes
+    /// (the owner, d-2026-12-09-3): a sound made for another console, or
+    /// for a console in a "just music" project, loads on the part as Studio
+    /// only, with no question. Asks first only if no voice of the type is
+    /// free.
     fn load_authentic(&mut self, _cx: &mut EventContext, lane: usize, pr: &PresetView) -> bool {
-        let want = pr.profile.unwrap_or(Target::Nes2A03);
         let chans = tracks::channels_of(pr.voice);
         let cur = self.s.target.get_untracked();
-        let (lock, voice, tname) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.channel, l.voice, l.name.clone()))).unwrap_or((None, pr.voice, String::new()));
+        let (lock, tname) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| (l.channel, l.name.clone()))).unwrap_or((None, String::new()));
         // A track on another type of channel can't take it.
         if let Some(c) = lock {
             if !chans.contains(&c) {
@@ -168,29 +168,9 @@ impl AppState {
                 return false;
             }
         }
-        let _ = voice;
-        // The profile.
+        // Made for another console: Studio only, the console stays.
         if !chans.iter().any(|&c| cur.has_channel(c)) {
-            if cur != Target::None {
-                // Another chip setup (§5.5): switch, load as a studio track, or cancel.
-                let text = format!(
-                    "\"{}\" is made for the {}. This project's console is the {}.\n\nSwitch the console to the {} and put the part on its voice, or load the sound on the part as Studio only.",
-                    pr.name,
-                    want.label(),
-                    cur.label(),
-                    want.label()
-                );
-                let fit = format!("Switch to {}", want.label());
-                let q = crate::warn::Ask { title: "A sound for another console", text: &text, unlock: Some(LOAD_STUDIO_ONLY), fit: Some(&fit), default: None };
-                match self.warn(WarnKind::Expansion, &q) {
-                    Choice::Fit => {}
-                    Choice::Studio => return self.load_unlocked(lane, pr),
-                    Choice::Cancel => return false,
-                }
-            }
-            // None (studio only) has nothing to break: the project simply
-            // goes under the preset's profile (VISION.md "Hardware profiles").
-            self.set_target(want);
+            return self.load_unlocked(lane, pr);
         }
         let chip = self.s.target.get_untracked();
         // The channel: the track's own if it's already on one of the type,
@@ -209,7 +189,7 @@ impl AppState {
                             bank::voice_name(pr.voice),
                             owners.join("\n")
                         );
-                        let q = crate::warn::Ask { title: "No free voice", text: &text, unlock: Some(LOAD_STUDIO_ONLY), fit: None, default: None };
+                        let q = crate::warn::Ask { title: "No free voice", text: &text, unlock: Some(LOAD_STUDIO_ONLY), default: None };
                         return match self.warn(WarnKind::Budget, &q) {
                             Choice::Studio => self.load_unlocked(lane, pr),
                             _ => false,

@@ -291,7 +291,7 @@ impl AppState {
     /// "Don't ask again" remembers this one.
     pub(crate) fn warn(&mut self, kind: WarnKind, q: &crate::warn::Ask) -> Choice {
         if let Some(c) = crate::warn::remembered(&self.settings.silenced, kind) {
-            if (c == Choice::Studio && q.unlock.is_some()) || (c == Choice::Fit && q.fit.is_some()) {
+            if c == Choice::Studio && q.unlock.is_some() {
                 return c;
             }
         }

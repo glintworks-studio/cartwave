@@ -396,7 +396,10 @@ fn item_help(s: &Signals, it: Item) -> String {
     let load = "double-click or drag to load (onto empty space: a new track)";
     match it {
         Item::Preset(i) => bank::get(i).map_or(String::new(), |p| {
+            let here = s.target.get_untracked();
             let target = match p.profile {
+                // The console never changes (PO1): one this project's console can't play loads as Studio only.
+                Some(pr) if !crate::tracks::channels_of(p.voice).iter().any(|&c| here.has_channel(c)) => format!(" · made for the {}: here it loads as Studio only", pr.label()),
                 Some(pr) => format!(" · made for the {}: loading it puts the part on its voice", pr.label()),
                 None if p.studio_only() => " · Studio only (Unison, Detune or Drift)".into(),
                 None => String::new(),
