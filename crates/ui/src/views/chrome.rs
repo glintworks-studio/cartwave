@@ -414,77 +414,111 @@ impl View for SpectrumBox {
         let style = SpectrumStyle::from_key(&self.s.settings.with_untracked(|st| st.spectrum_style.clone()));
 
         let st = self.st.borrow();
-        let hl = gfx::hairline(s);
-        let foot = (r.bottom - hl - SPECTRUM_PAD_BOTTOM * s).round();
-        // The tallest bar leaves room for its peak mark under the top border.
-        let full = foot - (r.top + hl) - (PEAK_H + PEAK_GAP) * s;
-        let w = (SPECTRUM_BAR_W * s).round();
-        let x_of = |k: usize| (r.left + hl + (SPECTRUM_PAD_X + k as f32 * SPECTRUM_PITCH) * s).round();
-        let bar_paint = |top: f32| {
-            gfx::shaded(gfx::linear((0.0, foot), (0.0, top), &[BAR_FOOT, BAR_MID, BAR_TOP], Some(&[0.0, 0.6, 1.0])))
-        };
-        let peak = gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA));
-        let mut line = vg::PathBuilder::new();
-        // A narrow well shows fewer bars, each the tallest of its bands; a
-        // wide one (row 2, SN1) more, the bands drawn as a curve.
-        let n_bars = super::barfit::bars(r.width() / s + 0.5);
-        let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| super::barfit::level(v, k, n_bars);
-        for k in 0..n_bars {
-            let x = x_of(k);
-            let h = (tallest(&st.bars, k) * full).round();
-            let peak_v = tallest(&st.peaks, k);
-            let ph = (peak_v * full).round();
-            match style {
-                SpectrumStyle::Bars => {
-                    if h >= 1.0 {
-                        canvas.draw_rect(vg::Rect::from_ltrb(x, foot - h, x + w, foot), &bar_paint(foot - h));
-                    }
+        draw_spectrum(canvas, r, s, style, &st.bars, &st.peaks);
+    }
+}
+
+/// The spectrum's bars, peak marks or line inside the well `r` (device px).
+///
+/// PF1 (Run 20): the wide well (row 2, SN1) draws ~144 bars, and a gradient made
+/// per bar (it spans that bar's own height) made each bar its own draw: on the
+/// Windows gate +1.4 M UI cycles a frame. Every bar now shares one gradient,
+/// given in a unit bar's space (0 at its foot, 1 at its top) and drawn through
+/// a scale of the bar's height, so Skia batches the bars into one draw; the
+/// peak marks (one paint) are drawn after the bars, so they batch too. The
+/// pixels are the same (spectrum_draw_tests.rs compares them with the old way).
+pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: SpectrumStyle, bars: &[f32; SPECTRUM_BARS], peaks: &[f32; SPECTRUM_BARS]) {
+    let hl = gfx::hairline(s);
+    let foot = (r.bottom - hl - SPECTRUM_PAD_BOTTOM * s).round();
+    // The tallest bar leaves room for its peak mark under the top border.
+    let full = foot - (r.top + hl) - (PEAK_H + PEAK_GAP) * s;
+    let w = (SPECTRUM_BAR_W * s).round();
+    let x_of = |k: usize| (r.left + hl + (SPECTRUM_PAD_X + k as f32 * SPECTRUM_PITCH) * s).round();
+    let ramp = |p0: (f32, f32), p1: (f32, f32)| gfx::shaded(gfx::linear(p0, p1, &[BAR_FOOT, BAR_MID, BAR_TOP], Some(&[0.0, 0.6, 1.0])));
+    let peak = gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA));
+    // A narrow well shows fewer bars, each the tallest of its bands; a
+    // wide one (row 2, SN1) more, the bands drawn as a curve.
+    let n_bars = super::barfit::bars(r.width() / s + 0.5);
+    let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| super::barfit::level(v, k, n_bars);
+    let height = |k: usize| (tallest(bars, k) * full).round();
+    match style {
+        SpectrumStyle::Bars => {
+            // One gradient for every bar: foot (0, 0) to top (0, -1) of a unit bar.
+            let unit = ramp((0.0, 0.0), (0.0, -1.0));
+            for k in 0..n_bars {
+                let h = height(k);
+                if h >= 1.0 {
+                    canvas.save();
+                    canvas.translate((x_of(k), foot));
+                    canvas.scale((1.0, h));
+                    canvas.draw_rect(vg::Rect::from_ltrb(0.0, -1.0, w, 0.0), &unit);
+                    canvas.restore();
                 }
-                SpectrumStyle::Leds => {
-                    // Segments share one gradient over the full height, so
-                    // taller columns reach the brighter LEDs.
-                    let paint = bar_paint(foot - full);
-                    let n = (h / (LED_PITCH * s)).floor() as i32;
-                    for i in 0..n {
-                        let y = foot - (i as f32 + 1.0) * LED_PITCH * s + (LED_PITCH - LED_H) * s;
-                        canvas.draw_rect(vg::Rect::from_xywh(x, y.round(), w, (LED_H * s).round()), &paint);
-                    }
+            }
+        }
+        SpectrumStyle::Leds => {
+            // Segments share one gradient over the full height, so
+            // taller columns reach the brighter LEDs.
+            let paint = ramp((0.0, foot), (0.0, foot - full));
+            for k in 0..n_bars {
+                let n = (height(k) / (LED_PITCH * s)).floor() as i32;
+                for i in 0..n {
+                    let y = foot - (i as f32 + 1.0) * LED_PITCH * s + (LED_PITCH - LED_H) * s;
+                    canvas.draw_rect(vg::Rect::from_xywh(x_of(k), y.round(), w, (LED_H * s).round()), &paint);
                 }
-                SpectrumStyle::Line => {
-                    let p = (x + w * 0.5, foot - h);
+            }
+        }
+        SpectrumStyle::Line => {
+            if bars.iter().any(|b| *b > 0.0) {
+                let mut line = vg::PathBuilder::new();
+                for k in 0..n_bars {
+                    let p = (x_of(k) + w * 0.5, foot - height(k));
                     if k == 0 {
                         line.move_to(p);
                     } else {
                         line.line_to(p);
                     }
                 }
-                SpectrumStyle::Dots => {
-                    if h >= 1.0 {
-                        canvas.draw_rect(vg::Rect::from_xywh(x, foot - h, w, w), &gfx::fill(BAR_TOP));
-                    }
-                }
-            }
-            // The peak mark (not on the line, which is its own peak).
-            if style != SpectrumStyle::Line && peak_v > 0.01 {
-                let top = foot - ph.max(h) - (PEAK_GAP + PEAK_H) * s;
-                canvas.draw_rect(vg::Rect::from_xywh(x, top.round(), w, (PEAK_H * s).round()), &peak);
+                let path = line.detach();
+                // A faint fill under the line, then the line.
+                let mut area = vg::PathBuilder::new();
+                area.add_path(&path);
+                area.line_to((x_of(n_bars - 1) + w * 0.5, foot));
+                area.line_to((x_of(0) + w * 0.5, foot));
+                area.close();
+                canvas.draw_path(&area.detach(), &gfx::fill(BAR_MID.with_alpha(0.15)));
+                let mut p = gfx::stroke(BAR_TOP, 1.5 * s);
+                p.set_stroke_join(vg::PaintJoin::Round);
+                canvas.draw_path(&path, &p);
             }
         }
-        if style == SpectrumStyle::Line && st.bars.iter().any(|b| *b > 0.0) {
-            let path = line.detach();
-            // A faint fill under the line, then the line.
-            let mut area = vg::PathBuilder::new();
-            area.add_path(&path);
-            area.line_to((x_of(n_bars - 1) + w * 0.5, foot));
-            area.line_to((x_of(0) + w * 0.5, foot));
-            area.close();
-            canvas.draw_path(&area.detach(), &gfx::fill(BAR_MID.with_alpha(0.15)));
-            let mut p = gfx::stroke(BAR_TOP, 1.5 * s);
-            p.set_stroke_join(vg::PaintJoin::Round);
-            canvas.draw_path(&path, &p);
+        SpectrumStyle::Dots => {
+            let dot = gfx::fill(BAR_TOP);
+            for k in 0..n_bars {
+                let h = height(k);
+                if h >= 1.0 {
+                    canvas.draw_rect(vg::Rect::from_xywh(x_of(k), foot - h, w, w), &dot);
+                }
+            }
+        }
+    }
+    // The peak marks (not on the line, which is its own peak), after the
+    // bars: one paint, one draw. A mark sits above its own bar and the bars
+    // are apart, so nothing they cover changes with the order.
+    if style != SpectrumStyle::Line {
+        for k in 0..n_bars {
+            let peak_v = tallest(peaks, k);
+            if peak_v > 0.01 {
+                let top = foot - (peak_v * full).round().max(height(k)) - (PEAK_GAP + PEAK_H) * s;
+                canvas.draw_rect(vg::Rect::from_xywh(x_of(k), top.round(), w, (PEAK_H * s).round()), &peak);
+            }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "spectrum_draw_tests.rs"]
+mod spectrum_draw_tests;
 
 // ─────────────────────────────── Context menu ───────────────────────────────
 
