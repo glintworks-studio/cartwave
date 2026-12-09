@@ -3461,8 +3461,9 @@ pub fn build_ui(cx: &mut Context) {
                     })
                     .height(Stretch(1.0));
                 })
-                .width(Stretch(1.0))
-                .overflow(Overflow::Hidden);
+                // Not clipped: a clip here put the 64 headers of the stress
+                // song inside a clip layer, +650 k instructions a frame.
+                .width(Stretch(1.0));
                 }
                 if browser_right {
                     browser_side(cx);

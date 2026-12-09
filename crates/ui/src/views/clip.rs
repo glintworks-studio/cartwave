@@ -114,18 +114,34 @@ pub fn draw_clip_body(canvas: &Canvas, p: &ClipPaint) {
         let area_bot = r.bottom - 4.0 * s;
         let bar_h = (2.0 * s).max(((area_bot - area_top) / (span + 1.0)).min(3.0 * s));
         let paint = gfx::fill(k.note);
-        let faint = gfx::fill(k.note.with_alpha(k.note.a * crate::nes_marks::FAINT_ALPHA));
-        for n in p.notes {
+        let bar = |n: &Note| {
             let x0 = r.left + n.start as f32 * p.px_per_tick;
             let x1 = r.left + (n.start + n.len).min(p.len_ticks) as f32 * p.px_per_tick;
             if x1 < p.visible.0 || x0 > p.visible.1 || x0 >= r.right {
-                continue;
+                return None;
             }
             let t = (n.pitch - lo) as f32 / span;
             let y = area_bot - bar_h - t * (area_bot - area_top - bar_h);
             let w = (x1 - x0 - 1.0 * s).max(1.0 * s);
-            let paint = if p.faint.has(n.id) { &faint } else { &paint };
-            canvas.draw_rrect(gfx::rrect(vg::Rect::from_xywh(x0 + 0.5 * s, y, w, bar_h), 1.0 * s), paint);
+            Some(gfx::rrect(vg::Rect::from_xywh(x0 + 0.5 * s, y, w, bar_h), 1.0 * s))
+        };
+        match p.faint {
+            crate::nes_marks::Faint::None => {
+                for n in p.notes {
+                    if let Some(rr) = bar(n) {
+                        canvas.draw_rrect(rr, &paint);
+                    }
+                }
+            }
+            // The NES side: the notes it won't play at 30 % (SN4 job 2).
+            f => {
+                let faint = gfx::fill(k.note.with_alpha(k.note.a * crate::nes_marks::FAINT_ALPHA));
+                for n in p.notes {
+                    if let Some(rr) = bar(n) {
+                        canvas.draw_rrect(rr, if f.has(n.id) { &faint } else { &paint });
+                    }
+                }
+            }
         }
     }
 
