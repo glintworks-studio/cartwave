@@ -58,7 +58,7 @@ $States = @(
   @("stopped", @{}, "", $null),
   @("playing", @{ PLAYHEAD = "7680" }, "", { Key 0x20; Start-Sleep -Milliseconds 500 }),
   @("loop_off", @{}, "", { Click 293 38 }),
-  @("solo_mute", @{}, "", { Click (241 + $Shift + 300) (104 + 2 * 73 + 22); Start-Sleep -Milliseconds 700; Click (241 + $Shift + 268) (104 + 3 * 73 + 22) }),
+  @("solo_mute", @{}, "", { Click (720 + $Shift) (152 + 1 * 73 + 22); Start-Sleep -Milliseconds 700; Click (688 + $Shift) (152 + 2 * 73 + 22) }),
   @("browser_closed", @{}, ', "browser_open": false', $null),
   @("inspector", @{}, "", { Click (650 + $Shift) 165 }),
   @("piano_roll", @{ OPEN_CLIP = "1" }, "", $null),
