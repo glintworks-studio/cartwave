@@ -11,6 +11,9 @@
 //! anything else happens (`cli.rs`).
 
 mod cli;
+mod dev_bundle;
+#[cfg(test)]
+mod dev_bundle_tests;
 #[cfg(test)]
 mod app_name_tests;
 
@@ -128,6 +131,9 @@ fn main() -> Result<(), ApplicationError> {
         }
         cli::Cli::Run { size } => size,
     };
+    // macOS, unbundled: run again from a minimal Cartwave.app, so the Dock
+    // and Cmd-Tab name the app (MC2). Returns when there's nothing to do.
+    dev_bundle::rerun_in_wrapper(ui::identity::APP_NAME);
     // The pre-rename app-data folder moves over before anything reads it.
     if let ui::file::DataMove::Failed(e) = ui::file::migrate_data_dir() {
         eprintln!("{}", ui::shown::without_home(&e));
