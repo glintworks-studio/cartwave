@@ -106,6 +106,8 @@ mod plain_words_tests;
 mod song_frictions_tests;
 #[cfg(test)]
 mod clip_title_tests;
+#[cfg(test)]
+mod lane_click_detail_tests;
 pub mod theme;
 pub mod views;
 
@@ -512,6 +514,10 @@ pub struct AppState {
     draw_hold: draw_hold::DrawHold,
     /// The editor that last had the mouse: Edit-menu commands act on it.
     editor: Ctx,
+    /// F18 (MS9): the last click in a lane came while the Detail View was
+    /// open, so it stays open on the insert marker's track (Esc or a new
+    /// project closes it).
+    detail_on_insert: bool,
     /// The document and extras as last saved / opened / created (F-01).
     saved: saved::Saved,
     /// The window is closing (the user already answered the save prompt).
@@ -1284,6 +1290,11 @@ impl Model for AppState {
                 if dev::enabled() {
                     eprintln!("dev: insert marker {t} track {l}");
                 }
+                // F18 (MS9): a click in a lane keeps the Detail View as it
+                // was, now on the clicked track (Live 3.12, 6.9), so nothing
+                // moves under the pointer before a double-click's second click.
+                let shown = self.s.inspector.get_untracked() || self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || !a.track_sel.is_empty());
+                self.detail_on_insert = shown;
                 self.set_insert(*t, *l);
                 self.s.arrangement.update(|a| a.track_sel.clear());
             }
@@ -2757,13 +2768,14 @@ impl AppState {
                 self.s.lane_sel.set(l);
             }
         }
-        if let Some(l) = self.s.arrangement.with_untracked(|a| if a.selection.is_empty() { a.track_sel.first().copied() } else { None }) {
+        let kept = self.detail_on_insert;
+        if let Some(l) = self.s.arrangement.with_untracked(|a| if a.selection.is_empty() { detail_track(a, kept) } else { None }) {
             if l != self.s.lane_sel.get_untracked() {
                 self.s.dials.set(self.dial_values(TrackIx(l)));
                 self.s.lane_sel.set(l);
             }
         }
-        let any = self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || !a.track_sel.is_empty());
+        let any = self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || detail_track(a, kept).is_some());
         self.s.inspector.set_if_changed(any);
         // Which dials an instrument overrides (cheap; set only on change).
         let lane = self.s.lane_sel.get_untracked();
@@ -3362,6 +3374,7 @@ pub fn build_ui(cx: &mut Context) {
         text_edit: None,
         draw_hold: draw_hold::DrawHold::default(),
         editor: Ctx::Arrangement,
+        detail_on_insert: false,
         saved: s.arrangement.with_untracked(|a| saved::Saved::of(a, Doc::of(a, 150.0, instruments::default_params()), Extras {
             target: chip,
             filter: FilterMode::default_for(true),
@@ -4253,6 +4266,7 @@ impl AppState {
         let mut a = p.arrangement;
         self.s.arrangement.with_untracked(|cur| a.keep_view(cur));
         self.s.arrangement.set(a);
+        self.detail_on_insert = false;
         // Its first track at the top (FI-09).
         self.s.lane_scroll.set(0.0);
         self.s.lane_heads.set(Default::default());
@@ -5759,6 +5773,7 @@ impl AppState {
                         a.selection.clear();
                         a.track_sel.clear();
                     });
+                    self.detail_on_insert = false;
                     self.s.time_sel.set(None);
                 }
             }
@@ -6581,4 +6596,18 @@ struct LiveInputs {
     chip: Option<crate::target::Target>,
     mute: u8,
     params: Option<engine::Params>,
+}
+
+/// The track the Detail View shows: the first selected clip's, else the first
+/// selected track, else (after a lane click with the Detail View open, F18)
+/// the insert marker's, as Live's Device View shows the selected track
+/// (manual 3.12) and the insert marker sits on a track (6.9). `None`: closed.
+pub(crate) fn detail_track(a: &state::Arrangement, kept: bool) -> Option<usize> {
+    if let Some(c) = a.first_selected() {
+        return Some(c.lane);
+    }
+    if let Some(&l) = a.track_sel.first() {
+        return Some(l);
+    }
+    (kept && !a.lanes.is_empty()).then(|| a.insert.1.min(a.lanes.len() - 1))
 }
