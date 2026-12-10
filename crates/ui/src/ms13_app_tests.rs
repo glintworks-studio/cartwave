@@ -203,6 +203,18 @@ fn closed_in_its_own_process() {
     );
 }
 
+/// The smallest window the app allows, as `app`'s `main.rs` sets it: 720 px
+/// below the in-window menu bar, where this build draws one (Linux: 748); on
+/// Windows and macOS the system draws the bar, so 720. (A 748 px window there
+/// is 28 px taller than the smallest: its rows fit at 28 px.)
+fn smallest_h() -> f32 {
+    crate::MIN_WINDOW_SIZE.1 as f32 + crate::menubar::height()
+}
+
+/// What the lanes and the panel share in the smallest window, on every
+/// platform (`panel_fit_tests::SMALLEST_ROOM`).
+const SMALLEST_ROOM: f32 = 439.0;
+
 #[test]
 fn the_smallest_window_fits_four_rows_too() {
     in_child("ms13_app_tests::smallest_in_its_own_process");
@@ -217,7 +229,7 @@ fn smallest_in_its_own_process() {
     if !is_child() {
         return;
     }
-    let mut app = App::open(1366.0, 748.0);
+    let mut app = App::open(1366.0, smallest_h());
     let before = app.tops();
     app.select_clip_on(3);
     assert_eq!(app.tops(), before, "a click that opens the panel moved the rows before a second click could land");
@@ -225,6 +237,8 @@ fn smallest_in_its_own_process() {
     let h = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes[3].height));
     assert_eq!(h, ROW_H_MIN, "the rows go to the smallest row");
     let (view, scroll, tops) = (app.state(|s| s.lane_viewport_h()), app.scroll(), app.tops());
+    let panel = app.state(|s| s.s.inspector_h.get_untracked());
+    assert_eq!(view + panel, SMALLEST_ROOM, "setup: the smallest window's room (lanes {view} + panel {panel})");
     assert!(tops[FIT_ROWS] - scroll <= view, "four rows need {} px, the lanes show {view}", tops[FIT_ROWS] - scroll);
     assert_eq!(scroll, 0.0, "track 1 stays at the top");
     let panel = app.state(|s| s.s.inspector_h.get_untracked());
@@ -295,7 +309,7 @@ fn a_waiting_panel_opens_with_its_track_in_view() {
 }
 
 /// The pointer below where the panel's top comes, at the smallest window
-/// (1366x748), and the song's last track with a clip selected: a
+/// (`smallest_h`), and the song's last track with a clip selected: a
 /// double-click's time later the panel opens, the rows fit and that track is
 /// scrolled into view above the panel (not clamped back by the closed panel's
 /// lanes in the same frame).
@@ -304,7 +318,7 @@ fn waiting_lower_in_its_own_process() {
     if !is_child() {
         return;
     }
-    let mut app = App::open(1366.0, 748.0);
+    let mut app = App::open(1366.0, smallest_h());
     app.cx.emit_origin(WindowEvent::MouseMove(600.0, 600.0));
     app.flush();
     app.tick();
