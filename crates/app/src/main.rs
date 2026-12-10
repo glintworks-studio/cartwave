@@ -11,6 +11,8 @@
 //! anything else happens (`cli.rs`).
 
 mod cli;
+#[cfg(any(target_os = "macos", test))]
+mod mac_name;
 
 use vizia::prelude::*;
 
@@ -142,7 +144,11 @@ fn main() -> Result<(), ApplicationError> {
     // only applies the minimum to user resizes, so the start size is clamped too.
     let (size, place) = settings.start_window(size, DEFAULT_SIZE, ui::MIN_WINDOW_SIZE, bar);
     #[cfg(target_os = "macos")]
-    no_window_tabbing();
+    {
+        no_window_tabbing();
+        // Unbundled, the app menu would read "cartwave" (MC1).
+        mac_name::name_unbundled_app();
+    }
     let app = Application::new(move |cx| {
         ui::build_ui(cx);
         if first {
