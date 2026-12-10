@@ -182,7 +182,7 @@ fn a_part_dropped_onto_a_track_leaves_its_role_and_hand_picked_colour() {
 }
 
 #[test]
-fn insert_track_on_a_voice_takes_its_role_colour_and_a_studio_track_the_auto_colour() {
+fn insert_track_on_a_voice_takes_its_role_colour_and_a_studio_only_part_its_named_roles_colour() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = App::nes();
     app.pick(0, HAND);
@@ -192,13 +192,15 @@ fn insert_track_on_a_voice_takes_its_role_colour_and_a_studio_track_the_auto_col
     app.insert_below_last(VoiceKind::Pulse);
     let t = app.tracks();
     assert_eq!((t[5].1, t[5].2, t[5].3), (Some(Role::Harmony), Some(1), role_colour(Role::Harmony)), "on Pulse 2: Harmony's role and colour");
-    // No free pulse voice: a studio track, no role, Settings' automatic colour.
-    let all: Vec<Rgba> = app.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.color).collect());
-    let auto = ui::theme::palette::next_track_color(&all, &all[all.len() - 1..], false);
+    // No free pulse voice: a Studio only part, no role of its own, named by
+    // the role its type suggests (Melody) and coloured by it (the owner,
+    // d-2026-12-10-12; it was Settings' automatic colour before MS10). Every
+    // voice type suggests a role, so Insert Track has no case left for the
+    // automatic colour.
     app.insert_below_last(VoiceKind::Pulse);
     let t = app.tracks();
     assert_eq!((t[6].1, t[6].2), (None, None), "a studio track has no role");
-    assert_eq!(t[6].3, rgb_hex(auto), "a track with no role: the automatic colour");
+    assert_eq!(t[6].3, role_colour(Role::Melody), "a Studio only pulse part: the Melody role's colour");
     assert_eq!(app.colours()[..5], before[..], "the tracks that were there keep their colours");
     assert_eq!(t[0].3, HAND, "the hand-picked colour survives Insert Track");
 }
