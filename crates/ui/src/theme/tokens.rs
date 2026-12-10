@@ -270,6 +270,9 @@ pub const DISPLAY_WARM: Rgba = Rgba::hex(0xE8DCC0);
 pub const DEVICE_W: f32 = 880.0;
 pub const DEVICE_H: f32 = 332.0;
 pub const DEVICE_PANE_H: f32 = 356.0;
+/// What the pane may give up of its bottom padding in a short window, so the
+/// lanes above keep four track rows in view (MS10, `crate::inspector_h`).
+pub const DEVICE_PANE_GIVE: f32 = 12.0;
 /// The inspector's CLIP section, left of the device (the board's first 200 px).
 pub const CLIP_SECTION_W: f32 = 200.0;
 /// The device's small labels: #8A8A8A, not the board's #808080, for 4.5 : 1 on

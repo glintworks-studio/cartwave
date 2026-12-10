@@ -110,6 +110,10 @@ mod song_frictions_tests;
 mod clip_title_tests;
 #[cfg(test)]
 mod lane_click_detail_tests;
+#[cfg(test)]
+mod inspector_fit_tests;
+#[cfg(test)]
+mod ms10_app_tests;
 pub mod theme;
 pub mod views;
 
@@ -209,6 +213,8 @@ pub struct Signals {
     /// Arrangement lane height.
     /// Lane viewport height while the piano roll is open (split handle).
     pub piano_pane_h: Signal<f32>,
+    /// The bottom panel's height while it shows the device (`inspector_h`).
+    pub inspector_h: Signal<f32>,
     /// Vertical lane scroll (logical px) and its current maximum (0 when all
     /// lanes fit).
     pub lane_scroll: Signal<f32>,
@@ -1824,6 +1830,8 @@ impl AppState {
         self.s.bar_fit.set_if_changed(views::barfit::fit(self.window_logical.0, views::barfit::auto_keys()));
         self.s.export_key.set_if_changed(views::barfit::export_key(self.window_logical.0, views::barfit::auto_keys()));
         // The lane viewport follows the window and the inspector.
+        let room = self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - chrome_bands(&self.s) - self.s.arrangement.with_untracked(views::main_track::total_h);
+        self.s.inspector_h.set_if_changed(inspector_h(room));
         self.clamp_lane_scroll();
         self.write_state(cx);
         self.tests.maybe_stall();
@@ -3235,6 +3243,7 @@ pub fn build_ui(cx: &mut Context) {
         }),
         piano_open: Signal::new(false),
         piano_pane_h: Signal::new(PIANO_PANE_DEFAULT),
+        inspector_h: Signal::new(theme::tokens::DEVICE_PANE_H),
         lane_scroll: Signal::new(0.0),
         lane_scroll_max: Signal::new(0.0),
         follow_paused: Signal::new(false),
@@ -3689,8 +3698,19 @@ pub fn status_bar_shown() -> bool {
 
 /// The minimum window height (logical px, on the 4 px grid).
 const MIN_WINDOW_H: u32 = 720;
-/// The device inspector's height, padding and gap; must match `.device` in style.css.
-const INSPECTOR_HEIGHT: u32 = theme::tokens::DEVICE_PANE_H as u32;
+/// The bottom panel's height while it shows the device: `DEVICE_PANE_H`
+/// (`.device` in style.css), less up to `DEVICE_PANE_GIVE` of its bottom
+/// padding when the window is short, so four track rows (the piano roll
+/// split's default, `PIANO_PANE_DEFAULT`) stay in view above it: Melody, Bass
+/// and Drums together at the default window (MS10, the song's step 4.1; Live,
+/// Clip View: the Detail View's height is the layout's, not the device's).
+/// The device box itself never shrinks. `room` is what the lanes and the
+/// panel share, logical px.
+pub(crate) fn inspector_h(room: f32) -> f32 {
+    let want = theme::tokens::DEVICE_PANE_H;
+    let short = (PIANO_PANE_DEFAULT - (room - want)).ceil();
+    want - short.clamp(0.0, theme::tokens::DEVICE_PANE_GIVE)
+}
 /// The narrowest window the top bar fits: keys 458, display and TAP 628,
 /// 12 px on each side of them and 2 × 16 padding, every right-hand utility
 /// collapsed (`views::barfit::fixed_w`: 1142), on the 4 px grid. The
@@ -3964,7 +3984,8 @@ fn device_panel(cx: &mut Context, s: Signals) {
         views::device::DeviceView::new(cx, s);
     })
     .class("panel")
-    .class("device");
+    .class("device")
+    .height(s.inspector_h.map(|h| Pixels(*h)));
 }
 
 /// The piano roll's key hint, from the shortcut table and the platform's
@@ -4918,7 +4939,7 @@ impl AppState {
             // give up its height; the piano roll keeps its own).
             self.s.piano_pane_h.get_untracked() - main_h
         } else {
-            let inspector = if self.s.inspector.get_untracked() { INSPECTOR_HEIGHT as f32 } else { 0.0 };
+            let inspector = if self.s.inspector.get_untracked() { self.s.inspector_h.get_untracked() } else { 0.0 };
             self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - inspector - chrome_bands(&self.s) - main_h
         }
     }
