@@ -441,15 +441,22 @@ pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: Spectru
     let n_bars = super::barfit::bars(r.width() / s + 0.5);
     let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| super::barfit::level(v, k, n_bars);
     let height = |k: usize| (tallest(bars, k) * full).round();
+    let peak_h = (PEAK_H * s).round();
+    let sheet = if style == SpectrumStyle::Bars { BarSheet::get(canvas, foot, full.round(), w, &bar_paint) } else { None };
     match style {
         SpectrumStyle::Bars => {
             // (height, bar) for the bars that show, by height: one region and one gradient per height.
-            let mut by_h: Vec<(f32, usize)> = (0..n_bars).map(|k| (height(k), k)).filter(|(h, _)| *h >= 1.0).collect();
-            by_h.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            for run in by_h.chunk_by(|a, b| a.0 == b.0) {
-                let h = run[0].0;
-                let rects: Vec<vg::Rect> = run.iter().map(|&(_, k)| vg::Rect::from_ltrb(x_of(k), foot - h, x_of(k) + w, foot)).collect();
-                fill_rects(canvas, &rects, bar_paint(foot - h));
+            let shown: Vec<(f32, f32)> = (0..n_bars).map(|k| (x_of(k), height(k))).filter(|(_, h)| *h >= 1.0).collect();
+            if let Some(sheet) = &sheet {
+                sheet.draw_bars(canvas, &shown);
+            } else {
+                let mut by_h = shown;
+                by_h.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
+                for run in by_h.chunk_by(|a, b| a.1 == b.1) {
+                    let h = run[0].1;
+                    let rects: Vec<vg::Rect> = run.iter().map(|&(x, _)| vg::Rect::from_ltrb(x, foot - h, x + w, foot)).collect();
+                    fill_rects(canvas, &rects, bar_paint(foot - h));
+                }
             }
         }
         SpectrumStyle::Leds => {
@@ -503,7 +510,7 @@ pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: Spectru
             let peak_v = tallest(peaks, k);
             if peak_v > 0.01 {
                 let top = foot - (peak_v * full).round().max(height(k)) - (PEAK_GAP + PEAK_H) * s;
-                rects.push(vg::Rect::from_xywh(x_of(k), top.round(), w, (PEAK_H * s).round()));
+                rects.push(vg::Rect::from_xywh(x_of(k), top.round(), w, peak_h));
             }
         }
         fill_rects(canvas, &rects, gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA)));
@@ -525,9 +532,106 @@ fn fill_rects(canvas: &Canvas, rects: &[vg::Rect], paint: vg::Paint) {
     canvas.draw_region(&region, &paint);
 }
 
+/// What a bar sheet was drawn for: (foot, tallest height, bar width, the
+/// sheet's top in device px, dither on).
+type BarSheetKey = (i32, i32, i32, i32, bool);
+
+thread_local! {
+    static BAR_SHEET: RefCell<Option<(BarSheetKey, vg::Image)>> = const { RefCell::new(None) };
+}
+
+/// The dither pattern's period in device px (Skia's 8x8 ordered dither, on
+/// both backends, follows the device pixel).
+const DITHER: i32 = 8;
+
+/// Every bar height drawn once on a sheet the spectrum's bars are copied
+/// from: one atlas draw a frame (PF2, Run 20).
+///
+/// PF1 measured Skia's GPU backend at about 1 µs per filled rect, whatever
+/// form the rects take (paths, regions, a draw each). The sheet is drawn once
+/// per foot, size and scale on a surface like the window's (`new_surface`), so
+/// the gradient is computed by the same backend. For the copies to be the
+/// same pixels as drawing in place:
+/// - each height is drawn with the same gradient and the same local
+///   coordinates as on screen; only the device moves, by whole multiples of
+///   the dither period, so the dither lines up;
+/// - each height's strip is the bar's width plus 7 px, and a bar at `x` takes
+///   the columns from `x mod 8`, so its dither columns match;
+/// - the bars are opaque and copied whole-pixel with nearest sampling.
+///
+/// The peak marks stay one region: they are translucent, and an opaque mark
+/// copied with the paint's alpha comes out one level off on the raster
+/// backend (measured in PF2: 116 against 117 over the test's background).
+///
+/// spectrum_draw_tests.rs and spectrum_sheet_tests.rs compare the pixels.
+struct BarSheet {
+    image: vg::Image,
+    foot: f32,
+    w: f32,
+    hmax: i32,
+    strip: i32,
+    top: i32,
+}
+
+impl BarSheet {
+    /// The sheet for this well, made if the well changed; None when no
+    /// surface can be made (the caller then fills the rects itself).
+    fn get(canvas: &Canvas, foot: f32, tallest: f32, w: f32, paint: &dyn Fn(f32) -> vg::Paint) -> Option<Self> {
+        let (foot_i, hmax, wi) = (foot as i32, tallest as i32, w as i32);
+        if hmax < 1 || wi < 1 {
+            return None;
+        }
+        let top = (foot_i - hmax).div_euclid(DITHER) * DITHER;
+        let strip = (wi + DITHER - 1).div_euclid(DITHER) * DITHER + DITHER;
+        let (sw, sh) = (strip * hmax, foot_i - top);
+        if sw > 8192 {
+            return None;
+        }
+        let key = (foot_i, hmax, wi, top, gfx::dither_on());
+        let image = BAR_SHEET.with(|c| {
+            let mut c = c.borrow_mut();
+            if c.as_ref().is_none_or(|(k, _)| *k != key) {
+                *c = None;
+                let info = vg::ImageInfo::new_n32_premul((sw, sh), canvas.image_info().color_space());
+                let mut surface = canvas.new_surface(&info, None)?;
+                let lc = surface.canvas();
+                lc.clear(vg::Color::TRANSPARENT);
+                for h in 1..=hmax {
+                    // Strip h-1 starts at device x (h-1)*strip; local x 0 lands there.
+                    lc.save();
+                    lc.translate((((h - 1) * strip) as f32, -(top as f32)));
+                    lc.draw_rect(vg::Rect::from_ltrb(0.0, foot - h as f32, strip as f32, foot), &paint(foot - h as f32));
+                    lc.restore();
+                }
+                *c = Some((key, surface.image_snapshot()));
+            }
+            c.as_ref().map(|(_, img)| img.clone())
+        })?;
+        Some(Self { image, foot, w, hmax, strip, top })
+    }
+
+    /// The bars `(x, height)`, whole device px, standing on the foot.
+    fn draw_bars(&self, canvas: &Canvas, bars: &[(f32, f32)]) {
+        let (xform, tex): (Vec<vg::RSXform>, Vec<vg::Rect>) = bars
+            .iter()
+            .map(|&(x, h)| {
+                let h = (h as i32).clamp(1, self.hmax);
+                let sx = (h - 1) * self.strip + (x as i32).rem_euclid(DITHER);
+                let sy = self.foot as i32 - h - self.top;
+                (vg::RSXform::new(1.0, 0.0, (x, self.foot - h as f32)), vg::Rect::from_xywh(sx as f32, sy as f32, self.w, h as f32))
+            })
+            .unzip();
+        canvas.draw_atlas(&self.image, &xform, &tex, None, vg::BlendMode::SrcOver, vg::SamplingOptions::default(), None, None);
+    }
+}
+
 #[cfg(test)]
 #[path = "spectrum_draw_tests.rs"]
 mod spectrum_draw_tests;
+
+#[cfg(test)]
+#[path = "spectrum_sheet_tests.rs"]
+mod spectrum_sheet_tests;
 
 // ─────────────────────────────── Context menu ───────────────────────────────
 
