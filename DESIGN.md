@@ -11,13 +11,13 @@ inspector, piano roll) was restyled in the same visual language.
 
 | | |
 |---|---|
-| ![idle](docs/screens/redesign/main-idle-100.png) | ![playing](docs/screens/redesign/main-playing-100.png) |
-| Idle, 100% (compare with the reference) | Playing: lime play/playhead, live spectrum, pulsing strips |
+| ![idle](docs/screens/redesign/main-idle-100.png) | ![playing](docs/screens/redesign/main-playing-150.png) |
+| Idle, 100% (compare with the reference) | Playing, 150%: lime play/playhead, live spectrum, pulsing strips |
 | ![inspector](docs/screens/redesign/inspector-100.png) | ![piano](docs/screens/redesign/pianoroll-100.png) |
 | A clip is selected: the inspector opens | Piano roll (double-click a clip) |
 
-Scaled captures: [`main-playing-150.png`](docs/screens/redesign/main-playing-150.png),
-[`main-playing-200.png`](docs/screens/redesign/main-playing-200.png). Side by side with the
+Playing at 200%: [`main-playing-200.png`](docs/screens/redesign/main-playing-200.png) (the 100%
+capture was removed on 2026-12-10; the app today: the README's screenshot). Side by side with the
 reference: [`compare-reference.png`](docs/screens/redesign/compare-reference.png) (top: the
 prototype; bottom: the app).
 

@@ -1,50 +1,80 @@
 # Cartwave
 
-> **Start here:** [PRODUCT.md](PRODUCT.md) is the current rundown: features, screenshots, history and next steps.
+**Cartwave** is a chiptune DAW, made by **Jeffrey Scott Frederick**, free and open source
+(MIT OR Apache-2.0). You write music the way you would in a modern DAW, with an arrangement, a
+piano roll, a mixer and a preset browser, and one switch, **Studio | NES**, lets you hear the song
+exactly as a real NES plays it. The NES music file and cartridge it exports run the same sound
+engine as the editor, so what you hear on the NES side is what the console plays.
 
-**Cartwave** is made by **Jeffrey Scott Frederick**, free and open source (MIT OR Apache-2.0).
+![Cartwave's arrangement playing the example song: eight parts named by role (Melody, Harmony, Bass, Drums, Samples, Lead 2, Pad, Brass), each with its own named MIDI clips over 32 bars, the playhead at bar 15, and the Studio | NES + chip switch on the NES + chip side](docs/screens/product/arrangement-example-song-playing-100.png)
 
-> **Prototype.** "ChipDAW" was the app's working title (renamed 2026-11-27: RENAME.md; `.chipdaw`
-> projects from before open forever). This repository started as a GUI bake-off: it
-> tests whether [Vizia](https://github.com/vizia/vizia) can deliver a fully custom,
-> premium-looking DAW interface drawn entirely with stylesheets and procedural drawing (no
-> bitmap images). It now plays the arrangement in real time through a clean-room NES 2A03 +
-> VRC6 emulator (`crates/chip`, `crates/engine`; see [ENGINE.md](ENGINE.md)), and has a
-> piano roll, global undo and `.cartwave` save/load, so songs can be written in it (see
-> [PIANOROLL.md](PIANOROLL.md), including the full keyboard and mouse map).
+Cartwave is in development. There is no release yet: build it from source (below). What it is
+for and where it is going: [VISION.md](VISION.md).
 
-![Arrangement view, prototype redesign, playing](docs/screens/redesign/main-playing-100.png)
+## What you can do
 
-The UI follows the designer's prototype ([`docs/design/reference.png`](docs/design/reference.png));
-see [DESIGN.md](DESIGN.md) for how it was matched (sampled palette, gradient strokes,
-4 px grid). The earlier look is on the `backup/pre-prototype-ui` branch.
+- **Start a song** on the new-project screen: just music, NES, or NES with an extra sound chip
+  (the Famicom's VRC6); from a MIDI file; or open an example song. A new project starts with
+  parts named by their role (Melody, Harmony, Bass, Drums, Samples), each on one of the console's
+  voices, assigned automatically and changeable in the part's header. Each part takes its role's
+  color.
+- **Arrange** MIDI clips on the parts: draw, move a clip by its name strip, resize, split,
+  duplicate, select time and loop it. The grid can follow the zoom (Adaptive).
+- **Write notes** in the piano roll: draw, move, resize, set each note's volume, quantize. Drum
+  rows are named by drum (Kick, Snare, Hat, ...). In both rulers, a click or drag in the bottom
+  band moves the playhead.
+- **Choose sounds** in the browser: search, click to hear, drag a preset onto a part. Every part
+  is an instrument: **Chip Synth** (pulse, triangle, noise, VRC6 pulse and saw) or **DPCM
+  Sampler**.
+- **Mix** in the mixer (`Tab`): faders, pan, mute, solo and meters; automation in the
+  arrangement.
+- **Hear it on the NES.** **Studio** plays every part as written, with no limits; **NES** plays
+  exactly what the console plays. The **fix list** names each difference in plain words and
+  offers a fix you can listen to before you apply it; your original is kept.
+- **Export** (`Ctrl`+`Shift`+`R`, or the export key in the top bar): an **audio file (WAV)** of
+  the whole song, with stems if you want them; an **NES music file (NSF**, or NSFe with song names
+  and lengths); an **NES cartridge (ROM)** for emulators and flash cartridges; a **MIDI file** of
+  the notes as you wrote them.
+- Undo and redo everything; save `.cartwave` projects (`.chipdaw` files from before the rename
+  still open).
 
-The target product is a chiptune workstation for indie game developers (2A03 + VRC6 channel
-layout, arrangement view). This prototype covers only the UI: arrangement clips with layered
-lighting, rotary dials, inset text fields, level meters and a channel visualizer.
+**Help ▸ Keyboard Shortcuts** in the app lists every key. The common ones: `Space` play / stop,
+`Tab` mixer, `Shift`+`Tab` the clip's notes or its device, `Ctrl`+`Alt`+`B` browser, `B` draw
+mode, `Ctrl`+`L` loop the selection, `Ctrl`+`Z` undo. On macOS, `Cmd` stands for `Ctrl` and
+`Option` for `Alt`.
 
 ## Build and run
 
-Requires a recent stable Rust toolchain (built with rustc 1.100).
+Requires a recent stable Rust toolchain (built with rustc 1.100). On Linux you also need
+`pkg-config` and the development files for ALSA, fontconfig and FreeType (on Debian and Ubuntu:
+`libasound2-dev libfontconfig1-dev libfreetype-dev`).
 
 ```sh
 cargo run --release -p app                      # builds and runs target/release/cartwave(.exe)
 cargo run --release -p app -- --size 1200x800   # initial logical window size
+cargo run --release -p app -- song.cartwave     # opens a project
 ```
 
-Vizia is pulled from a fork, pinned by commit in `[patch.crates-io]` in `Cargo.toml`:
-[jeffreyfrederick/vizia @ `chipdaw-perf`](https://github.com/jeffreyfrederick/vizia/tree/chipdaw-perf)
-(tag 0.4.0 plus focused fixes: performance, frame pacing, macOS colour, a timer hang; see
-[PERF.md](PERF.md) §8, [PERF-macos.md](PERF-macos.md) §11 and [PIANOROLL.md](PIANOROLL.md)). The first
-build compiles Skia through `skia-safe`, which downloads prebuilt binaries when they are
-available for your target.
+`cartwave --help` lists the options.
+
+Vizia, the GUI toolkit, comes from a fork, pinned by commit in `[patch.crates-io]` in
+`Cargo.toml`: [jeffreyfrederick/vizia](https://github.com/jeffreyfrederick/vizia) (tag 0.4.0 plus
+focused fixes: performance, frame pacing, macOS color, input timing). The first build compiles
+Skia through `skia-safe`, which downloads prebuilt binaries when they are available for your
+target.
 
 Layout:
 
-- `crates/chip`: the emulator and sound driver (`no_std`, no dependencies).
+- `crates/chip`: the emulator (NES 2A03 + VRC6) and sound driver (`no_std`, no dependencies).
 - `crates/engine`: the real-time host (cpal output, lock-free queues, song snapshots).
-- `crates/ui`: the library (views, theme, state; reusable in a plugin host).
-- `crates/app`: the standalone window (the `cartwave` executable). `--render-demo DIR` renders the demo offline to WAV.
+- `crates/ui`: the library (views, theme, state, the checker and the exports).
+- `crates/app`: the standalone window (the `cartwave` executable). `--render-demo DIR` renders the
+  demo offline to WAV.
+
+## Platforms
+
+Cartwave runs on Windows and macOS, and builds and runs on Linux. Full Linux support (packaging,
+the last platform details) is planned for 1.0, which ships on all three.
 
 ## macOS: why Cartwave isn't notarised by Apple (yet)
 
@@ -65,51 +95,26 @@ source.
    next to Cartwave.
 3. Confirm with your password. From then on it opens normally.
 
-## Controls
-
-| Where | Input | Action |
-|---|---|---|
-| Global | `Space` | Play / stop |
-| | `F3` | Frame-time overlay |
-| | `F4` | Toggle the 200-clip stress set |
-| | `F5` | Reload stylesheets |
-| | `F6` | Cycle the frame-rate cap: 60 (default) / 120 / off (shown in F3) |
-| | `F7` | Cycle the analog output filter: NES / NES + 440 Hz / Famicom / off (shown in F3). Until you press it, the filter follows the chip: Famicom with VRC6, NES with the 2A03 alone |
-| Track headers | `M` / `S` | Mute / solo the channel |
-| Arrangement | Click / `Shift`-click | Select / add to selection |
-| | Drag clip body | Move (time and lane), snapped to the grid |
-| | Drag clip edge | Resize |
-| | `Alt` while dragging (macOS: `Cmd`) | Disable snap |
-| | `Ctrl`-drag (macOS: `Option`-drag) | Duplicate |
-| | `Delete` / `Backspace` | Delete selection |
-| | `Ctrl`+`A` (macOS: `Cmd`+`A`), `Esc` | Select all, clear selection |
-| | Wheel / two-finger swipe | Scroll horizontally |
-| | `Ctrl`/`Cmd`+wheel | Zoom around the cursor |
-| Ruler | Click / drag | Move the playhead (`Alt`, macOS `Cmd`: no snap) |
-| Dials | Vertical drag, wheel | Change value (`Shift`: fine) |
-| | Double-click | Reset to default |
-| BPM / Pos fields | Drag, wheel | Scrub value (`Shift`: fine, BPM) |
-| | Double-click | Reset (150 BPM / start) |
-
-Environment variables are `CARTWAVE_*`; the pre-rename `CARTWAVE_*` names still work (a debug
-build or `CARTWAVE_DEV=1` prints a note when one is used). Set `CARTWAVE_FRAMELOG=<path>` to write a per-frame CSV log (frame timings by phase), and
-`CARTWAVE_FPS_CAP=60|120|off` to choose the starting frame-rate cap (default `60`; `display` is an
-alias for `off`; see [PERF-macos.md](PERF-macos.md) §6). On macOS the modifier mappings follow Mac conventions; they are
-defined in `crates/ui/src/input.rs`.
-
 ## Documents
 
-- [NOTES.md](NOTES.md): Vizia capability checklist (what the stylesheet system supports, and the fallbacks).
-- [FINDINGS.md](FINDINGS.md): bake-off report and verdict.
-- [PERF.md](PERF.md): playback CPU and frame-pacing investigation and fixes (Windows).
-- [PERF-macos.md](PERF-macos.md): the same on macOS (Apple M1, 320 Hz), and the frame-rate cap.
-- [ENGINE.md](ENGINE.md): the chip engine. Emulation, band-limiting, the real-time architecture,
-  stress tests, authenticity checks and known gaps. The listening pack is in
-  [`docs/audio/`](docs/audio/), and the tuning table is in [`docs/tuning.md`](docs/tuning.md).
-- [CLAUDE.md](CLAUDE.md): the original prototype brief.
+- [VISION.md](VISION.md): what Cartwave is for, its model and its roadmap. It wins over every
+  other document.
+- [UX.md](UX.md): the build spec (menus, settings, behavior tables).
+- [`docs/specs/studio-nes.md`](docs/specs/studio-nes.md): Studio | NES, parts by role and the fix
+  list.
+- [`docs/specs/phase-a-checker-export.md`](docs/specs/phase-a-checker-export.md): the hardware
+  rules, the NSF and ROM export.
+- [ENGINE.md](ENGINE.md): the chip engine (emulation, band-limiting, the real-time
+  architecture). The listening pack is in [`docs/audio/`](docs/audio/), and the tuning table is in
+  [`docs/tuning.md`](docs/tuning.md).
+- [PRESETS.md](PRESETS.md): Chip Synth, the browser and the preset bank.
+- [`docs/ASSETS.md`](docs/ASSETS.md): where every non-code file came from.
 
-Screenshots and a demo recording are in [`docs/screens/`](docs/screens/). Profiles,
-flamegraphs and the measurement harness are in [`docs/perf/`](docs/perf/).
+History: [FINDINGS.md](FINDINGS.md) (the GUI bake-off this repository started as),
+[DESIGN.md](DESIGN.md) (the visual design, after the designer's prototype
+[`docs/design/reference.png`](docs/design/reference.png)), [PERF.md](PERF.md) and
+[PERF-macos.md](PERF-macos.md) (playback CPU and frame pacing), [PRODUCT.md](PRODUCT.md) (the
+rundown of November 2026). Screenshots are in [`docs/screens/`](docs/screens/).
 
 ## License
 
