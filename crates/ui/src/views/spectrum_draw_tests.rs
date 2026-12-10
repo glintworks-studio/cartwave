@@ -1,5 +1,5 @@
-//! PF1: the spectrum drawn in a few paths (the bars one path per height, the
-//! peak marks, LEDs and dots one path each) gives the same pixels as the old
+//! PF1: the spectrum drawn in a few regions (the bars one region per height,
+//! the peak marks, LEDs and dots one region each) gives the same pixels as the old
 //! way, a draw per bar and per peak mark with a gradient made per bar. `old`
 //! below is that code as it was on main 29a0ecd, kept only as the reference.
 

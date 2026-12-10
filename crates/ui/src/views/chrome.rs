@@ -422,12 +422,12 @@ impl View for SpectrumBox {
 ///
 /// PF1 (Run 20): the wide well (row 2, SN1) has ~144 bars, and drawing each
 /// bar and each peak mark on its own (a gradient made per bar) cost the
-/// Windows gate +1.9 M UI cycles a frame (Skia's cost per draw call). Now the
-/// bars of one height are one path (they share that height's gradient, which
-/// runs up the screen, so where a bar sits across doesn't change it), and the
-/// peak marks, the LEDs and the dots are one path each: some 30 draws in place
-/// of ~290. Every rect is on whole device pixels and none overlap, so the
-/// pixels are the same (spectrum_draw_tests.rs compares them with the old way).
+/// Windows gate +1.9 M UI cycles a frame. Now the bars of one height are one
+/// region (they share that height's gradient, which runs up the screen, so
+/// where a bar sits across doesn't change it), and the peak marks, the LEDs
+/// and the dots are one region each. Every rect is on whole device pixels and
+/// none overlap, so the pixels are the same (spectrum_draw_tests.rs compares
+/// them with the old way).
 pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: SpectrumStyle, bars: &[f32; SPECTRUM_BARS], peaks: &[f32; SPECTRUM_BARS]) {
     let hl = gfx::hairline(s);
     let foot = (r.bottom - hl - SPECTRUM_PAD_BOTTOM * s).round();
@@ -443,31 +443,27 @@ pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: Spectru
     let height = |k: usize| (tallest(bars, k) * full).round();
     match style {
         SpectrumStyle::Bars => {
-            // (height, bar) for the bars that show, by height: one path and one gradient per height.
+            // (height, bar) for the bars that show, by height: one region and one gradient per height.
             let mut by_h: Vec<(f32, usize)> = (0..n_bars).map(|k| (height(k), k)).filter(|(h, _)| *h >= 1.0).collect();
             by_h.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             for run in by_h.chunk_by(|a, b| a.0 == b.0) {
                 let h = run[0].0;
-                let mut path = vg::PathBuilder::new();
-                for &(_, k) in run {
-                    let x = x_of(k);
-                    path.add_rect(vg::Rect::from_ltrb(x, foot - h, x + w, foot), None, None);
-                }
-                canvas.draw_path(&path.detach(), &bar_paint(foot - h));
+                let rects: Vec<vg::Rect> = run.iter().map(|&(_, k)| vg::Rect::from_ltrb(x_of(k), foot - h, x_of(k) + w, foot)).collect();
+                fill_rects(canvas, &rects, bar_paint(foot - h));
             }
         }
         SpectrumStyle::Leds => {
             // Segments share one gradient over the full height, so
             // taller columns reach the brighter LEDs.
-            let mut path = vg::PathBuilder::new();
+            let mut rects = Vec::new();
             for k in 0..n_bars {
                 let n = (height(k) / (LED_PITCH * s)).floor() as i32;
                 for i in 0..n {
                     let y = foot - (i as f32 + 1.0) * LED_PITCH * s + (LED_PITCH - LED_H) * s;
-                    path.add_rect(vg::Rect::from_xywh(x_of(k), y.round(), w, (LED_H * s).round()), None, None);
+                    rects.push(vg::Rect::from_xywh(x_of(k), y.round(), w, (LED_H * s).round()));
                 }
             }
-            canvas.draw_path(&path.detach(), &bar_paint(foot - full));
+            fill_rects(canvas, &rects, bar_paint(foot - full));
         }
         SpectrumStyle::Line => {
             if bars.iter().any(|b| *b > 0.0) {
@@ -494,30 +490,39 @@ pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: Spectru
             }
         }
         SpectrumStyle::Dots => {
-            let mut path = vg::PathBuilder::new();
-            for k in 0..n_bars {
-                let h = height(k);
-                if h >= 1.0 {
-                    path.add_rect(vg::Rect::from_xywh(x_of(k), foot - h, w, w), None, None);
-                }
-            }
-            canvas.draw_path(&path.detach(), &gfx::fill(BAR_TOP));
+            let rects: Vec<vg::Rect> = (0..n_bars).filter(|&k| height(k) >= 1.0).map(|k| vg::Rect::from_xywh(x_of(k), foot - height(k), w, w)).collect();
+            fill_rects(canvas, &rects, gfx::fill(BAR_TOP));
         }
     }
     // The peak marks (not on the line, which is its own peak), one path. A
     // mark sits above its own bar and the bars are apart, so drawing them
     // after the bars changes nothing they cover.
     if style != SpectrumStyle::Line {
-        let mut path = vg::PathBuilder::new();
+        let mut rects = Vec::new();
         for k in 0..n_bars {
             let peak_v = tallest(peaks, k);
             if peak_v > 0.01 {
                 let top = foot - (peak_v * full).round().max(height(k)) - (PEAK_GAP + PEAK_H) * s;
-                path.add_rect(vg::Rect::from_xywh(x_of(k), top.round(), w, (PEAK_H * s).round()), None, None);
+                rects.push(vg::Rect::from_xywh(x_of(k), top.round(), w, (PEAK_H * s).round()));
             }
         }
-        canvas.draw_path(&path.detach(), &gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA)));
+        fill_rects(canvas, &rects, gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA)));
     }
+}
+
+/// Fills whole-device-pixel rects that don't overlap with one paint, as one
+/// region. Not anti-aliased: on whole pixels that covers the same pixels, and
+/// an anti-aliased region (or path) of many rects goes through Skia's path
+/// rendering on the GPU. Measured on Windows (PF1 job pf1c, pf1e): about the
+/// same as one anti-aliased path per height, below a draw per rect.
+fn fill_rects(canvas: &Canvas, rects: &[vg::Rect], paint: vg::Paint) {
+    let mut paint = paint;
+    paint.set_anti_alias(false);
+    let mut region = vg::Region::new();
+    for r in rects {
+        region.op_rect(r.round(), vg::region::RegionOp::Union);
+    }
+    canvas.draw_region(&region, &paint);
 }
 
 #[cfg(test)]
