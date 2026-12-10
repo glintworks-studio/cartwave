@@ -737,22 +737,29 @@ impl Arrangement {
         let drag = drag.clone();
 
         self.s.arrangement.update(|a| {
-            let snap = a.grid();
             let d_ticks = super::edge_scroll::drag_ticks(&a.view, dx, drag.scroll0);
-            let snap_t = |t: f64| -> i64 {
-                if no_snap {
-                    t.round() as i64
-                } else {
-                    snap.round(t.round() as i64)
-                }
-            };
+            let d = d_ticks.round() as i64;
             let Some(anchor) = drag.origins.iter().find(|o| o.id == drag.anchor) else {
                 return;
             };
+            // Manual 6.7: the dragged edges snap to other clips' edges as
+            // well as to the grid (the anchor's edge first); everyone moves
+            // by the same delta.
+            let ids: Vec<u32> = drag.origins.iter().map(|o| o.id).collect();
+            let others = a.clip_edges(&ids);
+            let starts = |o: &Origin| o.start as i64;
+            let ends = |o: &Origin| (o.start + o.len) as i64;
+            let snapped = |edge: &dyn Fn(&Origin) -> i64, both: bool| -> i64 {
+                let mut e = vec![edge(anchor) + d];
+                e.extend(drag.origins.iter().filter(|o| o.id != anchor.id).map(|o| edge(o) + d));
+                if both {
+                    e.extend(drag.origins.iter().map(|o| ends(o) + d));
+                }
+                d + a.snap_shift(&e, &others, no_snap)
+            };
             match drag.mode {
                 DragMode::Move => {
-                    // Snap the anchor's new start; everyone moves by the same delta.
-                    let mut delta = snap_t(anchor.start as f64 + d_ticks) - anchor.start as i64;
+                    let mut delta = snapped(&starts, true);
                     let min_start = drag
                         .origins
                         .iter()
@@ -771,8 +778,7 @@ impl Arrangement {
                     }
                 }
                 DragMode::ResizeRight => {
-                    let end = anchor.start as i64 + anchor.len as i64;
-                    let delta = snap_t(end as f64 + d_ticks) - end;
+                    let delta = snapped(&ends, false);
                     for o in &drag.origins {
                         if let Some(c) = a.clip_mut(o.id) {
                             c.len_ticks = (o.len as i64 + delta).max(MIN_CLIP_TICKS as i64) as u32;
@@ -781,7 +787,7 @@ impl Arrangement {
                     }
                 }
                 DragMode::ResizeLeft => {
-                    let delta = snap_t(anchor.start as f64 + d_ticks) - anchor.start as i64;
+                    let delta = snapped(&starts, false);
                     for o in &drag.origins {
                         let end = o.start as i64 + o.len as i64;
                         let new_start =

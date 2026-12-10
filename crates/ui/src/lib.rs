@@ -129,6 +129,12 @@ mod ms11_app_tests;
 mod short_fit_tests;
 #[cfg(test)]
 mod lane_lit_tests;
+#[cfg(test)]
+mod clip_edge_snap_tests;
+#[cfg(test)]
+mod late_move_tests;
+#[cfg(test)]
+mod search_words_tests;
 pub mod theme;
 pub mod views;
 

@@ -9,6 +9,11 @@ use crate::state::{Arrangement, Snap, Step};
 /// the usual zooms).
 pub const ADAPTIVE: &str = "Adaptive";
 
+/// How near (logical px) a dragged clip's edge must come to another clip's
+/// edge to snap to it (manual 6.7). Under half the adaptive grid's closest
+/// spacing (`ADAPTIVE_MIN_PX`), so a grid line beside a clip edge stays reachable.
+pub const EDGE_SNAP_PX: f64 = 6.0;
+
 impl Arrangement {
     /// The grid Settings ▸ Editing names: `ADAPTIVE` follows the zoom; a
     /// size ("1/16", "1/4", "Bar") is the person's fixed choice and stays.
@@ -43,6 +48,38 @@ impl Arrangement {
         }
         let g = step.ticks as i64;
         (d / g as f64).round() as i64 * g
+    }
+
+    /// Every clip's start and end but the `moving` clips': where a dragged
+    /// clip's edges snap (manual 6.7: "the edges of other clips"), on any
+    /// track.
+    pub fn clip_edges(&self, moving: &[u32]) -> Vec<i64> {
+        self.clips
+            .iter()
+            .filter(|c| !moving.contains(&c.id))
+            .flat_map(|c| [c.start_ticks as i64, c.end_ticks() as i64])
+            .collect()
+    }
+
+    /// The shift (ticks) that snaps a clip drag (manual 6.7): `edges` are
+    /// the dragged edges where the pointer puts them, the anchor's first.
+    /// The dragged edge nearest another clip's edge (`others`), within
+    /// `EDGE_SNAP_PX`, snaps onto it; else the anchor's edge snaps to the
+    /// grid. Nothing snaps while the grid is off (or the bypass key, `key`,
+    /// suspends it).
+    pub fn snap_shift(&self, edges: &[i64], others: &[i64], key: bool) -> i64 {
+        let step = self.step_held(key);
+        let Some(&first) = edges.first() else { return 0 };
+        if !step.on {
+            return 0;
+        }
+        let reach = EDGE_SNAP_PX / self.view.px_per_tick;
+        edges
+            .iter()
+            .flat_map(|&e| others.iter().map(move |&o| o - e))
+            .filter(|d| (*d as f64).abs() <= reach)
+            .min_by_key(|d| d.abs())
+            .unwrap_or_else(|| step.round(first) - first)
     }
 
     /// Another project replaces `cur`: what belongs to the view, not to the

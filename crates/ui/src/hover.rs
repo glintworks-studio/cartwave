@@ -12,15 +12,42 @@
 //! already queued behind the return (the pointer came back somewhere else),
 //! that move has found the view and moved the pointer; the copy here would
 //! be out of date, so it is dropped.
+//!
+//! A late move (MS8): after a relayout the toolkit sends itself a move at
+//! the pointer's place then, through its own queue. When the app is behind
+//! (just back from a system chooser), the window system's newer moves and a
+//! press can be handled first; the old move then lands between the press and
+//! its release, so the release is "elsewhere" and the click does nothing
+//! (File ▸ Exit stayed open, the export key opened no dialog). A move to a
+//! place the pointer left before the press, coming just after it, is that
+//! move: dropped.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use vizia::prelude::*;
+
+/// The places the pointer was before a press that a late move can carry
+/// (a few frames of moves).
+const PLACES: usize = 16;
+/// How long after a press a move to one of those places is the toolkit's
+/// late one: it comes right behind the input the app was handling (MS6's
+/// came 18 ms after the press); a person's drag back to the very pixel
+/// takes longer.
+const LATE_FOR: Duration = Duration::from_millis(100);
+
+/// A left press: when, and the places the pointer was before it.
+type Press = Option<(Instant, Vec<(f32, f32)>)>;
 
 /// Installs the listener (`build_ui`; every build, every backend).
 pub fn find_view_on_return(cx: &mut Context) {
     let sent = Rc::new(Cell::new(false));
+    // The pointer's last places, and (at a left press) the places before it
+    // with the press's time.
+    let places: Rc<RefCell<VecDeque<(f32, f32)>>> = Rc::new(RefCell::new(VecDeque::new()));
+    let press: Rc<RefCell<Press>> = Rc::new(RefCell::new(None));
     // The pointer is outside the window (BA19): from the window's leave to
     // its enter.
     let outside = Rc::new(Cell::new(false));
@@ -66,6 +93,25 @@ pub fn find_view_on_return(cx: &mut Context) {
             WindowEvent::MouseMove(x, y) if sent.get() && meta.propagation == Propagation::Direct && meta.origin != Entity::null() => {
                 sent.set(false);
                 stale = (cx.mouse().cursor_x, cx.mouse().cursor_y) != (x, y);
+            }
+            // MS8: the toolkit's late move, between a press and its release.
+            WindowEvent::MouseMove(x, y) if meta.propagation == Propagation::Up => {
+                let now = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+                stale = (x, y) != now
+                    && cx.mouse().left.state == MouseButtonState::Pressed
+                    && press.borrow().as_ref().is_some_and(|(t, before)| t.elapsed() < LATE_FOR && before.contains(&(x, y)));
+                if !stale {
+                    let mut p = places.borrow_mut();
+                    if p.len() == PLACES {
+                        p.pop_front();
+                    }
+                    p.push_back((x, y));
+                }
+            }
+            WindowEvent::MouseDown(MouseButton::Left) => {
+                let now = (cx.mouse().cursor_x, cx.mouse().cursor_y);
+                let before = places.borrow().iter().copied().filter(|p| *p != now).collect();
+                *press.borrow_mut() = Some((Instant::now(), before));
             }
             _ => {}
         });

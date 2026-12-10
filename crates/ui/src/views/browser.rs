@@ -391,6 +391,27 @@ fn sample_name(s: &Signals, i: usize) -> String {
     s.arrangement.with_untracked(|a| a.samples.get(i - b).cloned().flatten().map_or(format!("User {}", i - b + 1), |x| x.name))
 }
 
+/// Whether a search's words (lower case) all match an item.
+pub(crate) fn item_matches(s: &Signals, it: Item, words: &[String]) -> bool {
+    match it {
+        Item::Preset(i) => bank::get(i).is_some_and(|p| p.matches(words)),
+        Item::ImportAudio => false,
+        // MS8: by name and kind, not by the help line's words ("load",
+        // "drag" matched every clip and sample); a band also by its
+        // description, as a preset is.
+        other => {
+            let kind = match other {
+                Item::User(_) => "your preset".to_string(),
+                Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or("band".into(), |l| format!("band {}", l.blurb)),
+                Item::Clip(_) => "MIDI clip".into(),
+                _ => "sample".into(),
+            };
+            let hay = format!("{} {kind}", item_name(s, other)).to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        }
+    }
+}
+
 /// An item's one-line help (the status bar).
 fn item_help(s: &Signals, it: Item) -> String {
     let load = "double-click or drag to load (onto empty space: a new track)";
@@ -516,14 +537,7 @@ impl LibraryView {
     }
 
     fn matches(&self, it: Item, words: &[String]) -> bool {
-        match it {
-            Item::Preset(i) => bank::get(i).is_some_and(|p| p.matches(words)),
-            Item::ImportAudio => false,
-            other => {
-                let hay = format!("{} {}", item_name(&self.s, other), item_help(&self.s, other)).to_lowercase();
-                words.iter().all(|w| hay.contains(w.as_str()))
-            }
-        }
+        item_matches(&self.s, it, words)
     }
 
     /// The rows: the section's folders (open ones expanded), or with a
