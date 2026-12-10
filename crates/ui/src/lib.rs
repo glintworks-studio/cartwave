@@ -50,6 +50,7 @@ pub mod reenable;
 pub mod reopen;
 pub mod render;
 mod saved;
+pub mod scrub_cursor;
 pub mod snap;
 pub mod shortcuts;
 pub mod side;
@@ -92,6 +93,8 @@ mod cpu_mem_columns_tests;
 mod piano_scroll_tests;
 #[cfg(test)]
 mod ruler_scrub_tests;
+#[cfg(test)]
+mod scrub_cursor_tests;
 #[cfg(test)]
 mod piano_fit_tests;
 #[cfg(test)]

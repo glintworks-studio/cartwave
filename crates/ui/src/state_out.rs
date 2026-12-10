@@ -419,6 +419,8 @@ pub struct BrowserProbe {
 
 thread_local! {
     static CURSOR: Cell<Option<vizia::prelude::CursorIcon>> = const { Cell::new(None) };
+    /// The app's own cursor image last set (CU1), until a `SetCursor`.
+    static IMAGE: Cell<Option<&'static str>> = const { Cell::new(None) };
     static BROWSER: RefCell<BrowserProbe> = RefCell::new(BrowserProbe::default());
 }
 
@@ -440,8 +442,12 @@ pub fn browser_probe() -> BrowserProbe {
     BROWSER.with(|b| b.borrow().clone())
 }
 
-/// The pointer shape last set.
+/// The pointer shape last set: a toolkit cursor's name, or "Speaker" (the
+/// scrub area's own, CU1) or "Image" (another drawn one).
 pub fn cursor() -> String {
+    if let Some(name) = IMAGE.with(|i| i.get()) {
+        return name.to_string();
+    }
     CURSOR.with(|c| c.get()).map_or_else(|| "Default".to_string(), |c| format!("{c:?}"))
 }
 
@@ -453,8 +459,16 @@ pub fn track_cursor(cx: &mut vizia::prelude::Context) {
     }
     cx.add_global_listener(|_cx, event| {
         event.map(|we: &vizia::prelude::WindowEvent, _| {
-            if let vizia::prelude::WindowEvent::SetCursor(c) = we {
-                CURSOR.with(|cur| cur.set(Some(*c)));
+            match we {
+                vizia::prelude::WindowEvent::SetCursor(c) => {
+                    CURSOR.with(|cur| cur.set(Some(*c)));
+                    IMAGE.with(|i| i.set(None));
+                }
+                vizia::prelude::WindowEvent::SetCursorImage(img) => {
+                    let name = if crate::scrub_cursor::is_speaker(img) { "Speaker" } else { "Image" };
+                    IMAGE.with(|i| i.set(Some(name)));
+                }
+                _ => {}
             }
         });
     });

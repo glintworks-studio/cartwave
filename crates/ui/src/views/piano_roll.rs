@@ -384,6 +384,8 @@ pub struct PianoRoll {
     hover_row: Option<u32>,
     hover_zone: Option<Zone>,
     cursor: CursorIcon,
+    /// The scrub area's speaker is shown instead of `cursor` (CU1).
+    speaker: bool,
     /// The pointer is over the scroll bar.
     bar_hot: bool,
     /// The pointer is over the horizontal scroll bar.
@@ -420,6 +422,7 @@ impl PianoRoll {
             hover_row: None,
             hover_zone: None,
             cursor: CursorIcon::Default,
+            speaker: false,
             bar_hot: false,
             hbar_hot: false,
             ruler_hot: None,
@@ -1028,7 +1031,7 @@ impl PianoRoll {
         self.hover_zone = zone;
         // The ruler (BA2): the zoom cursor and its hover help, as the
         // arrangement's ruler.
-        // PH1: over the scrub area, its own cursor (MS10) and help.
+        // PH1: over the scrub area, its own cursor (CU1: the speaker) and help.
         let on_ruler = y >= 0.0 && y < m.geo.grid_y0 && x >= m.geo.grid_x0;
         let clip_start = self.s.arrangement.with_untracked(|a| a.clip(cid).map_or(0, |c| c.start_ticks));
         let hot = on_ruler.then(|| self.scrub_at(&m, clip_start, x, y));
@@ -1040,8 +1043,11 @@ impl PianoRoll {
                 None => String::new(),
             }));
         }
+        // PH1, CU1: over the scrub area, its own cursor, Live's speaker.
+        if hot == Some(true) {
+            return self.show_speaker(cx);
+        }
         let icon = match zone {
-            _ if hot == Some(true) => super::ruler::SCRUB_CURSOR,
             _ if on_ruler => CursorIcon::ZoomIn,
             Some(Zone::Left | Zone::Right) => CursorIcon::EwResize,
             Some(Zone::Body) => CursorIcon::Grab,
@@ -1141,9 +1147,17 @@ impl PianoRoll {
         }
     }
 
+    fn show_speaker(&mut self, cx: &mut EventContext) {
+        if !self.speaker {
+            self.speaker = true;
+            crate::scrub_cursor::show(cx);
+        }
+    }
+
     fn set_cursor(&mut self, cx: &mut EventContext, icon: CursorIcon) {
-        if self.cursor != icon {
+        if self.cursor != icon || self.speaker {
             self.cursor = icon;
+            self.speaker = false;
             cx.emit(WindowEvent::SetCursor(icon));
         }
     }
