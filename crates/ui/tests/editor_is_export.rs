@@ -114,10 +114,11 @@ impl Compared {
     }
 }
 
-/// The export's start: the song's loop when on, else one pass past the end.
+/// The export's start: with the loop on, the whole song, then from its end
+/// back to the loop's start (`nsf::loop_end_of`, EX2); else one pass past the end.
 fn start_for(p: &Project) -> Start {
     if p.loop_on && p.loop_start_ticks < p.loop_end_ticks {
-        Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: None }
+        Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(ui::nsf::loop_end_of(p) as f64), seek: None }
     } else {
         Start { loop_end: Some(ui::NO_LOOP_TICKS), ..Default::default() }
     }

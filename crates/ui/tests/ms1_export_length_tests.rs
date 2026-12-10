@@ -84,7 +84,9 @@ fn an_nsf_with_the_loop_off_plays_the_whole_song() {
 fn an_nsf_with_the_loop_on_loops_the_brace_as_the_editor_plays() {
     let b = ui::nsf::build(&song(true)).unwrap();
     assert!(b.image.looping && b.loop_from.is_some(), "it loops");
-    // Intro to the loop end (8 s), then a second pass (4 s): the length the
-    // NSFe gives before its fade.
-    assert_eq!(b.image.length_ms, 12_000);
+    // EX2 (d-2026-12-10-7): the whole song (64 s), then a second pass from
+    // the loop's start to the song's end (60 s): the length the NSFe gives
+    // before its fade. Before EX2: the intro to the loop end (8 s) and a
+    // second pass of the brace (4 s), 12,000 ms.
+    assert_eq!(b.image.length_ms, 124_000);
 }
