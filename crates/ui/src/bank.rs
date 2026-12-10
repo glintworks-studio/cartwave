@@ -65,7 +65,7 @@ pub struct Preset {
     pub date: String,
     /// The tool or source it came from.
     pub tool: String,
-    /// One of the 60 classic presets (Batch 1), folded in.
+    /// One of the classic presets (Batch 1), folded in.
     pub classic: bool,
     /// Its old names (renamed: PB1, no chip name in a preset's name). A
     /// project's track or a collection that still names one finds it.

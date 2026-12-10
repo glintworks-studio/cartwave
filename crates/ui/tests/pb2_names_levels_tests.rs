@@ -16,8 +16,43 @@ use ui::file::Project;
 use ui::state::{Clip, TICKS_PER_BAR};
 use ui::theme::tokens::Rgba;
 
-/// The renamed presets: (old name, new name).
-const RENAMED: [(&str, &str); 2] = [("DPCM Low Tom", "Sample Low Tom"), ("DPCM Drum Map", "Sample Drum Map")];
+/// The renamed presets: (old name, new name). DPCM Kick and DPCM Snare merged
+/// with the classic Sample Kick and Sample Snare (the same sample and rate;
+/// owner, d-2026-12-10-14): one preset each, the authentic one.
+const RENAMED: [(&str, &str); 4] = [
+    ("DPCM Kick", "Sample Kick"),
+    ("DPCM Snare", "Sample Snare"),
+    ("DPCM Low Tom", "Sample Low Tom"),
+    ("DPCM Drum Map", "Sample Drum Map"),
+];
+
+#[test]
+fn the_merged_sample_presets_are_one_preset_each() {
+    for (old, new) in &RENAMED[..2] {
+        let all: Vec<_> = bank::all().iter().filter(|p| p.name == *new).collect();
+        assert_eq!(all.len(), 1, "{new}: one preset");
+        let p = all[0];
+        assert!(p.authentic() && !p.classic, "{new}: the bank's authentic preset");
+        assert_eq!(p.voice, ui::bank::find("Sample Low Tom").unwrap().voice, "{new}: the sample voice");
+        // A project or collection that named either one finds it: the
+        // classic preset by its own name, the authentic one by its old name.
+        let i = bank::index_of(new).unwrap();
+        assert_eq!(bank::index_of(old), Some(i), "{old}");
+        assert_eq!(ui::collections::item(&format!("preset:{new}"), &[]), Some(Item::Preset(i)), "{new}");
+    }
+    assert!(chip::presets::PRESETS.iter().all(|p| p.name != "Sample Kick" && p.name != "Sample Snare"), "the classic pair is gone");
+}
+
+#[test]
+fn no_two_presets_share_a_name_or_an_old_name() {
+    let mut seen = std::collections::BTreeMap::new();
+    for p in bank::all() {
+        for n in std::iter::once(&p.name).chain(p.formerly.iter()) {
+            let k = n.to_lowercase();
+            assert!(seen.insert(k, p.name.clone()).is_none(), "\"{n}\" names two presets");
+        }
+    }
+}
 
 #[test]
 fn an_old_sample_preset_name_still_finds_its_preset() {

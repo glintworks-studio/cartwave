@@ -520,10 +520,10 @@ P("Noise Wind", N + ["Noise"], "noise", "Gusting wind (hold the note)",
 P("Hardware Decay Hat", N + ["Noise"], "noise", "No macro: the chip's own decay envelope on the noise",
   ["drums", "noise", "authentic", "envelope"], "hit", params={"envelope": 1, "volume": 1, "noise_period": -1, "noise_mode": 0}, profile=HW, octave=2)
 # 2A03 DPCM (4)
-P("DPCM Kick", N + ["DPCM"], "dpcm", "The built-in kick sample",
-  ["drums", "dpcm", "authentic", "kick"], "hit", params={"sample": 0, "rate": 15, "loop": 0}, profile=HW)
-P("DPCM Snare", N + ["DPCM"], "dpcm", "The built-in snare sample",
-  ["drums", "dpcm", "authentic", "snare"], "hit", params={"sample": 1, "rate": 15, "loop": 0}, profile=HW)
+P("Sample Kick", N + ["DPCM"], "dpcm", "The built-in kick sample",
+  ["drums", "dpcm", "authentic", "kick"], "hit", params={"sample": 0, "rate": 15, "loop": 0}, profile=HW, formerly=["DPCM Kick"])
+P("Sample Snare", N + ["DPCM"], "dpcm", "The built-in snare sample",
+  ["drums", "dpcm", "authentic", "snare"], "hit", params={"sample": 1, "rate": 15, "loop": 0}, profile=HW, formerly=["DPCM Snare"])
 P("Sample Low Tom", N + ["DPCM"], "dpcm", "The tom sample played at a lower rate",
   ["drums", "dpcm", "authentic", "tom"], "hit", params={"sample": 2, "rate": 12, "loop": 0}, profile=HW, formerly=["DPCM Low Tom"])
 P("Sample Drum Map", N + ["DPCM"], "dpcm", "The note picks the sample: C kick, C# snare, D tom, D# crash",

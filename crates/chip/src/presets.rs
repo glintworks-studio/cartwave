@@ -260,8 +260,8 @@ pub static PRESETS: &[Preset] = &[
         inst(s(&[15, 14, 13, 12, 12, 11, 11, 10, 10, 9, 9, 9, 8, 8, 8, 7, 7, 7, 6, 6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 0], N, N), E, E, s(&[0], N, N), NOVIB)),
     noise("Metal Hit", Category::Drums, "Short mode: a tuned, metallic clang",
         inst(s(&[14, 12, 10, 8, 6, 5, 4, 3, 2, 1, 0], N, N), E, E, s(&[1], N, N), NOVIB)),
-    dmc("Sample Kick", "DPCM kick sample", &[(ParamId::Sample, 0), (ParamId::Rate, 15), (ParamId::Loop, 0)]),
-    dmc("Sample Snare", "DPCM snare sample", &[(ParamId::Sample, 1), (ParamId::Rate, 15), (ParamId::Loop, 0)]),
+    // Sample Kick and Sample Snare were here: they are the bank's authentic
+    // presets of the same names now (one preset each, owner d-2026-12-10-14).
     dmc("Sample Kit", "Pitch picks the sample (C kick, C# snare, D tom, D# crash)", &[(ParamId::Sample, -1), (ParamId::Rate, 15), (ParamId::Loop, 0)]),
 
     // ── Kits (noise lane; the note picks the drum)

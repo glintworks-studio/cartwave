@@ -5773,7 +5773,7 @@
    "tool": "presets/tools/design_bank.py"
   },
   {
-   "name": "DPCM Kick",
+   "name": "Sample Kick",
    "path": [
     "Hardware",
     "NES (2A03)",
@@ -5791,7 +5791,7 @@
    "phrase": "hit",
    "octave": 0,
    "instrument": {
-    "name": "DPCM Kick",
+    "name": "Sample Kick",
     "volume": "",
     "arpeggio": "",
     "pitch": "",
@@ -5814,10 +5814,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "DPCM Kick"
+   ]
   },
   {
-   "name": "DPCM Snare",
+   "name": "Sample Snare",
    "path": [
     "Hardware",
     "NES (2A03)",
@@ -5835,7 +5838,7 @@
    "phrase": "hit",
    "octave": 0,
    "instrument": {
-    "name": "DPCM Snare",
+    "name": "Sample Snare",
     "volume": "",
     "arpeggio": "",
     "pitch": "",
@@ -5858,7 +5861,10 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "DPCM Snare"
+   ]
   },
   {
    "name": "Sample Low Tom",
