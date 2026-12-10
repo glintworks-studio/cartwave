@@ -60,8 +60,9 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
 /// a song the compiler refuses, keep the driver's writes. Returns whether
 /// the engine was installed.
 ///
-/// T52b: the song is compiled by the export's plan (`nsf::plan`: its frame
-/// count, its loop, its holes around the samples), over more frames only
+/// T52b: the song is compiled by the export's plan (`nsf::editor_plan`: its
+/// loop, its holes around the samples; its frame count to the brace's
+/// second wrap, as the editor loops), over more frames only
 /// when the render is longer than the export's, so a render that plays the
 /// song as the export does plays the file's bytes at the file's addresses,
 /// each write at the file's cycle.
@@ -71,7 +72,7 @@ pub fn console_engine(p: &Project, m: &mut Mixdown, snap: &SongSnapshot, samples
     }
     let rate = m.player.synth.sample_rate();
     let render = (samples as f64 / rate * chip::tables::FRAME_HZ_NTSC).ceil() as usize;
-    let mut plan = crate::nsf::plan(p, 0);
+    let mut plan = crate::nsf::editor_plan(p, 0);
     plan.frames = plan.frames.max(render);
     plan.stop_at = stop_at;
     match engine::console::build(&m.player, &snap.view(), &plan) {

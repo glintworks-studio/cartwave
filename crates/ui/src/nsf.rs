@@ -176,11 +176,12 @@ pub fn sound_writes(w: &[(u16, u8)], vrc6: bool) -> Vec<(u16, u8)> {
     w.iter().filter(|x| if vrc6 { is_sound_reg(x.0) } else { (0x4000..=0x4017).contains(&x.0) }).copied().collect()
 }
 
-/// The editor's playback for the export: the song's loop when it is on,
-/// else one pass past the end without wrapping (the tails ring out).
+/// The editor's playback for the export: with the loop on, the whole song,
+/// then from its end back to the loop's start ([`loop_end_of`]); else one
+/// pass past the end without wrapping (the tails ring out).
 fn start_for(p: &Project) -> Start {
     if looping(p) {
-        Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: None }
+        Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(loop_end_of(p) as f64), seek: None }
     } else {
         Start { loop_end: Some(crate::NO_LOOP_TICKS), ..Default::default() }
     }
@@ -191,13 +192,26 @@ pub fn looping(p: &Project) -> bool {
     p.loop_on && p.loop_start_ticks < p.loop_end_ticks
 }
 
+/// Where a looping file jumps back to the loop's start (the owner's
+/// d-2026-12-10-7): the song's end (`export::song_end_ticks`, the end of
+/// its last clip), so the whole song plays once; the brace's end when it
+/// reaches past the song (the brace makes the song longer).
+pub fn loop_end_of(p: &Project) -> u32 {
+    p.loop_end_ticks.max(crate::export::song_end_ticks(p))
+}
+
 /// The frame ticks the export compiles (before a loop's second wrap cuts
 /// them) and the song's length in milliseconds (see [`build`]). Looping, the
-/// file plays as the editor does: to the loop's end, then the loop. With the
-/// loop off, the whole song: to the end of its last clip (MS1), not the
-/// brace's end.
+/// file plays the whole song, then from its end back to the loop's start
+/// ([`loop_end_of`], EX2). With the loop off, the whole song: to the end of
+/// its last clip (MS1), not the brace's end.
 fn frames_of(p: &Project) -> (usize, u32) {
-    let end = if looping(p) { p.loop_end_ticks } else { crate::export::song_end_ticks(p) };
+    frames_to(p, if looping(p) { loop_end_of(p) } else { crate::export::song_end_ticks(p) })
+}
+
+/// [`frames_of`] for a first pass that ends at `end` (looping: where the
+/// player wraps to the loop's start).
+fn frames_to(p: &Project, end: u32) -> (usize, u32) {
     let seconds = crate::tempo::seconds(p, end as f64);
     let fps = chip::tables::FRAME_HZ_NTSC;
     let max = (MAX_SECONDS * fps) as usize;
@@ -213,10 +227,21 @@ fn frames_of(p: &Project) -> (usize, u32) {
 
 /// How the export compiles `p` (`engine::console::compile_song`), keeping
 /// `reserve` bytes free at the top. The editor's engine compiles by the
-/// same plan (`offline::console_engine`), so where it plays the song as
-/// the export does, it plays the file's bytes at the file's addresses.
+/// same plan ([`editor_plan`]: only its frame count differs, and a compile
+/// is cut at its second wrap), so where it plays the song as the export
+/// does, it plays the file's bytes at the file's addresses.
 pub fn plan(p: &Project, reserve: usize) -> ::engine::console::Plan {
     ::engine::console::Plan { frames: frames_of(p).0, looping: looping(p), stop_at: None, reserve }
+}
+
+/// [`plan`] for the editor's renders (`offline::console_engine`), which wrap
+/// at the brace's end when they loop (a WAV's Loop range): the frames to the
+/// brace's second wrap, as before EX2, so a render that doesn't wrap (Whole
+/// song with the loop on) compiles no more than it did and sounds the same.
+/// The render's own length is added by the caller.
+pub fn editor_plan(p: &Project, reserve: usize) -> ::engine::console::Plan {
+    let end = if looping(p) { p.loop_end_ticks } else { crate::export::song_end_ticks(p) };
+    ::engine::console::Plan { frames: frames_to(p, end).0, ..plan(p, reserve) }
 }
 
 /// The editor's driver over `frames` frame ticks as the export plays the

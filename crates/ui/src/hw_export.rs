@@ -159,19 +159,31 @@ pub fn refusal(target: Target, r: &Refused) -> String {
     }
 }
 
+/// The cartridge's too-busy mark (RB1's measure, `checker::rom_over_budget`)
+/// from the ROM export's own cycles; `None` for the other targets.
+/// `vrc6`: the song's image uses the VRC6 (its budget is the VRC6's).
+fn too_busy(target: Target, x: &nsf::Exported, vrc6: bool) -> Option<checker::Finding> {
+    (target == Target::Rom).then(|| checker::rom_over_budget(&x.cpu.cycles_per_frame, vrc6))?
+}
+
 /// The checker's result for `target`, in words, for the dialog.
 pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     if !target.hardware() {
         return Check::default();
     }
     let built = nsf::build(p).ok();
-    let (refused, report, init, over) = match run_over(p, target, strict, &meta_for("")) {
-        Ok(x) => (None, Some(x.report), Some(x.init_cycles), 0),
+    let vrc6 = built.as_ref().is_some_and(|b| b.image.vrc6);
+    let (refused, report, init, over, busy) = match run_over(p, target, strict, &meta_for("")) {
+        Ok(x) => {
+            let busy = too_busy(target, &x, vrc6);
+            (None, Some(x.report), Some(x.init_cycles), 0, busy)
+        }
         Err((why, rep, over)) => {
             // Strict's refusal: the report (and INIT) are the Warn export's.
             let warn = if strict { run(p, target, false, &meta_for("")).ok() } else { None };
             let init = warn.as_ref().map(|x| x.init_cycles);
-            (Some(why), rep.or_else(|| warn.map(|x| x.report)), init, over)
+            let busy = warn.as_ref().and_then(|x| too_busy(target, x, vrc6));
+            (Some(why), rep.or_else(|| warn.map(|x| x.report)), init, over, busy)
         }
     };
     let mut loop_line = String::new();
@@ -196,16 +208,24 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
             lines.push(format!("Start-up (INIT, once before the first frame): {init} cycles, not counted per frame."));
         }
         let m: Vec<&checker::Finding> = r.marks().filter(|f| f.severity == Severity::Mark).collect();
-        marks = m.len();
-        if m.is_empty() {
+        // The cartridge's too-busy row (RB1) is counted as the banner counts
+        // it, and listed in the fix list's words; it never stops an export
+        // (d-2026-12-10-8): it isn't in the export's report, so Don't export
+        // doesn't see it.
+        let busy = busy.filter(|_| !m.iter().any(|f| f.rule == Rule::S03));
+        marks = m.len() + busy.is_some() as usize;
+        if marks == 0 {
             lines.push(READY.into());
         } else {
-            lines.push(format!("{} {} different on the NES; the file plays the NES version of each.", m.len(), if m.len() == 1 { "thing sounds" } else { "things sound" }));
+            lines.push(format!("{} {} different on the NES; the file plays the NES version of each.", marks, if marks == 1 { "thing sounds" } else { "things sound" }));
             for f in m.iter().take(MARKS_LISTED) {
                 lines.push(format!("{}: {}", f.rule.id(), f.message));
             }
-            if m.len() > MARKS_LISTED {
-                lines.push(format!("… and {} more.", m.len() - MARKS_LISTED));
+            if let Some(f) = busy.as_ref().filter(|_| m.len() < MARKS_LISTED) {
+                lines.push(format!("{}: {} {}", f.rule.id(), crate::fixes::TOO_BUSY, f.message));
+            }
+            if marks > MARKS_LISTED {
+                lines.push(format!("… and {} more.", marks - MARKS_LISTED));
             }
         }
     }

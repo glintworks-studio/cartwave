@@ -119,8 +119,9 @@ pub struct Row {
 // ───────────────────────────── The words (spec §4, §7) ─────────────────────────────
 
 /// The row for a cartridge over its CPU budget (RB1; no cycle counts on
-/// screen, d-2026-12-08-6: they are in the checker's details).
-pub const TOO_BUSY: &str = "Too busy for the NES cartridge at its busiest moment: more plays at once than its sound engine is built for.";
+/// screen, d-2026-12-08-6: they are in the checker's details). The owner's
+/// words (d-2026-12-10-8): counted, but it never stops an export.
+pub const TOO_BUSY: &str = "Very busy at its busiest moment: it may slow down on a real NES.";
 
 /// The panel's subtitle.
 pub const SUBTITLE: &str = "Listen to a fix first. Nothing changes until you apply it.";
