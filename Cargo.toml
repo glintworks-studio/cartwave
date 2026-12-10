@@ -19,15 +19,15 @@ debug = true
 # the commit list. Pinned to an exact commit; to hack on a local checkout, swap
 # these for `path = "../vizia/..."` entries.
 [patch.crates-io]
-vizia = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_core = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_winit = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_style = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_reactive = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_storage = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_input = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_window = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
-vizia_id = { git = "https://github.com/jeffreyfrederick/vizia", rev = "e36f79a5e56ab7955eefd6bb6eb542fc14bd242f" }
+vizia = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_core = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_winit = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_style = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_reactive = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_storage = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_input = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_window = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
+vizia_id = { git = "https://github.com/jeffreyfrederick/vizia", rev = "f278b5a5580ff87a764dd1d2b8d5d924968d2614" }
 
 # Debug and test builds: the audio crates optimised, so the debug test run isn't spent in unoptimised rendering (T37).
 # Debug assertions and overflow checks stay on. Release, the build that ships, is unchanged. `[profile.test.package.*]`

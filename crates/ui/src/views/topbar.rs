@@ -759,8 +759,8 @@ impl View for DisplayWell {
                 self.edit_bpm(cx);
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, y) if Self::over_bpm(local_mouse(cx).0) => {
-                let steps = self.wheel.steps(*y);
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if Self::over_bpm(local_mouse(cx).0) => {
+                let steps = self.wheel.steps(crate::input::lines(we).1);
                 if steps != 0 {
                     let bpm = crate::tempo::shown_bpm(&self.s);
                     cx.emit(AppEvent::SetBpm(bpm.round() + steps as f32));

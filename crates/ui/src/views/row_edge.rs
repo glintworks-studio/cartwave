@@ -74,7 +74,8 @@ pub fn part_at(a: &Arrangement, l: &HeaderLayout, i: usize, x: f32, y: f32) -> P
 
 /// Alt+wheel over a track changes its height (R35, P2-R); without Alt the
 /// header column scrolls with the lanes. True when the wheel was used.
-pub fn track_wheel(cx: &mut EventContext, s: &Signals, lane: usize, sy: f32, wheel: &mut crate::input::WheelSteps) -> bool {
+pub fn track_wheel(cx: &mut EventContext, s: &Signals, lane: usize, d: crate::input::Scroll, wheel: &mut crate::input::WheelSteps) -> bool {
+    let sy = d.lines.1;
     if cx.modifiers().alt() && sy != 0.0 {
         // ⌥+wheel in whole steps: a trackpad sends many small deltas per
         // swipe (MAC-CATCHUP.md, MC-D14); a mouse notch is one step. The
@@ -88,8 +89,9 @@ pub fn track_wheel(cx: &mut EventContext, s: &Signals, lane: usize, sy: f32, whe
         }
         true
     } else if s.lane_scroll_max.get_untracked() > 0.0 && sy != 0.0 {
-        // The header column scrolls with the lanes.
-        cx.emit(AppEvent::ScrollLanes(-sy * super::arrangement::LANE_SCROLL_PER_NOTCH));
+        // The header column scrolls with the lanes (a swipe 1:1).
+        let per = super::arrangement::LANE_SCROLL_PER_NOTCH;
+        cx.emit(AppEvent::ScrollLanes(-d.content((per, per)).1));
         true
     } else {
         false

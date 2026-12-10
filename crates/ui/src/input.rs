@@ -15,8 +15,13 @@
 //! (Option-drag copies, Cmd suspends the grid). Every shortcut in the app
 //! goes through `command` / `duplicate_drag` / `bypass_snap` / `zoom_wheel`;
 //! the full map is in PIANOROLL.md §2.
+//!
+//! Scrolling (d-2026-12-07-4): a trackpad's swipe arrives in pixels and moves
+//! content by as many logical px (1:1 with the fingers); a wheel arrives in
+//! lines and keeps each view's step per notch. Controls that step (knobs,
+//! zoom, a track's height) count a swipe's pixels in lines, as before.
 
-use vizia::prelude::Modifiers;
+use vizia::prelude::{Modifiers, WindowEvent};
 
 const MACOS: bool = cfg!(target_os = "macos");
 
@@ -61,6 +66,56 @@ pub fn height_wheel(m: &Modifiers) -> bool {
 /// Wheel with this held zooms the arrangement (either key, on every platform).
 pub fn zoom_wheel(m: &Modifiers) -> bool {
     m.ctrl() || m.logo()
+}
+
+/// Physical px of a swipe that count as one wheel line where something steps
+/// instead of following the fingers (a knob, zoom, a track's height): the
+/// ratio our vizia fork gave every swipe before it kept pixels as pixels.
+pub const SWIPE_PX_PER_LINE: f32 = 20.0;
+
+/// One wheel or swipe event, winit's sign (positive: the content moves right
+/// / down, showing what is left of / above it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scroll {
+    /// In wheel lines (notches). A swipe counts [`SWIPE_PX_PER_LINE`]
+    /// physical px a line. Windows' precision touchpads arrive as fractions
+    /// of a line (winit has no pixels there).
+    pub lines: (f32, f32),
+    /// A trackpad's swipe in logical px (macOS, Wayland, X11 smooth
+    /// scrolling); `None` for a wheel.
+    pub px: Option<(f32, f32)>,
+}
+
+impl Scroll {
+    /// The scroll in `we` at the window's `scale` (physical px per logical
+    /// px), or `None` for any other event.
+    pub fn of(we: &WindowEvent, scale: f32) -> Option<Scroll> {
+        match *we {
+            WindowEvent::MouseScroll(x, y) => Some(Scroll { lines: (x, y), px: None }),
+            WindowEvent::MouseScrollPixels(x, y) => {
+                let scale = if scale > 0.0 { scale } else { 1.0 };
+                Some(Scroll { lines: (x / SWIPE_PX_PER_LINE, y / SWIPE_PX_PER_LINE), px: Some((x / scale, y / scale)) })
+            }
+            _ => None,
+        }
+    }
+
+    /// How far content moves, logical px per axis: a wheel line moves
+    /// `per_line` px; a swipe moves as many px as the fingers (1:1).
+    pub fn content(&self, per_line: (f32, f32)) -> (f32, f32) {
+        self.px.unwrap_or((self.lines.0 * per_line.0, self.lines.1 * per_line.1))
+    }
+
+    /// Only the horizontal part (a diagonal swipe's time, AR-07).
+    pub fn across(&self) -> Scroll {
+        Scroll { lines: (self.lines.0, 0.0), px: self.px.map(|(x, _)| (x, 0.0)) }
+    }
+}
+
+/// A wheel or swipe event in lines, for controls that step; (0, 0) for any
+/// other event.
+pub fn lines(we: &WindowEvent) -> (f32, f32) {
+    Scroll::of(we, 1.0).map_or((0.0, 0.0), |d| d.lines)
 }
 
 /// Turns wheel deltas into whole steps.

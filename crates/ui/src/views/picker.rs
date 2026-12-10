@@ -256,9 +256,11 @@ impl View for PickerView {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let max = (self.rows.len() as f32 * ROW_H - self.list_h()).max(0.0);
-                self.scroll = (self.scroll - sy * WHEEL_PX).clamp(0.0, max);
+                // A swipe moves the list as far as the fingers.
+                let dy = crate::input::Scroll::of(we, cx.scale_factor()).map_or(0.0, |d| d.content((WHEEL_PX, WHEEL_PX)).1);
+                self.scroll = (self.scroll - dy).clamp(0.0, max);
                 cx.needs_redraw();
                 meta.consume();
             }

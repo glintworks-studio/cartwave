@@ -1334,9 +1334,10 @@ impl View for Arrangement {
                 cx.needs_redraw();
                 self.set_cursor(cx, CursorIcon::Default);
             }
-            WindowEvent::MouseScroll(sx, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let (mx, _) = self.local_mouse(cx);
-                let (sx, sy) = (*sx, *sy);
+                let Some(d) = crate::input::Scroll::of(we, cx.scale_factor()) else { return };
+                let sy = d.lines.1;
                 // Alt/Option + wheel over a track's lane: that track gets one
                 // step taller or shorter, as over its header (Live).
                 if !crate::input::zoom_wheel(cx.modifiers()) && crate::input::height_wheel(cx.modifiers()) && sy != 0.0 {
@@ -1354,7 +1355,7 @@ impl View for Arrangement {
                     meta.consume();
                     return;
                 }
-                wheel(cx, &self.s, mx as f64, (sx, sy), true);
+                wheel(cx, &self.s, mx as f64, d, true);
                 meta.consume();
             }
             WindowEvent::KeyDown(..) if self.s.dialog_open() || self.s.menu_open() => {}
@@ -1970,14 +1971,16 @@ const SCROLL_PX_PER_NOTCH: f64 = 60.0;
 /// (the pointer, in lane px); otherwise the wheel scrolls in time, or the
 /// tracks when `rows` and they overflow (Shift: in time anyway). A scroll by
 /// hand pauses Follow until playback starts or stops (AR-65, as Live does).
-pub fn wheel(cx: &mut EventContext, s: &Signals, x: f64, (sx, sy): (f32, f32), rows: bool) {
+pub fn wheel(cx: &mut EventContext, s: &Signals, x: f64, d: crate::input::Scroll, rows: bool) {
     let zoom = crate::input::zoom_wheel(cx.modifiers());
     let overflow = s.lane_scroll_max.get_untracked() > 0.0;
+    let (sx, sy) = d.lines;
     if rows && overflow && !zoom && !cx.modifiers().shift() && sy != 0.0 {
-        cx.emit(crate::AppEvent::ScrollLanes(-sy * LANE_SCROLL_PER_NOTCH));
+        // A notch moves the tracks 60 px; a swipe as far as the fingers.
+        cx.emit(crate::AppEvent::ScrollLanes(-d.content((0.0, LANE_SCROLL_PER_NOTCH)).1));
         // A diagonal swipe moves time too (AR-07).
         if sx != 0.0 {
-            s.arrangement.update(|a| scroll_view(&mut a.view, x, (sx, 0.0), false));
+            s.arrangement.update(|a| scroll_view(&mut a.view, x, d.across(), false));
             crate::pause_follow(s, crate::FollowWhy::Scroll);
         }
         return;
@@ -1985,20 +1988,25 @@ pub fn wheel(cx: &mut EventContext, s: &Signals, x: f64, (sx, sy): (f32, f32), r
     if sx == 0.0 && sy == 0.0 {
         return;
     }
-    s.arrangement.update(|a| scroll_view(&mut a.view, x, (sx, sy), zoom));
+    s.arrangement.update(|a| scroll_view(&mut a.view, x, d, zoom));
     crate::pause_follow(s, if zoom { crate::FollowWhy::Zoom } else { crate::FollowWhy::Scroll });
 }
 
-/// What one wheel event does to the arrangement's view (see `wheel`).
-pub fn scroll_view(view: &mut state::Viewport, x: f64, (sx, sy): (f32, f32), zoom: bool) {
+/// What one wheel or swipe event does to the arrangement's view (see
+/// `wheel`): zoom by its lines, or scroll in time, a notch 60 px and a swipe
+/// as far as the fingers (1:1).
+pub fn scroll_view(view: &mut state::Viewport, x: f64, d: crate::input::Scroll, zoom: bool) {
     if zoom {
-        view.zoom_at(x, 1.15f64.powf(sy as f64));
+        view.zoom_at(x, 1.15f64.powf(d.lines.1 as f64));
     } else {
         // Vertical wheel scrolls horizontally: all lanes fit on screen.
         // A sideways wheel or swipe arrives with winit's sign (positive:
         // left), the same as the piano roll's (BA1), so both deltas are
         // negated: right / down moves later.
-        let px = -(sx as f64 + sy as f64) * SCROLL_PX_PER_NOTCH;
+        let px = match d.px {
+            Some((px, py)) => -(px as f64 + py as f64),
+            None => -(d.lines.0 as f64 + d.lines.1 as f64) * SCROLL_PX_PER_NOTCH,
+        };
         view.scroll_ticks = (view.scroll_ticks + view.px_to_ticks(px)).max(0.0);
     }
 }

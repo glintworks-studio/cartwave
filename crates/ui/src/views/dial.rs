@@ -138,7 +138,10 @@ impl View for Dial {
         // Overridden by the instrument: inert (no drag, wheel or reset).
         let locked = self.state().locked.is_some() && !self.dragging;
         event.map(|we, meta| match we {
-            WindowEvent::MouseDown(MouseButton::Left) | WindowEvent::MouseDoubleClick(MouseButton::Left) | WindowEvent::MouseScroll(..)
+            WindowEvent::MouseDown(MouseButton::Left)
+            | WindowEvent::MouseDoubleClick(MouseButton::Left)
+            | WindowEvent::MouseScroll(..)
+            | WindowEvent::MouseScrollPixels(..)
                 if locked =>
             {
                 meta.consume();
@@ -175,14 +178,14 @@ impl View for Dial {
                 self.set_value(cx, self.spec.default);
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let step = if self.spec.steps > 0 {
                     1.0 / self.spec.steps as f32
                 } else {
                     WHEEL_STEP
                 };
                 let fine = if cx.modifiers().shift() { 0.25 } else { 1.0 };
-                let steps = self.wheel.steps(*sy);
+                let steps = self.wheel.steps(crate::input::lines(we).1);
                 if steps != 0 {
                     let n = self.spec.to_norm(self.value()) + steps as f32 * step * fine;
                     self.set_norm(cx, n);

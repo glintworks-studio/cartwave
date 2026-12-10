@@ -245,9 +245,11 @@ impl View for Overview {
             }
             // AR-13: the wheel scrolls (and Ctrl / Cmd zooms, around the
             // view's centre) as over the lanes.
-            WindowEvent::MouseScroll(sx, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let x = self.s.arrangement.with_untracked(|a| a.view_w as f64 * 0.5);
-                super::arrangement::wheel(cx, &self.s, x, (*sx, *sy), false);
+                if let Some(d) = crate::input::Scroll::of(we, cx.scale_factor()) {
+                    super::arrangement::wheel(cx, &self.s, x, d, false);
+                }
                 meta.consume();
             }
             WindowEvent::MouseLeave if self.drag.is_none() => {

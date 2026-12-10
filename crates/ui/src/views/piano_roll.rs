@@ -318,20 +318,26 @@ enum Wheel {
     Scroll { rows: f32, px: f64 },
 }
 
-/// `sx`, `sy`: the wheel's deltas in notches, winit's sign (positive: the
-/// content moves right / down, showing what is left / up of it). Shift turns
-/// the vertical wheel into time; some systems (macOS) already send it as a
-/// sideways delta, so both axes count then.
-fn wheel(sx: f32, sy: f32, mods: &Modifiers) -> Wheel {
+/// One wheel or swipe event, winit's sign (positive: the content moves right
+/// / down, showing what is left / up of it), over rows `row_h` logical px
+/// tall. A wheel notch moves 3 rows or 60 px; a swipe moves the notes as far
+/// as the fingers (1:1). Shift turns the vertical wheel into time; some
+/// systems (macOS) already send it as a sideways delta, so both axes count
+/// then. Zoom and row zoom count lines.
+fn wheel(d: input::Scroll, row_h: f32, mods: &Modifiers) -> Wheel {
+    let (sx, sy) = d.lines;
     if input::zoom_wheel(mods) {
         Wheel::Zoom(sy)
     } else if mods.alt() {
         // Some systems send Alt + wheel sideways: both axes count.
         Wheel::RowZoom(sx + sy)
-    } else if mods.shift() {
-        Wheel::Scroll { rows: 0.0, px: -((sx + sy) as f64) * PX_PER_NOTCH }
     } else {
-        Wheel::Scroll { rows: -sy * ROWS_PER_NOTCH, px: -(sx as f64) * PX_PER_NOTCH }
+        match (d.px, mods.shift()) {
+            (Some((px, py)), true) => Wheel::Scroll { rows: 0.0, px: -((px + py) as f64) },
+            (Some((px, py)), false) => Wheel::Scroll { rows: -py / row_h.max(1.0), px: -(px as f64) },
+            (None, true) => Wheel::Scroll { rows: 0.0, px: -((sx + sy) as f64) * PX_PER_NOTCH },
+            (None, false) => Wheel::Scroll { rows: -sy * ROWS_PER_NOTCH, px: -(sx as f64) * PX_PER_NOTCH },
+        }
     }
 }
 
@@ -1649,11 +1655,12 @@ impl View for PianoRoll {
                     eprintln!("dev: piano roll bounds {:.0} {:.0} {:.0} {:.0} scale {:.2}", b.x, b.y, b.w, b.h, cx.scale_factor());
                 }
             }
-            WindowEvent::MouseScroll(sx, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let (x, y) = Self::local(cx);
-                if let Some((_, lane, _, clip_len, p)) = self.open() {
+                let d = input::Scroll::of(we, cx.scale_factor());
+                if let (Some((_, lane, _, clip_len, p)), Some(d)) = (self.open(), d) {
                     let m = self.map(cx, lane, &p);
-                    match wheel(*sx, *sy, cx.modifiers()) {
+                    match wheel(d, m.row_h, cx.modifiers()) {
                         Wheel::Zoom(notches) => self.s.piano.update(|p| {
                             // Zoom around the pointer.
                             let gx = (x - KEYS_W).max(0.0) as f64;

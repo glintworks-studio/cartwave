@@ -1488,7 +1488,7 @@ pub struct TrackRow {
     /// The value the last press landed on (`Some(true)`: the pan's number,
     /// `Some(false)`: the dB number): Delete resets it (BA18, `reset_value`).
     value_key: Option<bool>,
-    /// ⌥+wheel row height in whole steps (macOS; `row_edge::track_wheel`).
+    /// ⌥+wheel row height in whole steps (`row_edge::track_wheel`).
     wheel: crate::input::WheelSteps,
     /// The height's grab band over the line under this row and the one
     /// above it (RS1; found here since RS2, `row_edge`).
@@ -1998,9 +1998,9 @@ impl View for TrackRow {
                 }
                 _ => {}
             }
-            if let WindowEvent::MouseScroll(_, sy) = we {
+            if let Some(d) = crate::input::Scroll::of(we, cx.scale_factor()) {
                 // §4.2: Alt+wheel over a track changes its height (R35, P2-R).
-                if super::row_edge::track_wheel(cx, &self.s, self.lane, *sy, &mut self.wheel) {
+                if super::row_edge::track_wheel(cx, &self.s, self.lane, d, &mut self.wheel) {
                     meta.consume();
                 }
             }
@@ -2491,8 +2491,8 @@ impl View for VolumeFader {
                 cx.emit(AppEvent::GestureEnd);
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, y) if !cx.modifiers().alt() => {
-                let steps = self.wheel.steps(*y);
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if !cx.modifiers().alt() => {
+                let steps = self.wheel.steps(crate::input::lines(we).1);
                 if steps != 0 {
                     let db = self.db();
                     let base = if db == f32::NEG_INFINITY { crate::state::VOL_DB_FLOOR } else { db };
@@ -2628,8 +2628,8 @@ impl View for PanSlider {
                 cx.emit(AppEvent::GestureEnd);
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, y) if !cx.modifiers().alt() => {
-                let steps = self.wheel.steps(*y);
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if !cx.modifiers().alt() => {
+                let steps = self.wheel.steps(crate::input::lines(we).1);
                 if steps != 0 {
                     let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan)) as i32;
                     cx.emit(AppEvent::SetLanePan(self.lane, (pan + steps).clamp(-50, 50) as i8));
@@ -2893,8 +2893,8 @@ impl View for ValueBox {
                 }));
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, y) if !cx.modifiers().alt() => {
-                let steps = self.wheel.steps(*y);
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if !cx.modifiers().alt() => {
+                let steps = self.wheel.steps(crate::input::lines(we).1);
                 if steps != 0 {
                     let (lane, pan, db) = (self.lane, self.kind == BoxKind::Pan, self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0.0, |l| l.vol_db)));
                     if pan {

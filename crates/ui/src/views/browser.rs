@@ -652,6 +652,13 @@ impl LibraryView {
         self.side.iter().map(|e| if matches!(e, Side::Title(_)) { SIDE_TITLE_H } else { ROW_H }).sum()
     }
 
+    /// The list's scroll and height, and the sidebar's width, logical px
+    /// (BA24's swipe tests).
+    #[cfg(test)]
+    pub(crate) fn list_px(&self) -> (f32, f32, f32) {
+        (self.scroll, self.content_h(), SIDEBAR_W)
+    }
+
     /// The selection's row: the selected folder's or the selected item's.
     fn cur_row(&self) -> Option<usize> {
         if let Some(k) = &self.sel_folder {
@@ -927,12 +934,14 @@ impl View for LibraryView {
                 cx.needs_redraw();
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 // The pane under the pointer scrolls, never the one beside it (BR-03).
+                // A notch moves 48 px; a swipe as far as the fingers.
                 let view_h = cx.bounds().h / cx.scale_factor();
+                let dy = crate::input::Scroll::of(we, cx.scale_factor()).map_or(0.0, |d| d.content((WHEEL_PX, WHEEL_PX)).1);
                 match Pane::at(Self::local(cx).0) {
-                    Pane::Sidebar => self.side_scroll = (self.side_scroll - sy * WHEEL_PX).clamp(0.0, max_scroll(self.side_h(), view_h)),
-                    Pane::List => self.scroll = (self.scroll - sy * WHEEL_PX).clamp(0.0, max_scroll(self.content_h(), view_h)),
+                    Pane::Sidebar => self.side_scroll = (self.side_scroll - dy).clamp(0.0, max_scroll(self.side_h(), view_h)),
+                    Pane::List => self.scroll = (self.scroll - dy).clamp(0.0, max_scroll(self.content_h(), view_h)),
                 }
                 self.hover = self.row_at(Self::local(cx));
                 cx.needs_redraw();

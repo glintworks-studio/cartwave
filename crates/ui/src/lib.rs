@@ -1720,6 +1720,7 @@ impl Model for AppState {
                 WindowEvent::MouseMove(..)
                     | WindowEvent::MouseDown(_)
                     | WindowEvent::MouseScroll(..)
+                    | WindowEvent::MouseScrollPixels(..)
                     | WindowEvent::KeyDown(..)
             ) {
                 self.last_activity = Instant::now();

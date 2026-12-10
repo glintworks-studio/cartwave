@@ -398,9 +398,11 @@ impl View for MainLane {
                 meta.consume();
             }
             // AR-13: the wheel scrolls (and Ctrl / Cmd zooms) as over the lanes.
-            WindowEvent::MouseScroll(sx, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let (x, _) = Self::local(cx);
-                super::arrangement::wheel(cx, &s, x as f64, (*sx, *sy), true);
+                if let Some(d) = crate::input::Scroll::of(we, cx.scale_factor()) {
+                    super::arrangement::wheel(cx, &s, x as f64, d, true);
+                }
                 meta.consume();
             }
             WindowEvent::MouseDoubleClick(MouseButton::Left) => {

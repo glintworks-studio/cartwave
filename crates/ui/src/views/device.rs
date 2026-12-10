@@ -933,9 +933,9 @@ impl View for DeviceView {
                     meta.consume();
                 }
             }
-            WindowEvent::MouseScroll(_, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 if let Part::Knob(ctl) = self.part_at(&d, Self::local(cx), s) {
-                    let steps = self.wheel.steps(*sy);
+                    let steps = self.wheel.steps(crate::input::lines(we).1);
                     if let Some(k) = knobs(&d).into_iter().find(|k| k.ctl == ctl && k.inert.is_none()) {
                         if steps != 0 {
                             let v = (k.value + steps).clamp(k.min, k.max);

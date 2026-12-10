@@ -239,10 +239,12 @@ impl View for Ruler {
             }
             WindowEvent::MouseMove(_, _) if self.brace.is_some() => self.drag_brace(cx),
             // AR-13: the wheel scrolls (and Ctrl / Cmd zooms) as over the lanes.
-            WindowEvent::MouseScroll(sx, sy) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let b = cx.bounds();
                 let x = (cx.mouse().cursor_x - b.x) / cx.scale_factor();
-                super::arrangement::wheel(cx, &self.s, x as f64, (*sx, *sy), false);
+                if let Some(d) = crate::input::Scroll::of(we, cx.scale_factor()) {
+                    super::arrangement::wheel(cx, &self.s, x as f64, d, false);
+                }
                 meta.consume();
             }
             WindowEvent::MouseMove(_, _) => {

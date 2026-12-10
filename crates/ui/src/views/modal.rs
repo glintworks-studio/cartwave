@@ -620,7 +620,10 @@ impl View for Backdrop {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseScroll(..) | WindowEvent::MouseUp(_) | WindowEvent::MouseDoubleClick(_) => meta.consume(),
+            WindowEvent::MouseScroll(..)
+            | WindowEvent::MouseScrollPixels(..)
+            | WindowEvent::MouseUp(_)
+            | WindowEvent::MouseDoubleClick(_) => meta.consume(),
             _ => {}
         });
     }

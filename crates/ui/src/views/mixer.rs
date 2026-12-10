@@ -941,11 +941,12 @@ impl View for Strip {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseScroll(_, y) if !cx.modifiers().alt() => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if !cx.modifiers().alt() => {
+                let y = crate::input::lines(we).1;
                 let l = local(cx);
                 let part = self.part_at((l.0 - INSET, l.1 - INSET));
                 if matches!(part, Part::Knob | Part::PanValue | Part::Fader | Part::Readout) {
-                    let steps = self.wheel.steps(*y);
+                    let steps = self.wheel.steps(y);
                     if steps != 0 {
                         if matches!(part, Part::Knob | Part::PanValue) {
                             let pan = self.s.arrangement.with_untracked(|a| a.lanes.get(self.lane).map_or(0, |l| l.pan)) as i32;
@@ -1184,12 +1185,21 @@ pub enum Wheel {
 }
 
 pub fn wheel(pane_h: f32, vscroll: f32, x: f32, y: f32, shift: bool) -> Wheel {
+    scroll(pane_h, vscroll, crate::input::Scroll { lines: (x, y), px: None }, shift)
+}
+
+/// As [`wheel`], for a wheel or a swipe: a notch moves the strips
+/// [`VSCROLL_STEP`] up or half a strip sideways; a swipe moves them as far as
+/// the fingers (1:1).
+pub fn scroll(pane_h: f32, vscroll: f32, d: crate::input::Scroll, shift: bool) -> Wheel {
     let max = max_vscroll(pane_h);
+    let (x, y) = d.lines;
     if max > 0.0 && !shift && x.abs() <= y.abs() {
-        Wheel::Up((vscroll - y * VSCROLL_STEP).clamp(0.0, max))
+        Wheel::Up((vscroll - d.content((0.0, VSCROLL_STEP)).1).clamp(0.0, max))
     } else {
-        let d = if x.abs() > y.abs() { -x } else { -y };
-        Wheel::Sideways(d * (STRIP_W + STRIP_GAP) * 0.5)
+        let half = (STRIP_W + STRIP_GAP) * 0.5;
+        let (cx, cy) = d.content((half, half));
+        Wheel::Sideways(if x.abs() > y.abs() { -cx } else { -cy })
     }
 }
 
@@ -1326,9 +1336,10 @@ impl View for StripsArea {
 
     fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
         event.map(|we, meta| match we {
-            WindowEvent::MouseScroll(x, y) => {
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => {
                 let ph = PANE_H.with(|p| p.get());
-                match wheel(ph, self.s.mixer_vscroll.get_untracked(), *x, *y, cx.modifiers().shift()) {
+                let Some(d) = crate::input::Scroll::of(we, cx.scale_factor()) else { return };
+                match scroll(ph, self.s.mixer_vscroll.get_untracked(), d, cx.modifiers().shift()) {
                     Wheel::Up(v) => {
                         if v != self.s.mixer_vscroll.get_untracked() {
                             self.s.mixer_vscroll.set(v);

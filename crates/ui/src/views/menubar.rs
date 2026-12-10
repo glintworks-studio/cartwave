@@ -262,7 +262,7 @@ impl View for MenuBarDrop {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseUp(_) | WindowEvent::MouseScroll(..) => meta.consume(),
+            WindowEvent::MouseUp(_) | WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) => meta.consume(),
             _ => {}
         });
     }
