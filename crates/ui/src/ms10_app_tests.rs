@@ -1,12 +1,15 @@
 //! MS10 on the real interface (the whole app built with no window, as
 //! `arr_view_tests`; each test in a process of its own):
 //! - the song's step 4.1: with the bottom panel open at the default window,
-//!   the first four track rows (Melody, Harmony, Bass, Drums) fit above it.
+//!   the first four track rows (Melody, Harmony, Bass, Drums) fit above it;
+//! - a click in a lane lights that track's header, and Delete still doesn't
+//!   delete the track (MS9's rule).
 
 use vizia::backend::BackendContext;
 use vizia::events::EventManager;
 use vizia::prelude::*;
 
+use crate::shortcuts::Action;
 use crate::state::PIANO_PANE_DEFAULT;
 use crate::{AppEvent, AppState};
 
@@ -105,4 +108,37 @@ fn fit_in_its_own_process() {
     app.lay_out();
     app.tick();
     assert_eq!(app.state(|s| s.s.inspector_h.get_untracked()), crate::theme::tokens::DEVICE_PANE_H);
+}
+
+#[test]
+fn a_lane_click_lights_the_header_and_delete_keeps_the_track() {
+    in_child("ms10_app_tests::lit_in_its_own_process");
+}
+
+#[test]
+fn lit_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1440.0, 948.0);
+    app.send(AppEvent::Run(Action::Escape));
+    app.tick();
+    assert_eq!(app.state(|s| s.s.lit_track.get_untracked()), None, "nothing clicked: no header lit");
+    let n = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes.len()));
+    // A click in track 3's empty lane (the release of a click with no drag).
+    app.send(AppEvent::SetInsert(0, 2));
+    app.tick();
+    assert_eq!(app.state(|s| s.s.lit_track.get_untracked()), Some(2), "the clicked track's header is lit");
+    assert!(app.state(|s| s.s.arrangement.with_untracked(|a| a.track_sel.is_empty())), "lit, not selected (MS9)");
+    // Delete after the lane click: no track goes.
+    app.send(AppEvent::Run(Action::Delete));
+    app.tick();
+    assert_eq!(app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes.len())), n, "Delete after a lane click deleted a track");
+    // Up / Down move the insert marker, and the light with it; Esc puts it out.
+    app.send(AppEvent::SetInsert(0, 1));
+    app.tick();
+    assert_eq!(app.state(|s| s.s.lit_track.get_untracked()), Some(1));
+    app.send(AppEvent::Run(Action::Escape));
+    app.tick();
+    assert_eq!(app.state(|s| s.s.lit_track.get_untracked()), None, "Esc puts the light out");
 }

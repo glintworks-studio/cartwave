@@ -1727,6 +1727,7 @@ impl TrackRow {
             .bind(s.track_drag, |mut h| h.needs_redraw())
             .bind(s.target, |mut h| h.needs_redraw())
             .bind(s.checked, |mut h| h.needs_redraw())
+            .bind(s.lit_track, |mut h| h.needs_redraw())
             .bind(s.arrangement, move |mut h| {
                 let now = s.arrangement.with_untracked(|a| {
                     let Some(l) = a.lanes.get(lane) else { return (false, String::new()) };
@@ -2017,7 +2018,9 @@ impl View for TrackRow {
         let selected = self
             .s
             .arrangement
-            .with_untracked(|a| a.first_selected().map(|c| c.lane) == Some(self.lane) || a.track_sel.contains(&self.lane));
+            .with_untracked(|a| a.first_selected().map(|c| c.lane) == Some(self.lane) || a.track_sel.contains(&self.lane))
+            // MS10: a click in this track's lane lights its header too.
+            || self.s.lit_track.get_untracked() == Some(self.lane);
         let Some((color, name, row_h, pan, vol)) = self.s.arrangement.with_untracked(|a| {
             let l = a.lanes.get(self.lane)?;
             Some((l.color, l.name.clone(), l.height, l.pan, l.vol_db))

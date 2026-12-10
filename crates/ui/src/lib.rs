@@ -116,6 +116,8 @@ mod inspector_fit_tests;
 mod scrub_band_tests;
 #[cfg(test)]
 mod ms10_app_tests;
+#[cfg(test)]
+mod lane_lit_tests;
 pub mod theme;
 pub mod views;
 
@@ -215,6 +217,8 @@ pub struct Signals {
     /// Arrangement lane height.
     /// Lane viewport height while the piano roll is open (split handle).
     pub piano_pane_h: Signal<f32>,
+    /// MS10: the track whose header a click in its lane lit (`lit_track`).
+    pub lit_track: Signal<Option<usize>>,
     /// The bottom panel's height while it shows the device (`inspector_h`).
     pub inspector_h: Signal<f32>,
     /// Vertical lane scroll (logical px) and its current maximum (0 when all
@@ -528,6 +532,9 @@ pub struct AppState {
     /// open, so it stays open on the insert marker's track (Esc or a new
     /// project closes it).
     detail_on_insert: bool,
+    /// MS10: the last click in a lane lights the insert marker's track's
+    /// header (`lit_track`; Esc or a new project puts it out).
+    lane_clicked: bool,
     /// The document and extras as last saved / opened / created (F-01).
     saved: saved::Saved,
     /// The window is closing (the user already answered the save prompt).
@@ -1305,6 +1312,7 @@ impl Model for AppState {
                 // moves under the pointer before a double-click's second click.
                 let shown = self.s.inspector.get_untracked() || self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || !a.track_sel.is_empty());
                 self.detail_on_insert = shown;
+                self.lane_clicked = true;
                 self.set_insert(*t, *l);
                 self.s.arrangement.update(|a| a.track_sel.clear());
             }
@@ -2794,6 +2802,8 @@ impl AppState {
         }
         let any = self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || detail_track(a, kept).is_some());
         self.s.inspector.set_if_changed(any);
+        let lit = self.s.arrangement.with_untracked(|a| lit_track(a, self.lane_clicked));
+        self.s.lit_track.set_if_changed(lit);
         // Which dials an instrument overrides (cheap; set only on change).
         let lane = self.s.lane_sel.get_untracked();
         let st = match self.track_params(TrackIx(lane)) {
@@ -3246,6 +3256,7 @@ pub fn build_ui(cx: &mut Context) {
         piano_open: Signal::new(false),
         piano_pane_h: Signal::new(PIANO_PANE_DEFAULT),
         inspector_h: Signal::new(theme::tokens::DEVICE_PANE_H),
+        lit_track: Signal::new(None),
         lane_scroll: Signal::new(0.0),
         lane_scroll_max: Signal::new(0.0),
         follow_paused: Signal::new(false),
@@ -3390,6 +3401,7 @@ pub fn build_ui(cx: &mut Context) {
         draw_hold: draw_hold::DrawHold::default(),
         editor: Ctx::Arrangement,
         detail_on_insert: false,
+        lane_clicked: false,
         saved: s.arrangement.with_untracked(|a| saved::Saved::of(a, Doc::of(a, 150.0, instruments::default_params()), Extras {
             target: chip,
             filter: FilterMode::default_for(true),
@@ -4294,6 +4306,7 @@ impl AppState {
         self.s.arrangement.with_untracked(|cur| a.keep_view(cur));
         self.s.arrangement.set(a);
         self.detail_on_insert = false;
+        self.lane_clicked = false;
         // Its first track at the top (FI-09).
         self.s.lane_scroll.set(0.0);
         self.s.lane_heads.set(Default::default());
@@ -5801,6 +5814,7 @@ impl AppState {
                         a.track_sel.clear();
                     });
                     self.detail_on_insert = false;
+                    self.lane_clicked = false;
                     self.s.time_sel.set(None);
                 }
             }
@@ -6623,6 +6637,16 @@ struct LiveInputs {
     chip: Option<crate::target::Target>,
     mute: u8,
     params: Option<engine::Params>,
+}
+
+/// MS10 (the owner's eye, d-2026-12-10-12): after a click in a lane (`clicked`)
+/// with no clip and no track selected, the insert marker's track's header is
+/// lit, as Live's selected track is (manual 6.9: the click sets the insert
+/// marker on that track). Only lit: the header selection (`track_sel`) stays
+/// empty, so Delete, Ctrl+D and the track commands don't take the whole track
+/// (MS9, R86/R87). `None`: no header lit this way.
+pub(crate) fn lit_track(a: &state::Arrangement, clicked: bool) -> Option<usize> {
+    (clicked && a.selection.is_empty() && a.track_sel.is_empty() && !a.lanes.is_empty()).then(|| a.insert.1.min(a.lanes.len() - 1))
 }
 
 /// The track the Detail View shows: the first selected clip's, else the first
