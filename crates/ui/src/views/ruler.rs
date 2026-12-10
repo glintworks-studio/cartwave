@@ -144,7 +144,7 @@ impl Ruler {
 }
 
 /// Whether (x, y), logical px from a ruler's top left, is in its scrub area:
-/// the bottom [`scrub_h`] px, or on the playhead marker at `playhead_x`
+/// the bottom [`RULER_SCRUB_H`] px, or on the playhead marker at `playhead_x`
 /// (PH1). The arrangement's and the piano roll's rulers share it.
 pub fn in_scrub(x: f32, y: f32, ruler_h: f32, playhead_x: f32) -> bool {
     in_scrub_band(y, ruler_h) || ((x - playhead_x).abs() <= HANDLE_W * 0.5 && y >= ruler_h - HANDLE_H && y < ruler_h)
@@ -154,13 +154,7 @@ pub fn in_scrub(x: f32, y: f32, ruler_h: f32, playhead_x: f32) -> bool {
 /// double-click is two clicks, not Zoom to Fit (above it, on the marker, the
 /// second click of a double-click lands on the marker the first one placed).
 pub fn in_scrub_band(y: f32, ruler_h: f32) -> bool {
-    y >= ruler_h - scrub_h(ruler_h) && y < ruler_h
-}
-
-/// The scrub band's height on a ruler `ruler_h` tall: [`RULER_SCRUB_H`] on
-/// the arrangement's, [`PIANO_RULER_SCRUB_H`] on the piano roll's shorter one.
-pub fn scrub_h(ruler_h: f32) -> f32 {
-    if ruler_h >= RULER_HEIGHT - 0.5 { RULER_SCRUB_H } else { PIANO_RULER_SCRUB_H }
+    y >= ruler_h - RULER_SCRUB_H && y < ruler_h
 }
 
 /// The pointer over the scrub area (MS10): Live shows its own speaker-shaped

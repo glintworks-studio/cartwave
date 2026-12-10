@@ -245,12 +245,10 @@ pub const LANE_STRIP_W: f32 = 16.0;
 pub const LANE_HEIGHT: f32 = 72.0;
 pub const RULER_HEIGHT: f32 = 28.0;
 /// The scrub area: the bottom band of the arrangement's and the piano roll's
-/// rulers (PH1, as Live's scrub area under the beat-time ruler); 12 px, by
-/// the owner's eye (MS10, d-2026-12-10-12).
+/// rulers (PH1, as Live's scrub area under the beat-time ruler); 12 px on
+/// both, by the owner's eye (MS10, d-2026-12-10-12): the piano roll's 20 px
+/// ruler keeps its top 8 px to drag-zoom.
 pub const RULER_SCRUB_H: f32 = 12.0;
-/// The piano roll's 20 px ruler keeps PH1's 8 px band: 12 would leave its
-/// zoom-and-scroll drag 8 px (BA2, `piano_scroll_tests`); MS10's finding.
-pub const PIANO_RULER_SCRUB_H: f32 = 8.0;
 /// The Overview strip above the ruler (polish 2 §7) and the status bar
 /// along the window's bottom (§6).
 pub const OVERVIEW_HEIGHT: f32 = 32.0;

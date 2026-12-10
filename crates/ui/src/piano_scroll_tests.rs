@@ -521,7 +521,8 @@ fn time_in_its_own_process() {
         app.cmd(Action::ZoomIn);
 
         // The ruler: drag down 100 px zooms in around the grabbed beat.
-        let ry = roll.y + RULER_H * 0.5;
+        // The ruler's zoom part, above its 12 px scrub band (MS10; was its middle, y 10).
+        let ry = roll.y + (RULER_H - crate::theme::tokens::RULER_SCRUB_H) * 0.5;
         let gx = roll.x + 64.0;
         let px = gx + 300.0;
         let (_, t0, ppt0) = app.view();
