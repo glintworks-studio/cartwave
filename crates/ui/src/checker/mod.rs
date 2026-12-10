@@ -494,14 +494,22 @@ impl Report {
         self.findings.iter().filter(|f| f.severity == Severity::Info)
     }
 
-    /// A strict export refuses while any mark remains (spec §5; Info never counts).
-    pub fn strict_refuses(&self) -> bool {
-        self.marks().next().is_some()
+    /// The marks that make a strict export refuse: every mark but S-03's.
+    /// Too busy (a frame over its cycles) is counted and listed like any
+    /// mark, but never stops an export (the owner, d-2026-12-10-8; EX4).
+    pub fn blocking(&self) -> impl Iterator<Item = &Finding> {
+        self.marks().filter(|f| f.rule != Rule::S03)
     }
 
-    /// Clear: what you hear is the export.
+    /// A strict export refuses while any blocking mark remains (spec §5;
+    /// Info and too busy never count).
+    pub fn strict_refuses(&self) -> bool {
+        self.blocking().next().is_some()
+    }
+
+    /// Clear: no mark at all, so what you hear is the export.
     pub fn is_clear(&self) -> bool {
-        !self.strict_refuses()
+        self.marks().next().is_none()
     }
 
     /// The findings of `rule`.

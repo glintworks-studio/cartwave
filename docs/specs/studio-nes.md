@@ -205,7 +205,7 @@ that has a fix; the checker's rules (`checker/`) are unchanged and stay the sour
   | no free voice (C-rules) | "No free voice: the NES leaves this part out." | Take a voice from … · (Share, if Q3) · Leave it out |
   | S-01, S-02 too big | "Too big for an NES file: 1,204 bytes over." | none in the list: Show me lists the biggest parts and samples |
   | D-rules (samples) | "This sample is too long for the NES's sample memory." | Shorten it to fit · Leave it out |
-  | S-03 over budget, ROM (RB1, d-2026-12-09b-4; words d-2026-12-10-8) | "Very busy at its busiest moment: it may slow down on a real NES." (the count is in Details only; counted on the cartridge card, and on the NES music file card when the file itself is over budget by its own peak; never stops an export) | none |
+  | S-03 over budget, ROM (RB1, d-2026-12-09b-4; words d-2026-12-10-8) | "Very busy at its busiest moment: it may slow down on a real NES." (the count is in Details only; counted on the cartridge card, and on the NES music file card when the file itself is over budget by its own peak; never stops an export, nor does the export's own S-03 mark, a frame over 29,780 cycles, listed in the same words: EX4) | none |
 
 - **The kept original (owner's 0.5).** Every Apply stores the part's notes and settings as they were, once per
   part (a second fix keeps the first original, the one you wrote). The clip where the fix was made carries a

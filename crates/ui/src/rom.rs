@@ -629,7 +629,7 @@ pub fn export(p: &Project, mode: Mode, mut song: checker::Song, meta: &Meta) -> 
     let report = checker::check(&song);
     let marks: Vec<checker::Finding> = report.marks().cloned().collect();
     if mode == Mode::Strict && report.strict_refuses() {
-        return Err(Refused::Marks(marks));
+        return Err(Refused::Marks(report.blocking().cloned().collect()));
     }
     let bytes = write_rom(img, meta).map_err(|over| Refused::TooBig { over, report: checker::Report::default() })?;
     Ok(Exported { bytes, report, marks, cpu, init_cycles })

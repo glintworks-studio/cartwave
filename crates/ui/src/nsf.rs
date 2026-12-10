@@ -135,7 +135,8 @@ pub enum Refused {
     /// and the checker's report with its size mark. Refused in either mode:
     /// there is no file to write.
     TooBig { over: usize, report: checker::Report },
-    /// Strict: the checker's marks.
+    /// Strict: the checker's blocking marks (`Report::blocking`: too busy
+    /// never blocks).
     Marks(Vec<checker::Finding>),
     /// The exported file didn't play on our core (a bug in the engine or here).
     Player(String),
@@ -495,7 +496,7 @@ pub fn export(p: &Project, meta: &Meta, format: Format, mode: Mode, mut song: ch
     let report = checker::check(&song);
     let marks: Vec<checker::Finding> = report.marks().cloned().collect();
     if mode == Mode::Strict && report.strict_refuses() {
-        return Err(Refused::Marks(marks));
+        return Err(Refused::Marks(report.blocking().cloned().collect()));
     }
     let bytes = match format {
         Format::Nsf => nsf,

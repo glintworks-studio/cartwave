@@ -129,7 +129,7 @@ test of the nearest legal case that checks there is none.
 |---|---|---|---|
 | S-01 | **NSF (phase A: not bankswitched):** engine + song data + samples in $8000–$FFFF (32 KB), samples at $C000 or above (D-02). Over: mark with the bytes over. | Mark | [NSF](https://www.nesdev.org/wiki/NSF) |
 | S-02 | **ROM:** the layout of §5.3 (NROM-256: 32 KB less the player shell and vectors; VRC6: §5.3). Over: mark. | Mark | [NROM](https://www.nesdev.org/wiki/NROM), [VRC6](https://www.nesdev.org/wiki/VRC6) |
-| S-03 | **CPU per frame:** the engine's measured cost on every frame of the song (in our 6502 core, with DMC stalls) must end before the next frame: **29,780 cycles** (NTSC). The report shows the average and the peak against the engine budget (§6.3); only the hard limit is a mark. | Mark over the limit; budget: Info | [Cycle reference chart](https://www.nesdev.org/wiki/Cycle_reference_chart) |
+| S-03 | **CPU per frame:** the engine's measured cost on every frame of the song (in our 6502 core, with DMC stalls) must end before the next frame: **29,780 cycles** (NTSC). The report shows the average and the peak against the engine budget (§6.3); only the hard limit is a mark, and it never makes a strict export refuse (EX4). | Mark over the limit (never refuses); budget: Info | [Cycle reference chart](https://www.nesdev.org/wiki/Cycle_reference_chart) |
 
 ### 3.6 Timing
 
@@ -206,7 +206,8 @@ frame tick. Samples near a write move by up to that much (≈ 0.1–0.5 ms). So:
 
 All three contain **the engine (§6) and the song data compiled from the project**; nothing else
 of anyone's. *Warn* exports what the hardware plays and lists every mark; *Strict* refuses while
-any mark remains (K-10 and info rules never count).
+any mark remains (K-10 and info rules never count, nor S-03: too busy is counted and listed, but never
+stops an export; the owner, d-2026-12-10-8, EX4).
 
 ### 5.1 NSF
 

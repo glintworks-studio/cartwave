@@ -178,6 +178,36 @@ fn too_busy_of(target: Target, cycles_per_frame: &[u32], vrc6: bool) -> Option<c
     }
 }
 
+/// The card's count and its lines (status, then each mark in Details) from
+/// the export's report and the too-busy row. The cartridge's too-busy row
+/// (RB1) is counted as the banner counts it; the export's own S-03 mark (a
+/// frame over its 29,780 cycles) is counted like any mark. Both are listed in
+/// the fix list's words, and neither stops an export (d-2026-12-10-8, EX4):
+/// the row isn't in the export's report, and `Report::blocking` leaves S-03
+/// out, so Don't export doesn't see them.
+fn mark_lines(r: &checker::Report, busy: Option<checker::Finding>, lines: &mut Vec<String>) -> usize {
+    let m: Vec<&checker::Finding> = r.marks().filter(|f| f.severity == Severity::Mark).collect();
+    let busy = busy.filter(|_| !m.iter().any(|f| f.rule == Rule::S03));
+    let marks = m.len() + busy.is_some() as usize;
+    if marks == 0 {
+        lines.push(READY.into());
+        return 0;
+    }
+    lines.push(format!("{} {} different on the NES; the file plays the NES version of each.", marks, if marks == 1 { "thing sounds" } else { "things sound" }));
+    let listed = |f: &checker::Finding| match f.rule {
+        Rule::S03 => format!("{}: {} {}", f.rule.id(), crate::fixes::TOO_BUSY, f.message),
+        _ => format!("{}: {}", f.rule.id(), f.message),
+    };
+    lines.extend(m.iter().take(MARKS_LISTED).map(|f| listed(f)));
+    if let Some(f) = busy.as_ref().filter(|_| m.len() < MARKS_LISTED) {
+        lines.push(listed(f));
+    }
+    if marks > MARKS_LISTED {
+        lines.push(format!("… and {} more.", marks - MARKS_LISTED));
+    }
+    marks
+}
+
 /// The checker's result for `target`, in words, for the dialog.
 pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     if !target.hardware() {
@@ -219,27 +249,7 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
         if let Some(init) = init {
             lines.push(format!("Start-up (INIT, once before the first frame): {init} cycles, not counted per frame."));
         }
-        let m: Vec<&checker::Finding> = r.marks().filter(|f| f.severity == Severity::Mark).collect();
-        // The cartridge's too-busy row (RB1) is counted as the banner counts
-        // it, and listed in the fix list's words; it never stops an export
-        // (d-2026-12-10-8): it isn't in the export's report, so Don't export
-        // doesn't see it.
-        let busy = busy.filter(|_| !m.iter().any(|f| f.rule == Rule::S03));
-        marks = m.len() + busy.is_some() as usize;
-        if marks == 0 {
-            lines.push(READY.into());
-        } else {
-            lines.push(format!("{} {} different on the NES; the file plays the NES version of each.", marks, if marks == 1 { "thing sounds" } else { "things sound" }));
-            for f in m.iter().take(MARKS_LISTED) {
-                lines.push(format!("{}: {}", f.rule.id(), f.message));
-            }
-            if let Some(f) = busy.as_ref().filter(|_| m.len() < MARKS_LISTED) {
-                lines.push(format!("{}: {} {}", f.rule.id(), crate::fixes::TOO_BUSY, f.message));
-            }
-            if marks > MARKS_LISTED {
-                lines.push(format!("… and {} more.", marks - MARKS_LISTED));
-            }
-        }
+        marks = mark_lines(r, busy, &mut lines);
     }
     let mut note = None;
     if target == Target::Rom && p.target == crate::target::Target::FamicomVrc6 {
@@ -248,6 +258,10 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     }
     Check { refused, lines, marks, over, loop_line, note }
 }
+
+#[cfg(test)]
+#[path = "hw_export_ex4_tests.rs"]
+mod ex4_tests;
 
 #[cfg(test)]
 mod tests {
