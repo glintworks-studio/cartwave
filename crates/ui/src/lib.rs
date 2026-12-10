@@ -69,6 +69,8 @@ pub mod tempo;
 pub mod help_line;
 pub mod testing;
 #[cfg(test)]
+mod quit_after_tests;
+#[cfg(test)]
 mod arr_view_tests;
 #[cfg(test)]
 mod song_grid_tests;
@@ -1840,6 +1842,11 @@ impl AppState {
         // Re-applies the cap if the window moved to a display with another rate.
         self.apply_frame_cap(cx);
         self.sync_engine();
+        // Not in `sync_engine`: it returns early without an engine, and
+        // `CARTWAVE_QUIT_AFTER` must end a `CARTWAVE_AUDIO=0` run too (AR39).
+        if self.tests.periodic(self.engine.as_ref()) {
+            std::process::exit(0);
+        }
         let ft = cx.frame_timings();
         self.adapt_pump(cx, &ft);
         // Without presents for this long (idle, minimized), fall back to wall time.
@@ -2968,9 +2975,6 @@ impl AppState {
             if let Some(text) = moved_to {
                 self.set_status(text);
             }
-        }
-        if let Some(e) = self.engine.as_ref() {
-            self.tests.periodic(e);
         }
     }
 

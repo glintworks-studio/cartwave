@@ -17,7 +17,7 @@
 //!   validates the dropout detectors in the app itself.
 //! - `CARTWAVE_AVSYNC=1`     test G: 1-bar loop, music muted, a click at mid-bar;
 //!   loopback click times vs the presented playhead crossing.
-//! - `CARTWAVE_QUIT_AFTER=secs` exit (after the summary) when the time is up.
+//! - `CARTWAVE_QUIT_AFTER=secs` exit (after the summary) when the time is up, with or without an engine.
 //! - `CARTWAVE_SONG=heavy` start on the macro worst case (every lane runs all macros).
 //! - `CARTWAVE_STRESS=1` start on the 200-clip set; `CARTWAVE_AUTOPLAY=1` start playing.
 //! - `CARTWAVE_STATE_OUT=path` a JSON snapshot of what a person sees, kept up to
@@ -392,13 +392,36 @@ impl Tests {
         }
     }
 
-    /// Once per second: a CSV line. At `quit_after`: the summary, then exit.
-    pub fn periodic(&mut self, e: &Engine) {
+    /// Every pump tick. Once per second, with an engine: a CSV line. At
+    /// `quit_after`: the summary, the engine's when there is one; true when
+    /// the app should exit. The time check asks nothing of the engine, so
+    /// `CARTWAVE_AUDIO=0` runs end too (AR39).
+    pub fn periodic(&mut self, e: Option<&Engine>) -> bool {
         let t = self.elapsed();
-        if t < self.next_log {
-            return;
+        if t >= self.next_log {
+            self.next_log += 1.0;
+            if let Some(e) = e {
+                self.log_line(e, t);
+            }
         }
-        self.next_log += 1.0;
+        if !self.quit_after.is_some_and(|q| t >= q) {
+            return false;
+        }
+        match e {
+            Some(e) => self.summary(e),
+            None => eprintln!("# summary: {t:.0} s, no audio engine (CARTWAVE_AUDIO=0)"),
+        }
+        true
+    }
+
+    /// `quit_after` without the environment (dev mode), for the tests.
+    #[cfg(test)]
+    pub(crate) fn quitting_after(secs: f64) -> Self {
+        Self { quit_after: Some(secs), ..Self::from_env() }
+    }
+
+    /// The once-a-second CSV line of engine stats, `t` s after the start.
+    fn log_line(&mut self, e: &Engine, t: f64) {
         use std::sync::atomic::Ordering::Relaxed;
         let sh = e.shared();
         let (n, mean, p99, max) = sh.callback_cost();
@@ -492,10 +515,6 @@ impl Tests {
                 sh.ahead_ns.load(Relaxed) as f64 / 1e6,
                 self.stalls,
             );
-        }
-        if self.quit_after.is_some_and(|q| t >= q) {
-            self.summary(e);
-            std::process::exit(0);
         }
     }
 
