@@ -15,6 +15,8 @@ mod dev_bundle;
 #[cfg(test)]
 mod dev_bundle_tests;
 #[cfg(test)]
+mod dev_bundle_icon_tests;
+#[cfg(test)]
 mod app_name_tests;
 
 use vizia::prelude::*;
