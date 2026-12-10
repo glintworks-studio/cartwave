@@ -14,6 +14,7 @@ use vizia::events::EventManager;
 use vizia::prelude::*;
 
 use crate::input::WheelSteps;
+use crate::shortcuts::Action;
 use crate::state::{self, TICKS_PER_BAR};
 use crate::views::{
     arrangement::Arrangement, browser::LibraryView, chrome::TrackRow, main_track::MainLane, mixer::StripsArea,
@@ -250,16 +251,36 @@ fn a_swipe_moves_the_arrangement_1_to_1() {
     in_child("swipe_tests::arrangement_in_its_own_process");
 }
 
+/// The most the arrangement test scrolls the tracks down: every move down,
+/// none of the moves up taken away (logical px).
+const DOWN_MOST: f64 = 23.0 + 60.0 + 7.0 + 17.0 + 60.0;
+
 #[test]
 fn arrangement_in_its_own_process() {
     if !is_child() {
         return;
     }
     for scale in [1.0f32, 1.5] {
-        // Short: the demo's tracks overflow, so a vertical swipe scrolls them.
+        // Short, with more tracks than the demo's: the tracks overflow by
+        // more than this test scrolls down, so no swipe or notch stops at
+        // the end. In a short window the rows fit four above the open bottom
+        // panel (MS11, MS13), so the demo's eight alone overflow by less.
         let mut app = App::open(1440.0, 420.0, scale);
+        // At 150%, the tracks the 100% pass added are unsaved work this
+        // process offers to restore: decline it, so the offer doesn't take
+        // the pointer.
+        if app.state(|s| s.s.recovery_offer.get_untracked()) {
+            app.send(AppEvent::RecoverDiscard);
+        }
+        for _ in 0..8 {
+            app.send(AppEvent::Run(Action::InsertTrack));
+        }
+        app.state(|s| s.s.lane_scroll.set(0.0));
+        app.send(AppEvent::Tick);
         app.zoom_in();
-        assert!(app.state(|s| s.s.lane_scroll_max.get_untracked()) > 100.0, "{scale}: the tracks overflow");
+        let max = app.state(|s| s.s.lane_scroll_max.get_untracked()) as f64;
+        assert!(max > DOWN_MOST + 60.0, "{scale}: the tracks overflow by {max} px, this test scrolls {DOWN_MOST} down");
+        assert_eq!(app.lanes_px(), 0.0, "{scale}: the tracks start at the top");
         let lanes = app.centre::<Arrangement>();
 
         // Sideways over the lanes: time, as far as the fingers.
