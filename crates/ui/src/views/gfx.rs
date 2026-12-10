@@ -775,8 +775,19 @@ thread_local! {
 /// [`well`], rendered once per size and scale and blitted after (the
 /// spectrum redraws every frame while it moves).
 pub fn well_cached(canvas: &vg::Canvas, r: vg::Rect, radius: f32, s: f32) {
+    match well_image(r, radius, s) {
+        Some(img) => {
+            canvas.draw_image(&img, (r.left, r.top), None);
+        }
+        None => well(canvas, r, radius, s),
+    }
+}
+
+/// The image [`well_cached`] draws at `r`'s top left (None: it draws the well
+/// itself).
+pub fn well_image(r: vg::Rect, radius: f32, s: f32) -> Option<vg::Image> {
     let key = (r.width().round() as i32, r.height().round() as i32, (s * 100.0).round() as u32);
-    let img = WELLS.with(|c| {
+    WELLS.with(|c| {
         c.borrow_mut()
             .entry(key)
             .or_insert_with(|| {
@@ -788,13 +799,7 @@ pub fn well_cached(canvas: &vg::Canvas, r: vg::Rect, radius: f32, s: f32) {
                 Some(surface.image_snapshot())
             })
             .clone()
-    });
-    match img {
-        Some(img) => {
-            canvas.draw_image(&img, (r.left, r.top), None);
-        }
-        None => well(canvas, r, radius, s),
-    }
+    })
 }
 
 /// A pre-rendered layer and what it was rendered for (size and scale).

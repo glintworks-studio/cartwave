@@ -411,24 +411,34 @@ impl View for SpectrumBox {
         let dt = gfx::frame_dt(&self.last_draw);
         self.animating.set(self.step(dt));
         gfx::well_cached(canvas, r, RADIUS_KEY_BIG * s, s);
+        let well = gfx::well_image(r, RADIUS_KEY_BIG * s, s);
         let style = SpectrumStyle::from_key(&self.s.settings.with_untracked(|st| st.spectrum_style.clone()));
 
         let st = self.st.borrow();
-        draw_spectrum(canvas, r, s, style, &st.bars, &st.peaks);
+        draw_spectrum_on(canvas, r, s, style, &st.bars, &st.peaks, well.as_ref());
     }
 }
 
-/// The spectrum's bars, peak marks or line inside the well `r` (device px).
-///
-/// PF1 (Run 20): the wide well (row 2, SN1) has ~144 bars, and drawing each
-/// bar and each peak mark on its own (a gradient made per bar) cost the
-/// Windows gate +1.9 M UI cycles a frame. Now the bars of one height are one
-/// region (they share that height's gradient, which runs up the screen, so
-/// where a bar sits across doesn't change it), and the peak marks, the LEDs
-/// and the dots are one region each. Every rect is on whole device pixels and
-/// none overlap, so the pixels are the same (spectrum_draw_tests.rs compares
-/// them with the old way).
+/// The spectrum without the well's image (the tests draw it on a plain
+/// background): [`draw_spectrum_on`] with the peak marks as one region.
+#[cfg(test)]
 pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: SpectrumStyle, bars: &[f32; SPECTRUM_BARS], peaks: &[f32; SPECTRUM_BARS]) {
+    draw_spectrum_on(canvas, r, s, style, bars, peaks, None);
+}
+
+/// The spectrum's bars, peak marks or line inside the well `r` (device px),
+/// over the well's image `well` drawn at `r`'s top left (gfx::well_image).
+///
+/// PF1 and PF2 (Run 20): the wide well (row 2, SN1) has ~144 bars, and
+/// drawing each bar and each peak mark on its own (a gradient made per bar)
+/// cost the Windows gate +1.9 M UI cycles a frame; Skia's GPU backend spends
+/// about 1 µs per filled rect in any form. Now the bars, and the peak marks
+/// when `well` is given, are copied from a sheet in one atlas draw each
+/// ([`BarSheet`]); the LEDs, the dots and the marks without `well` are one
+/// region each. Every rect is on whole device pixels and none overlap, so the
+/// pixels are the same (spectrum_draw_tests.rs and spectrum_sheet_tests.rs
+/// compare them with the old way).
+pub(crate) fn draw_spectrum_on(canvas: &Canvas, r: vg::Rect, s: f32, style: SpectrumStyle, bars: &[f32; SPECTRUM_BARS], peaks: &[f32; SPECTRUM_BARS], well: Option<&vg::Image>) {
     let hl = gfx::hairline(s);
     let foot = (r.bottom - hl - SPECTRUM_PAD_BOTTOM * s).round();
     // The tallest bar leaves room for its peak mark under the top border.
@@ -442,7 +452,7 @@ pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: Spectru
     let tallest = |v: &[f32; SPECTRUM_BARS], k: usize| super::barfit::level(v, k, n_bars);
     let height = |k: usize| (tallest(bars, k) * full).round();
     let peak_h = (PEAK_H * s).round();
-    let sheet = if style == SpectrumStyle::Bars { BarSheet::get(canvas, foot, full.round(), w, &bar_paint) } else { None };
+    let sheet = if style == SpectrumStyle::Line { None } else { BarSheet::get(canvas, foot, full.round(), w, &bar_paint, well.map(|i| (i, peak_h))) };
     match style {
         SpectrumStyle::Bars => {
             // (height, bar) for the bars that show, by height: one region and one gradient per height.
@@ -513,7 +523,10 @@ pub(crate) fn draw_spectrum(canvas: &Canvas, r: vg::Rect, s: f32, style: Spectru
                 rects.push(vg::Rect::from_xywh(x_of(k), top.round(), w, peak_h));
             }
         }
-        fill_rects(canvas, &rects, gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA)));
+        match &sheet {
+            Some(sheet) if sheet.mark.is_some() => sheet.draw_marks(canvas, &rects),
+            _ => fill_rects(canvas, &rects, gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA))),
+        }
     }
 }
 
@@ -533,8 +546,9 @@ fn fill_rects(canvas: &Canvas, rects: &[vg::Rect], paint: vg::Paint) {
 }
 
 /// What a bar sheet was drawn for: (foot, tallest height, bar width, the
-/// sheet's top in device px, dither on).
-type BarSheetKey = (i32, i32, i32, i32, bool);
+/// sheet's top in device px, dither on, the well image's id and the peak
+/// mark's height when the marks are on it).
+type BarSheetKey = (i32, i32, i32, i32, bool, Option<(u32, i32)>);
 
 thread_local! {
     static BAR_SHEET: RefCell<Option<(BarSheetKey, vg::Image)>> = const { RefCell::new(None) };
@@ -544,8 +558,9 @@ thread_local! {
 /// both backends, follows the device pixel).
 const DITHER: i32 = 8;
 
-/// Every bar height drawn once on a sheet the spectrum's bars are copied
-/// from: one atlas draw a frame (PF2, Run 20).
+/// Every bar height drawn once, and one peak mark over the well, on a sheet
+/// the spectrum's bars and peak marks are copied from: one atlas draw each a
+/// frame (PF2, Run 20).
 ///
 /// PF1 measured Skia's GPU backend at about 1 µs per filled rect, whatever
 /// form the rects take (paths, regions, a draw each). The sheet is drawn once
@@ -557,15 +572,23 @@ const DITHER: i32 = 8;
 ///   the dither period, so the dither lines up;
 /// - each height's strip is the bar's width plus 7 px, and a bar at `x` takes
 ///   the columns from `x mod 8`, so its dither columns match;
-/// - the bars are opaque and copied whole-pixel with nearest sampling.
+/// - the bars are opaque and copied whole-pixel with nearest sampling;
+/// - the peak marks are translucent, so the sheet's mark is the mark as it
+///   lands on the well: the well image's own pixels from its middle, then
+///   the mark filled over them with the same paint as on screen, an opaque
+///   result copied whole-pixel. Under every mark the well is flat (the marks
+///   stay inside the side padding, which is wider than the corner radius,
+///   below the top border and above the bottom highlight). An opaque mark
+///   copied with the paint's alpha instead comes out one level off on the
+///   raster backend (PF2: 117 against 116).
 ///
-/// The peak marks stay one region: they are translucent, and an opaque mark
-/// copied with the paint's alpha comes out one level off on the raster
-/// backend (measured in PF2: 116 against 117 over the test's background).
+/// Without the well's image the marks are one region, as before.
 ///
 /// spectrum_draw_tests.rs and spectrum_sheet_tests.rs compare the pixels.
 struct BarSheet {
     image: vg::Image,
+    /// Where the peak mark is on the sheet, when it is.
+    mark: Option<vg::Rect>,
     foot: f32,
     w: f32,
     hmax: i32,
@@ -576,18 +599,20 @@ struct BarSheet {
 impl BarSheet {
     /// The sheet for this well, made if the well changed; None when no
     /// surface can be made (the caller then fills the rects itself).
-    fn get(canvas: &Canvas, foot: f32, tallest: f32, w: f32, paint: &dyn Fn(f32) -> vg::Paint) -> Option<Self> {
+    fn get(canvas: &Canvas, foot: f32, tallest: f32, w: f32, paint: &dyn Fn(f32) -> vg::Paint, well: Option<(&vg::Image, f32)>) -> Option<Self> {
         let (foot_i, hmax, wi) = (foot as i32, tallest as i32, w as i32);
         if hmax < 1 || wi < 1 {
             return None;
         }
         let top = (foot_i - hmax).div_euclid(DITHER) * DITHER;
         let strip = (wi + DITHER - 1).div_euclid(DITHER) * DITHER + DITHER;
-        let (sw, sh) = (strip * hmax, foot_i - top);
+        // The peak mark sits right of the strips, at the top.
+        let mark = well.map(|(_, ph)| vg::Rect::from_xywh((strip * hmax) as f32, 0.0, w, ph));
+        let (sw, sh) = (strip * hmax + mark.map_or(0, |m| m.width() as i32), (foot_i - top).max(mark.map_or(0, |m| m.height() as i32)));
         if sw > 8192 {
             return None;
         }
-        let key = (foot_i, hmax, wi, top, gfx::dither_on());
+        let key = (foot_i, hmax, wi, top, gfx::dither_on(), well.map(|(img, ph)| (img.unique_id(), ph as i32)));
         let image = BAR_SHEET.with(|c| {
             let mut c = c.borrow_mut();
             if c.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -603,11 +628,17 @@ impl BarSheet {
                     lc.draw_rect(vg::Rect::from_ltrb(0.0, foot - h as f32, strip as f32, foot), &paint(foot - h as f32));
                     lc.restore();
                 }
+                if let (Some(m), Some((img, _))) = (mark, well) {
+                    // The well's middle, then the mark over it.
+                    let src = vg::Rect::from_xywh((img.width() / 2) as f32, ((img.height() - m.height() as i32) / 2) as f32, m.width(), m.height());
+                    lc.draw_image_rect(img, Some((&src, vg::canvas::SrcRectConstraint::Strict)), m, &vg::Paint::default());
+                    lc.draw_rect(m, &gfx::fill(PEAK_INK.with_alpha(PEAK_ALPHA)));
+                }
                 *c = Some((key, surface.image_snapshot()));
             }
             c.as_ref().map(|(_, img)| img.clone())
         })?;
-        Some(Self { image, foot, w, hmax, strip, top })
+        Some(Self { image, mark, foot, w, hmax, strip, top })
     }
 
     /// The bars `(x, height)`, whole device px, standing on the foot.
@@ -622,6 +653,13 @@ impl BarSheet {
             })
             .unzip();
         canvas.draw_atlas(&self.image, &xform, &tex, None, vg::BlendMode::SrcOver, vg::SamplingOptions::default(), None, None);
+    }
+
+    /// The peak marks (whole device px, the mark's size), over the well.
+    fn draw_marks(&self, canvas: &Canvas, rects: &[vg::Rect]) {
+        let Some(src) = self.mark else { return };
+        let xform: Vec<vg::RSXform> = rects.iter().map(|r| vg::RSXform::new(1.0, 0.0, (r.left, r.top))).collect();
+        canvas.draw_atlas(&self.image, &xform, &vec![src; rects.len()], None, vg::BlendMode::SrcOver, vg::SamplingOptions::default(), None, None);
     }
 }
 
