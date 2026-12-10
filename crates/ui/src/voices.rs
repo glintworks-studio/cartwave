@@ -113,6 +113,13 @@ pub fn role_of_kind(k: VoiceKind) -> Role {
     }
 }
 
+/// The role a track on channel `chan` (`None`: a Studio only part) of type `k`
+/// is named and coloured by when inserted: its voice's, else the one its type
+/// suggests (IN1; MS10 colours it so).
+pub fn role_of_part(chan: Option<usize>, k: VoiceKind) -> Role {
+    chan.map_or_else(|| role_of_kind(k), role_of_voice)
+}
+
 /// The voice type a part's track is made with when it has no voice (a
 /// Studio only part keeps the sound its role suggests).
 pub fn studio_kind(role: Role) -> VoiceKind {

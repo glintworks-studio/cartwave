@@ -3,7 +3,8 @@
 //! - the song's step 4.1: with the bottom panel open at the default window,
 //!   the first four track rows (Melody, Harmony, Bass, Drums) fit above it;
 //! - a click in a lane lights that track's header, and Delete still doesn't
-//!   delete the track (MS9's rule).
+//!   delete the track (MS9's rule);
+//! - a Studio only part inserted by role has the role's colour.
 
 use vizia::backend::BackendContext;
 use vizia::events::EventManager;
@@ -141,4 +142,42 @@ fn lit_in_its_own_process() {
     app.send(AppEvent::Run(Action::Escape));
     app.tick();
     assert_eq!(app.state(|s| s.s.lit_track.get_untracked()), None, "Esc puts the light out");
+}
+
+#[test]
+fn a_studio_only_part_inserted_by_role_has_the_role_colour() {
+    in_child("ms10_app_tests::colour_in_its_own_process");
+}
+
+#[test]
+fn colour_in_its_own_process() {
+    if !is_child() {
+        return;
+    }
+    let mut app = App::open(1440.0, 948.0);
+    let pulse = app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes.iter().position(|l| l.voice == chip::voice::VoiceKind::Pulse)));
+    let pulse = pulse.expect("the demo song has a pulse part");
+    app.state(|s| {
+        s.s.arrangement.update(|a| {
+            a.selection.clear();
+            a.track_sel = vec![pulse];
+            a.insert.1 = pulse;
+        })
+    });
+    app.tick();
+    // Pulse parts until one finds no free pulse voice: a Studio only part.
+    let mut studio = None;
+    for _ in 0..4 {
+        app.send(AppEvent::Run(Action::InsertTrack));
+        let (i, chan) = app.state(|s| s.s.arrangement.with_untracked(|a| (a.track_sel[0], a.lanes[a.track_sel[0]].channel)));
+        if chan.is_none() {
+            studio = Some(i);
+            break;
+        }
+    }
+    let i = studio.expect("setup: four pulse inserts found no Studio only part");
+    let (name, colour) = app.state(|s| s.s.arrangement.with_untracked(|a| (a.lanes[i].name.clone(), a.lanes[i].color)));
+    let role = crate::voices::role_of_kind(chip::voice::VoiceKind::Pulse);
+    assert!(name.starts_with(role.name()), "named by its role: {name}");
+    assert_eq!(Some(colour), role.colour(), "{name}: the role's colour");
 }

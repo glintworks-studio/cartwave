@@ -458,7 +458,7 @@ impl Arrangement {
         if let Some(c) = free {
             self.set_channel(i, c);
         }
-        let role = self.lanes[i].channel.map_or_else(|| crate::voices::role_of_kind(k), crate::voices::role_of_voice);
+        let role = crate::voices::role_of_part(self.lanes[i].channel, k);
         self.lanes[i].name = self.role_name(role, i);
         i
     }
