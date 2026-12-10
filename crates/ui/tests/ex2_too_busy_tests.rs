@@ -85,9 +85,10 @@ fn too_busy_alone_never_stops_an_export() {
 }
 
 #[test]
-fn the_music_file_card_is_unchanged() {
-    // The measure is the cartridge's: the NSF card counts the NSF's own marks.
+fn the_music_file_card_lists_it_too() {
+    // EX3: the NSF card counts and lists the banner's too-busy row as well
+    // (was: the NSF card didn't, EX2's gap; see ex3_nsf_too_busy_tests).
     let p = at04();
     let c = hw_export::check(&p, Target::Nsf, false);
-    assert!(!c.lines.iter().any(|l| l.contains(fixes::TOO_BUSY)), "{:#?}", c.lines);
+    assert!(c.lines.iter().any(|l| l.contains(fixes::TOO_BUSY)), "{:#?}", c.lines);
 }

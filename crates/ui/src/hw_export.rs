@@ -159,11 +159,17 @@ pub fn refusal(target: Target, r: &Refused) -> String {
     }
 }
 
-/// The cartridge's too-busy mark (RB1's measure, `checker::rom_over_budget`)
-/// from the ROM export's own cycles; `None` for the other targets.
+/// The too-busy mark (RB1's measure, `checker::rom_over_budget`): the
+/// cartridge's from the ROM export's own cycles; the NES music file's
+/// (NSF, NSFe) is the banner's, `rom_cpu::measure`, so its card counts what
+/// the banner and the fix list count (EX3). `None` for audio.
 /// `vrc6`: the song's image uses the VRC6 (its budget is the VRC6's).
-fn too_busy(target: Target, x: &nsf::Exported, vrc6: bool) -> Option<checker::Finding> {
-    (target == Target::Rom).then(|| checker::rom_over_budget(&x.cpu.cycles_per_frame, vrc6))?
+fn too_busy(p: &Project, target: Target, x: &nsf::Exported, vrc6: bool) -> Option<checker::Finding> {
+    match target {
+        Target::Rom => checker::rom_over_budget(&x.cpu.cycles_per_frame, vrc6),
+        Target::Nsf | Target::Nsfe => crate::rom_cpu::measure(p),
+        Target::Wav => None,
+    }
 }
 
 /// The checker's result for `target`, in words, for the dialog.
@@ -175,14 +181,14 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     let vrc6 = built.as_ref().is_some_and(|b| b.image.vrc6);
     let (refused, report, init, over, busy) = match run_over(p, target, strict, &meta_for("")) {
         Ok(x) => {
-            let busy = too_busy(target, &x, vrc6);
+            let busy = too_busy(p, target, &x, vrc6);
             (None, Some(x.report), Some(x.init_cycles), 0, busy)
         }
         Err((why, rep, over)) => {
             // Strict's refusal: the report (and INIT) are the Warn export's.
             let warn = if strict { run(p, target, false, &meta_for("")).ok() } else { None };
             let init = warn.as_ref().map(|x| x.init_cycles);
-            let busy = warn.as_ref().and_then(|x| too_busy(target, x, vrc6));
+            let busy = warn.as_ref().and_then(|x| too_busy(p, target, x, vrc6));
             (Some(why), rep.or_else(|| warn.map(|x| x.report)), init, over, busy)
         }
     };
