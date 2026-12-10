@@ -366,6 +366,9 @@ pub struct LibraryView {
     dragging: bool,
     /// A held sample audition (released on mouse up).
     sample_held: bool,
+    /// The search words and the selected part the rows were built for
+    /// (SR1: a busy app can get a key before the rows catch up).
+    built_for: (Vec<String>, usize),
 }
 
 /// An item's label.
@@ -438,7 +441,7 @@ fn item_help(s: &Signals, it: Item) -> String {
 impl LibraryView {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
         let section = Section::from_key(&s.settings.with_untracked(|st| st.browser_section.clone()));
-        let mut v = Self { s, section, side: Vec::new(), rows: Vec::new(), open: HashSet::new(), scroll: 0.0, side_scroll: 0.0, sel_folder: None, bar_drag: None, hover_side: None, hover: None, sel: None, press: None, dragging: false, sample_held: false };
+        let mut v = Self { s, section, side: Vec::new(), rows: Vec::new(), open: HashSet::new(), scroll: 0.0, side_scroll: 0.0, sel_folder: None, bar_drag: None, hover_side: None, hover: None, sel: None, press: None, dragging: false, sample_held: false, built_for: (Vec::new(), usize::MAX) };
         v.refresh();
         v.build(cx, |_| {})
             .class("preset-list")
@@ -459,6 +462,15 @@ impl LibraryView {
                 // Samples and the Current Project follow the project.
                 h.modify(|v: &mut LibraryView| {
                     if matches!(v.section, Section::Samples | Section::Project) {
+                        v.refresh();
+                    }
+                })
+                .needs_redraw();
+            })
+            .bind(s.lane_sel, |h| {
+                // A search ranks what loads on the selected part first (SR1).
+                h.modify(|v: &mut LibraryView| {
+                    if !v.built_for.0.is_empty() {
                         v.refresh();
                     }
                 })
@@ -540,6 +552,40 @@ impl LibraryView {
         item_matches(&self.s, it, words)
     }
 
+    /// Whether an item loads on the selected part as it is: a sound for its
+    /// voice (a part on no voice, Studio only, takes any), a sample on a
+    /// Samples part. Clips and bands go anywhere.
+    fn fits_selected(&self, it: Item) -> bool {
+        let lane = self.s.lane_sel.get_untracked();
+        let (chan, dpcm) = self.s.arrangement.with_untracked(|a| a.lanes.get(lane).map_or((None, false), |l| (l.channel, l.voice == chip::voice::VoiceKind::Dpcm)));
+        let kind_fits = |kinds: u8| chan.is_none_or(|c| kinds & chip::presets::lane_kind(c) != 0);
+        match it {
+            Item::Preset(i) => bank::get(i).is_none_or(|p| {
+                if p.authentic() {
+                    chan.is_none_or(|c| crate::tracks::channels_of(p.voice).contains(&c))
+                } else {
+                    kind_fits(p.kinds) && (chan.is_none() || !p.studio_only())
+                }
+            }),
+            Item::User(u) => self.s.user_presets.with_untracked(|v| v.get(u).is_none_or(|p| kind_fits(p.kinds))),
+            Item::Sample(_) => dpcm,
+            Item::Clip(_) | Item::Band(_) | Item::ImportAudio => true,
+        }
+    }
+
+    /// The rows for what the search field holds now. Typing and a key can
+    /// reach the app in one batch when it's busy: the field takes the
+    /// letters, but the rows follow only after the toolkit's bindings run,
+    /// after the key (SR1: Down picked the first result of "k", not "kit").
+    fn catch_up(&mut self) {
+        if (self.query_words(), self.s.lane_sel.get_untracked()) != self.built_for {
+            if self.query_words() != self.built_for.0 {
+                self.scroll = 0.0;
+            }
+            self.refresh();
+        }
+    }
+
     /// The rows: the section's folders (open ones expanded), or with a
     /// query, every match across the library under its folders.
     fn refresh(&mut self) {
@@ -555,7 +601,9 @@ impl LibraryView {
             let mut parts: Vec<(u8, Vec<Row>)> = Vec::new();
             for sec in [Section::Sounds, Section::Drums, Section::Hardware, Section::Clips, Section::Samples, Section::User] {
                 let f = self.folder_of(sec);
-                let rank = |it: &Item| self.matches(*it, &words).then(|| name_rank(&item_name(&self.s, *it), &words));
+                // Among equal name matches, what loads on the selected part
+                // as it is comes first (SR1: "kit" with Drums selected).
+                let rank = |it: &Item| self.matches(*it, &words).then(|| name_rank(&item_name(&self.s, *it), &words) * 2 + u8::from(!self.fits_selected(*it)));
                 let mut part = vec![Row::Folder { path: vec![sec.key()], depth: 0, open: true }];
                 if let Some(r) = push_ranked(&mut part, &f, &[sec.key()], 1, &rank) {
                     parts.push((r, part));
@@ -566,6 +614,7 @@ impl LibraryView {
         }
         self.rows = rows;
         self.hover = None;
+        self.built_for = (words.clone(), self.s.lane_sel.get_untracked());
         if crate::dev::enabled() {
             let items = self.rows.iter().filter(|r| matches!(r, Row::Item { .. })).count();
             eprintln!("dev: browser {} rows {} items {items} query {:?}", self.section.key(), self.rows.len(), words.join(" "));
@@ -827,6 +876,7 @@ impl View for LibraryView {
         event.map(|msg, _| match msg {
             ListMsg::FirstResult => {
                 cx.focus();
+                self.catch_up();
                 if let Some(i) = first_item(&self.rows) {
                     if let Row::Item { item, .. } = self.rows[i] {
                         self.select(cx, item, true);
@@ -837,7 +887,11 @@ impl View for LibraryView {
             }
         });
         event.map(|we, meta| match we {
-            WindowEvent::KeyDown(code, _) if self.s.rename.with_untracked(|r| r.is_none()) && !self.rows.is_empty() && !self.s.menu_open() => {
+            WindowEvent::KeyDown(code, _) if self.s.rename.with_untracked(|r| r.is_none()) && !self.s.menu_open() => {
+                self.catch_up();
+                if self.rows.is_empty() {
+                    return;
+                }
                 let cur = self.cur_row().or(self.hover);
                 let view_h = cx.bounds().h / cx.scale_factor();
                 match code {
@@ -861,8 +915,11 @@ impl View for LibraryView {
                     Code::Enter => {
                         if let Some(i) = self.cur_row().filter(|i| matches!(self.rows[*i], Row::Folder { .. })) {
                             self.toggle(i);
-                        } else if let Some(it) = self.sel {
+                        } else if let Some(it) = self.sel.filter(|_| self.cur_row().is_some()) {
                             self.load(cx, it);
+                        } else {
+                            // Never a silent Enter, nor one that loads a sound the list doesn't show.
+                            cx.emit(AppEvent::Status("Nothing in the list is selected: press Down to select a result, then Enter to load it.".into()));
                         }
                     }
                     _ => return,

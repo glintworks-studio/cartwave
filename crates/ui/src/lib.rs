@@ -139,6 +139,8 @@ mod clip_edge_snap_tests;
 mod late_move_tests;
 #[cfg(test)]
 mod search_words_tests;
+#[cfg(test)]
+mod search_keys_tests;
 pub mod theme;
 pub mod views;
 
