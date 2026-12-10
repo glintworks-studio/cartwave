@@ -77,7 +77,8 @@ impl Doc {
             params,
             instruments: a.instruments.clone(),
             samples: a.samples.clone(),
-            lanes: a.lanes.clone(),
+            // Chosen heights, not a short window's fit (MS11).
+            lanes: a.lanes.iter().map(Lane::unfitted).collect(),
             song: SongState::default(),
             auto: a.automation.envs.clone(),
         }
@@ -121,7 +122,8 @@ impl Doc {
             && self.params == params
             && self.instruments == a.instruments
             && self.samples == a.samples
-            && self.lanes == a.lanes
+            && self.lanes.len() == a.lanes.len()
+            && self.lanes.iter().zip(&a.lanes).all(|(d, l)| d.same_chosen(l))
             && self.song == song
             && same_auto(&self.auto, &a.automation.envs)
             && self.clips.len() == a.clips.len()

@@ -560,8 +560,11 @@ impl AppState {
         self.s.arrangement.update(|a| {
             for (l, h) in a.lanes.iter_mut().zip(&to) {
                 l.height = *h;
+                l.fit_from = None;
             }
         });
+        // H sets every row by hand: a short window's fit leaves them (MS11).
+        self.rows_kept = self.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.id).collect());
         if !going_back {
             self.rows_back = Some((to, now));
         }

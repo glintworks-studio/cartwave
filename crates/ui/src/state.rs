@@ -124,6 +124,10 @@ pub struct Lane {
     /// `ROW_H_MIN`..=`ROW_H_MAX` in `ROW_H_STEP`s, `ROW_H_DEFAULT` when new
     /// (polish 2 §4; format v6).
     pub height: f32,
+    /// The height the row had before a short window's fit shrank it to
+    /// `height` (MS11, [`Arrangement::fit_short`]): view state, never saved
+    /// (the file and the undo history keep this height). `None`: not fitted.
+    pub fit_from: Option<f32>,
     /// Pan, −`PAN_MAX` (left) … 0 (centre) … +`PAN_MAX` (right). Saved and
     /// editable (format v6); heard on studio tracks (Batch 4b, the pan law).
     pub pan: i8,
@@ -187,6 +191,7 @@ impl Lane {
             short,
             color,
             height: ROW_H_DEFAULT,
+            fit_from: None,
             pan: 0,
             vol_db: 0.0,
             unison: Unison::default(),
@@ -208,6 +213,7 @@ impl Lane {
             short: crate::tracks::kind_short(voice),
             color,
             height: ROW_H_DEFAULT,
+            fit_from: None,
             pan: 0,
             vol_db: 0.0,
             unison: Unison::default(),
@@ -275,6 +281,39 @@ impl Lane {
     /// The row's pitch: its height plus the hairline under it.
     pub fn pitch(&self) -> f32 {
         self.height + ROW_HAIRLINE
+    }
+
+    /// The height the person gave the row (or the file had): the shown
+    /// height unless a short window's fit shrank it (MS11).
+    pub fn chosen_h(&self) -> f32 {
+        self.fit_from.unwrap_or(self.height)
+    }
+
+    /// The shown height and `fit_from` a short window's `cap` gives this
+    /// row (MS11, [`Arrangement::fit_short`]).
+    fn short_fit(&self, cap: Option<f32>, kept: &[u32]) -> (f32, Option<f32>) {
+        let chosen = self.chosen_h();
+        match cap {
+            Some(c) if chosen > c && !kept.contains(&self.id) => (c, Some(chosen)),
+            _ => (chosen, None),
+        }
+    }
+
+    /// `self` (a lane as saved, not fitted) is `l` at its chosen height
+    /// (MS11): a short window's fit is no change to the document. A copy
+    /// only for a fitted lane.
+    pub fn same_chosen(&self, l: &Lane) -> bool {
+        if l.fit_from.is_none() {
+            self == l
+        } else {
+            *self == l.unfitted()
+        }
+    }
+
+    /// This lane as saved and kept in the undo history: at its chosen height,
+    /// not fitted (MS11).
+    pub fn unfitted(&self) -> Lane {
+        Lane { height: self.chosen_h(), fit_from: None, ..self.clone() }
     }
 }
 
@@ -901,6 +940,30 @@ impl Arrangement {
     /// Every row's pitch together.
     pub fn lanes_height(&self) -> f32 {
         self.lane_top(self.lanes.len())
+    }
+
+    /// A short window's fit (MS11): every row taller than `cap` shows at
+    /// `cap`, and every fitted row goes back to its chosen height when the
+    /// cap allows it (`None`: the window is tall enough). Rows in `kept`
+    /// (resized by hand since the project opened) keep the height they were
+    /// given. Changes only the shown heights: `Lane::fit_from` keeps each
+    /// chosen one. Returns whether a row changed.
+    pub fn fit_short(&mut self, cap: Option<f32>, kept: &[u32]) -> bool {
+        let mut changed = false;
+        for l in &mut self.lanes {
+            let (to, from) = l.short_fit(cap, kept);
+            if l.height != to || l.fit_from != from {
+                l.height = to;
+                l.fit_from = from;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Whether [`Arrangement::fit_short`] would change a row.
+    pub fn needs_fit_short(&self, cap: Option<f32>, kept: &[u32]) -> bool {
+        self.lanes.iter().any(|l| (l.height, l.fit_from) != l.short_fit(cap, kept))
     }
 
     /// The row at lane-space `y`, if any (a row owns its hairline).
@@ -2666,6 +2729,20 @@ pub const LANE_H_NORMAL: f32 = 73.0;
 /// Lanes keep their full height and scroll vertically.
 pub const PIANO_PANE_DEFAULT: f32 = 4.0 * LANE_H_NORMAL;
 pub const PIANO_PANE_MIN: f32 = LANE_H_NORMAL;
+/// The rows a short window keeps in view above the open bottom panel: the
+/// piano roll split's default (MS11; Melody, Harmony, Bass and Drums).
+pub const FIT_ROWS: usize = 4;
+
+/// The tallest a row may show in a short window (MS11, the song's step 4.1 on
+/// a laptop): with `lanes_h` the lanes' height above the open bottom panel,
+/// `Some` height (a whole step, `fit_row_h`) that lets `FIT_ROWS` rows fit
+/// it when rows of the default height don't; `None` when they do. It follows
+/// the window only, never whether the panel is open, so a click that opens
+/// the panel moves no row (a double-click's second click lands on the same
+/// row). Live's Optimize Arrangement Height (H), done for the window.
+pub fn short_window_cap(lanes_h: f32) -> Option<f32> {
+    (lanes_h < FIT_ROWS as f32 * LANE_H_NORMAL).then(|| fit_row_h(lanes_h, FIT_ROWS))
+}
 
 impl Arrangement {
     /// New clips' colours (Settings ▸ Editing ▸ New clip colour): with

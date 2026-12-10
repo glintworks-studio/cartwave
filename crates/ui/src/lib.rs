@@ -121,6 +121,10 @@ mod scrub_band_tests;
 #[cfg(test)]
 mod ms10_app_tests;
 #[cfg(test)]
+mod ms11_app_tests;
+#[cfg(test)]
+mod short_fit_tests;
+#[cfg(test)]
 mod lane_lit_tests;
 pub mod theme;
 pub mod views;
@@ -564,6 +568,9 @@ pub struct AppState {
     zoom_back: Vec<Viewport>,
     /// H (AR-24): the row heights it set, and those before, for H again.
     rows_back: Option<(Vec<f32>, Vec<f32>)>,
+    /// The tracks (ids) resized by hand since the project opened: a short
+    /// window's fit leaves them at the height they were given (MS11).
+    rows_kept: Vec<u32>,
     /// Where playback last stopped (Shift+Space continues there, R137).
     stop_point: f64,
     /// The rename field's text as typed.
@@ -1004,8 +1011,15 @@ impl Model for AppState {
             }
             AppEvent::SetLaneHeight(lane, h) => {
                 let h = state::clamp_row_h(*h);
-                if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| l.height != h)) {
-                    self.s.arrangement.update(|a| a.lanes[*lane].height = h);
+                if let Some(id) = self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).filter(|l| l.height != h || l.fit_from.is_some()).map(|l| l.id)) {
+                    // Resized by hand: a short window's fit leaves it (MS11).
+                    if !self.rows_kept.contains(&id) {
+                        self.rows_kept.push(id);
+                    }
+                    self.s.arrangement.update(|a| {
+                        a.lanes[*lane].height = h;
+                        a.lanes[*lane].fit_from = None;
+                    });
                     if dev::enabled() {
                         eprintln!("dev: row height {lane} {h}");
                     }
@@ -1846,6 +1860,14 @@ impl AppState {
         // The lane viewport follows the window and the inspector.
         let room = self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - chrome_bands(&self.s) - self.s.arrangement.with_untracked(views::main_track::total_h);
         self.s.inspector_h.set_if_changed(inspector_h(room));
+        // MS11: in a short window the rows shrink so four fit above the
+        // open panel; by the window alone, so opening the panel moves no row.
+        let cap = if self.window_logical.1 > 0.0 { state::short_window_cap(room - inspector_h(room)) } else { None };
+        if self.s.arrangement.with_untracked(|a| a.needs_fit_short(cap, &self.rows_kept)) {
+            self.s.arrangement.update(|a| {
+                a.fit_short(cap, &self.rows_kept);
+            });
+        }
         self.clamp_lane_scroll();
         self.write_state(cx);
         self.tests.maybe_stall();
@@ -3438,6 +3460,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         clip_board: None,
         zoom_back: Vec::new(),
         rows_back: None,
+        rows_kept: Vec::new(),
         stop_point: 0.0,
         rename_text: String::new(),
         preset_rename_at: (0.0, 0.0),
@@ -4313,6 +4336,7 @@ impl AppState {
         self.s.arrangement.set(a);
         self.detail_on_insert = false;
         self.lane_clicked = false;
+        self.rows_kept.clear();
         // Its first track at the top (FI-09).
         self.s.lane_scroll.set(0.0);
         self.s.lane_heads.set(Default::default());
