@@ -323,7 +323,17 @@ fn classic(p: &chip::presets::Preset) -> Preset {
         date: "2026-11-25".into(),
         tool: "crates/chip/src/presets.rs (written by hand, Batch 1)".into(),
         classic: true,
-        formerly: Vec::new(),
+        formerly: classic_formerly(p.name).iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+/// A classic preset's old names: the bank presets merged into it (PB2).
+fn classic_formerly(name: &str) -> &'static [&'static str] {
+    match name {
+        // The authentic drum map played the same samples at the same rate
+        // (owner, d-2026-12-10-16).
+        "Sample Kit" => &["DPCM Drum Map", "Sample Drum Map"],
+        _ => &[],
     }
 }
 

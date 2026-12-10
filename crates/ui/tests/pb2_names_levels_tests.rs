@@ -4,8 +4,9 @@
 //! - Saw Brass and Scoop Lead sat under their category's loudness target
 //!   after PB1 (their phrase notes no longer run sharp). Each is back within
 //!   half a LU of it.
-//! - "DPCM Low Tom" and "DPCM Drum Map" are now "Sample Low Tom" and "Sample
-//!   Drum Map"; "Classic 2A03 Band" and "2A03 + VRC6 Band" are now "NES Band"
+//! - "DPCM Low Tom" is now "Sample Low Tom"; DPCM Kick and DPCM Snare merged
+//!   into the classic Sample Kick and Sample Snare, and DPCM Drum Map (briefly
+//!   "Sample Drum Map") into the classic Sample Kit; "Classic 2A03 Band" and "2A03 + VRC6 Band" are now "NES Band"
 //!   and "NES + Extra Chip Band". Each still answers to its old name (a
 //!   project or a collection saved before names it so).
 
@@ -19,12 +20,28 @@ use ui::theme::tokens::Rgba;
 /// The renamed presets: (old name, new name). DPCM Kick and DPCM Snare merged
 /// with the classic Sample Kick and Sample Snare (the same sample and rate;
 /// owner, d-2026-12-10-14): one preset each, the authentic one.
-const RENAMED: [(&str, &str); 4] = [
+const RENAMED: [(&str, &str); 5] = [
     ("DPCM Kick", "Sample Kick"),
     ("DPCM Snare", "Sample Snare"),
     ("DPCM Low Tom", "Sample Low Tom"),
-    ("DPCM Drum Map", "Sample Drum Map"),
+    ("DPCM Drum Map", "Sample Kit"),
+    ("Sample Drum Map", "Sample Kit"),
 ];
+
+#[test]
+fn the_drum_map_merged_into_the_classic_sample_kit() {
+    // Owner, d-2026-12-10-16: one preset, the classic one, named Sample Kit.
+    let all: Vec<_> = bank::all().iter().filter(|p| p.name == "Sample Kit").collect();
+    assert_eq!(all.len(), 1, "one Sample Kit");
+    assert!(all[0].classic, "the classic one");
+    assert!(chip::presets::find("Sample Kit").is_some(), "the bands and new projects still load it");
+    let i = bank::index_of("Sample Kit").unwrap();
+    for old in ["DPCM Drum Map", "Sample Drum Map"] {
+        assert!(bank::all().iter().all(|p| p.name != old), "{old} is still a preset's name");
+        assert_eq!(bank::index_of(old), Some(i), "{old}");
+        assert_eq!(ui::collections::item(&format!("preset:{old}"), &[]), Some(Item::Preset(i)), "{old}");
+    }
+}
 
 #[test]
 fn the_merged_sample_presets_are_one_preset_each() {
@@ -58,7 +75,7 @@ fn no_two_presets_share_a_name_or_an_old_name() {
 fn an_old_sample_preset_name_still_finds_its_preset() {
     for (old, new) in RENAMED {
         let i = bank::index_of(new).unwrap_or_else(|| panic!("{new}: missing"));
-        assert_eq!(bank::all()[i].formerly, vec![old.to_string()], "{new}");
+        assert!(bank::all()[i].formerly.iter().any(|o| o == old), "{new}: formerly {old}");
         assert_eq!(bank::index_of(old), Some(i), "{old}");
         assert_eq!(bank::index_of(&format!("{}*", old.to_lowercase())), Some(i), "{old}*");
         assert_eq!(ui::collections::item(&format!("preset:{old}"), &[]), Some(Item::Preset(i)), "{old}");

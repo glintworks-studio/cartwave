@@ -5914,53 +5914,6 @@
    ]
   },
   {
-   "name": "Sample Drum Map",
-   "path": [
-    "Hardware",
-    "NES (2A03)",
-    "DPCM"
-   ],
-   "voice": "dpcm",
-   "profile": "2A03",
-   "tags": [
-    "drums",
-    "dpcm",
-    "authentic",
-    "kit"
-   ],
-   "blurb": "The note picks the sample: C kick, C# snare, D tom, D# crash",
-   "phrase": "dpcm_map",
-   "octave": 0,
-   "instrument": {
-    "name": "Sample Drum Map",
-    "volume": "",
-    "arpeggio": "",
-    "pitch": "",
-    "duty": "",
-    "vibrato": [
-     0,
-     0,
-     0
-    ]
-   },
-   "params": {
-    "sample": -1,
-    "rate": 15,
-    "loop": 0
-   },
-   "unison": [
-    1,
-    0,
-    0
-   ],
-   "author": "Jeffrey Scott Frederick",
-   "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py",
-   "formerly": [
-    "DPCM Drum Map"
-   ]
-  },
-  {
    "name": "Reed Lead",
    "path": [
     "Hardware",

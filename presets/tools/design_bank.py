@@ -519,15 +519,14 @@ P("Noise Wind", N + ["Noise"], "noise", "Gusting wind (hold the note)",
   ["fx", "noise", "authentic", "wind"], "fx", vol=seq(ramp(3, 8, 10) + ramp(8, 3, 10), 0, None), arpeggio=seq([3, 3, 4, 4, 3, 2, 2, 3], 0), duty=seq([0]), params=NZ, profile=HW)
 P("Hardware Decay Hat", N + ["Noise"], "noise", "No macro: the chip's own decay envelope on the noise",
   ["drums", "noise", "authentic", "envelope"], "hit", params={"envelope": 1, "volume": 1, "noise_period": -1, "noise_mode": 0}, profile=HW, octave=2)
-# 2A03 DPCM (4)
+# 2A03 DPCM (3)
 P("Sample Kick", N + ["DPCM"], "dpcm", "The built-in kick sample",
   ["drums", "dpcm", "authentic", "kick"], "hit", params={"sample": 0, "rate": 15, "loop": 0}, profile=HW, formerly=["DPCM Kick"])
 P("Sample Snare", N + ["DPCM"], "dpcm", "The built-in snare sample",
   ["drums", "dpcm", "authentic", "snare"], "hit", params={"sample": 1, "rate": 15, "loop": 0}, profile=HW, formerly=["DPCM Snare"])
 P("Sample Low Tom", N + ["DPCM"], "dpcm", "The tom sample played at a lower rate",
   ["drums", "dpcm", "authentic", "tom"], "hit", params={"sample": 2, "rate": 12, "loop": 0}, profile=HW, formerly=["DPCM Low Tom"])
-P("Sample Drum Map", N + ["DPCM"], "dpcm", "The note picks the sample: C kick, C# snare, D tom, D# crash",
-  ["drums", "dpcm", "authentic", "kit"], "dpcm_map", params={"sample": -1, "rate": 15, "loop": 0}, profile=HW, formerly=["DPCM Drum Map"])
+# (Sample Drum Map, formerly DPCM Drum Map, merged into the classic Sample Kit: owner d-2026-12-10-16, PB2)
 # VRC6 pulse (7)
 P("Reed Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "A 3/16 reed lead with vibrato",
   ["lead", "vrc6", "authentic", "reed"], "lead", vol=env(1, 14, 5, 11, 8, start=8), duty=seq([3]), vib=(16, 6, 16), params=VP, profile=VR, formerly=["VRC6 Reed Lead"])

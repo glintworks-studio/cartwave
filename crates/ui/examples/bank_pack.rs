@@ -134,6 +134,7 @@ fn change_line(name: &str) -> &'static str {
             "; **changed 2026-12-10** (PB2): level only, back to its category's target (channel Volume 13 to 14)"
         ),
         "Round Triangle Bass" | "Triangle Slide Bass" | "Hop" => PB1,
+        "Sample Kit" => "; **changed 2026-12-10** (PB2): the authentic Sample Drum Map (formerly DPCM Drum Map: the same samples at the same rate) merged into it, owner d-2026-12-10-16; those names find this preset",
         "Rubber Bass" => "; **changed 2026-12-09** (PB1): the pitch dips after the attack and springs back to the note, then holds (it used to keep falling while a note was held); level, volume and duty unchanged",
         _ => "",
     }

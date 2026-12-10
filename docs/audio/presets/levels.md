@@ -2,7 +2,7 @@
 
 Written by `cargo run --release -p ui --example bank_pack -- --write`. Each preset plays its role's phrase at 150 BPM (48 kHz); authentic presets on a locked track (the console's mixer and filter), the others on a studio track. Loudness is EBU R128 integrated (LUFS), true peak in dBTP, sample peak in dBFS.
 
-**200 presets (141 new, 59 classic); clipping: none; new presets within ±1.5 LU of their target (their category's, or a delicate preset's own): 132 of 141 (largest deviation 6.0 LU); authentic presets identical on a studio voice: 0 of 42.**
+**199 presets (140 new, 59 classic); clipping: none; new presets within ±1.5 LU of their target (their category's, or a delicate preset's own): 131 of 140 (largest deviation 6.0 LU); authentic presets identical on a studio voice: 0 of 41.**
 
 Level matching: a category's target is fixed from the first pass at the 35th percentile of its new presets (a level the quieter voices can reach); `presets/levels.json` holds the gains `design_bank.py --levels` folded in. The classic presets (Batch 1) are listed but not changed (RUNLOG PB-D6), except Music Box, Pizzicato and Menu Blip, raised in Batch 5 A2 as far as their voice allows (RUNLOG B5-D4).
 
@@ -183,7 +183,6 @@ Delicate presets have their own target, where they measure: each one is at its v
 | Sample Kick | Hardware / NES (2A03) / DPCM | new | -30.7 | +1.3 | -11.2 | -11.3 | no | residual -8.3 dB, +2.27 LU |
 | Sample Snare | Hardware / NES (2A03) / DPCM | new | -37.2 | +0.0 | -11.2 | -11.3 | no | residual -1.5 dB, +2.12 LU |
 | Sample Low Tom | Hardware / NES (2A03) / DPCM | new | -30.9 | +1.1 | -11.2 | -11.3 | no | residual -9.6 dB, +2.32 LU |
-| Sample Drum Map | Hardware / NES (2A03) / DPCM | new | -32.0 | +0.0 | -11.2 | -11.3 | no | residual -3.1 dB, +2.91 LU |
 | Reed Lead | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -26.4 | -0.1 | -16.1 | -16.9 | no | residual 3.0 dB, +0.40 LU |
 | Hollow Square Lead | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -26.5 | -0.2 | -17.5 | -17.7 | no | residual 0.9 dB, +0.31 LU |
 | Glass Lead | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -30.0 | -0.0 | -15.5 | -15.6 | no | residual 2.6 dB, +0.21 LU |
