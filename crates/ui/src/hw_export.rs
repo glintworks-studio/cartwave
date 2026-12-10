@@ -159,15 +159,21 @@ pub fn refusal(target: Target, r: &Refused) -> String {
     }
 }
 
-/// The too-busy mark (RB1's measure, `checker::rom_over_budget`): the
-/// cartridge's from the ROM export's own cycles; the NES music file's
-/// (NSF, NSFe) is the banner's, `rom_cpu::measure`, so its card counts what
-/// the banner and the fix list count (EX3). `None` for audio.
+/// The too-busy mark (RB1's measure, `checker::rom_over_budget`) from the
+/// export's own cycles: the cartridge's on the ROM card, the file's own on
+/// the NES music file card (NSF, NSFe: a file within its budget counts
+/// nothing, even when the cartridge is over; EX3). `None` for audio.
 /// `vrc6`: the song's image uses the VRC6 (its budget is the VRC6's).
-fn too_busy(p: &Project, target: Target, x: &nsf::Exported, vrc6: bool) -> Option<checker::Finding> {
+fn too_busy(target: Target, x: &nsf::Exported, vrc6: bool) -> Option<checker::Finding> {
+    too_busy_of(target, &x.cpu.cycles_per_frame, vrc6)
+}
+
+/// `too_busy` on a frame-by-frame cycle count.
+fn too_busy_of(target: Target, cycles_per_frame: &[u32], vrc6: bool) -> Option<checker::Finding> {
+    let f = checker::rom_over_budget(cycles_per_frame, vrc6)?;
     match target {
-        Target::Rom => checker::rom_over_budget(&x.cpu.cycles_per_frame, vrc6),
-        Target::Nsf | Target::Nsfe => crate::rom_cpu::measure(p),
+        Target::Rom => Some(f),
+        Target::Nsf | Target::Nsfe => Some(checker::Finding { message: f.message.replacen("The cartridge's engine", "The file's engine", 1), ..f }),
         Target::Wav => None,
     }
 }
@@ -181,14 +187,14 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     let vrc6 = built.as_ref().is_some_and(|b| b.image.vrc6);
     let (refused, report, init, over, busy) = match run_over(p, target, strict, &meta_for("")) {
         Ok(x) => {
-            let busy = too_busy(p, target, &x, vrc6);
+            let busy = too_busy(target, &x, vrc6);
             (None, Some(x.report), Some(x.init_cycles), 0, busy)
         }
         Err((why, rep, over)) => {
             // Strict's refusal: the report (and INIT) are the Warn export's.
             let warn = if strict { run(p, target, false, &meta_for("")).ok() } else { None };
             let init = warn.as_ref().map(|x| x.init_cycles);
-            let busy = warn.as_ref().and_then(|x| too_busy(p, target, x, vrc6));
+            let busy = warn.as_ref().and_then(|x| too_busy(target, x, vrc6));
             (Some(why), rep.or_else(|| warn.map(|x| x.report)), init, over, busy)
         }
     };
@@ -246,6 +252,22 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_music_file_counts_its_own_peak() {
+        // EX3: over the 2A03's 3,000 on one frame: every NES card counts it,
+        // in its own words; within it, none does.
+        let over = [1_000, 3_124, 900];
+        for t in [Target::Nsf, Target::Nsfe] {
+            let f = too_busy_of(t, &over, false).expect("over budget");
+            assert!(f.message.starts_with("The file's engine needs 3124 cycles"), "{t:?}: {}", f.message);
+        }
+        assert!(too_busy_of(Target::Rom, &over, false).unwrap().message.starts_with("The cartridge's engine"));
+        assert!(too_busy_of(Target::Wav, &over, false).is_none());
+        for t in Target::ALL {
+            assert!(too_busy_of(t, &[1_000, 2_927, 900], false).is_none(), "{t:?}: 2,927 fits");
+        }
+    }
 
     fn load(rel: &str) -> Project {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
