@@ -107,6 +107,8 @@ mod plain_words_tests;
 #[cfg(test)]
 mod song_frictions_tests;
 #[cfg(test)]
+mod headless_engine_tests;
+#[cfg(test)]
 mod clip_title_tests;
 #[cfg(test)]
 mod lane_click_detail_tests;
@@ -3188,6 +3190,13 @@ pub fn add_styles(cx: &mut Context) {
 
 /// Builds the whole UI into the current context. Works for any window host.
 pub fn build_ui(cx: &mut Context) {
+    build_ui_with(cx, true);
+}
+
+/// [`build_ui`], with or without the audio engine. The headless UI tests
+/// build the app without it (`headless::app`, EN2): no test opens the
+/// machine's audio output, whatever the environment says.
+pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
     register_fonts(cx);
     add_styles(cx);
     cx.emit(EnvironmentEvent::SetTooltipDelay(TOOLTIP_DELAY));
@@ -3471,7 +3480,9 @@ pub fn build_ui(cx: &mut Context) {
     }
     state.s.filter_label.set(state.filter.label());
     state.s.filter_state.set((state.filter, !state.filter_manual));
-    state.start_engine();
+    if with_engine {
+        state.start_engine();
+    }
     state.apply_test_project();
     state.mark_saved();
     // The start state is the first undo state (nothing to undo yet).

@@ -141,7 +141,6 @@ fn in_child(test: &str, dir: &Path, env: &[(&str, &str)]) -> String {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["--exact", test, "--nocapture"])
         .env("CARTWAVE_DATA_DIR", dir)
-        .env("CARTWAVE_AUDIO", "0")
         .env_remove("CARTWAVE_NO_AUTO_KEYS")
         .env(CHILD, "1");
     for (k, v) in env {

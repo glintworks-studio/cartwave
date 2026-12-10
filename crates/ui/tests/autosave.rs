@@ -87,7 +87,6 @@ fn autosave_sees_changes_outside_the_undo_document() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::env::set_var("CARTWAVE_DATA_DIR", &dir);
-    std::env::set_var("CARTWAVE_AUDIO", "0");
     // Test hooks are read in dev mode only (a release build needs the flag).
     std::env::set_var("CARTWAVE_DEV", "1");
     std::env::set_var("CARTWAVE_AUTOSAVE_MS", INTERVAL_MS.to_string());

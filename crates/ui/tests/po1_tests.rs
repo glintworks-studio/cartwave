@@ -44,7 +44,6 @@ impl App {
             let _ = std::fs::remove_dir_all(dir());
             std::fs::create_dir_all(dir()).unwrap();
             std::env::set_var("CARTWAVE_DATA_DIR", dir().join("data"));
-            std::env::set_var("CARTWAVE_AUDIO", "0");
             // Dev mode: a question the app still asked would be answered
             // "Switch" (the answer PO1 removes) instead of opening a dialog.
             std::env::set_var("CARTWAVE_DEV", "1");

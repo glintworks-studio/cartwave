@@ -20,7 +20,6 @@ fn a_release_before_the_tick_leaves_no_note_to_start() {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", MODEL, "--nocapture"])
         .env("CARTWAVE_DATA_DIR", &dir)
-        .env("CARTWAVE_AUDIO", "0")
         .env(CHILD, "1")
         .output()
         .unwrap();

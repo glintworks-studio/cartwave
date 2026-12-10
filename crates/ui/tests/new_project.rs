@@ -45,7 +45,6 @@ impl App {
         static ENV: Once = Once::new();
         ENV.call_once(|| {
             std::env::set_var("CARTWAVE_DATA_DIR", data_dir());
-            std::env::set_var("CARTWAVE_AUDIO", "0");
         });
         let dir = data_dir();
         let _ = std::fs::remove_dir_all(&dir);

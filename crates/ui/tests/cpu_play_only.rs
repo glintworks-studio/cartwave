@@ -48,7 +48,6 @@ impl App {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("CARTWAVE_DATA_DIR", dir.join("data"));
-        std::env::set_var("CARTWAVE_AUDIO", "0");
         let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         App {

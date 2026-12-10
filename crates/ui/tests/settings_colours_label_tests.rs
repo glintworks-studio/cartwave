@@ -21,7 +21,6 @@ fn the_label_is_in_the_editing_tab_and_wraps_over_its_lines() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::env::set_var("CARTWAVE_DATA_DIR", &dir);
-    std::env::set_var("CARTWAVE_AUDIO", "0");
     let cx = ui::headless::app();
     let mut cx = BackendContext::new(cx);
     cx.add_main_window(Entity::root(), &WindowDescription::new().with_inner_size(1440, 900), 1.0);

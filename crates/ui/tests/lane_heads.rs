@@ -45,7 +45,6 @@ impl App {
             let dir = std::env::temp_dir().join(format!("cartwave-heads-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::env::set_var("CARTWAVE_DATA_DIR", &dir);
-            std::env::set_var("CARTWAVE_AUDIO", "0");
         });
         let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;

@@ -76,7 +76,6 @@ fn in_child(test: &str) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env("CARTWAVE_DATA_DIR", &dir)
-        .env("CARTWAVE_AUDIO", "0")
         .env_remove("CARTWAVE_NO_AUTO_KEYS")
         .env(CHILD, "1")
         .output()

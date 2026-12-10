@@ -83,7 +83,6 @@ impl App {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("CARTWAVE_DATA_DIR", dir.join("data"));
-        std::env::set_var("CARTWAVE_AUDIO", "0");
         // The export dialog's test hook works in dev mode only (a release build).
         std::env::set_var("CARTWAVE_DEV", "1");
         // The app's own setup with vizia's built-in styles (T80).

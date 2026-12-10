@@ -23,10 +23,15 @@ pub fn context() -> Context {
     cx
 }
 
-/// The whole app built on [`context`].
+/// The whole app built on [`context`], without the audio engine: a test
+/// never opens the machine's audio output (opening it is slow, plays on the
+/// owner's device and raced the engine's drop on macOS, EN1). The app then
+/// runs as with `CARTWAVE_AUDIO=0`, whatever the environment says. No
+/// headless test needs the engine (EN2); one that does builds on [`context`]
+/// with `build_ui`.
 pub fn app() -> Context {
     let mut cx = context();
-    crate::build_ui(&mut cx);
+    crate::build_ui_with(&mut cx, false);
     cx
 }
 

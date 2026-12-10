@@ -26,7 +26,6 @@ impl App {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.json"), "{ \"new_project\": \"nes\" }").unwrap();
         std::env::set_var("CARTWAVE_DATA_DIR", &dir);
-        std::env::set_var("CARTWAVE_AUDIO", "0");
         let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         App { cx, ev: EventManager::new(), s }

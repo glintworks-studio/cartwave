@@ -29,7 +29,6 @@ impl App {
     fn new(scale: f32) -> App {
         let dir = std::env::temp_dir().join(format!("cartwave-main-lane-{}", std::process::id()));
         std::env::set_var("CARTWAVE_DATA_DIR", &dir);
-        std::env::set_var("CARTWAVE_AUDIO", "0");
         let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         let mut cx = BackendContext::new(cx);

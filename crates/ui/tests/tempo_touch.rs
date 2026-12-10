@@ -18,7 +18,6 @@ impl App {
     fn new(points: &[(u32, f32)]) -> App {
         let dir = std::env::temp_dir().join(format!("cartwave-tempo-{}", std::process::id()));
         std::env::set_var("CARTWAVE_DATA_DIR", &dir);
-        std::env::set_var("CARTWAVE_AUDIO", "0");
         let cx = ui::headless::app();
         let s = cx.data::<AppState>().s;
         let mut app = App { cx, ev: EventManager::new(), s };
