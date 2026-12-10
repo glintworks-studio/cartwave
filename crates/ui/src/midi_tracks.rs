@@ -150,6 +150,36 @@ pub fn plan(song: &MidiSong) -> Vec<PlannedPart> {
     out
 }
 
+/// What an import of `song` leaves out, in plain words for the status line,
+/// "; "-separated (empty when nothing): the tempo changes after the first (a
+/// song has one tempo) and the notes that end past bar `MAX_SONG_BARS`, the
+/// end of a song (`part` drops them). `new_song`: File ▸ New from MIDI File…,
+/// where the song takes the file's first tempo; else an import or a drop into
+/// a song, which keeps its own tempo. The old arranger said both (RT2).
+pub fn left_out(song: &MidiSong, new_song: bool) -> String {
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let mut out = Vec::new();
+    let changes = song.tempo_events.saturating_sub(1);
+    if changes > 0 {
+        let keeps = if new_song { "the first tempo" } else { "its own tempo" };
+        out.push(format!("{changes} tempo change{} ignored (the song keeps {keeps})", s(changes)));
+    }
+    let dropped = song.parts().iter().flat_map(|p| p.2.iter()).filter(|n| n.1 > MAX_SONG_TICKS).count();
+    if dropped > 0 {
+        out.push(format!("{dropped} note{} past bar {}, the end of a song, dropped", s(dropped), crate::state::MAX_SONG_BARS));
+    }
+    out.join("; ")
+}
+
+/// `report` with `left_out`'s words after it.
+pub fn with_left_out(report: String, left_out: &str) -> String {
+    match (report.is_empty(), left_out.is_empty()) {
+        (_, true) => report,
+        (true, false) => left_out.to_string(),
+        (false, false) => format!("{report}; {left_out}"),
+    }
+}
+
 /// One part from its notes (sorted; the clip's first bar and length).
 pub fn part(name: String, kind: VoiceKind, mut notes: Vec<Span>) -> PlannedPart {
     notes.retain(|n| n.1 <= MAX_SONG_TICKS);

@@ -56,12 +56,13 @@ fn midi_format_0_splits_channels_into_parts() {
 }
 
 #[test]
-fn midi_format_1_tempo_changes_keep_the_first() {
+fn midi_format_1_tempo_changes_keep_the_first_and_say_so() {
     let t0 = trk(&[(0, tempo(100.0)), (480, tempo(160.0)), (480, tempo(80.0))]);
     let song = midi::parse(&smf(1, 480, &[t0, trk(&melody(0, &[(0, 480, 60)]))])).unwrap();
     assert_eq!(song.tempo_events, 3);
-    let (p, _) = project_from_midi(&song, Target::Nes2A03).unwrap();
+    let (p, report) = project_from_midi(&song, Target::Nes2A03).unwrap();
     assert_eq!(p.bpm.round(), 100.0);
+    assert!(report.contains("2 tempo changes ignored"), "{report}");
 }
 
 #[test]
@@ -194,6 +195,7 @@ fn the_showcase_tune_imports_every_note() {
     assert_eq!(voice(&p, "Arpeggio"), (Some(Role::Melody), Some(0)), "{report}");
     assert_eq!(voice(&p, "Lead"), (Some(Role::Harmony), Some(1)), "{report}");
     assert!(p.arrangement.lanes.iter().all(|l| l.channel.is_some()), "every part has a voice under the VRC6: {report}");
+    assert!(!report.contains("ignored") && !report.contains("dropped"), "nothing left out: {report}");
 }
 
 #[test]

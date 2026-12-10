@@ -425,8 +425,9 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
 /// command-line examples): `song` as a new song under `console`, each part
 /// with the voice the rule gives it (a part with no voice stays Studio only,
 /// as the voice table's Enter leaves it) and the automatic track colours.
-/// Returns the project and the status line's report; `None` for a file
-/// with no notes (the app says so and makes no song).
+/// Returns the project and the status line's report, with what the import
+/// left out (`midi_tracks::left_out`); `None` for a file with no notes (the
+/// app says so and makes no song).
 pub fn project_from_midi(song: &crate::midi::MidiSong, console: Console) -> Option<(crate::file::Project, String)> {
     let parts = crate::midi_tracks::plan(song);
     if parts.is_empty() {
@@ -440,5 +441,6 @@ pub fn project_from_midi(song: &crate::midi::MidiSong, console: Console) -> Opti
         all.push(c);
         c
     };
-    Some(new_project(&parts, &assign, song.bpm, &mut pick))
+    let (p, report) = new_project(&parts, &assign, song.bpm, &mut pick);
+    Some((p, crate::midi_tracks::with_left_out(report, &crate::midi_tracks::left_out(song, true))))
 }

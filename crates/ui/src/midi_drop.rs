@@ -41,6 +41,8 @@ pub struct Pending {
     /// File ▸ New from MIDI File…: the file becomes a new song at its tempo
     /// (`Some(bpm)`); `None`: its parts join the song.
     pub new_song: Option<Option<f32>>,
+    /// What the import leaves out, for the status line (`midi_tracks::left_out`).
+    pub left_out: String,
 }
 
 /// One part in the drag preview.
@@ -104,10 +106,12 @@ pub fn target_at(a: &crate::state::Arrangement, pos: Option<(f32, f32)>) -> (Tar
 }
 
 impl AppState {
-    fn midi_plan_for(&mut self, path: &Path) -> Result<Vec<PlannedPart>, String> {
-        if let Some((p, plan)) = &self.midi_plan {
+    /// `path`'s parts and what an import into the song leaves out
+    /// (`midi_tracks::left_out`).
+    fn midi_plan_for(&mut self, path: &Path) -> Result<(Vec<PlannedPart>, String), String> {
+        if let Some((p, plan, left)) = &self.midi_plan {
             if p == path {
-                return Ok(plan.clone());
+                return Ok((plan.clone(), left.clone()));
             }
         }
         let bytes = std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", crate::shown::file_name(path)))?;
@@ -116,8 +120,9 @@ impl AppState {
         if plan.is_empty() {
             return Err(format!("{} has no notes.", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
         }
-        self.midi_plan = Some((path.to_path_buf(), plan.clone()));
-        Ok(plan)
+        let left = midi_tracks::left_out(&song, false);
+        self.midi_plan = Some((path.to_path_buf(), plan.clone(), left.clone()));
+        Ok((plan, left))
     }
 
     /// A file entered the window (an OS drag).
@@ -125,7 +130,7 @@ impl AppState {
         if !is_midi(path) {
             return;
         }
-        let Ok(plan) = self.midi_plan_for(path) else { return };
+        let Ok((plan, _)) = self.midi_plan_for(path) else { return };
         let chip = self.s.target.get_untracked();
         let assign = self.s.arrangement.with_untracked(|a| Assignment::for_song(&plan, chip, a));
         let ghosts = plan
@@ -205,7 +210,7 @@ impl AppState {
         if self.voice_table_waits(path) {
             return;
         }
-        let plan = match self.midi_plan_for(path) {
+        let (plan, left_out) = match self.midi_plan_for(path) {
             Ok(p) => p,
             Err(e) => return self.set_status(e),
         };
@@ -218,10 +223,10 @@ impl AppState {
                 eprintln!("dev: midi import {name}: the voice table asks ({} parts, {} voices)", assign.rows.len(), assign.voice_count());
             }
             self.s.voice_table.set(Some(VoiceTable { name: name.clone(), assign }));
-            self.midi_pending = Some(Pending { name, plan, target, at, new_song: None });
+            self.midi_pending = Some(Pending { name, plan, target, at, new_song: None, left_out });
             return;
         }
-        self.finish_midi_import(&name, &plan, target, at, &assign);
+        self.finish_midi_import(&name, &plan, target, at, &assign, &left_out);
     }
 
     /// File ▸ New from MIDI File…, a `.mid` opened from the command line, and
@@ -243,21 +248,23 @@ impl AppState {
         if plan.is_empty() {
             return self.set_status(format!("{name} has no notes."));
         }
+        let left_out = midi_tracks::left_out(&song, true);
         let assign = Assignment::new(&plan, self.s.target.get_untracked(), &[]);
         if assign.asks() {
             if crate::dev::enabled() {
                 eprintln!("dev: new from midi {name}: the voice table asks ({} parts, {} voices)", assign.rows.len(), assign.voice_count());
             }
             self.s.voice_table.set(Some(VoiceTable { name: name.clone(), assign }));
-            self.midi_pending = Some(Pending { name, plan, target: Target::End, at: 0, new_song: Some(song.bpm) });
+            self.midi_pending = Some(Pending { name, plan, target: Target::End, at: 0, new_song: Some(song.bpm), left_out });
             return;
         }
-        self.finish_new_from_midi(&name, &plan, song.bpm, &assign);
+        self.finish_new_from_midi(&name, &plan, song.bpm, &assign, &left_out);
     }
 
-    fn finish_new_from_midi(&mut self, name: &str, plan: &[PlannedPart], bpm: Option<f32>, assign: &Assignment) {
+    fn finish_new_from_midi(&mut self, name: &str, plan: &[PlannedPart], bpm: Option<f32>, assign: &Assignment, left_out: &str) {
         let mut pick = self.colour_picker(Vec::new());
         let (p, report) = crate::voices::new_project(plan, assign, bpm, &mut pick);
+        let report = midi_tracks::with_left_out(report, left_out);
         let tracks = p.arrangement.lanes.len();
         self.load_project(p);
         self.s.file_path.set(String::new());
@@ -275,8 +282,8 @@ impl AppState {
         self.s.voice_table.set(None);
         let Some(p) = self.midi_pending.take() else { return };
         match p.new_song {
-            Some(bpm) => self.finish_new_from_midi(&p.name, &p.plan, bpm, &t.assign),
-            None => self.finish_midi_import(&p.name, &p.plan, p.target, p.at, &t.assign),
+            Some(bpm) => self.finish_new_from_midi(&p.name, &p.plan, bpm, &t.assign, &p.left_out),
+            None => self.finish_midi_import(&p.name, &p.plan, p.target, p.at, &t.assign, &p.left_out),
         }
     }
 
@@ -348,7 +355,7 @@ impl AppState {
         }
     }
 
-    fn finish_midi_import(&mut self, name: &str, plan: &[PlannedPart], target: Target, at: u32, assign: &Assignment) {
+    fn finish_midi_import(&mut self, name: &str, plan: &[PlannedPart], target: Target, at: u32, assign: &Assignment, left_out: &str) {
         let mut pick = self.colour_picker(self.s.arrangement.with_untracked(|a| a.lanes.iter().map(|l| l.color).collect()));
         let mut out = (String::new(), Vec::new());
         self.s.arrangement.update(|a| out = crate::voices::import(a, plan, assign, at, target, &mut pick));
@@ -363,7 +370,8 @@ impl AppState {
         if crate::dev::enabled() {
             eprintln!("dev: midi import {name}: {:?} at bar {}: {}", target, at / TICKS_PER_BAR + 1, out.0);
         }
-        self.set_status_for(format!("Imported {name} as {} tracks: {}", out.1.len(), out.0), crate::REPORT_SECS);
+        let report = midi_tracks::with_left_out(out.0, left_out);
+        self.set_status_for(format!("Imported {name} as {} tracks: {report}", out.1.len()), crate::REPORT_SECS);
     }
 }
 

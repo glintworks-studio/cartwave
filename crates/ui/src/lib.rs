@@ -419,7 +419,7 @@ pub struct AppState {
     rack_shape: Vec<tracks::RackSlot>,
     rack_ctls: Vec<(u32, std::sync::Arc<engine::TrackCtl>)>,
     /// The parsed parts of the `.mid` being dragged or imported.
-    midi_plan: Option<(std::path::PathBuf, Vec<midi_tracks::PlannedPart>)>,
+    midi_plan: Option<(std::path::PathBuf, Vec<midi_tracks::PlannedPart>, String)>,
     /// The last drop target logged (dev).
     last_drag_log: Option<(midi_tracks::Target, u32)>,
     /// A MIDI import waiting on the voice table (screen 6).

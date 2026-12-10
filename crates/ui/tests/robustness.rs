@@ -397,7 +397,7 @@ fn project_loader_never_panics_or_hangs() {
 }
 
 #[test]
-fn midi_notes_past_the_song_limit_are_dropped() {
+fn midi_notes_past_the_song_limit_are_dropped_and_reported() {
     // 40 maximal deltas (0x0FFFFFFF each) at 96 PPQ: ~10^11 song ticks.
     let mut ev: Vec<(u32, Vec<u8>)> = vec![(0, vec![0x90, 60, 100]), (96, vec![0x80, 60, 0])];
     for _ in 0..40 {
@@ -407,8 +407,9 @@ fn midi_notes_past_the_song_limit_are_dropped() {
     ev.push((96, vec![0x80, 62, 0]));
     let song = midi::parse(&smf(1, 96, &[trk(&ev)])).unwrap();
     // The import the app uses (`voices::project_from_midi`; RT1 moved this
-    // test off the old arranger). It drops them without a report line.
-    let (p, _) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).unwrap();
+    // test off the old arranger, RT2 gave the import its report line back).
+    let (p, report) = ui::voices::project_from_midi(&song, ui::state::Target::FamicomVrc6).unwrap();
+    assert!(report.contains("dropped"), "{report}");
     let notes: usize = p.arrangement.clips.iter().map(|c| c.notes.len()).sum();
     assert_eq!(notes, 1);
     assert!(p.loop_end_ticks <= ui::state::MAX_SONG_TICKS);
