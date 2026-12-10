@@ -119,9 +119,10 @@ Screens 2 and 3. Replaces the right-hand group of row 1 (UX.md TB5, TB8).
   - **NES:** exactly what the NES plays: today's console path (our 6502 engine in the emulator; editor =
     export). Parts with no voice are silent.
 - **Saved with the project** (the side last used); a project opens on that side. New projects open on Studio.
-- **The banner** (screen 3): on the NES side only, and only when something differs, a 40 px band under the top
-  bar over the parts and lanes: amber warning mark, "You're hearing your song the way a real NES plays it."
-  then, in `#9A9A9A`, "3 things sound different from Studio." and **Show me** (opens §4's list). Nothing
+- **The banner** (screen 3): on the NES side only, and only when something differs, a 40 px band in the top
+  bar's row 2, in the spectrum's box left of the Studio | NES switch (the owner, d-2026-12-10-17), in every layout:
+  the spectrum is hidden while it shows, and the lanes never move when it comes and goes. Amber warning mark,
+  "You're hearing your song the way a real NES plays it." then, in `#9A9A9A`, "3 things sound different from Studio." and **Show me** (opens §4's list). Nothing
   differs: no banner (VISION principle 6). The count is the fix list's row count (one row per *kind of thing
   per part*, §4), never the checker's raw mark count.
 - **On the NES side the lanes show the difference:** a note the NES won't play is drawn at 30 % opacity
@@ -176,7 +177,7 @@ Screens 4 and 5. Replaces the checker report panel's face (VISUAL-SPEC §4c; UX.
 that has a fix; the checker's rules (`checker/`) are unchanged and stay the source.
 
 - **Opens** from the banner's Show me, from a click on an amber tag or on the mark after a part's name (scrolled to that row), and from the
-  status bar's checker item. A panel 640 px wide at the right, under the banner, over the lanes, so the parts
+  status bar's checker item. A panel 640 px wide at the right, under the top bar's row 2 (where the banner is), over the lanes, so the parts
   stay in view. Title: "3 things sound different on the NES"; under it "Listen to a fix first. Nothing changes
   until you apply it."
 - **One row per kind of thing per part** (eight chords in one part are one row, "8 chords, bars 1 to 8"). Each

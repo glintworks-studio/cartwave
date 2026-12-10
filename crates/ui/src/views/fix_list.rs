@@ -40,8 +40,8 @@ fn panel(cx: &mut Context, s: Signals) {
     let playing = s.fix_listening.get_untracked();
     let n_apply = fixes::appliable(&rows);
     super::dialog::begin();
-    // Under the banner (spec §4) when it shows.
-    let top = crate::menubar::height() + TOPBAR_HEIGHT + TOPBAR_ROW2_H + super::banner::height(&s);
+    // Under row 2, where the banner shows (spec §4; MS12).
+    let top = crate::menubar::height() + TOPBAR_HEIGHT + TOPBAR_ROW2_H;
     let goto = s.fix_goto.get_untracked().and_then(|k| rows.iter().position(|r| r.key == k));
     let bottom = if crate::status_bar_shown() { STATUS_BAR_HEIGHT } else { 0.0 };
     let p = VStack::new(cx, move |cx| {

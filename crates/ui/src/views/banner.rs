@@ -1,46 +1,22 @@
 //! The banner (Studio | NES spec §2, screen 3; SN4 job 2): on the NES side
-//! only, and only when something differs, a 40 px band under the top bar
-//! over the parts and lanes: the amber mark, "You're hearing your song the
-//! way a real NES plays it." then, in `#9A9A9A`, "3 things sound different
-//! from Studio." and **Show me** (the fix list). The count is the fix list's
-//! row count. Nothing differs, or the Studio side: no banner (VISION
-//! principle 6).
+//! only, and only when something differs, in row 2's spectrum box, left of
+//! the Studio | NES switch (owner, d-2026-12-10-17; MS12): the amber mark,
+//! "You're hearing your song the way a real NES plays it." then, in
+//! `#9A9A9A`, "3 things sound different from Studio." and **Show me** (the
+//! fix list). The count is the fix list's row count. Nothing differs, or the
+//! Studio side: no banner, and the spectrum is in the box (VISION principle
+//! 6). Row 2 has a fixed height, so the lanes never move when it comes and
+//! goes, in every layout (the Overview shown or hidden, the mixer).
 
 use vizia::prelude::*;
 
 use crate::nes_marks::{self, NesMarks};
 use crate::{AppEvent, HelpExt, Signals};
 
-/// The band's height (spec §2).
-pub const HEIGHT: f32 = 40.0;
+/// The band's height: the switch's (spec §2).
+pub const HEIGHT: f32 = crate::theme::tokens::SWITCH_H;
 /// The mark's width at 100 % (screen 3: 14 × 13).
 const MARK_W: f32 = 14.0;
-
-/// The band's height now: 40 px when it shows, else 0.
-pub fn height(s: &Signals) -> f32 {
-    if s.nes.with_untracked(|m| shown(m)) {
-        HEIGHT
-    } else {
-        0.0
-    }
-}
-
-/// Whether the banner lies over the Overview's row instead of taking a
-/// row of its own: whenever the Overview shows (MS6, F15). The lanes then
-/// stay where they are when it comes and goes, as on the Studio side.
-pub fn overlays(s: &Signals) -> bool {
-    s.settings.with_untracked(|st| st.show_overview)
-}
-
-/// The height the banner takes from the lanes now: none when it
-/// [`overlays`] the Overview, else [`height`].
-pub fn taken(s: &Signals) -> f32 {
-    if overlays(s) {
-        0.0
-    } else {
-        height(s)
-    }
-}
 
 /// Whether the banner shows for these marks (none on the Studio side: its
 /// marks are empty).
@@ -48,33 +24,38 @@ pub fn shown(m: &NesMarks) -> bool {
     m.rows > 0
 }
 
-/// The band; `overlay`: over the Overview's row ([`overlays`]), at the top
-/// of its parent and out of its layout.
-pub fn build(cx: &mut Context, s: Signals, overlay: bool) {
-    let rows = Memo::new(move |_| s.nes.with(|m| m.rows));
-    Binding::new(cx, rows, move |cx| {
-        let n = rows.get();
-        if n == 0 {
-            return;
-        }
-        let band = HStack::new(cx, move |cx| {
-            Mark.build(cx, |_| {}).width(Pixels(MARK_W)).height(Pixels(13.0)).class("nes-banner-mark");
-            Label::new(cx, nes_marks::BANNER).class("nes-banner-text").id("nes-banner-text");
-            Label::new(cx, nes_marks::banner_count(n)).class("nes-banner-count").id("nes-banner-count");
-            Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
-            Button::new(cx, |cx| Label::new(cx, nes_marks::SHOW_ME))
-                .class("btn")
-                .id("nes-banner-show")
-                .on_press(|cx| cx.emit(AppEvent::FixOpen))
-                .help("Show what sounds different on the NES, each with a fix you can listen to first.");
-        })
-        .class("nes-banner")
-        .id("nes-banner")
-        .height(Pixels(HEIGHT));
-        if overlay {
-            band.position_type(PositionType::Absolute).top(Pixels(0.0)).left(Pixels(0.0));
+/// Row 2's box left of the switch: the banner while it [`shown`], else
+/// `spectrum`. Only one of them exists at a time, so a hidden spectrum
+/// costs nothing (it isn't drawn or laid out).
+pub fn build_box(cx: &mut Context, s: Signals, spectrum: impl Fn(&mut Context) + 'static) {
+    let on = Memo::new(move |_| s.nes.with(|m| shown(m)));
+    Binding::new(cx, on, move |cx| {
+        if on.get() {
+            build(cx, s);
+        } else {
+            spectrum(cx);
         }
     });
+}
+
+/// The band, filling the box.
+fn build(cx: &mut Context, s: Signals) {
+    let rows = Memo::new(move |_| s.nes.with(|m| m.rows));
+    HStack::new(cx, move |cx| {
+        Mark.build(cx, |_| {}).width(Pixels(MARK_W)).height(Pixels(13.0)).class("nes-banner-mark");
+        Label::new(cx, nes_marks::BANNER).class("nes-banner-text").id("nes-banner-text");
+        Label::new(cx, rows.map(|n| nes_marks::banner_count(*n))).class("nes-banner-count").id("nes-banner-count");
+        Element::new(cx).width(Stretch(1.0)).height(Pixels(1.0));
+        Button::new(cx, |cx| Label::new(cx, nes_marks::SHOW_ME))
+            .class("btn")
+            .id("nes-banner-show")
+            .on_press(|cx| cx.emit(AppEvent::FixOpen))
+            .help("Show what sounds different on the NES, each with a fix you can listen to first.");
+    })
+    .class("nes-banner")
+    .id("nes-banner")
+    .width(Stretch(1.0))
+    .height(Pixels(HEIGHT));
 }
 
 /// The amber warning mark, 14 px wide (the status bar's, scaled).

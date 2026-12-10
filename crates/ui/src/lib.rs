@@ -3516,14 +3516,9 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
                     views::mixer::build(cx, s);
                 }
                 if !mixer {
-                // The banner (spec §2, SN4 job 2) over the parts and lanes.
-                // With the Overview shown it lies over the Overview's row
-                // (built last: drawn on top), so the lanes never move when it
-                // comes and goes (MS6, F15); without it, it takes its own row.
+                // The NES banner is in row 2 (MS12), not here: the lanes
+                // never move when it comes and goes.
                 VStack::new(cx, |cx| {
-                    if !overview {
-                        views::banner::build(cx, s, false);
-                    }
                     HStack::new(cx, |cx| {
                         if !headers_right {
                             track_headers(cx, s, overview);
@@ -3545,9 +3540,6 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
                         }
                     })
                     .height(Stretch(1.0));
-                    if overview {
-                        views::banner::build(cx, s, true);
-                    }
                 })
                 // Not clipped: a clip here put the 64 headers of the stress
                 // song inside a clip layer, +650 k instructions a frame.
@@ -3564,8 +3556,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
                     // Piano roll open: the arrangement gets the height the split
                     // handle sets (its lanes scroll) and the piano roll the rest.
                     let ov = if s.settings.with(|st| st.show_overview) { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 };
-                    let banner = if !s.view_mixer.get() && !s.settings.with(|st| st.show_overview) && s.nes.with(|m| views::banner::shown(m)) { views::banner::HEIGHT } else { 0.0 };
-                    Pixels(theme::tokens::RULER_HEIGHT + ov + banner + s.piano_pane_h.get())
+                    Pixels(theme::tokens::RULER_HEIGHT + ov + s.piano_pane_h.get())
                 } else {
                     Stretch(1.0)
                 }
@@ -3713,8 +3704,7 @@ pub const MIN_WINDOW_SIZE: (u32, u32) = (
 /// 2 §6, §7), as shown now, and the in-window menu bar (Linux).
 pub fn chrome_bands(s: &Signals) -> f32 {
     let st = s.settings.with_untracked(|st| st.show_overview);
-    let banner = if s.view_mixer.get_untracked() { 0.0 } else { views::banner::taken(s) };
-    menubar::height() + theme::tokens::TOPBAR_ROW2_H + banner + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
+    menubar::height() + theme::tokens::TOPBAR_ROW2_H + (if st { theme::tokens::OVERVIEW_HEIGHT } else { 0.0 }) + if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 }
 }
 
 /// The status bar is shown unless the dev hook `CARTWAVE_HIDE_STATUS=1`
@@ -3897,12 +3887,15 @@ fn top_bar(cx: &mut Context, s: Signals) {
 /// The top bar's second row (Studio | NES spec §2, SN1), 48 px under the
 /// first: the spectrum across the row (16 px sides), then 12 px, then the
 /// Studio | NES switch at the right end. A "Just music" project has no
-/// switch: the spectrum takes the whole row.
+/// switch: the spectrum takes the whole row. On the NES side, while
+/// something differs, the NES banner takes the spectrum's box (MS12).
 fn top_bar_row2(cx: &mut Context, s: Signals) {
     use theme::tokens::SWITCH_H;
     let shown = Memo::new(move |_| side::shown(s.target.get()));
     HStack::new(cx, |cx| {
-        SpectrumBox::new(cx, s).width(Stretch(1.0)).height(Pixels(SWITCH_H)).help(help_words::SPECTRUM);
+        views::banner::build_box(cx, s, move |cx| {
+            SpectrumBox::new(cx, s).width(Stretch(1.0)).height(Pixels(SWITCH_H)).help(help_words::SPECTRUM);
+        });
         views::side_switch::SideSwitch::new(cx, s)
             .display(shown.map(|on| if *on { Display::Flex } else { Display::None }))
             .help(side::HELP);
