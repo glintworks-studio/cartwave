@@ -2744,6 +2744,66 @@ pub fn short_window_cap(lanes_h: f32) -> Option<f32> {
     (lanes_h < FIT_ROWS as f32 * LANE_H_NORMAL).then(|| fit_row_h(lanes_h, FIT_ROWS))
 }
 
+/// Whether a short window's rows fit to the bottom panel open or closed
+/// (MS13): to the panel as it is, but only once it has stayed so for the
+/// platform's double-click interval with no mouse button held. A click that
+/// opens or closes the panel moves no row before a double-click's second
+/// click can land (MS9/F18); a moment later the rows fit above the open panel,
+/// or get their own height back when it closes, as Live's Optimize Height
+/// fits the tracks to the Arrangement's height (manual 6.1).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PanelFit {
+    /// The panel as last seen (`None`: not yet).
+    seen: Option<bool>,
+    /// The panel the rows fit to now.
+    fit: bool,
+    /// While set, the rows keep fitting to `fit` until this moment.
+    hold: Option<std::time::Instant>,
+}
+
+impl PanelFit {
+    /// The panel the rows fit to at `now`, with the panel `open` now, a mouse
+    /// button `held` or not, and `dbl` the double-click interval. The first
+    /// call fits to the panel at once (a project opening, the first frame).
+    pub fn step(&mut self, open: bool, held: bool, now: std::time::Instant, dbl: std::time::Duration) -> bool {
+        match self.seen {
+            None => self.fit = open,
+            Some(was) if was != open => self.hold = Some(now + dbl),
+            _ => {}
+        }
+        self.seen = Some(open);
+        if let Some(t) = self.hold {
+            if held {
+                self.hold = Some(t.max(now + dbl));
+            } else if now >= t {
+                self.hold = None;
+            }
+        }
+        if self.hold.is_none() {
+            self.fit = open;
+        }
+        self.fit
+    }
+
+    /// A mouse press at `now`: while the rows wait, they wait a double-click
+    /// interval from it (the press may start a double-click).
+    pub fn press(&mut self, now: std::time::Instant, dbl: std::time::Duration) {
+        if let Some(t) = self.hold {
+            self.hold = Some(t.max(now + dbl));
+        }
+    }
+
+    /// The panel the rows fit to now (the last `step`'s answer).
+    pub fn fit(&self) -> bool {
+        self.fit
+    }
+
+    /// Whether the rows are waiting for the panel to stay as it is.
+    pub fn waiting(&self) -> bool {
+        self.hold.is_some()
+    }
+}
+
 impl Arrangement {
     /// New clips' colours (Settings ▸ Editing ▸ New clip colour): with
     /// `random`, each gets a palette colour distinct from the clips next to

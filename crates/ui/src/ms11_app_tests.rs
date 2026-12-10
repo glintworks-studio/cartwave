@@ -99,6 +99,10 @@ fn fits_at(w: f32, h: f32) {
     assert!(app.state(|s| s.s.inspector.get_untracked()), "setup: a selected clip opens the bottom panel");
     let tops = row_tops(&mut app);
     assert_eq!(tops, before, "{w}x{h}: opening the panel moved the rows");
+    // MS13: the rows fit once the panel has stayed open a double-click's time.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    app.tick();
+    let tops = row_tops(&mut app);
     let (view, panel) = app.state(|s| (s.lane_viewport_h(), s.s.inspector_h.get_untracked()));
     let need = tops[crate::state::FIT_ROWS];
     assert!(need <= view, "{w}x{h}: four rows need {need} px, the lanes show {view} above a {panel} px panel");

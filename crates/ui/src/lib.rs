@@ -128,6 +128,10 @@ mod ms11_app_tests;
 #[cfg(test)]
 mod short_fit_tests;
 #[cfg(test)]
+mod ms13_app_tests;
+#[cfg(test)]
+mod panel_fit_tests;
+#[cfg(test)]
 mod lane_lit_tests;
 #[cfg(test)]
 mod clip_edge_snap_tests;
@@ -580,6 +584,11 @@ pub struct AppState {
     /// The tracks (ids) resized by hand since the project opened: a short
     /// window's fit leaves them at the height they were given (MS11).
     rows_kept: Vec<u32>,
+    /// MS13: whether a short window's rows fit to the panel open or closed;
+    /// a change waits a double-click's time (`state::PanelFit`).
+    panel_fit: state::PanelFit,
+    /// MS13: the pointer is where the bottom panel comes when it opens.
+    pointer_under_panel: bool,
     /// Where playback last stopped (Shift+Space continues there, R137).
     stop_point: f64,
     /// The rename field's text as typed.
@@ -1712,6 +1721,11 @@ impl Model for AppState {
                 self.last_activity = Instant::now();
                 self.set_pump(cx, true);
             }
+            // MS13: a press while the rows wait for the panel may start a
+            // double-click: they wait a double-click's time from it.
+            if let WindowEvent::MouseDown(_) = we {
+                self.panel_fit.press(Instant::now(), cx.environment().double_click_interval);
+            }
             // MIDI import as tracks (Batch 4b §6): the preview while a .mid is
             // dragged over the window, tracks added on the drop.
             if let WindowEvent::FileHover(path) = we {
@@ -1869,14 +1883,7 @@ impl AppState {
         // The lane viewport follows the window and the inspector.
         let room = self.window_logical.1 - theme::tokens::TOPBAR_HEIGHT - theme::tokens::RULER_HEIGHT - chrome_bands(&self.s) - self.s.arrangement.with_untracked(views::main_track::total_h);
         self.s.inspector_h.set_if_changed(inspector_h(room));
-        // MS11: in a short window the rows shrink so four fit above the
-        // open panel; by the window alone, so opening the panel moves no row.
-        let cap = if self.window_logical.1 > 0.0 { state::short_window_cap(room - inspector_h(room)) } else { None };
-        if self.s.arrangement.with_untracked(|a| a.needs_fit_short(cap, &self.rows_kept)) {
-            self.s.arrangement.update(|a| {
-                a.fit_short(cap, &self.rows_kept);
-            });
-        }
+        self.fit_rows(cx, room);
         self.clamp_lane_scroll();
         self.write_state(cx);
         self.tests.maybe_stall();
@@ -2835,8 +2842,12 @@ impl AppState {
                 self.s.lane_sel.set(l);
             }
         }
-        let any = self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || detail_track(a, kept).is_some());
-        self.s.inspector.set_if_changed(any);
+        let any = self.detail_wanted();
+        // MS13: a panel that would open under the pointer waits until a
+        // double-click can no longer land (`fit_rows`), so a double-click's
+        // second click lands where the first did, not on the panel.
+        let up = any && (self.s.inspector.get_untracked() || self.panel_fit.fit() || !self.pointer_under_panel);
+        self.s.inspector.set_if_changed(up);
         let lit = self.s.arrangement.with_untracked(|a| lit_track(a, self.lane_clicked));
         self.s.lit_track.set_if_changed(lit);
         // Which dials an instrument overrides (cheap; set only on change).
@@ -3470,6 +3481,8 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         zoom_back: Vec::new(),
         rows_back: None,
         rows_kept: Vec::new(),
+        panel_fit: state::PanelFit::default(),
+        pointer_under_panel: false,
         stop_point: 0.0,
         rename_text: String::new(),
         preset_rename_at: (0.0, 0.0),
@@ -3755,10 +3768,24 @@ const MIN_WINDOW_H: u32 = 720;
 /// Clip View: the Detail View's height is the layout's, not the device's).
 /// The device box itself never shrinks. `room` is what the lanes and the
 /// panel share, logical px.
+///
+/// MS13: in the shortest windows (under about 753 px tall; the smallest is 720
+/// below the menu bar) four rows of the smallest height (`ROW_H_MIN`, a short
+/// window's fit) need 100 px; when giving up to `DEVICE_PANE_GIVE_TOP` of the
+/// top padding as well gets them that, the panel gives exactly what they lack.
+/// Live: the Detail View's height is the layout's (Clip View, its first
+/// section: resized by its top border).
 pub(crate) fn inspector_h(room: f32) -> f32 {
     let want = theme::tokens::DEVICE_PANE_H;
     let short = (PIANO_PANE_DEFAULT - (room - want)).ceil();
-    want - short.clamp(0.0, theme::tokens::DEVICE_PANE_GIVE)
+    let h = want - short.clamp(0.0, theme::tokens::DEVICE_PANE_GIVE);
+    let least = FIT_ROWS as f32 * (ROW_H_MIN + ROW_HAIRLINE);
+    let more = (least - (room - h)).ceil();
+    if more > 0.0 && more <= theme::tokens::DEVICE_PANE_GIVE_TOP {
+        h - more
+    } else {
+        h
+    }
 }
 /// The narrowest window the top bar fits: keys 458, display and TAP 628,
 /// 12 px on each side of them and 2 × 16 padding, every right-hand utility
@@ -4037,7 +4064,10 @@ fn device_panel(cx: &mut Context, s: Signals) {
     })
     .class("panel")
     .class("device")
-    .height(s.inspector_h.map(|h| Pixels(*h)));
+    .height(s.inspector_h.map(|h| Pixels(*h)))
+    // MS13: the top padding gives what the shortest windows take of it
+    // (`inspector_h`); 12 px otherwise, as `.device` in style.css.
+    .padding_top(s.inspector_h.map(|h| Pixels((h - theme::tokens::DEVICE_H).clamp(0.0, 12.0))));
 }
 
 /// The piano roll's key hint, from the shortcut table and the platform's
@@ -4970,6 +5000,80 @@ impl AppState {
         self.s.piano_open.set(false);
         self.editor = Ctx::Arrangement;
         self.clamp_lane_scroll();
+    }
+
+    /// Whether the bottom panel has something to show: a selected clip, or a
+    /// track (MS9/F18, `detail_track`).
+    fn detail_wanted(&self) -> bool {
+        let kept = self.detail_on_insert;
+        self.s.arrangement.with_untracked(|a| !a.selection.is_empty() || detail_track(a, kept).is_some())
+    }
+
+    /// MS11, MS13: in a short window the rows shrink so four fit above the
+    /// open bottom panel (Melody, Harmony, Bass and Drums, the song's step
+    /// 4.1), and get their own height back when it closes, as Live's Optimize
+    /// Height fits the tracks to the Arrangement's height (manual 6.1). A
+    /// change follows the panel only once it has stayed open or closed for a
+    /// double-click's time with no button held (`state::PanelFit`), so a click
+    /// that opens or closes it moves no row under the pointer before the
+    /// second click of a double-click (MS9/F18); a panel that would open
+    /// under the pointer opens with them, not before (`sync_engine`; in Live a
+    /// single click doesn't open the Detail View). Rows never go under
+    /// `ROW_H_MIN`; in the shortest windows the panel gives what four such
+    /// rows lack (`inspector_h`). When a row fit changes, the row at the top
+    /// stays there and the panel's track is scrolled into view above it.
+    /// `room` is what the lanes and the panel share.
+    fn fit_rows(&mut self, cx: &EventContext, room: f32) {
+        let piano = self.s.piano_open.get_untracked();
+        let open = self.detail_wanted() || piano;
+        let m = cx.mouse();
+        let held = [m.left.state, m.right.state, m.middle.state].contains(&MouseButtonState::Pressed);
+        let fit_open = self.panel_fit.step(open, held, Instant::now(), cx.environment().double_click_interval);
+        // Where the panel's top (with the Main row above it) comes when it
+        // opens: a pointer below it would have the panel open under it.
+        let status = if status_bar_shown() { theme::tokens::STATUS_BAR_HEIGHT } else { 0.0 };
+        let main_h = self.s.arrangement.with_untracked(views::main_track::total_h);
+        let panel_top = self.window_logical.1 - status - inspector_h(room) - main_h;
+        let (py, wh) = (m.cursor_y / self.scale, self.window_logical.1);
+        self.pointer_under_panel = py >= panel_top && py < wh;
+        if self.window_logical.1 <= 0.0 {
+            return;
+        }
+        let lanes_h = if fit_open { room - inspector_h(room) } else { room };
+        // A panel that waited (under the pointer) opens now, with the rows,
+        // before the lane scroll is clamped (`sync_engine` agrees: `fit`).
+        if fit_open && self.detail_wanted() {
+            self.s.inspector.set_if_changed(true);
+        }
+        let cap = state::short_window_cap(lanes_h);
+        if !self.s.arrangement.with_untracked(|a| a.needs_fit_short(cap, &self.rows_kept)) {
+            return;
+        }
+        // The row at the top of the view stays there, at the same share of
+        // its height.
+        let scroll = self.s.lane_scroll.get_untracked();
+        let anchor = self.s.arrangement.with_untracked(|a| a.lane_at(scroll).map(|i| (i, (scroll - a.lane_top(i)) / a.lanes[i].pitch())));
+        self.s.arrangement.update(|a| {
+            a.fit_short(cap, &self.rows_kept);
+        });
+        // The lanes' height as the panel will be this frame (it may open
+        // with the rows, `sync_engine`).
+        let view = if piano { self.lane_viewport_h() } else { lanes_h };
+        let lane = self.s.lane_sel.get_untracked();
+        let v = self.s.arrangement.with_untracked(|a| {
+            let mut v = anchor.map_or(scroll, |(i, f)| a.lane_top(i) + f * a.lanes[i].pitch());
+            // The panel's track in view (all of it, or its top if taller).
+            if fit_open && lane < a.lanes.len() {
+                let (top, bottom) = (a.lane_top(lane), a.lane_top(lane + 1));
+                if top < v || bottom - top > view {
+                    v = top;
+                } else if bottom > v + view {
+                    v = bottom - view;
+                }
+            }
+            v.max(0.0)
+        });
+        self.s.lane_scroll.set_if_changed(v);
     }
 
     /// Keeps the lane scroll inside what the lane viewport allows. The lanes

@@ -275,6 +275,10 @@ pub const DEVICE_PANE_H: f32 = 356.0;
 /// What the pane may give up of its bottom padding in a short window, so the
 /// lanes above keep four track rows in view (MS10, `crate::inspector_h`).
 pub const DEVICE_PANE_GIVE: f32 = 12.0;
+/// What the pane may give up of its top padding as well, in the shortest
+/// windows, when that lets four rows of the smallest height fit above it
+/// (MS13, `crate::inspector_h`): 4 px stay above the device box.
+pub const DEVICE_PANE_GIVE_TOP: f32 = 8.0;
 /// The inspector's CLIP section, left of the device (the board's first 200 px).
 pub const CLIP_SECTION_W: f32 = 200.0;
 /// The device's small labels: #8A8A8A, not the board's #808080, for 4.5 : 1 on
