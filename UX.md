@@ -141,7 +141,7 @@ Support/Cartwave`; the pre-rename `ChipDAW` folder moves over on the first launc
 | Look & Feel | Track headers | **Left** (or Right) | S | polish 2 · **done** |
 | | Colour strip | **Outside** (at the window's edge; or By the clips) | S | polish 2 · **done** |
 | | Browser | **Left** (or Right) | S | polish 2 · **done** |
-| Editing | Default arrangement grid | 1/16 | S | ✓ |
+| Editing | Default arrangement grid | 1/16 (or **Adaptive**, offered first: A23, MS2) | S | ✓ |
 | | Default piano-roll grid | 1/16 | S | ✓ |
 | | Follow playhead | On | S | ✓ |
 | | **Track and Clip Colors:** "Automatic colors for tracks without a role. Parts with a role always use their role's color." (d-2026-12-08-17) | On (off: the **Default track colour**, #7F86E0, for tracks without a role) | S | polish pass · **done** (used by Batch 4's Create Track) |
@@ -241,12 +241,13 @@ P2-R39). We copy the behaviour, not the look.
 |---|---|---|---|---|
 | N1 | Drag the beat-time ruler **vertically** | Zooms smoothly (down: in), anchored under the mouse so the grabbed bar stays put (P2-R7, ch. 6 Arrangement View, §6.1 Layout item 2, §6.2 Navigation and Zooming) | M | done |
 | N2 | Drag the ruler **horizontally** | Scrolls (the grabbed bar follows the mouse) (P2-R7) | M | done |
-| N3 | Click the ruler | Places the playhead, as before (a press that moves under 3 px is a click; the manual doesn't say what a plain click does, P2-R11). **Shift+drag** scrubs (P2-R10, §6.3). The loop brace keeps its gestures | M | done |
+| N3 | Click the ruler; **the scrub band** | Above the band, a click places the playhead, as before (a press that moves under 3 px is a click; P2-R11). **The scrub band** (PH1, Run 20): the bottom 8 px of both rulers (the arrangement's and the piano roll's) and the playhead marker. A press there puts the playhead under the pointer at once (stopped: the insert marker moves too; playing: playback jumps there and keeps playing); a drag moves it, snapped to the grid (Alt bypasses); in the piano roll it stays inside the clip. A double-click in the band is two clicks, not Zoom to Fit. The arrow cursor, with its own hover help. Live: a click in the scrub area plays from there (Live 12 manual 6.3). **Ours:** a held drag moves the playhead (Live loops a quantized piece instead), and the jump snaps to the editing grid (we have no launch quantization). The loop brace keeps its gestures. Test: `ruler_scrub_tests` | M | done (PH1) |
 | N4 | Double-click the ruler | Zooms to the time selection, or the whole song (P2-R8, R32) | M | done (B3) |
 | N5 | W | Fits the whole song; again, back (P2-R13). The status line says what it did ("The whole song in view: bars 1 to N", "Back to your view from before W"); a hand scroll or zoom that pauses Follow names which one it was ("you scrolled", "you zoomed"; BA19) | M | done |
 | N6 | + / − | Zoom in / out (P2-R15) | M | done (B3) |
 | N7 | The Overview (32 px above the ruler) | The whole arrangement, one row per track (several per row past 14), the visible part outlined (P2-R1, P2-R2); drag sideways scrolls, up/down zooms where grabbed (P2-R3); a click outside the outline jumps there (ours: P2-R5 unverified); double-click as the ruler (P2-R4) | S | done |
 | N8 | View ▸ Show Overview, Ctrl+Alt+O (⌥⌘O) | Shows / hides it (P2-R6); on by default, saved per user; hidden, its 32 px go back to the lanes | S | done |
+| N9 | The NES banner and the Overview | On the NES side, while something sounds different, the banner (Studio \| NES spec) lies over the Overview's row and the ruler's top 8 px and takes no height, so a flip between Studio and NES moves no lane (MS6 F15). The Overview is hidden under it meanwhile. With the Overview hidden the banner still takes its own 40 px row and the lanes move by it (basics AR-116, open: options for the owner in the factory's review) | S | done with the Overview shown (MS6) |
 
 ## 4e. Tracks, profiles, channels and Main (Batch 4a; its locks retired by T45 and T58)
 
@@ -280,6 +281,7 @@ Visual spec: VISUAL-SPEC.md §4c.
 | CK-04 | **Automation follows K-08 and K-06** (T58b): a channel track has no Volume or Track On lane (the console channel has no gain or switch to automate; a kept envelope is never heard and never marked); its Pan, Unison, Detune and Drift lanes come after the channel's own controls. An envelope that takes the pan off centre, Unison above 1 or Drift above 0 plays the track as a studio track, where the envelope is heard, and the checker marks it (Mark (S)); overridden, the track's own value decides again. Tests: `automation::tests::studio_automation_moves_a_channel_track_off_the_console`, `checker::adapter::tests::pan_and_unison_automation_reach_the_checker` | M | done (T58b) |
 | CK-05 | **Settings > Warnings** lists only questions that still ask (another chip setup, a studio preset on a channel track, no free channel, MIDI import); answers to the retired chord, range and DPCM questions stay in the settings file, unlisted. Test: `warn::tests::settings_rows_are_questions_that_still_ask` | S | done (T58b) |
 | CK-06 | **No lock in the interface**: no lock glyph before authentic presets (browser, preset picker, device preset field, the Hardware folder), the badge's menu is "Channel", texts say "on a channel" | M | done (T58b) |
+| CK-07 | **Too busy for the cartridge** (S-03): measured off the audio and UI threads whenever the song changes (the ROM export's own 6502 run). Over the peak budget, the fix list has one row for "The song", with no choices: "Too busy for the NES cartridge at its busiest moment: more plays at once than its sound engine is built for." It counts in the banner. The cycle counts are only in Details. Test: `tests/rom_cpu_fix_list.rs` | M | done (RB1) |
 
 ## 4f. Stereo, unison, MIDI import and the mixer (Batch 4b)
 
@@ -327,14 +329,14 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 ### 5.1 Arrangement
 | # | Action | Result | Pri | CEO |
 |---|---|---|---|---|
-| A1 | Click empty space | Insert marker there; clears clip selection (today) | M | ✓ |
+| A1 | Click empty space | Insert marker there; clears clip selection (today). **MS9:** with the Detail View open, it stays open, now on the clicked track, and follows the insert marker (Up/Down); with it closed, it stays closed, so nothing moves between the clicks of a double-click. Esc or a new project closes it as before. The header selection is still cleared, so Delete and Ctrl+D don't act on a whole track (Live 12 manual 6.9: a click in the background puts the insert marker on that track; 3.12: the Device View shows the selected track's devices) | M | ✓ |
 | A2 | Drag empty space | Time selection across tracks (today) | M | ✓ |
 | A3 | Shift-click | Extends the time selection, across tracks (R44) | S | ✓ · **done** (B3) |
-| A4 | Click / Shift-click / Ctrl-click a clip | Select / add range / toggle (R28: Live 12 manual §42.5 Editing, §42.9 Zooming, Display and Selections). **Batch 4a:** Ctrl-click (⌘-click on macOS) adds or removes one clip; Shift-click selects the range from the last selected clip to this one (every clip on the tracks between that overlaps the time between); a Ctrl-drag (⌥-drag) still copies, made once the drag moves | M | ✓ · **done** (4a) |
+| A4 | Click / Shift-click / Ctrl-click a clip | Select / add range / toggle (R28: Live 12 manual §42.5 Editing, §42.9 Zooming, Display and Selections). **Batch 4a:** Ctrl-click (⌘-click on macOS) adds or removes one clip; Shift-click selects the range from the last selected clip to this one (every clip on the tracks between that overlaps the time between); a Ctrl-drag (⌥-drag) still copies, made once the drag moves. **MS7:** Shift+click keeps the clips already selected and adds the range to the clicked clip, which the next Shift+click ranges from | M | ✓ · **done** (4a) |
 | A5 | Drag clip, edges | Move (also to another track) / resize. **MS8:** the dragged edges snap to the grid and to other clips' edges on any track, within 6 px (Live 12 manual 6.7); while snapping is off (Snap to Grid off, or Alt, Cmd on macOS, held while it is on), to nothing | M | ✓ |
 | A6 | Ctrl-drag (⌥-drag on macOS; ⌘-drag there bypasses the snap) clip | Copy (today; unverified for the arrangement, R48) | S | ✓ |
 | A7 | Double-click clip | Open in the piano roll (today; R150) | M | ✓ |
-| A8 | Double-click empty lane | New 1-bar clip (today; ours) | S | ✓ |
+| A8 | Double-click empty lane | New 1-bar clip (today; ours). It is named after its part ("Melody"), with no number; a part with no name gives the voice's short name (MS6 F11; Live 12 manual 10.8: the editor titles a clip with no name by its track's name). While the grid is adaptive (A23), it starts on the bar under the pointer (MS2) | S | ✓ |
 | A9 | Cmd+C / X / V | Copy / cut / paste clips at the insert marker | M | ✓ · **done** (B3) |
 | A10 | Cmd+D | Duplicate clips or time | M | ✓ · **done** (B3) |
 | A11 | Del | Delete clips, or the time selection's contents | M | ✓ · **done** (B3) |
@@ -348,7 +350,10 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 | A19 | Right-click empty / selection | Paste, Insert MIDI Clip, Loop Selection, Insert Silence, Delete Time, Grid ▸ | M | ✓ · **done** (B3) |
 | A20 | Right-click ruler / scrub area | Set Loop to Selection, Zoom to Fit, Insert Time Signature Change (L) (R17) | S | ✓ · **done** (B3): Set Loop to Selection, Zoom to Fit; the time-signature item comes with F-45 |
 | A21 | Drop a `.mid` | Adds tracks at the drop point (F-17; live preview later, F-47) | M | ✓ |
-| A22 | Empty project | Guide overlay until the first clip exists (F-14) | M | ✓ · **done** (B3) |
+| A22 | Empty project | Guide overlay until the first clip exists (F-14): centered across the lane area, 24 px under the last lane, or on the area's bottom edge when there's no room, so it covers as little as it can (MS6 F14) | M | ✓ · **done** (B3) |
+| A23 | The adaptive grid | Settings ▸ Editing ▸ Arrangement grid offers **Adaptive** first; Ctrl+5 and Grid ▸ reach the same mode. Adaptive: the step follows the zoom (1/4 at the opening 92 px a bar, 1/2 at 60, a bar at 18); edges round to that step. A fixed size picked there stays fixed at every zoom (MS2; Live 12 manual 6.10) | M | done (MS2) |
+| A24 | Drag at the lanes' edge | A clip drag (move or an edge) or a time-selection drag held within 24 px of the lanes' left or right edge, or past it, scrolls the view (1.5 to 8 px a step, about 4 bars a second at the opening zoom; never before bar 1); the clip or edge stays under the pointer (MS2 F10) | S | done (MS2) |
+| A25 | Press a clip's title strip / body | The title strip (the 16 px name strip) moves the clip, as before, with the hand cursor (copy, off-grid and the change of track too); edges resize over the full height. The body: a click selects the clip; a drag selects time, as on an empty lane (so Ctrl+L loops it); with Shift or Ctrl/Cmd it changes the clip selection and drags nothing. The status line says which: "drag to select time · drag its name strip to move" (MS7; Live 12 manual 6.9) | M | done (MS7) |
 
 ### 5.2 Track headers
 | # | Action | Result | Pri | CEO |
@@ -382,6 +387,10 @@ scenarios `docs/presets/tools/at_pb.ps1` (PB-01…PB-13).
 | P10 | Right-click note / empty | Cut, Copy, Paste, Duplicate, Delete, Quantize, Select All | M | ✓ · **done** (B3) |
 | P11 | Z / X / + / − | Zoom (R75) | M | ✓ · **done** (B3) |
 | P12 | F / G | Fold / Fold to Scale (R68, R69) | L | ✓ |
+| P13 | Cmd+D on notes | The copy lands after the selection's time range, rounded up to a musical length (1/16, 1/8, a beat, half a bar, a bar, then whole bars), so sixteenth hats repeat on the bar line (MS6 F18; the rounding is ours: Live 12 manual 10.5 says only that Duplicate works on the selection) | M | done (MS6) |
+| P14 | The ruler | Its numbers and its bar and beat lines follow the song's bars: a clip at 1.1.3 reads 2, 3, 4 … as in the arrangement (MS2 F12; Live 12 manual 10.1). Its bottom band scrubs (N3), and the roll draws the arrangement's playhead: its marker and a hairline down through the volume lane, and the insert marker while playing (PH1) | M | done (MS2, PH1) |
+| P15 | Drum rows | On a noise part each row is named after the kit piece its pitch plays (a part that isn't a kit gets Standard Kit's names), cut from the front to fit the 64 px keys ("Open Hat"); hover gives the full name and the period; a stronger line between two drums; an empty drum clip opens on the lowest rows, the kick in view (MS3 F4) | M | done (MS3) |
+| P16 | Opening a clip | A clip other than the one shown last opens fitted: its length across the grid's width from its start (MS3 F9) | M | done (MS3) |
 
 ### 5.4 Browser
 *Decided 2026-11-26:* the flat browser is **replaced, not kept alongside**, by Live's structure
@@ -427,7 +436,7 @@ The rows below keep their numbers; where the new browser changed one, it says so
 | E2 | Esc / Enter | Close / Export | S | ✓ · **done** (B3) |
 | E3 | Disabled option | Says why on hover | S | ✓ · **done** (B3) |
 | E4 | Reopen | Last options remembered | S | ✓ · **done** (B3) |
-| E5 | Four cards: Audio file (WAV) · NES music file (NSF) · NES cartridge (ROM) · MIDI file | One dialog for every export, under the export key (Studio \| NES spec §6, SN7). Each card has its line; the NES cards are hidden in a "Just music" project. One status line in words, never a count of cycles or bytes (only "Too big for an NES file: N bytes over."); the counts are in the checker's report (More options › File details…). More options per card, remembered: NSFe, "If something can't play on the NES: Export the NES version · Don't export" (Warn / Strict), the loop; WAV's sound (as you hear it now · Studio · NES), range, format, loop files, stems, loudness; MIDI's notes. A file the project doesn't fit (over 32 KB, Don't export with marks) is refused: Export… is disabled and the status line says why, first (E3) (tests `export_dialog::tests`, `export_face_tests`, `hw_export::tests`) | M | built (T62; SN7) |
+| E5 | Four cards: Audio file (WAV) · NES music file (NSF) · NES cartridge (ROM) · MIDI file | One dialog for every export, under the export key (Studio \| NES spec §6, SN7). Each card has its line; the NES cards are hidden in a "Just music" project. One status line in words, never a count of cycles or bytes (only "Too big for an NES file: N bytes over."); the counts are in the checker's report (More options › File details…). More options per card, remembered: NSFe, "If something can't play on the NES: Export the NES version · Don't export" (Warn / Strict), the loop; WAV's sound (as you hear it now · Studio · NES), range (**Whole song**, the default, runs from the start to the last clip's end, whatever the loop, plus the 2 s tail; MS1), format, loop files (only when ticked, Loop range only: one WAV by default; MS1), stems, loudness; MIDI's notes. A file the project doesn't fit (over 32 KB, Don't export with marks) is refused: Export… is disabled and the status line says why, first (E3) (tests `export_dialog::tests`, `export_face_tests`, `hw_export::tests`) | M | built (T62; SN7) |
 
 ## 6. Acceptance tests for every "must"
 
