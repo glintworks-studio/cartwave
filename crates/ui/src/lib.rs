@@ -109,6 +109,8 @@ mod song_frictions_tests;
 #[cfg(test)]
 mod headless_engine_tests;
 #[cfg(test)]
+mod engine_guard_tests;
+#[cfg(test)]
 mod clip_title_tests;
 #[cfg(test)]
 mod lane_click_detail_tests;
