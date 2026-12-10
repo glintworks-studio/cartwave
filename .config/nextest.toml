@@ -1,0 +1,17 @@
+# The gates run the tests under cargo-nextest. A test that hangs is killed and
+# fails instead of blocking a gate machine for hours (a Mac debug run hung 4 h
+# on an engine drop, EN1; owner d-2026-12-10-1).
+#
+# Bounds, from the Windows and Mac gates' test logs (Dec 2026, debug): every
+# test but one ends within 57 s (ui::migration
+# every_corpus_file_round_trips_through_a_cartwave_file); the MIDI fuzz test
+# took up to 416 s on Windows debug. Each bound is about 5x its slowest.
+
+[profile.default]
+# Reported as slow at 60 s, killed (and failed) at 5 min.
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+# The MIDI fuzz test: slow by design (worst seen 416 s). Killed at 30 min.
+filter = 'binary(robustness) & test(=midi_parser_never_panics_or_hangs)'
+slow-timeout = { period = "180s", terminate-after = 10 }
