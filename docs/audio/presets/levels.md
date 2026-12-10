@@ -68,7 +68,7 @@ Delicate presets have their own target, where they measure: each one is at its v
 | Wide Detuned Lead | Sounds / Leads | new | -24.9 | +0.2 | -10.9 | -11.1 | no | – |
 | Detuned Saw Lead | Sounds / Leads | new | -25.0 | +0.1 | -11.0 | -11.0 | no | – |
 | Saw Lead | Sounds / Leads | new | -25.4 | -0.3 | -14.2 | -14.3 | no | – |
-| Scoop Lead | Sounds / Leads | new | -25.9 | -0.8 | -14.4 | -14.5 | no | – |
+| Scoop Lead | Sounds / Leads | new | -25.2 | -0.1 | -13.7 | -13.8 | no | – |
 | Trill Lead | Sounds / Leads | new | -25.1 | +0.0 | -13.7 | -13.7 | no | – |
 | Soft Triangle Lead | Sounds / Leads | new | -23.1 | +2.0 | -17.2 | -17.3 | no | – |
 | Round Triangle Bass | Sounds / Basses | new | -24.5 | +0.6 | -17.3 | -17.3 | no | – |
@@ -183,8 +183,8 @@ Delicate presets have their own target, where they measure: each one is at its v
 | Hardware Decay Hat | Hardware / NES (2A03) / Noise | new | -32.0 | -0.5 | -17.4 | -17.6 | no | residual -7.6 dB, +2.75 LU |
 | DPCM Kick | Hardware / NES (2A03) / DPCM | new | -30.7 | +1.3 | -11.2 | -11.3 | no | residual -8.3 dB, +2.27 LU |
 | DPCM Snare | Hardware / NES (2A03) / DPCM | new | -37.2 | +0.0 | -11.2 | -11.3 | no | residual -1.5 dB, +2.12 LU |
-| DPCM Low Tom | Hardware / NES (2A03) / DPCM | new | -30.9 | +1.1 | -11.2 | -11.3 | no | residual -9.6 dB, +2.32 LU |
-| DPCM Drum Map | Hardware / NES (2A03) / DPCM | new | -32.0 | +0.0 | -11.2 | -11.3 | no | residual -3.1 dB, +2.91 LU |
+| Sample Low Tom | Hardware / NES (2A03) / DPCM | new | -30.9 | +1.1 | -11.2 | -11.3 | no | residual -9.6 dB, +2.32 LU |
+| Sample Drum Map | Hardware / NES (2A03) / DPCM | new | -32.0 | +0.0 | -11.2 | -11.3 | no | residual -3.1 dB, +2.91 LU |
 | Reed Lead | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -26.4 | -0.1 | -16.1 | -16.9 | no | residual 3.0 dB, +0.40 LU |
 | Hollow Square Lead | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -26.5 | -0.2 | -17.5 | -17.7 | no | residual 0.9 dB, +0.31 LU |
 | Glass Lead | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -30.0 | -0.0 | -15.5 | -15.6 | no | residual 2.6 dB, +0.21 LU |
@@ -192,7 +192,7 @@ Delicate presets have their own target, where they measure: each one is at its v
 | Seventh Chord | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -25.9 | +0.4 | -16.1 | -16.7 | no | residual 3.3 dB, +0.08 LU |
 | Two-Octave Bell | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -26.3 | +0.0 | -14.7 | -15.1 | no | residual 3.2 dB, -0.00 LU |
 | Slow Swell Pad | Hardware / Famicom + VRC6 / VRC6 Pulse | new | -26.1 | +0.2 | -20.5 | -20.6 | no | residual -1.9 dB, +0.01 LU |
-| Saw Brass | Hardware / Famicom + VRC6 / VRC6 Saw | new | -23.0 | -0.7 | -15.7 | -15.7 | no | residual 3.8 dB, +0.30 LU |
+| Saw Brass | Hardware / Famicom + VRC6 / VRC6 Saw | new | -22.2 | +0.1 | -14.9 | -15.0 | no | residual 3.8 dB, +0.40 LU |
 | Fat Saw Bass | Hardware / Famicom + VRC6 / VRC6 Saw | new | -22.7 | -0.4 | -11.9 | -11.9 | no | residual 3.7 dB, +0.19 LU |
 | Saw Pluck | Hardware / Famicom + VRC6 / VRC6 Saw | new | -22.3 | -0.0 | -10.4 | -10.5 | no | residual 1.5 dB, -0.01 LU |
 | Saw Power Arp | Hardware / Famicom + VRC6 / VRC6 Saw | new | -22.1 | +0.2 | -12.8 | -12.8 | no | residual 1.7 dB, +0.11 LU |

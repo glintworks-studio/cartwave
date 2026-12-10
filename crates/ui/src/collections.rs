@@ -35,7 +35,7 @@ pub fn item(key: &str, user: &[crate::user_presets::UserPreset]) -> Option<Item>
     match kind {
         "preset" => bank::index_of(name).map(Item::Preset),
         "user" => user.iter().position(|u| u.name == name).map(Item::User),
-        "band" => chip::presets::LAYOUTS.iter().position(|l| l.name == name).map(Item::Band),
+        "band" => chip::presets::LAYOUTS.iter().position(|l| l.name == name || l.formerly.contains(&name)).map(Item::Band),
         "clip" => bank::PHRASES.iter().position(|p| p.name == name).map(Item::Clip),
         "sample" => name.parse().ok().map(Item::Sample),
         _ => None,

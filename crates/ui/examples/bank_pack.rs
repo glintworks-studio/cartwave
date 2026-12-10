@@ -122,9 +122,18 @@ fn whole_dc(x: &[f32]) -> f64 {
 
 /// Dated change lines for presets changed after they shipped.
 fn change_line(name: &str) -> &'static str {
+    const PB1: &str = "; **changed 2026-12-09** (PB1): the pitch macro ends on a held 0 step (it kept rising while a note was held); its move at the attack, level, volume, duty and vibrato unchanged";
     match name {
         "Music Box" | "Pizzicato" | "Menu Blip" => "; **changed 2026-11-28** (Batch 5 A2): level only, raised to the voice's maximum (channel Volume 15, the volume macro scaled up to a loudest step of 15, its shape kept); duty, pitch, arpeggio and vibrato unchanged",
-        "Saw Brass" | "Scoop Lead" | "Round Triangle Bass" | "Triangle Slide Bass" | "Hop" => "; **changed 2026-12-09** (PB1): the pitch macro ends on a held 0 step (it kept rising while a note was held); its move at the attack, level, volume, duty and vibrato unchanged",
+        "Saw Brass" => concat!(
+            "; **changed 2026-12-09** (PB1): the pitch macro ends on a held 0 step (it kept rising while a note was held); its move at the attack, level, volume, duty and vibrato unchanged",
+            "; **changed 2026-12-10** (PB2): level only, back to its category's target (saw Rate 34 to 37)"
+        ),
+        "Scoop Lead" => concat!(
+            "; **changed 2026-12-09** (PB1): the pitch macro ends on a held 0 step (it kept rising while a note was held); its move at the attack, level, volume, duty and vibrato unchanged",
+            "; **changed 2026-12-10** (PB2): level only, back to its category's target (channel Volume 13 to 14)"
+        ),
+        "Round Triangle Bass" | "Triangle Slide Bass" | "Hop" => PB1,
         "Rubber Bass" => "; **changed 2026-12-09** (PB1): the pitch dips after the attack and springs back to the note, then holds (it used to keep falling while a note was held); level, volume and duty unchanged",
         _ => "",
     }
@@ -135,7 +144,8 @@ fn renamed_line(p: &Preset) -> String {
     if p.formerly.is_empty() {
         return String::new();
     }
-    format!("; **renamed 2026-12-09** (PB1, no chip name in a preset's name): was {}", p.formerly.join(", "))
+    let when = if p.formerly.iter().any(|o| o.starts_with("DPCM")) { "2026-12-10** (PB2" } else { "2026-12-09** (PB1" };
+    format!("; **renamed {when}, no chip name in a preset's name): was {}", p.formerly.join(", "))
 }
 
 fn html_escape(s: &str) -> String {

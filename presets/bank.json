@@ -549,7 +549,7 @@
    "params": {
     "envelope": 0,
     "sweep": 0,
-    "volume": 13
+    "volume": 14
    },
    "unison": [
     1,
@@ -5861,7 +5861,7 @@
    "tool": "presets/tools/design_bank.py"
   },
   {
-   "name": "DPCM Low Tom",
+   "name": "Sample Low Tom",
    "path": [
     "Hardware",
     "NES (2A03)",
@@ -5879,7 +5879,7 @@
    "phrase": "hit",
    "octave": 0,
    "instrument": {
-    "name": "DPCM Low Tom",
+    "name": "Sample Low Tom",
     "volume": "",
     "arpeggio": "",
     "pitch": "",
@@ -5902,10 +5902,13 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "DPCM Low Tom"
+   ]
   },
   {
-   "name": "DPCM Drum Map",
+   "name": "Sample Drum Map",
    "path": [
     "Hardware",
     "NES (2A03)",
@@ -5923,7 +5926,7 @@
    "phrase": "dpcm_map",
    "octave": 0,
    "instrument": {
-    "name": "DPCM Drum Map",
+    "name": "Sample Drum Map",
     "volume": "",
     "arpeggio": "",
     "pitch": "",
@@ -5946,7 +5949,10 @@
    ],
    "author": "Jeffrey Scott Frederick",
    "date": "2026-11-27",
-   "tool": "presets/tools/design_bank.py"
+   "tool": "presets/tools/design_bank.py",
+   "formerly": [
+    "DPCM Drum Map"
+   ]
   },
   {
    "name": "Reed Lead",
@@ -6293,7 +6299,7 @@
     ]
    },
    "params": {
-    "rate": 34
+    "rate": 37
    },
    "unison": [
     1,

@@ -332,18 +332,22 @@ pub struct Layout {
     /// The VRC6 expansion is on.
     pub vrc6: bool,
     pub lanes: [&'static str; 8],
+    /// Names the layout had before (a collection saved under one still finds it).
+    pub formerly: &'static [&'static str],
 }
 
 pub static LAYOUTS: &[Layout] = &[
-    Layout { name: "Classic 2A03 Band", blurb: "Stock console: two pulses, triangle bass, noise drums, samples", vrc6: false,
-        lanes: ["Square Lead", "Bright Lead", "Triangle Bass", "Standard Kit", "Sample Kit", "Square Lead", "Square Lead", "Saw Bass"] },
-    Layout { name: "2A03 + VRC6 Band", blurb: "Expansion audio: six melodic voices", vrc6: true, lanes: DEFAULT_LAYOUT },
+    Layout { name: "NES Band", blurb: "Stock console: two pulses, triangle bass, noise drums, samples", vrc6: false,
+        lanes: ["Square Lead", "Bright Lead", "Triangle Bass", "Standard Kit", "Sample Kit", "Square Lead", "Square Lead", "Saw Bass"],
+        formerly: &["Classic 2A03 Band"] },
+    Layout { name: "NES + Extra Chip Band", blurb: "Expansion audio: six melodic voices", vrc6: true, lanes: DEFAULT_LAYOUT,
+        formerly: &["2A03 + VRC6 Band"] },
     Layout { name: "Chamber Strings", blurb: "Cello, violin, flute and pizzicato over a triangle bass", vrc6: true,
-        lanes: ["Violin", "Pizzicato", "Triangle Bass", "Tight Kit", "Sample Kit", "Cello", "Flute", "Horn Section"] },
+        lanes: ["Violin", "Pizzicato", "Triangle Bass", "Tight Kit", "Sample Kit", "Cello", "Flute", "Horn Section"], formerly: &[] },
     Layout { name: "Arcade Action", blurb: "Punchy leads, arpeggios and a fat saw", vrc6: true,
-        lanes: ["Hero Lead", "Major Arp", "Punch Bass", "Standard Kit", "Sample Kit", "Echo Lead", "Octave Arp", "Saw Bass"] },
+        lanes: ["Hero Lead", "Major Arp", "Punch Bass", "Standard Kit", "Sample Kit", "Echo Lead", "Octave Arp", "Saw Bass"], formerly: &[] },
     Layout { name: "Sound Effects Kit", blurb: "One SFX per channel, ready to audition", vrc6: true,
-        lanes: ["Coin", "Jump", "Fall", "Explosion", "Sample Kit", "Laser", "Power Up", "Siren"] },
+        lanes: ["Coin", "Jump", "Fall", "Explosion", "Sample Kit", "Laser", "Power Up", "Siren"], formerly: &[] },
 ];
 
 #[cfg(test)]

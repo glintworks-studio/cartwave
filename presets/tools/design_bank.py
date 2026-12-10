@@ -524,10 +524,10 @@ P("DPCM Kick", N + ["DPCM"], "dpcm", "The built-in kick sample",
   ["drums", "dpcm", "authentic", "kick"], "hit", params={"sample": 0, "rate": 15, "loop": 0}, profile=HW)
 P("DPCM Snare", N + ["DPCM"], "dpcm", "The built-in snare sample",
   ["drums", "dpcm", "authentic", "snare"], "hit", params={"sample": 1, "rate": 15, "loop": 0}, profile=HW)
-P("DPCM Low Tom", N + ["DPCM"], "dpcm", "The tom sample played at a lower rate",
-  ["drums", "dpcm", "authentic", "tom"], "hit", params={"sample": 2, "rate": 12, "loop": 0}, profile=HW)
-P("DPCM Drum Map", N + ["DPCM"], "dpcm", "The note picks the sample: C kick, C# snare, D tom, D# crash",
-  ["drums", "dpcm", "authentic", "kit"], "dpcm_map", params={"sample": -1, "rate": 15, "loop": 0}, profile=HW)
+P("Sample Low Tom", N + ["DPCM"], "dpcm", "The tom sample played at a lower rate",
+  ["drums", "dpcm", "authentic", "tom"], "hit", params={"sample": 2, "rate": 12, "loop": 0}, profile=HW, formerly=["DPCM Low Tom"])
+P("Sample Drum Map", N + ["DPCM"], "dpcm", "The note picks the sample: C kick, C# snare, D tom, D# crash",
+  ["drums", "dpcm", "authentic", "kit"], "dpcm_map", params={"sample": -1, "rate": 15, "loop": 0}, profile=HW, formerly=["DPCM Drum Map"])
 # VRC6 pulse (7)
 P("Reed Lead", V + ["VRC6 Pulse"], "vrc6_pulse", "A 3/16 reed lead with vibrato",
   ["lead", "vrc6", "authentic", "reed"], "lead", vol=env(1, 14, 5, 11, 8, start=8), duty=seq([3]), vib=(16, 6, 16), params=VP, profile=VR, formerly=["VRC6 Reed Lead"])
