@@ -10,9 +10,10 @@ the interface is drawn in code (no images), and it is open source (MIT OR Apache
 ![Arrangement, playing](docs/screens/product/01-arrangement-playing.png)
 
 **Listen:** [`docs/screens/product/showcase.wav`](docs/screens/product/showcase.wav) is an
-original 16-bar tune on all 8 channels: square leads, triangle bass, a noise drum kit, a sampled
-"hey!" on the DPCM channel, and cello and flute on the VRC6. It was rendered by the app's own
-engine from [`docs/songs/showcase.mid`](docs/songs/showcase.mid).
+original 16-bar tune on all 8 channels: a square lead and an arpeggio on the two pulses, triangle
+bass, a noise drum kit, a sampled "hey!" on the DPCM channel, and strings, a counter-melody and a
+saw riff on the VRC6. It was rendered by the app's own engine from
+[`docs/songs/showcase.mid`](docs/songs/showcase.mid), through the MIDI import.
 
 ---
 
@@ -144,7 +145,7 @@ snapshots are freed on the UI thread.
 - Re-measured in v1.1 with instruments on (STABILIZE.md §A2): 0 audio dropouts in every stress run.
   The worst-case macros cost 0.35% of the audio period. The UI meets PERF.md's targets: demo playback
   sits at the 10% line, and piano-roll dragging went from 33% to 8%.
-- The showcase song's 29 s render peaks at −5.1 dBFS with no clipping.
+- The showcase song's 29 s render peaks at −5.5 dBFS with no clipping.
 
 ## 7. Known gaps and next steps
 1. The macOS pass: the engine and piano roll still need their Mac measurements, and v1.1 hasn't run on the Mac.
