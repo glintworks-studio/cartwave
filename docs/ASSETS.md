@@ -54,7 +54,8 @@ cells. Not taken from any other product. Licence: the project's (MIT OR Apache-2
 | `docs/design/reference.png` | The project's own design prototype, supplied by the project owner for the redesign (DESIGN.md) | MIT OR Apache-2.0 (project-owned) |
 | `docs/screens/**/*.png`, `docs/screens/demo-100.mp4` | Screenshots and a screen recording of this app, taken by the harness scripts (`docs/perf/tools`, `docs/pianoroll/tools`) | MIT OR Apache-2.0 |
 | `docs/screens/redesign/compare-reference.png` | The two above, stacked | MIT OR Apache-2.0 |
-| `docs/screens/v1.1/*`, `docs/export-examples/*` | This pass: screenshots and exports of the app | MIT OR Apache-2.0 |
+| `docs/screens/v1.1/*` | This pass: screenshots of the app | MIT OR Apache-2.0 |
+| `docs/export-examples/*` | Exports of the showcase song by our own engine, regenerated 2026-12-10 (EX3) through the current MIDI import; the command and provenance are in [`export-examples/README.md`](export-examples/README.md) | MIT OR Apache-2.0 |
 | `docs/screens/shell/*` | The app-shell run (SHELL.md): screenshots of the app and its native dialogs, taken by `docs/shell/tools/at_shell.ps1` | MIT OR Apache-2.0 |
 | `docs/screens/batch3/*` | The Batch 3 run (BATCH3.md): screenshots of the app (context menus, draw mode, split, rename, the guide, the export dialog, interface scales, menus), taken by `docs/batch3/tools/at_b3.ps1` and `scales.ps1` | MIT OR Apache-2.0 |
 | `docs/design/meeting-2026-11-26/*` (HTML boards, PNGs at 1× and 2×) | The CEO's reference boards from the 2026-11-26 meeting: the mixer, knobs, meter colours, Chip Synth workflow, fixups, Main track, the Cartwave icon and the former company logo. Drawn for the project; the README there gives each board's status | Project-owned |

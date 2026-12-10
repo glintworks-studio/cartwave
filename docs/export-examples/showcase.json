@@ -16,19 +16,20 @@
   "loop_length_samples": 604799,
   "loop_start_bar": 9.0,
   "loop_start_sample": 1209598,
+  "master_gain_db": 0.0,
   "musical_loop_start_sample": 604799,
   "note": "Play from sample 0; when playback reaches loop_end_sample, continue at loop_start_sample. With the split files: play the intro once, then repeat the loop file.",
   "sample_rate": 44100,
   "tracks": [
     "showcase",
-    "showcase_stem_pulse_1",
-    "showcase_stem_pulse_2",
-    "showcase_stem_triangle",
-    "showcase_stem_noise",
-    "showcase_stem_dpcm",
-    "showcase_stem_vrc6_pulse_1",
-    "showcase_stem_vrc6_pulse_2",
-    "showcase_stem_vrc6_saw"
+    "showcase_stem_lead",
+    "showcase_stem_arpeggio",
+    "showcase_stem_strings",
+    "showcase_stem_counter",
+    "showcase_stem_saw_riff",
+    "showcase_stem_bass",
+    "showcase_stem_dpcm_samples",
+    "showcase_stem_drums"
   ],
   "version": 1
 }
