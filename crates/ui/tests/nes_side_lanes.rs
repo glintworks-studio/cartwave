@@ -147,8 +147,9 @@ fn amber_in(px: &[u8], (x0, y0, x1, y1): (f32, f32, f32, f32)) -> usize {
 }
 
 /// The banner shows on the NES side when something differs: 40 px tall,
-/// right under the top bar, over the parts and lanes (they move down by its
-/// height); its count is the fix list's row count; Show me opens the list.
+/// in row 2 left of the switch, above the parts and lanes (owner,
+/// d-2026-12-10-17; MS12); its count is the fix list's row count; Show me
+/// opens the list.
 #[test]
 fn the_banner_shows_on_the_nes_side_with_the_lists_count() {
     let mut app = App::chord();
@@ -160,8 +161,9 @@ fn the_banner_shows_on_the_nes_side_with_the_lists_count() {
     assert_eq!(bh, ui::views::banner::HEIGHT);
     let (_, ay, _, _) = app.bounds("arrangement").unwrap();
     assert!(ay >= by + bh, "the lanes start under the banner: {ay} vs {}", by + bh);
-    let (lx, _, lw, _) = app.bounds("arrangement").unwrap();
-    assert!(bx <= lx && bx + bw >= lx + lw, "over the parts and lanes");
+    let (sx, sy, _, _) = app.bounds("side-switch").unwrap();
+    assert_eq!(by, sy, "in row 2, level with the switch");
+    assert!(bx < sx && bx + bw < sx, "left of the switch");
     assert!(app.bounds("nes-banner-count").is_some() && app.bounds("nes-banner-text").is_some());
     // Show me opens the fix list, under the banner.
     app.press("nes-banner-show");
@@ -171,10 +173,9 @@ fn the_banner_shows_on_the_nes_side_with_the_lists_count() {
     assert!(py >= by + bh, "the list sits under the banner: {py}");
 }
 
-/// No banner on the Studio side; flipping back brings it back. While the
-/// Overview shows, the banner lies over its row and flipping sides leaves
-/// the lanes where they are (MS6 F15, hub decision R20-D17); with the
-/// Overview off, the lanes move by the band. Nothing differs: no banner,
+/// No banner on the Studio side; flipping back brings it back. The banner
+/// is in row 2, so flipping sides leaves the lanes where they are, with the
+/// Overview shown or hidden (owner, d-2026-12-10-17; MS12). Nothing differs: no banner,
 /// and the lanes sit right under the top bar.
 #[test]
 fn the_banner_hides_on_the_studio_side_and_when_nothing_differs() {
@@ -194,7 +195,7 @@ fn the_banner_hides_on_the_studio_side_and_when_nothing_differs() {
     let (_, with_banner_row, _, _) = app.bounds("arrangement").unwrap();
     app.side(Side::Studio);
     let (_, without_row, _, _) = app.bounds("arrangement").unwrap();
-    assert_eq!(with_banner_row - without_row, ui::views::banner::HEIGHT, "the Overview off: the lanes move up by the band");
+    assert_eq!(with_banner_row, without_row, "the Overview off: the lanes stay where they are too");
     app.side(Side::Nes);
     assert!(app.bounds("nes-banner").is_some());
     app.s.settings.update(|st| st.show_overview = true);
