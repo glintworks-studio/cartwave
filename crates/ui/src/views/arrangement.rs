@@ -1472,6 +1472,9 @@ impl View for Arrangement {
             let marks = super::chrome::marks_shown(&self.s);
             let marked_clips = if marks { checked.marked_clips() } else { &[] };
             let nes = self.s.nes.get_untracked();
+            // The settled clips' (id, revision): what their notes are, for
+            // the retained layer's key below.
+            let mut settled: Vec<(u32, u64)> = Vec::with_capacity(a.clips.len());
             let paints: Vec<(bool, ClipPaint)> = a
                 .clips
                 .iter()
@@ -1509,6 +1512,9 @@ impl View for Arrangement {
                     );
                     // Lift dragged clips by a pixel as they "float".
                     let r = r.with_offset((0.0, -st.drag * 1.5 * s));
+                    if !live {
+                        settled.push((c.id, c.rev.0));
+                    }
                     Some((
                         live,
                         ClipPaint {
@@ -1550,6 +1556,15 @@ impl View for Arrangement {
                 loop_end.to_bits().hash(&mut h);
                 self.s.transport.with_untracked(|t| t.loop_start_ticks).to_bits().hash(&mut h);
                 self.s.loop_on.get_untracked().hash(&mut h);
+                // A clip's notes by its revision, which every edit stamps
+                // fresh (`state::Rev`), not note by note: hashing every note
+                // here was most of this view's time a frame on stress64
+                // (32,768 notes), and its speed moved with unrelated code
+                // (SN4's faint notes: +50 µs a frame on Windows; SP1). Which
+                // notes are faint follows from the NES side's marks and the
+                // clip ids (both hashed here).
+                settled.hash(&mut h);
+                nes.hash_faint(&mut h);
                 for (live, p) in &paints {
                     if !live {
                         for v in [
@@ -1567,12 +1582,8 @@ impl View for Arrangement {
                         p.name.hash(&mut h);
                         p.marked.hash(&mut h);
                         p.fixed.hash(&mut h);
-                        p.faint.hash(&mut h);
                         p.inst.hash(&mut h);
                         p.len_ticks.hash(&mut h);
-                        for n in p.notes {
-                            (n.start, n.len, n.pitch).hash(&mut h);
-                        }
                     }
                 }
                 h.finish()

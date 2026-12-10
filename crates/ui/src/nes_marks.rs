@@ -88,6 +88,13 @@ impl NesMarks {
         }
     }
 
+    /// Feeds every clip's faint notes to `h`: `faint` answers the same for
+    /// every clip id while this is the same (the arrangement's retained
+    /// layer key, SP1).
+    pub fn hash_faint<H: std::hash::Hasher>(&self, h: &mut H) {
+        std::hash::Hash::hash(&self.faint, h);
+    }
+
     /// The first row of lane `lane`, if it has one (a click on its ⚠ opens it).
     pub fn lane_row(&self, lane: usize) -> Option<Key> {
         self.lanes.iter().find(|l| l.0 == lane).map(|l| l.1)
