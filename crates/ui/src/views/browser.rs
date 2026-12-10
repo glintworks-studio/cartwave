@@ -386,6 +386,16 @@ fn item_name(s: &Signals, it: Item) -> String {
     }
 }
 
+/// An item's old names (a renamed or merged preset or band: SR2, owner
+/// d-2026-12-10-4, -14, -16).
+fn item_formerly(it: Item) -> Vec<String> {
+    match it {
+        Item::Preset(i) => bank::get(i).map_or(Vec::new(), |p| p.formerly.clone()),
+        Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or(Vec::new(), |l| l.formerly.iter().map(|o| o.to_string()).collect()),
+        _ => Vec::new(),
+    }
+}
+
 fn sample_name(s: &Signals, i: usize) -> String {
     let b = chip::samples::BUILTIN_COUNT;
     if i < b {
@@ -405,7 +415,7 @@ pub(crate) fn item_matches(s: &Signals, it: Item, words: &[String]) -> bool {
         other => {
             let kind = match other {
                 Item::User(_) => "your preset".to_string(),
-                Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or("band".into(), |l| format!("band {}", l.blurb)),
+                Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or("band".into(), |l| format!("band {} {}", l.blurb, l.formerly.join(" "))),
                 Item::Clip(_) => "MIDI clip".into(),
                 _ => "sample".into(),
             };
@@ -603,7 +613,8 @@ impl LibraryView {
                 let f = self.folder_of(sec);
                 // Among equal name matches, what loads on the selected part
                 // as it is comes first (SR1: "kit" with Drums selected).
-                let rank = |it: &Item| self.matches(*it, &words).then(|| name_rank(&item_name(&self.s, *it), &words) * 2 + u8::from(!self.fits_selected(*it)));
+                // A current name above an old one (SR2).
+                let rank = |it: &Item| self.matches(*it, &words).then(|| names_rank(&item_name(&self.s, *it), &item_formerly(*it), &words) * 2 + u8::from(!self.fits_selected(*it)));
                 let mut part = vec![Row::Folder { path: vec![sec.key()], depth: 0, open: true }];
                 if let Some(r) = push_ranked(&mut part, &f, &[sec.key()], 1, &rank) {
                     parts.push((r, part));
@@ -842,6 +853,18 @@ pub(crate) fn name_rank(name: &str, words: &[String]) -> u8 {
         1
     } else {
         2
+    }
+}
+
+/// How well an item's names answer a search: its current name's
+/// `name_rank` (0 or 1); 2 when only an old name has the words (SR2: "DPCM
+/// Kick" finds Sample Kick, shown by its current name); 3 when the match is
+/// elsewhere (tags, blurb, folder). Lower comes first.
+pub(crate) fn names_rank(name: &str, formerly: &[String], words: &[String]) -> u8 {
+    match name_rank(name, words) {
+        r @ (0 | 1) => r,
+        _ if formerly.iter().any(|o| name_rank(o, words) < 2) => 2,
+        _ => 3,
     }
 }
 

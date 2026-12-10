@@ -142,9 +142,10 @@ impl Preset {
     }
 
     /// Whether `query` (lowercase words) finds it: every word in its name,
+    /// old names (SR2: renamed and merged presets still answer to them),
     /// tags, blurb, folder or voice.
     pub fn matches(&self, words: &[String]) -> bool {
-        let hay = format!("{} {} {} {} {}", self.name, self.tags.join(" "), self.blurb, self.path.join(" "), voice_name(self.voice)).to_lowercase();
+        let hay = format!("{} {} {} {} {} {}", self.name, self.formerly.join(" "), self.tags.join(" "), self.blurb, self.path.join(" "), voice_name(self.voice)).to_lowercase();
         words.iter().all(|w| hay.contains(w.as_str()))
     }
 }

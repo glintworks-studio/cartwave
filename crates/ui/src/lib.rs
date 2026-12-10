@@ -143,6 +143,8 @@ mod late_move_tests;
 mod search_words_tests;
 #[cfg(test)]
 mod search_keys_tests;
+#[cfg(test)]
+mod search_old_names_tests;
 pub mod theme;
 pub mod views;
 
