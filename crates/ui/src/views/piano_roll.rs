@@ -1028,7 +1028,7 @@ impl PianoRoll {
         self.hover_zone = zone;
         // The ruler (BA2): the zoom cursor and its hover help, as the
         // arrangement's ruler.
-        // PH1: over the scrub area, the arrow and its own help.
+        // PH1: over the scrub area, its own cursor (MS10) and help.
         let on_ruler = y >= 0.0 && y < m.geo.grid_y0 && x >= m.geo.grid_x0;
         let clip_start = self.s.arrangement.with_untracked(|a| a.clip(cid).map_or(0, |c| c.start_ticks));
         let hot = on_ruler.then(|| self.scrub_at(&m, clip_start, x, y));
@@ -1041,7 +1041,7 @@ impl PianoRoll {
             }));
         }
         let icon = match zone {
-            _ if hot == Some(true) => CursorIcon::Default,
+            _ if hot == Some(true) => super::ruler::SCRUB_CURSOR,
             _ if on_ruler => CursorIcon::ZoomIn,
             Some(Zone::Left | Zone::Right) => CursorIcon::EwResize,
             Some(Zone::Body) => CursorIcon::Grab,

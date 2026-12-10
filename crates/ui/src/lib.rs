@@ -113,6 +113,8 @@ mod lane_click_detail_tests;
 #[cfg(test)]
 mod inspector_fit_tests;
 #[cfg(test)]
+mod scrub_band_tests;
+#[cfg(test)]
 mod ms10_app_tests;
 pub mod theme;
 pub mod views;
