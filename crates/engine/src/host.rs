@@ -113,16 +113,7 @@ pub(crate) fn run(
                 shared.device_error.store(device_error::NONE, Ordering::Relaxed);
                 shared.stream_running.store(true, Ordering::Release);
                 shared.generation.fetch_add(1, Ordering::Relaxed);
-                let kind = loop {
-                    thread::park();
-                    if stop.load(Ordering::Acquire) {
-                        break ERR_NONE;
-                    }
-                    let e = err.swap(ERR_NONE, Ordering::AcqRel);
-                    if e != ERR_NONE {
-                        break e;
-                    }
-                };
+                let kind = wait_for_wake(&stop, &err);
                 // Joins the audio thread: the core is ours again afterwards.
                 drop(stream);
                 shared.stream_running.store(false, Ordering::Release);
@@ -163,6 +154,37 @@ pub(crate) fn run(
         }
     }
 }
+
+/// Waits, on the host thread, until `stop` is set (returns `ERR_NONE`) or the
+/// stream or the UI reports a reason to rebuild (returns it).
+///
+/// It looks before it parks: a stop or a rebuild request can arrive while
+/// `build` runs, and its one unpark is then lost to whatever parks in there
+/// (cpal's CoreAudio stream waits on std channels, which park), so parking
+/// first slept through it for good and `Engine::drop` never returned (EN1).
+/// The park is also bounded, so a wake-up lost any other way costs at most
+/// `WAKE_CHECK`, never a hang.
+fn wait_for_wake(stop: &AtomicBool, err: &AtomicU32) -> u32 {
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return ERR_NONE;
+        }
+        let e = err.swap(ERR_NONE, Ordering::AcqRel);
+        if e != ERR_NONE {
+            return e;
+        }
+        thread::park_timeout(WAKE_CHECK);
+    }
+}
+
+/// How long the host thread sleeps between looks at `stop` and the error
+/// flag when no wake-up comes (two atomic loads; the audio thread is not
+/// involved).
+const WAKE_CHECK: Duration = Duration::from_millis(100);
+
+#[cfg(test)]
+#[path = "host_wake_tests.rs"]
+mod wake_tests;
 
 /// The names of the output devices on the default host.
 pub(crate) fn output_devices() -> Vec<String> {
