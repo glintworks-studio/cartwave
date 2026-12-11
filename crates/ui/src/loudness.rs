@@ -46,6 +46,14 @@ pub const RELEASE_S: f64 = 0.080;
 /// rounding and a meter with another interpolator (ebur128's: the whole
 /// corpus reads at most -1.08 dBTP at a -1 ceiling) still read under it.
 pub const MARGIN_DB: f64 = 0.1;
+/// The most the limiter may take off (dB), so the attacks keep their
+/// shape (owner, d-2026-12-10-44: 7.3 dB on a song was too much). A song
+/// that needs more to reach its target is exported as loud as this allows,
+/// and the report says so. From the corpus (every project file, both sides,
+/// Game, Streaming and Broadcast): every song needs 1.75 dB or less, except
+/// the two locked-automation demo songs (3.75 to 7.68 dB); 3 dB lets the
+/// first through untouched and holds the second back.
+pub const MAX_LIMIT_DB: f64 = 3.0;
 /// A loop is measured repeated for at least this long (and twice), so a
 /// short loop still has gated blocks and its seam counts.
 pub const LOOP_SECONDS: f64 = 10.0;
@@ -289,6 +297,12 @@ pub fn limit_curve(peaks: &[f32], gain: f64, ceiling: f64, rate: u32, loop_: Opt
 pub struct Leveled {
     /// Per frame: the gain to apply (the one gain times the limiter's).
     pub curve: Vec<f32>,
+    pub outcome: Outcome,
+}
+
+/// The loudness stage's result, for the report.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outcome {
     /// The one gain, dB.
     pub gain_db: f64,
     /// The most the limiter takes off, dB (0: it never acted).
@@ -296,6 +310,9 @@ pub struct Leveled {
     /// The result, measured: integrated LUFS as played, true peak dBTP.
     pub lufs: f64,
     pub true_peak: f64,
+    /// The target needs more limiting than `MAX_LIMIT_DB`: the file is as
+    /// loud as the cap allows, short of the target.
+    pub capped: bool,
 }
 
 /// K-weighted power per frame (BS.1770-4: the pre-filter and the RLB
@@ -383,13 +400,18 @@ pub fn level(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)
     };
     let ceiling_dbtp = ceiling_dbtp.min(0.0);
     let peaks = frame_peaks(mix, channels, loop_);
+    let pmax_db = 20.0 * (peaks.iter().fold(0f32, |a, &v| a.max(v)) as f64).max(1e-12).log10();
     let mut aim = ceiling_dbtp - MARGIN_DB;
     let mut best: Option<Leveled> = None;
     for _ in 0..4 {
         let ceiling = 10f64.powf(aim / 20.0);
         // The estimate's error against ebur128, corrected each round.
         let mut bias = 0.0;
-        let mut g = lufs - l0;
+        // The limiter's deepest cut is the gain over the ceiling at the
+        // loudest peak: the cap is a most for the gain.
+        let g_max = aim - pmax_db + MAX_LIMIT_DB;
+        let mut g = (lufs - l0).min(g_max);
+        let mut capped = false;
         let mut result = None;
         for _ in 0..4 {
             // The gain that reaches the target through the limiter: a
@@ -405,12 +427,17 @@ pub fn level(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)
                 if err.abs() <= AIM_LU / 4.0 || !l.is_finite() {
                     break;
                 }
+                // Short of the target with the limiter at its most.
+                if err > 0.0 && g >= g_max - 1e-9 {
+                    capped = true;
+                    break;
+                }
                 let slope = match prev {
                     Some((pg, pl)) if (g - pg).abs() > 1e-9 => ((l - pl) / (g - pg)).clamp(0.05, 1.0),
                     _ => 1.0,
                 };
                 prev = Some((g, l));
-                g += (err / slope).clamp(-24.0, 24.0);
+                g = (g + (err / slope).clamp(-24.0, 24.0)).min(g_max);
             }
             let gl = 10f64.powf(g / 20.0) as f32;
             let curve: Vec<f32> = lim.iter().map(|v| v * gl).collect();
@@ -421,15 +448,17 @@ pub fn level(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)
             bias = l - est;
             let near = (l - lufs).abs() <= AIM_LU;
             result = Some((g, curve, y, l, -20.0 * low.max(1e-12).log10()));
-            if near || !l.is_finite() {
+            if near || !l.is_finite() || (capped && l < lufs) {
                 break;
             }
+            capped = false;
         }
         let (g, curve, y, l, limited_db) = result.expect("one pass");
+        let capped = capped && lufs - l > AIM_LU;
         // The limiter's own detector checks the result; ebur128's (another
         // interpolator) is the tests' check (tests/loudness_targets.rs).
         let tp = true_peak_db(&y, channels, loop_);
-        let done = Leveled { curve, gain_db: g, limited_db, lufs: l, true_peak: tp };
+        let done = Leveled { curve, outcome: Outcome { gain_db: g, limited_db, lufs: l, true_peak: tp, capped } };
         if tp <= ceiling_dbtp - 0.01 {
             return Ok(Some(done));
         }

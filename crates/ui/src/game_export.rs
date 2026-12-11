@@ -481,7 +481,7 @@ pub fn loudness_gain_ch(mix: &[f32], rate: u32, channels: u16, l: Loudness) -> R
 #[derive(Clone, Debug, PartialEq)]
 pub enum Curve {
     Gain(f32),
-    Frames { gain: f32, frames: Vec<f32> },
+    Frames { gain: f32, frames: Vec<f32>, outcome: crate::loudness::Outcome },
 }
 
 impl Curve {
@@ -522,19 +522,28 @@ pub fn loudness_curve(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usiz
             let Some(lv) = crate::loudness::level(mix, rate, channels, loop_, lufs, ceiling_dbtp)? else {
                 return Ok((Curve::Gain(1.0), "The song is silent: its level is unchanged.".into()));
             };
-            let at = if (lv.lufs - lufs).abs() <= 0.05 { format!("{lufs:.1} LUFS") } else { format!("{:.1} LUFS (asked for {lufs:.1})", lv.lufs) };
+            let o = lv.outcome;
             let what = if loop_.is_some() { "the loop" } else { "the song" };
-            let note = if lv.limited_db >= 0.05 {
+            let note = if o.capped {
+                // Owner, d-2026-12-10-44: as loud as the cap allows, said plainly.
                 format!(
-                    "Loudness of {what} set to {at} (gain {:+.2} dB); a true-peak limiter takes up to {:.1} dB off the loudest moments, so the true peak stays at {:.1} dBTP or under.",
-                    lv.gain_db,
-                    lv.limited_db,
-                    ceiling_dbtp.min(0.0)
+                    "Loudness of {what} reached {:.1} LUFS, not {lufs:.1}: more would squash the drums and other attacks (the true-peak limiter already takes {:.1} dB off the loudest moments, its most).",
+                    o.lufs, o.limited_db
                 )
             } else {
-                format!("Loudness of {what} set to {at} (gain {:+.2} dB), true peak {:.1} dBTP.", lv.gain_db, lv.true_peak)
+                let at = if (o.lufs - lufs).abs() <= 0.05 { format!("{lufs:.1} LUFS") } else { format!("{:.1} LUFS (asked for {lufs:.1})", o.lufs) };
+                if o.limited_db >= 0.05 {
+                    format!(
+                        "Loudness of {what} set to {at} (gain {:+.2} dB); a true-peak limiter takes up to {:.1} dB off the loudest moments, so the true peak stays at {:.1} dBTP or under.",
+                        o.gain_db,
+                        o.limited_db,
+                        ceiling_dbtp.min(0.0)
+                    )
+                } else {
+                    format!("Loudness of {what} set to {at} (gain {:+.2} dB), true peak {:.1} dBTP.", o.gain_db, o.true_peak)
+                }
             };
-            Ok((Curve::Frames { gain: 10f64.powf(lv.gain_db / 20.0) as f32, frames: lv.curve }, note))
+            Ok((Curve::Frames { gain: 10f64.powf(o.gain_db / 20.0) as f32, frames: lv.curve, outcome: o }, note))
         }
     }
 }
@@ -670,6 +679,9 @@ pub struct Report {
     pub files: Vec<PathBuf>,
     pub notes: Vec<String>,
     pub layout: Option<Layout>,
+    /// A LUFS target's result (XP1): the gain, the limiting, the loudness
+    /// reached and whether the limiter's cap held it short.
+    pub level: Option<crate::loudness::Outcome>,
 }
 
 /// The export note for studio-track automation (Batch 5): which tracks and
@@ -817,7 +829,7 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     // limiter continuous across the join and the seam).
     let (curve, note) = loudness_curve(&rendered[0].1, o.rate, ch, layout.loop_, o.loudness)?;
     let gain = curve.gain();
-    let mut report = Report { layout: Some(layout), ..Default::default() };
+    let mut report = Report { layout: Some(layout), level: match &curve { Curve::Frames { outcome, .. } => Some(*outcome), _ => None }, ..Default::default() };
     if !note.is_empty() {
         report.notes.push(note);
     }

@@ -102,6 +102,9 @@ the mix file, not the summed stems.
   oversamples 4× and looks 5 ms ahead, with an 80 ms release. The gain is found so that the file
   measures −16 LUFS after the limiter. The report says how much the limiter took off the loudest
   moments.
+- **The limiter takes at most 3 dB off**, so the attacks keep their shape. A song that would need more
+  to reach the target (a very spiky one: loud drum hits over a quiet mix) is exported as loud as
+  3 dB allows, and the result says so: "reached −17.9 LUFS, not −16.0: more would squash the drums".
 
 Authentic and peak are a plain multiplication, with no limiter. For the LUFS target the limiter's
 gain curve is continuous across the loop: the loop's start is turned down as far as whatever comes

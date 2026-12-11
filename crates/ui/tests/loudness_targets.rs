@@ -5,8 +5,12 @@
 //!   Game −16 LUFS, Streaming −14 LUFS, Broadcast −23 LUFS, each with a
 //!   −1 dBTP ceiling.
 //! Each must land within 0.5 LU of its target with a true peak at or under
-//! −1.0 dBTP, on the song (the Song range: start to the last clip plus the
-//! release tail) and across the loop (the Loop range: the loop played over
+//! −1.0 dBTP, or be "capped" (owner, d-2026-12-10-44): the limiter at its
+//! most (`loudness::MAX_LIMIT_DB`) and no further, short of the target by
+//! more than the tolerance, measuring what the export says it reached, and
+//! the export's result line saying the target wasn't reached. On the song
+//! (the Song range: start to the last clip plus the release tail) and
+//! across the loop (the Loop range: the loop played over
 //! and over, so the peak at the seam where it wraps counts, and the single
 //! file, intro then loop, for the peak at the join). A console project is
 //! exported from both sides of the Studio | NES switch, as the dialog can
@@ -66,6 +70,20 @@ const LOOP_EDGE: &str = "docs/batch4a/suites/b4a/b407w_unlock.chipdaw";
 /// The default set's silent song and side pairs: songs with no console
 /// part, on the NES side, which plays only the parts with a console voice
 /// (d-2026-12-08-21). Any other silent export fails.
+/// The default set's exports the limiter's cap holds short of the target
+/// (`loudness::MAX_LIMIT_DB`, owner d-2026-12-10-44): the song that needs
+/// the most limiting, at Game and Streaming, on both sides. Any other
+/// capped export fails, and so does one of these reaching its target.
+const CAPPED: [&str; 8] = [
+    "docs/songs/v13/v11_tempo_locked.cartwave nes Game loop",
+    "docs/songs/v13/v11_tempo_locked.cartwave nes Game song",
+    "docs/songs/v13/v11_tempo_locked.cartwave nes Streaming loop",
+    "docs/songs/v13/v11_tempo_locked.cartwave nes Streaming song",
+    "docs/songs/v13/v11_tempo_locked.cartwave studio Game loop",
+    "docs/songs/v13/v11_tempo_locked.cartwave studio Game song",
+    "docs/songs/v13/v11_tempo_locked.cartwave studio Streaming loop",
+    "docs/songs/v13/v11_tempo_locked.cartwave studio Streaming song",
+];
 const SILENT: [&str; 2] = ["docs/batch4a/suites/b4a/b407w_unlock.chipdaw nes", "docs/songs/v13/v7_studio_demo.cartwave nes"];
 
 /// Every project file under the repository (`target*` and hidden folders
@@ -102,6 +120,10 @@ fn read_back(path: &Path) -> (Vec<f32>, Option<(usize, usize)>) {
 struct Row {
     lufs: f64,
     tp: f64,
+    /// What the export said it did (None: silent, nothing to level).
+    level: Option<loudness::Outcome>,
+    /// The export's result line says the target wasn't reached.
+    says_short: bool,
 }
 
 /// Exports `p` once at `lufs` over `range` into `dir` (single WAV only) and
@@ -121,6 +143,8 @@ fn export_and_measure(p: &file::Project, range: Range, lufs: f64, dir: &Path) ->
     let report = gx::export(p, &o, dir, "x", &Control::default())?;
     let layout = report.layout.ok_or("no layout")?;
     let ch = layout.channels.max(1);
+    let level = report.level;
+    let says_short = report.notes.iter().any(|n| n.contains(&format!(", not {lufs:.1}: more would squash the drums")));
     let (x, lp) = read_back(&dir.join("x.wav"));
     let k = ch as usize;
     match range {
@@ -138,11 +162,11 @@ fn export_and_measure(p: &file::Project, range: Range, lufs: f64, dir: &Path) ->
             file.extend_from_slice(one);
             let (_, tp, _) = gx::measure_ch(&file, o.rate, ch)?;
             let own = loudness::true_peak_db(&x, ch, Some((a, b)));
-            Ok(Row { lufs: l, tp: tp.max(own) })
+            Ok(Row { lufs: l, tp: tp.max(own), level, says_short })
         }
         _ => {
             let (l, tp, _) = gx::measure_ch(&x, o.rate, ch)?;
-            Ok(Row { lufs: l, tp: tp.max(loudness::true_peak_db(&x, ch, None)) })
+            Ok(Row { lufs: l, tp: tp.max(loudness::true_peak_db(&x, ch, None)), level, says_short })
         }
     }
 }
@@ -208,9 +232,10 @@ fn corpus_songs_meet_each_loudness_target() {
     let _ = std::fs::remove_dir_all(&tmp);
     let mut rows = rows.into_inner().unwrap();
     rows.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
-    let (mut misses, mut silent, mut errors, mut met) = (Vec::new(), 0usize, 0usize, 0usize);
+    let (mut misses, mut silent, mut errors, mut met, mut capped) = (Vec::new(), 0usize, 0usize, 0usize, 0usize);
+    let mut capped_rows = std::collections::BTreeSet::new();
     let mut silent_pairs = std::collections::BTreeSet::new();
-    println!("XP4\tsong\tside\ttarget\trange\tLUFS\tLU off\tdBTP\tverdict");
+    println!("XP4\tsong\tside\ttarget\trange\tLUFS\tLU off\tdBTP\tlimited dB\tverdict");
     for (i, sd, t, range, r) in &rows {
         let (tname, want) = TARGETS[*t];
         let label = format!("{tname} {want:.0}");
@@ -218,35 +243,62 @@ fn corpus_songs_meet_each_loudness_target() {
         match r {
             Err(e) => {
                 errors += 1;
-                println!("XP4\t{song}\t{label}\t{range}\t\t\t\terror: {e}");
+                println!("XP4\t{song}\t{label}\t{range}\t\t\t\t\terror: {e}");
                 misses.push(format!("{song} {label} {range}: {e}"));
             }
             Ok(m) if !m.lufs.is_finite() => {
                 silent += 1;
                 silent_pairs.insert(format!("{} {sd}", songs[*i]));
-                println!("XP4\t{song}\t{label}\t{range}\t-inf\t\t{:.2}\tsilent", m.tp);
+                println!("XP4\t{song}\t{label}\t{range}\t-inf\t\t{:.2}\t\tsilent", m.tp);
             }
             Ok(m) => {
                 let off = m.lufs - want;
+                let lv = m.level;
+                let is_capped = lv.is_some_and(|l| l.capped);
+                let limited = lv.map_or(0.0, |l| l.limited_db);
                 let mut why = Vec::new();
-                if off.abs() > LU_TOLERANCE {
+                if is_capped {
+                    // Capped (owner, d-2026-12-10-44): short of the target,
+                    // the limiter at its most and no further, the file as
+                    // loud as the export says, and the result line says so.
+                    let claimed = lv.map_or(f64::NAN, |l| l.lufs);
+                    if off > -LU_TOLERANCE {
+                        why.push(format!("capped but {off:+.2} LU: within the tolerance"));
+                    }
+                    if limited > loudness::MAX_LIMIT_DB + 0.05 {
+                        why.push(format!("limited {limited:.2} dB, over the cap"));
+                    }
+                    if (m.lufs - claimed).abs() > 0.1 {
+                        why.push(format!("says {claimed:.2} LUFS, measures {:.2}", m.lufs));
+                    }
+                    if !m.says_short {
+                        why.push("the result line doesn't say the target wasn't reached".into());
+                    }
+                } else if off.abs() > LU_TOLERANCE {
                     why.push(format!("{off:+.2} LU"));
                 }
                 if m.tp > CEILING_DBTP {
                     why.push(format!("true peak {:+.2} dBTP", m.tp));
                 }
-                let verdict = if why.is_empty() { "ok".to_string() } else { format!("MISS {}", why.join(", ")) };
-                println!("XP4\t{song}\t{label}\t{range}\t{:.2}\t{off:+.2}\t{:.2}\t{verdict}", m.lufs, m.tp);
-                if why.is_empty() {
-                    met += 1;
-                } else {
+                let verdict = match (why.is_empty(), is_capped) {
+                    (true, false) => "ok".to_string(),
+                    (true, true) => "capped".to_string(),
+                    _ => format!("MISS {}", why.join(", ")),
+                };
+                println!("XP4\t{song}\t{label}\t{range}\t{:.2}\t{off:+.2}\t{:.2}\t{limited:.2}\t{verdict}", m.lufs, m.tp);
+                if !why.is_empty() {
                     misses.push(format!("{song} {label} {range}: {}", why.join(", ")));
+                } else if is_capped {
+                    capped += 1;
+                    capped_rows.insert(format!("{} {sd} {tname} {range}", songs[*i]));
+                } else {
+                    met += 1;
                 }
             }
         }
     }
     println!(
-        "{} files, {} exports: {met} on target, {} missed, {silent} silent, {errors} errors, {threads} workers, {:.0} s",
+        "{} files, {} exports: {met} on target, {capped} capped, {} missed, {silent} silent, {errors} errors, {threads} workers, {:.0} s",
         songs.len(),
         rows.len(),
         misses.len() - errors,
@@ -258,5 +310,7 @@ fn corpus_songs_meet_each_loudness_target() {
         let pinned: std::collections::BTreeSet<String> = SILENT.iter().map(|s| s.to_string()).collect();
         assert_eq!(silent_pairs, pinned, "the silent song and side pairs changed");
         assert_eq!(silent, SILENT.len() * TARGETS.len() * 2, "every target and range of a silent pair is silent");
+        let pinned: std::collections::BTreeSet<String> = CAPPED.iter().map(|s| s.to_string()).collect();
+        assert_eq!(capped_rows, pinned, "the exports the limiter's cap holds back changed");
     }
 }

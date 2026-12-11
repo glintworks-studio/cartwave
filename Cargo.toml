@@ -38,3 +38,6 @@ opt-level = 3
 
 [profile.dev.package.engine]
 opt-level = 3
+
+[profile.dev.package.ebur128]
+opt-level = 3

@@ -68,16 +68,16 @@ fn a_peak_between_samples_reads_plus_3_dbtp() {
     assert!((2.61..=3.21).contains(&own), "the limiter's detector {own:.2} dBTP, want +3.01 (+0.2/-0.4)");
 }
 
-/// An intro and a loop with a crest factor far above 15 dB: a quiet
-/// sustained tone with short full-scale clicks, one right at the loop's end
-/// and one at its start, so the seam is where the limiter works hardest.
-fn crest_loop() -> (Vec<f32>, (usize, usize)) {
+/// An intro and a loop: a quiet sustained tone (-30 dBFS) with short clicks
+/// at `click` (linear), one right at the loop's end and one at its start, so
+/// the seam is where the limiter works hardest.
+fn crest_loop(click: f32) -> (Vec<f32>, (usize, usize)) {
     let intro = RATE as usize; // 1 s
     let len = RATE as usize * 3 / 2; // 1.5 s
     let mut x: Vec<f32> = sine(220.0, -30.0, 0.0, (intro + len) as f64 / RATE as f64);
     let mut click = |at: usize| {
         for k in 0..24 {
-            x[at + k] += if k % 2 == 0 { 0.9 } else { -0.9 };
+            x[at + k] += if k % 2 == 0 { click } else { -click };
         }
     };
     click(intro / 2);
@@ -89,10 +89,13 @@ fn crest_loop() -> (Vec<f32>, (usize, usize)) {
 
 #[test]
 fn the_limiter_reaches_the_target_under_the_ceiling_across_the_loop() {
-    let (x, lp) = crest_loop();
+    // Clicks at -17.7 dBFS: at -14 LUFS (about +17 dB) they need about
+    // 1.6 dB of limiting, under the cap.
+    let (x, lp) = crest_loop(0.12);
     let (curve, note) = gx::loudness_curve(&x, RATE, 1, Some(lp), Loudness::Lufs { lufs: -14.0, ceiling_dbtp: -1.0 }).unwrap();
-    let Curve::Frames { frames, gain } = &curve else { panic!("a LUFS target is a curve: {curve:?}") };
-    assert!(note.contains("limiter"), "the report says the limiter acted: {note}");
+    let Curve::Frames { frames, gain, outcome } = &curve else { panic!("a LUFS target is a curve: {curve:?}") };
+    assert!(note.contains("limiter") && note.contains("set to -14.0 LUFS"), "the report says the limiter acted: {note}");
+    assert!(!outcome.capped && outcome.limited_db > 1.0 && outcome.limited_db <= loudness::MAX_LIMIT_DB, "{outcome:?}");
     let mut y = x.clone();
     curve.apply(&mut y, 1);
     // The loop as it repeats, measured by ebur128 (calibrated above).
@@ -124,7 +127,7 @@ fn the_limiter_reaches_the_target_under_the_ceiling_across_the_loop() {
 fn a_song_under_the_ceiling_gets_one_gain_and_no_limiting() {
     let x = stereo(&sine(1000.0, -30.0, 0.0, 5.0));
     let (curve, note) = gx::loudness_curve(&x, RATE, 2, None, Loudness::Lufs { lufs: -23.0, ceiling_dbtp: -1.0 }).unwrap();
-    let Curve::Frames { frames, gain } = &curve else { panic!("{curve:?}") };
+    let Curve::Frames { frames, gain, .. } = &curve else { panic!("{curve:?}") };
     assert!(frames.iter().all(|&f| (f - gain).abs() <= 1e-6), "no limiting on a sine 22 dB under the ceiling");
     assert!(!note.contains("limiter"), "{note}");
     assert!((20.0 * (*gain as f64).log10() - 7.0).abs() <= 0.1, "+7 dB to go from -30 to -23: {gain}");
@@ -136,7 +139,7 @@ fn a_song_under_the_ceiling_gets_one_gain_and_no_limiting() {
 /// common cut, which scales them all alike).
 #[test]
 fn the_stems_keep_the_mix_gain_frame_for_frame() {
-    let (x, lp) = crest_loop();
+    let (x, lp) = crest_loop(0.9);
     // Two stems: the tone and the clicks.
     let tone = sine(220.0, -30.0, 0.0, x.len() as f64 / RATE as f64);
     let clicks: Vec<f32> = x.iter().zip(&tone).map(|(m, t)| m - t).collect();
@@ -148,6 +151,25 @@ fn the_stems_keep_the_mix_gain_frame_for_frame() {
     let worst = m.iter().zip(a.iter().zip(&b)).map(|(m, (a, b))| (m - a - b).abs()).fold(0f32, f32::max);
     assert!(worst < 1e-5, "the stems' sum is off the mix by {worst}");
     // And the curve isn't one gain: the clicks are limited, the tone isn't.
-    let Curve::Frames { frames, gain } = &curve else { panic!() };
-    assert!(frames.iter().any(|f| f < &(gain * 0.5)), "the limiter acts on the clicks");
+    let Curve::Frames { frames, gain, .. } = &curve else { panic!() };
+    assert!(frames.iter().any(|f| f < &(gain * 0.9)), "the limiter acts on the clicks");
+}
+
+/// The cap (owner, d-2026-12-10-44): full-scale clicks over a -30 dBFS tone
+/// would need about 16 dB of limiting to reach -14 LUFS. The export stops at
+/// the cap, as loud as it allows, under the ceiling, and says so.
+#[test]
+fn a_song_that_needs_more_than_the_cap_stops_at_it_and_says_so() {
+    let (x, lp) = crest_loop(0.9);
+    let (curve, note) = gx::loudness_curve(&x, RATE, 1, Some(lp), Loudness::Lufs { lufs: -14.0, ceiling_dbtp: -1.0 }).unwrap();
+    let Curve::Frames { outcome, .. } = &curve else { panic!("{curve:?}") };
+    assert!(outcome.capped, "{outcome:?}");
+    assert!((outcome.limited_db - loudness::MAX_LIMIT_DB).abs() <= 0.1, "the limiter at its most: {outcome:?}");
+    assert!(outcome.lufs < -14.5, "short of the target: {outcome:?}");
+    assert!(note.contains(&format!("reached {:.1} LUFS, not -14.0: more would squash the drums", outcome.lufs)), "{note}");
+    let mut y = x.clone();
+    curve.apply(&mut y, 1);
+    let (lufs, _, _) = gx::measure_ch(&loudness::as_played(&y, RATE, 1, Some(lp)), RATE, 1).unwrap();
+    assert!((lufs - outcome.lufs).abs() <= 0.1, "it measures what it says: {lufs:.2} vs {:.2}", outcome.lufs);
+    assert!(loudness::true_peak_db(&y, 1, Some(lp)) <= -1.0);
 }
