@@ -56,6 +56,11 @@ static TEST_ALLOC: alloc_check::CheckingAllocator = alloc_check::CheckingAllocat
 const COMMAND_QUEUE: usize = 1024;
 const GARBAGE_QUEUE: usize = 64;
 
+/// How long `Engine::drop` waits for the host thread to end. It ends within
+/// `host::WAKE_CHECK` of `stop` plus the stream's own join (milliseconds),
+/// unless it is stuck in the driver: then the engine lets it go (LX12).
+const HOST_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct Engine {
     tx: Producer<Command>,
     reconfig: Arc<host::Reconfig>,
@@ -317,11 +322,30 @@ impl Drop for Engine {
         self.stop.store(true, Ordering::Release);
         if let Some(h) = self.host.take() {
             h.thread().unpark();
-            let _ = h.join();
+            // Joined once it has ended. A host thread still inside the driver
+            // after HOST_STOP_WAIT (an ALSA open into PipeWire that never
+            // returned: LX12) is let go rather than joined, so quitting never
+            // waits on it; it owns only its stream and the core, through Arcs.
+            let deadline = Instant::now() + HOST_STOP_WAIT;
+            while !h.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            } else {
+                eprintln!(
+                    "audio: the output device didn't close within {} s; quitting without it",
+                    HOST_STOP_WAIT.as_secs()
+                );
+            }
         }
         self.collect_garbage();
     }
 }
+
+#[cfg(test)]
+#[path = "engine_drop_tests.rs"]
+mod drop_tests;
 
 #[cfg(test)]
 mod held_cost {
