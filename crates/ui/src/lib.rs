@@ -682,6 +682,9 @@ pub enum AppEvent {
     SetUnison(views::dial::UniField, u8),
     /// TAP tempo (the TAP key, or its shortcut).
     Tap,
+    /// A TAP at a given time, as the tap's clock reads it (tests feed exact
+    /// taps; `Tap` is this at the time it arrives).
+    TapAt(Instant),
     /// Double-click on the display's BPM: type a tempo in a field at
     /// (x, y, width), window logical px.
     EditBpm(f32, f32, f32),
@@ -1005,7 +1008,8 @@ impl Model for AppState {
                 }
                 self.s.transport.update(|t| t.playhead_ticks = p);
             }
-            AppEvent::Tap => self.tap(),
+            AppEvent::Tap => self.tap_at(Instant::now()),
+            AppEvent::TapAt(now) => self.tap_at(*now),
             AppEvent::EditBpm(x, y, w) => {
                 self.bpm_rename_at = (*x, *y, *w);
                 self.open_rename(edit::RenameTarget::Bpm);
@@ -2738,8 +2742,7 @@ impl AppState {
 
     /// One TAP: the tempo from the last four intervals; a sequence is one
     /// undo step (the first change commits, later ones amend it).
-    fn tap(&mut self) {
-        let now = Instant::now();
+    fn tap_at(&mut self, now: Instant) {
         let t = self.tap.tap(now);
         if t.restarted {
             self.tap_step = None;

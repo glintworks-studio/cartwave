@@ -1,11 +1,11 @@
 //! DC5, the owner's condition (d-2026-12-10-38): a song with a Chip Arp is
 //! opened from a file in the real app (headless, in a process of its own),
 //! then its tempo is changed both ways a person can (a typed BPM in the
-//! tempo field, then TAP), and after each the arp's steps are on the frame
+//! tempo field, then TAP at exact times), and after each the arp's steps are on the frame
 //! grid of the new tempo.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vizia::backend::BackendContext;
 use vizia::events::EventManager;
@@ -117,17 +117,16 @@ fn in_its_own_process() {
     assert_eq!(typed.1, grid(97.0, typed.1.len()), "typed: the arp's steps are on the 97 BPM grid");
     assert_ne!(typed.1, opened.1);
 
-    // TAP: five taps half a second apart (about 120 BPM; the exact value is
-    // what the tap measured).
-    for i in 0..5 {
-        if i > 0 {
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        send(&mut cx, AppEvent::Tap);
+    // TAP: five taps exactly half a second apart, at times given to the
+    // tap's clock (no sleeping, no wall clock: only an origin), which TAP
+    // reads as 120 BPM.
+    let origin = Instant::now();
+    for i in 0..5u32 {
+        send(&mut cx, AppEvent::TapAt(origin + Duration::from_millis(500) * i));
     }
     send(&mut cx, AppEvent::Tick);
     let tapped = now(&mut cx);
-    assert!((tapped.0 - 120.0).abs() < 10.0, "tapped about 120 BPM: {}", tapped.0);
-    assert_eq!(tapped.1, grid(tapped.0, tapped.1.len()), "tapped: the arp's steps are on the {} BPM grid", tapped.0);
+    assert_eq!(tapped.0, 120.0, "five taps 0.5 s apart");
+    assert_eq!(tapped.1, grid(120.0, tapped.1.len()), "tapped: the arp's steps are on the 120 BPM grid");
     assert_ne!(tapped.1, typed.1);
 }
