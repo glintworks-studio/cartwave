@@ -153,6 +153,8 @@ mod clip_edge_snap_tests;
 #[cfg(test)]
 mod late_move_tests;
 #[cfg(test)]
+mod state_regions_tests;
+#[cfg(test)]
 mod search_words_tests;
 #[cfg(test)]
 mod search_keys_tests;
@@ -6432,6 +6434,21 @@ impl AppState {
         }
     }
 
+    /// A listed view that the signal hiding it (`Display::None`) has hidden.
+    /// A hidden view keeps the bounds of its last layout in the cache (only
+    /// what shows is laid out), so the snapshot leaves it out by that signal,
+    /// as a person doesn't see it: in the narrowest window the export key and
+    /// CPU / MEMORY were listed where they last were, past the window's right
+    /// edge (LX8, the basics line WN-01).
+    fn hidden_region(&self, name: &str) -> bool {
+        match name {
+            state_out::EXPORT_KEY => !self.s.export_key.get_untracked(),
+            "cpu-mem" => !self.s.bar_fit.get_untracked().cpu_mem,
+            "side-switch" => !side::shown(self.s.target.get_untracked()),
+            _ => false,
+        }
+    }
+
     fn state_snapshot(&self, cx: &mut EventContext) -> state_out::Snapshot {
         use state_out as so;
         let scale = cx.scale_factor();
@@ -6439,6 +6456,9 @@ impl AppState {
         // The named views' rectangles (physical px).
         let mut rects: Vec<(&'static str, [i32; 4], Entity)> = Vec::new();
         for name in so::REGIONS {
+            if self.hidden_region(name) {
+                continue;
+            }
             if let Some(e) = cx.with_current(Entity::root(), |cx| cx.get_entity_by_element_id(name)) {
                 let b = cx.cache.get_bounds(e);
                 if b.w > 0.0 && b.h > 0.0 {
@@ -6478,7 +6498,7 @@ impl AppState {
             ids.extend(views::export_dialog::LOUD_REGIONS);
         }
         {
-            for name in ids {
+            for name in ids.into_iter().filter(|n| !self.hidden_region(n)) {
                 if let Some(e) = cx.resolve_entity_identifier(name) {
                     let b = cx.cache.get_bounds(e);
                     if b.w > 0.0 && b.h > 0.0 {
