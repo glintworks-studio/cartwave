@@ -70,9 +70,9 @@ fn the_loudness_rows_say_the_numbers_of_the_chosen_preset() {
     assert_eq!(rows.len(), 3, "Custom's steps on a row of their own");
     assert_eq!(rows[1].line, "", "Custom's numbers go under its steps");
     assert_eq!(words(&rows[2]), ["Quieter", "Louder", "Lower peak", "Higher peak"]);
-    assert_eq!(rows[2].line, "Custom: −18 LUFS, true peak −1.0 dBTP or under, your own target.");
+    assert_eq!(rows[2].line, "Custom: −18 LUFS, true peak −1 dBTP or under, your own target.");
     // Every face word: the presets' names hold no number; only the chosen line does.
-    assert!(d.face_text().contains(&"Custom: −18 LUFS, true peak −1.0 dBTP or under, your own target.".to_string()));
+    assert!(d.face_text().contains(&"Custom: −18 LUFS, true peak −1 dBTP or under, your own target.".to_string()));
     // While exporting, nothing can be picked.
     d.running = Some(10);
     assert!(loud_rows(&d).iter().flat_map(|r| r.items.iter()).all(|i| !i.2));
@@ -100,7 +100,7 @@ fn custom_steps_one_lu_and_half_a_db_and_stop_at_the_ends() {
         d.pick(Pick::Custom(Step::LowerPeak), None);
     }
     assert_eq!(lufs(&d), (-30.0, -3.0));
-    assert_eq!(loud_rows(&d)[2].line, "Custom: −30 LUFS, true peak −3.0 dBTP or under, your own target.");
+    assert_eq!(loud_rows(&d)[2].line, "Custom: −30 LUFS, true peak −3 dBTP or under, your own target.");
     // Steps while another preset is chosen keep Custom's numbers for later, and change nothing now.
     d.pick(Pick::Loud(Preset::Streaming), None);
     d.pick(Pick::Custom(Step::Louder), None);
@@ -147,29 +147,72 @@ fn outcome(capped: bool) -> Outcome {
 fn a_song_the_cap_held_back_says_so_first_in_plain_words() {
     let mut d = audio_more();
     d.pick(Pick::Loud(Preset::Streaming), None);
-    let said = "Exported song.wav. Loudness of the song reached -17.9 LUFS, not -14.0: more would squash the drums and other attacks (the true-peak limiter already takes 3.0 dB off the loudest moments, its most).";
-    d.result = said.into();
-    d.finished(Some(outcome(true)));
+    d.result = "Exported song.wav. Loudness of the song reached -17.9 LUFS, not -14.0: more would squash the drums.".into();
+    d.finished(Some(outcome(true)), "song.wav", &[]);
     let s = d.status();
     assert_eq!(s.tone, Tone::Marks, "an amber mark, as for things that sound different");
     assert_eq!(s.head, "Not as loud as the Streaming target: any louder would flatten the drums and other sharp sounds.");
-    assert_eq!(s.rest, said, "the export's own words and numbers follow");
+    // Owner, d-2026-12-10-46: exactly these words; measured with one decimal, target and cap without.
+    assert_eq!(s.rest, "Exported song.wav at −17.9 LUFS (target −14). The peak limiter is already taking off its most, 3 dB.");
     assert!(!s.show_me);
-    // Custom names itself.
+    // Other notes follow; several files are named as the result names them.
+    d.finished(Some(outcome(true)), "song.wav and one more file", &["Stems: all cut 1.2 dB.".to_string()]);
+    assert_eq!(d.status().rest, "Exported song.wav and one more file at −17.9 LUFS (target −14). The peak limiter is already taking off its most, 3 dB. Stems: all cut 1.2 dB.");
+    // Custom names itself, with its own target.
     d.pick(Pick::Loud(Preset::Custom), None);
-    d.result = said.into();
-    d.finished(Some(outcome(true)));
-    assert!(d.status().head.starts_with("Not as loud as your Custom target: "));
+    d.pick(Pick::Custom(Step::LowerPeak), None);
+    d.finished(Some(outcome(true)), "song.wav", &[]);
+    let s = d.status();
+    assert!(s.head.starts_with("Not as loud as your Custom target: "), "{s:?}");
+    assert!(s.rest.contains("(target −18)"), "{s:?}");
     // Reached: the result as before, no mark.
-    d.finished(Some(outcome(false)));
-    assert_eq!(d.status(), Status { tone: Tone::Plain, head: said.into(), rest: String::new(), show_me: false });
+    let said = d.result.clone();
+    d.finished(Some(outcome(false)), "song.wav", &[]);
+    assert_eq!(d.status(), Status { tone: Tone::Plain, head: said, rest: String::new(), show_me: false });
     // No loudness stage (As it plays, Peak, NSF): nothing to say.
-    d.finished(None);
+    d.finished(None, "song.wav", &[]);
     assert_eq!(d.status().tone, Tone::Plain);
     // Another card: the old result and its words go.
-    d.finished(Some(outcome(true)));
+    d.finished(Some(outcome(true)), "song.wav", &[]);
     d.pick(Pick::Choice(Choice::Midi), None);
-    assert_eq!((d.result.as_str(), d.held_back.as_deref()), ("", None));
+    assert_eq!((d.result.as_str(), d.held_back.is_none()), ("", true));
+}
+
+#[test]
+fn custom_steps_say_their_size_on_hover() {
+    for (s, size) in [(Step::Quieter, "1 LU"), (Step::Louder, "1 LU"), (Step::LowerPeak, "0.5 dB"), (Step::HigherPeak, "0.5 dB")] {
+        let h = step_help(Pick::Custom(s)).unwrap();
+        assert!(h.contains(&format!("{size} per click")), "{s:?}: {h}");
+    }
+    // At the end of its range the disabled button's hover still says the step.
+    let mut d = audio_more();
+    d.pick(Pick::Loud(Preset::Custom), None);
+    for _ in 0..30 {
+        d.pick(Pick::Custom(Step::Louder), None);
+    }
+    let why = loud_rows(&d)[2].items.iter().find(|i| i.1 == Pick::Custom(Step::Louder)).and_then(|i| i.3).unwrap();
+    assert!(why.contains("1 LU per click"), "{why}");
+    assert_eq!(step_help(Pick::Loud(Preset::Game)), None);
+}
+
+#[test]
+fn the_loudness_captions_sit_8_px_under_their_buttons() {
+    let mut d = audio_more();
+    d.pick(Pick::Loud(Preset::Custom), None);
+    let rows = loud_rows(&d);
+    assert!(!caption_gap(&rows[0]) && !caption_gap(&rows[1]), "no caption, no gap");
+    assert!(caption_gap(&rows[2]), "Custom's caption");
+    d.pick(Pick::Loud(Preset::Game), None);
+    assert!(caption_gap(&loud_rows(&d)[1]), "a preset's caption");
+}
+
+#[test]
+fn the_scrolling_part_keeps_the_buttons_in_the_window() {
+    // 720 px at 150 % (1080 physical): the part from 150 px down, 90 px of
+    // rule and buttons under it, 8 px (12 physical) above the bottom edge.
+    assert_eq!(fit_height(1080.0, 150.0, 90.0, 12.0), 828.0);
+    // Never shut: at least 40 px.
+    assert_eq!(fit_height(200.0, 150.0, 90.0, 12.0), 40.0);
 }
 
 /// The whole path: the corpus song the cap holds back (XP4's pinned capped
@@ -188,17 +231,35 @@ fn a_real_export_of_the_capped_song_reports_it_to_the_dialog() {
         let r = crate::game_export::export(&crate::side::audio_export(&p, &d), &d.options(), &dir, "xp2", &crate::game_export::Control::default()).unwrap();
         let level = r.level.expect("a LUFS target reports its outcome");
         assert_eq!(level.capped, capped, "{preset:?}: {level:?}");
+        let others: Vec<String> = r.notes.iter().filter(|n| !n.starts_with("Loudness of ")).cloned().collect();
         d.result = format!("Exported xp2.wav. {}", r.notes.join(" "));
-        d.finished(r.level);
+        d.finished(r.level, "xp2.wav", &others);
         let s = d.status();
         if capped {
             assert_eq!(s.tone, Tone::Marks, "{s:?}");
             assert!(s.head.starts_with("Not as loud as the Streaming target"), "{s:?}");
-            assert!(s.rest.contains("not -14.0"), "{s:?}");
+            let o = r.level.unwrap();
+            let words = format!("Exported xp2.wav at −{:.1} LUFS (target −14). The peak limiter is already taking off its most, 3 dB.", -o.lufs);
+            // The owner's words first, with the export's own measured number;
+            // its other notes (here the automation note) after them, and its
+            // loudness sentence nowhere.
+            assert_eq!(s.rest, [words].into_iter().chain(others.iter().cloned()).collect::<Vec<_>>().join(" "));
+            assert!(!others.is_empty() && !s.rest.contains("Loudness of"), "{s:?}");
         } else {
             assert_eq!(s.tone, Tone::Plain, "{s:?}");
             assert!(s.head.contains("set to -23.0 LUFS"), "{s:?}");
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn each_loudness_button_has_its_own_id() {
+    let picks = [Pick::LoudAuthentic, Pick::LoudPeak, Pick::Loud(Preset::Game), Pick::Loud(Preset::Streaming), Pick::Loud(Preset::Broadcast), Pick::Loud(Preset::Custom)];
+    let ids: Vec<_> = picks.into_iter().map(|p| pick_id(p).unwrap()).collect();
+    assert_eq!(ids, ["export-loud-authentic", "export-loud-peak", "export-loud-game", "export-loud-streaming", "export-loud-broadcast", "export-loud-custom"]);
+    let steps: Vec<_> = [Step::Quieter, Step::Louder, Step::LowerPeak, Step::HigherPeak].into_iter().map(|s| pick_id(Pick::Custom(s)).unwrap()).collect();
+    assert_eq!(steps, ["export-loud-quieter", "export-loud-louder", "export-loud-lower-peak", "export-loud-higher-peak"]);
+    assert_eq!(pick_id(Pick::RangeSong), None);
+    assert_eq!(&LOUD_REGIONS[..2], [SCROLL, "export-body"]);
 }

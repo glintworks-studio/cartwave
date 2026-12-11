@@ -4726,7 +4726,7 @@ impl AppState {
             return;
         }
         let Some((_, h)) = self.export_job.take() else { return };
-        let mut level = None;
+        let (mut level, mut files, mut others) = (None, String::new(), Vec::new());
         let msg = match h.join() {
             Ok(Ok(r)) => {
                 level = r.level;
@@ -4739,6 +4739,9 @@ impl AppState {
                     n => format!(" and {} more files", views::export_dialog::words(n - 1)),
                 };
                 let notes: Vec<&String> = r.notes.iter().filter(|n| !n.contains(" file(s) in ")).collect();
+                // XP2: the dialog words a held-back loudness itself; the rest follow it.
+                files = format!("{first}{more}");
+                others = notes.iter().filter(|n| !n.starts_with("Loudness of ")).map(|n| shown::without_home(n)).collect();
                 let notes = notes.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" ");
                 format!("Exported {first}{more}. {notes}").trim_end().to_string()
             }
@@ -4749,7 +4752,7 @@ impl AppState {
             if let Some(d) = d {
                 d.running = None;
                 d.result = shown::without_home(&msg); // PV1: never the home folder in full
-                d.finished(level);
+                d.finished(level, &files, &others);
             }
         });
     }

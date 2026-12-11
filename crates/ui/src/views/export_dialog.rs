@@ -227,8 +227,9 @@ pub struct ExportDialog {
     /// Custom's target (whole LUFS) and ceiling (half dB).
     pub custom: (i32, i32),
     /// The last audio export stopped short of its target (the limiter's
-    /// cap, d-2026-12-10-44): the target's name as the result says it.
-    pub held_back: Option<String>,
+    /// cap, d-2026-12-10-44): the target's name, and the result's words
+    /// (owner, d-2026-12-10-46).
+    pub held_back: Option<(String, String)>,
 }
 
 pub const GROUP_NAMES: [&str; 4] = ["melody", "bass", "drums", "—"];
@@ -381,8 +382,8 @@ impl ExportDialog {
     /// The preset's numbers in words: "−16 LUFS, true peak −1 dBTP or under".
     pub fn preset_numbers(&self) -> String {
         let Loudness::Lufs { lufs, ceiling_dbtp } = self.preset_loudness() else { unreachable!() };
-        let peak = if self.preset == Preset::Custom { format!("{:.1}", ceiling_dbtp.abs()) } else { format!("{}", ceiling_dbtp.abs()) };
-        format!("{} LUFS, true peak \u{2212}{peak} dBTP or under", minus(lufs))
+        // Settings without decimals (owner, d-2026-12-10-46): −1, −1.5.
+        format!("{} LUFS, true peak {} dBTP or under", minus(lufs), minus(ceiling_dbtp))
     }
 
     /// The line under the presets while a LUFS target is chosen.
@@ -410,10 +411,32 @@ impl ExportDialog {
     /// The app calls this when an audio export ends: `level` is its loudness
     /// stage's outcome (XP1). A target the limiter's cap held back is said
     /// in the result, in plain words.
-    pub fn finished(&mut self, level: Option<crate::loudness::Outcome>) {
-        self.held_back = level.filter(|o| o.capped).map(|_| match self.preset {
-            Preset::Custom => "your Custom target".to_string(),
-            p => format!("the {} target", p.name()),
+    /// `files`: the file written ("song.wav", or "… and one more file");
+    /// `notes`: the export's other notes (not its loudness sentence), kept
+    /// after the words.
+    pub fn finished(&mut self, level: Option<crate::loudness::Outcome>, files: &str, notes: &[String]) {
+        let target = match self.opts.loudness {
+            Loudness::Lufs { lufs, .. } => lufs,
+            _ => f64::NAN,
+        };
+        self.held_back = level.filter(|o| o.capped && target.is_finite()).map(|o| {
+            let name = match self.preset {
+                Preset::Custom => "your Custom target".to_string(),
+                p => format!("the {} target", p.name()),
+            };
+            // Owner, d-2026-12-10-46: exactly these words; a measured value
+            // with one decimal, the target and the cap without.
+            let mut body = format!(
+                "Exported {files} at {} LUFS (target {}). The peak limiter is already taking off its most, {} dB.",
+                measured(o.lufs),
+                minus(target),
+                minus(crate::loudness::MAX_LIMIT_DB)
+            );
+            for n in notes {
+                body.push(' ');
+                body.push_str(n);
+            }
+            (name, body)
         });
     }
 
@@ -766,8 +789,8 @@ impl ExportDialog {
             // said first, in plain words, the export's own numbers after it.
             None if !self.result.is_empty() && self.held_back.is_some() && self.chosen() == Choice::Audio => Status {
                 tone: Tone::Marks,
-                head: format!("Not as loud as {}: any louder would flatten the drums and other sharp sounds.", self.held_back.as_deref().unwrap_or_default()),
-                rest: self.result.clone(),
+                head: format!("Not as loud as {}: any louder would flatten the drums and other sharp sounds.", self.held_back.as_ref().map(|h| h.0.as_str()).unwrap_or_default()),
+                rest: self.held_back.as_ref().map(|h| h.1.clone()).unwrap_or_default(),
                 show_me: false,
             },
             None if !self.result.is_empty() => plain(self.result.clone()),
@@ -889,10 +912,10 @@ impl ExportDialog {
                     v.push(row(
                         "",
                         vec![
-                            step("Quieter", Step::Quieter, "This is the quietest target here."),
-                            step("Louder", Step::Louder, "This is the loudest target here."),
-                            step("Lower peak", Step::LowerPeak, "This is the lowest peak ceiling here."),
-                            step("Higher peak", Step::HigherPeak, "This is the highest peak ceiling here: the export always stays under full scale."),
+                            step("Quieter", Step::Quieter, "Quieter goes down 1 LU per click; this is the quietest target here."),
+                            step("Louder", Step::Louder, "Louder goes up 1 LU per click; this is the loudest target here."),
+                            step("Lower peak", Step::LowerPeak, "Lower peak goes down 0.5 dB per click; this is the lowest ceiling here."),
+                            step("Higher peak", Step::HigherPeak, "Higher peak goes up 0.5 dB per click; this is the highest ceiling here: the export always stays under full scale."),
                         ],
                         &self.preset_line(),
                     ));
@@ -958,8 +981,11 @@ impl ExportDialog {
 /// The dialog's width (spec §6.1).
 pub const WIDTH: f32 = 560.0;
 
-/// The loudness toggles' ids (XP2), so the state file lists where they are.
-pub const LOUD_REGIONS: [&str; 10] = [
+/// The loudness toggles' ids (XP2), and the scrolling part's and its
+/// content's (d-2026-12-10-46), so the state file lists where they are.
+pub const LOUD_REGIONS: [&str; 12] = [
+    SCROLL,
+    "export-body",
     "export-loud-authentic",
     "export-loud-peak",
     "export-loud-game",
@@ -975,16 +1001,38 @@ pub const LOUD_REGIONS: [&str; 10] = [
 /// A More options toggle's id, for the loudness ones.
 fn pick_id(p: Pick) -> Option<&'static str> {
     let i = match p {
-        Pick::LoudAuthentic => 0,
-        Pick::LoudPeak => 1,
-        Pick::Loud(pr) => 2 + Preset::ALL.iter().position(|x| *x == pr)?,
-        Pick::Custom(Step::Quieter) => 6,
-        Pick::Custom(Step::Louder) => 7,
-        Pick::Custom(Step::LowerPeak) => 8,
-        Pick::Custom(Step::HigherPeak) => 9,
+        Pick::LoudAuthentic => 2,
+        Pick::LoudPeak => 3,
+        Pick::Loud(pr) => 4 + Preset::ALL.iter().position(|x| *x == pr)?,
+        Pick::Custom(Step::Quieter) => 8,
+        Pick::Custom(Step::Louder) => 9,
+        Pick::Custom(Step::LowerPeak) => 10,
+        Pick::Custom(Step::HigherPeak) => 11,
         _ => return None,
     };
     Some(LOUD_REGIONS[i])
+}
+
+/// A loudness row with a caption under its buttons: 8 px between them.
+pub fn caption_gap(r: &MoreRow) -> bool {
+    !r.line.is_empty() && r.items.first().is_some_and(|i| matches!(i.1, Pick::Loud(_) | Pick::Custom(_)))
+}
+
+/// What a Custom step does, on hover.
+pub fn step_help(p: Pick) -> Option<&'static str> {
+    match p {
+        Pick::Custom(Step::Quieter) => Some("Quieter: the target goes down 1 LU per click."),
+        Pick::Custom(Step::Louder) => Some("Louder: the target goes up 1 LU per click."),
+        Pick::Custom(Step::LowerPeak) => Some("Lower peak: the true-peak ceiling goes down 0.5 dB per click."),
+        Pick::Custom(Step::HigherPeak) => Some("Higher peak: the true-peak ceiling goes up 0.5 dB per click."),
+        _ => None,
+    }
+}
+
+/// A measured level, one decimal, true minus sign: −17.9.
+fn measured(v: f64) -> String {
+    let t = format!("{:.1}", v.abs());
+    if v < 0.0 && t != "0.0" { format!("\u{2212}{t}") } else { t }
 }
 
 /// A level in words with a true minus sign: −16, −14.5.
@@ -1005,6 +1053,11 @@ fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bo
             .on_press(move |cx| cx.emit(AppEvent::ExportPick(p)));
         let b = match pick_id(p) {
             Some(id) => b.id(id),
+            None => b,
+        };
+        // Custom's steps say their size (owner, d-2026-12-10-46).
+        let b = match step_help(p).filter(|_| enabled) {
+            Some(h) => b.help(h),
             None => b,
         };
         super::dialog::place(b);
@@ -1098,16 +1151,32 @@ pub fn build(cx: &mut Context, s: Signals) {
                 super::dialog::Keys.build(cx);
                 Label::new(cx, TITLE).class("export-title");
                 Element::new(cx).class("export-rule");
-                VStack::new(cx, |cx| {
-                    for c in d.cards() {
-                        card(cx, c, busy);
-                    }
+                // The cards, the status line and More options scroll when the
+                // window is too short; the title and the buttons never do.
+                let body = d.clone();
+                ScrollView::new(cx, move |cx| {
+                    let d = &body;
+                    VStack::new(cx, |cx| {
+                        VStack::new(cx, |cx| {
+                            for c in d.cards() {
+                                card(cx, c, busy);
+                            }
+                        })
+                        .class("export-cards");
+                        status_line(cx, d.status());
+                        if d.more {
+                            more(cx, d);
+                        }
+                    })
+                    .id("export-body")
+                    .width(Pixels(WIDTH - 32.0))
+                    .height(Auto)
+                    .gap(Pixels(GAP));
                 })
-                .class("export-cards");
-                status_line(cx, d.status());
-                if d.more {
-                    more(cx, &d);
-                }
+                .id(SCROLL)
+                .width(Stretch(1.0))
+                .height(Auto)
+                .show_horizontal_scrollbar(false);
                 Element::new(cx).class("export-rule");
                 HStack::new(cx, |cx| {
                     if busy {
@@ -1154,8 +1223,48 @@ pub fn build(cx: &mut Context, s: Signals) {
             .width(Pixels(WIDTH))
             .top(Pixels(crate::menubar::height() + crate::theme::tokens::TOPBAR_HEIGHT - 8.0));
             super::dialog::frame(panel);
+            // Fits the dialog in the window (owner, d-2026-12-10-46). After
+            // the dialog, so its bounds are known when this one's arrive;
+            // never hovered, draws nothing.
+            Fit.build(cx, |_| {}).position_type(PositionType::Absolute).width(Stretch(1.0)).height(Stretch(1.0)).hoverable(false);
         });
     });
+}
+
+/// The scrolling part's id.
+pub const SCROLL: &str = "export-scroll";
+/// The space under the dialog, to the window's bottom edge (px).
+pub const BOTTOM_MARGIN: f32 = 8.0;
+/// The dialog's gap between its parts (`.export-dialog`'s CSS gap), kept
+/// inside the scrolling part.
+const GAP: f32 = 8.0;
+
+/// Covers the window, under the dialog: when it is laid out (the dialog
+/// opens or changes) or the window is resized, the scrolling part gets at
+/// most the height that keeps the dialog's bottom 8 px above the window's.
+struct Fit;
+
+impl View for Fit {
+    fn element(&self) -> Option<&'static str> {
+        Some("export-fit")
+    }
+
+    fn event(&mut self, cx: &mut EventContext, event: &mut Event) {
+        event.map(|we, _| {
+            if let WindowEvent::GeometryChanged(_) = we {
+                let (Some(sv), Some(panel)) = (cx.resolve_entity_identifier(SCROLL), cx.resolve_entity_identifier("export-dialog")) else { return };
+                let (win, sb, pb, k) = (cx.bounds(), cx.cache.get_bounds(sv), cx.cache.get_bounds(panel), cx.scale_factor());
+                let max = fit_height(win.y + win.h, sb.y, pb.y + pb.h - (sb.y + sb.h), BOTTOM_MARGIN * k) / k;
+                cx.with_current(sv, |cx| cx.set_max_height(Units::Pixels(max)));
+            }
+        });
+    }
+}
+
+/// The scrolling part's most height (physical px): from its top to the
+/// window's bottom less the margin and what sits under it in the dialog.
+pub fn fit_height(window_bottom: f32, scroll_top: f32, under_scroll: f32, margin: f32) -> f32 {
+    (window_bottom - margin - under_scroll - scroll_top).max(40.0)
 }
 
 /// More options: the chosen card's rows.
@@ -1190,7 +1299,8 @@ fn more(cx: &mut Context, d: &ExportDialog) {
             .height(Auto)
             // The same 8 px under a label on its own line as under MORE OPTIONS
             // (the export-more gap; the owner, d-2026-12-08-15: the choices sat on the words).
-            .gap(Pixels(if r.label.chars().count() > 16 { 8.0 } else { 0.0 }));
+            // XP2 (owner, d-2026-12-10-46): 8 px between the loudness buttons and their caption.
+            .gap(Pixels(if r.label.chars().count() > 16 || caption_gap(&r) { 8.0 } else { 0.0 }));
         }
         if d.chosen() == Choice::Audio && matches!(d.opts.stems, Stems::Groups(_)) {
             let chips = d.group_chips();
