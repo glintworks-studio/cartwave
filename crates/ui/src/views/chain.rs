@@ -55,13 +55,15 @@ mod app_tests;
 
 /// Between two boxes in the row (the panel's own gap).
 pub const GAP: f32 = SP_3;
-/// The scroll bar under the boxes: its band's height (in the panel's bottom
-/// padding), the bar's height and its distance from the boxes.
+/// The scroll bar: in the boxes' bottom margin (under their sections, which
+/// end 12 px above the boxes' bottom), so it shows at every window height
+/// (the panel's own padding goes in short windows). Its band (where a press
+/// takes it), the bar's height and its top, from the view's top.
 pub const BAR_BAND: f32 = SP_3;
 pub const BAR_H: f32 = SP_1;
-pub const BAR_TOP: f32 = DEVICE_H + SP_1;
-/// The chain view's height: the boxes and the scroll bar's band.
-pub const CHAIN_H: f32 = DEVICE_H + BAR_BAND;
+pub const BAR_TOP: f32 = DEVICE_H - SP_2;
+/// The chain view's height: the boxes'.
+pub const CHAIN_H: f32 = DEVICE_H;
 /// The Activator key in the title bar (x, y, size), and where the name starts.
 pub const ACT: (f32, f32, f32) = (SP_3, SP_3, SP_4);
 pub const NAME_X: f32 = 36.0;
@@ -345,6 +347,9 @@ pub struct ChainView {
     inst_left: Signal<f32>,
     /// Whether the view clips its content (only while it overflows).
     clip: Signal<bool>,
+    /// The scroll bar's thumb (view x, width, lit), drawn over the boxes by
+    /// [`ChainBar`]; `None` while the row fits.
+    bar: Signal<Option<(f32, f32, bool)>>,
     view_w: Cell<f32>,
     hover: Hit,
     drag: Option<Drag>,
@@ -366,11 +371,13 @@ impl ChainView {
         main.set_if_changed(false);
         let inst_left = Signal::new(0.0f32);
         let clip = Signal::new(false);
+        let bar = Signal::new(None);
         Self {
             s,
             scroll: 0.0,
             inst_left,
             clip,
+            bar,
             view_w: Cell::new(0.0),
             hover: Hit::None,
             drag: None,
@@ -388,6 +395,15 @@ impl ChainView {
                 .left(inst_left.map(|x| Pixels(*x)))
                 .top(Pixels(0.0))
                 .display(main.map(|m| if *m { Display::None } else { Display::Flex }));
+            // Over the boxes (drawn after them), only while the row overflows.
+            ChainBar { bar }
+                .build(cx, |_| {})
+                .position_type(PositionType::Absolute)
+                .top(Pixels(DEVICE_H - BAR_BAND))
+                .height(Pixels(BAR_BAND))
+                .width(Stretch(1.0))
+                .display(bar.map(|b| if b.is_some() { Display::Flex } else { Display::None }))
+                .bind(bar, |mut h| h.needs_redraw());
         })
         .class("device-chain")
         .width(Stretch(1.0))
@@ -461,6 +477,13 @@ impl ChainView {
         self.inst_left.set_if_changed(inst - self.scroll);
         let over = row.as_ref().is_some_and(|r| self.max_scroll(r) > 0.0);
         self.clip.set_if_changed(over || self.scroll > 0.0);
+        self.push_bar(row.as_ref());
+    }
+
+    /// The thumb as [`ChainBar`] draws it.
+    fn push_bar(&self, row: Option<&Row>) {
+        let lit = self.hover == Hit::Bar || matches!(self.drag, Some(Drag::Bar { .. }));
+        self.bar.set_if_changed(row.and_then(|r| self.thumb(r)).map(|(x, w)| (x, w, lit)));
     }
 
     fn local(cx: &EventContext) -> (f32, f32) {
@@ -485,8 +508,11 @@ impl ChainView {
     }
 
     fn hit(&self, row: &Row, p: (f32, f32)) -> Hit {
+        if p.1 >= DEVICE_H - BAR_BAND && p.1 < DEVICE_H && self.thumb(row).is_some() {
+            return Hit::Bar;
+        }
         if p.1 >= DEVICE_H {
-            return if self.thumb(row).is_some() { Hit::Bar } else { Hit::None };
+            return Hit::None;
         }
         let x = p.0 + self.scroll;
         for sl in row.slots() {
@@ -514,13 +540,7 @@ impl ChainView {
     fn help(&self, owner: AutoOwner, h: Hit) -> String {
         let dev = |id| self.device(owner, id);
         match h {
-            Hit::Activator(id) => dev(id).map_or(String::new(), |d| {
-                if d.on {
-                    format!("{} is on: click to switch it off (the sound passes through it unchanged)", d.kind.name())
-                } else {
-                    format!("{} is off: the sound passes through it unchanged · click to switch it on", d.kind.name())
-                }
-            }),
+            Hit::Activator(id) => dev(id).map_or(String::new(), |d| self.help_of(&d)),
             Hit::Title(id) | Hit::Body(id) => dev(id).map_or(String::new(), |d| {
                 let what = if d.kind.is_midi() { "a MIDI effect: it changes the notes before the instrument plays them" } else { "an audio effect: it changes the sound after the instrument" };
                 format!("{}: {what} · click to select it, Delete removes it · drag its title bar to move it", d.kind.name())
@@ -547,6 +567,19 @@ impl ChainView {
             cx.emit(AppEvent::Device(DeviceEvent::SetOn { owner, id, on: !d.on }));
             let t = format!("{} {}", d.kind.name(), if d.on { "off: the sound passes through it unchanged" } else { "on" });
             cx.emit(AppEvent::Status(t));
+            // The hover line follows the new state.
+            let now = Device { on: !d.on, ..d };
+            let line = self.help_of(&now);
+            self.say(cx, line);
+        }
+    }
+
+    /// The Activator's hover line for a device as it is.
+    fn help_of(&self, d: &Device) -> String {
+        if d.on {
+            format!("{} is on: click to switch it off (the sound passes through it unchanged)", d.kind.name())
+        } else {
+            format!("{} is off: the sound passes through it unchanged · click to switch it on", d.kind.name())
         }
     }
 
@@ -634,15 +667,17 @@ impl View for ChainView {
                             let room = (self.view_w.get() - w).max(1.0);
                             let v = scroll0 + (p.0 - x0) * self.max_scroll(&row) / room;
                             self.set_scroll(&row, v);
+                            self.push_bar(Some(&row));
                             cx.needs_redraw();
                         }
                     }
                     None => {
                         // Over the instrument (the child) it speaks for itself.
-                        let own = cx.hovered() == cx.current();
+                        let own = cx.hovered() == cx.current() || self.hit(&row, p) == Hit::Bar;
                         let h = if own { self.hit(&row, p) } else { Hit::None };
                         if h != self.hover || (!own && !self.said.is_empty()) {
                             self.hover = h;
+                            self.push_bar(Some(&row));
                             let t = if own { self.help(owner, h) } else { String::new() };
                             if t.is_empty() {
                                 if !self.said.is_empty() {
@@ -710,6 +745,7 @@ impl View for ChainView {
                                 self.set_scroll(&row, self.scroll + page);
                             }
                             self.drag = Some(Drag::Bar { x0: p.0, scroll0: self.scroll });
+                            self.push_bar(Some(&row));
                             cx.capture();
                         }
                     }
@@ -734,7 +770,10 @@ impl View for ChainView {
                             cx.emit(AppEvent::Device(DeviceEvent::Move { from: owner, id, to: owner, at }));
                         }
                     }
-                    Some(Drag::Bar { .. }) => cx.release(),
+                    Some(Drag::Bar { .. }) => {
+                        cx.release();
+                        self.push_bar(Some(&row));
+                    }
                     None => {}
                 }
                 cx.needs_redraw();
@@ -916,15 +955,31 @@ impl View for ChainView {
             let r = vg::Rect::from_xywh((vx(x) - s).round(), b.y, (2.0 * s).round(), DEVICE_H * s);
             canvas.draw_rect(r, &gfx::fill(NEUTRAL_HI));
         }
-        // The scroll bar, while the row is wider than the view.
-        if let Some((tx, tw)) = self.thumb(&row) {
-            let track = vg::Rect::from_xywh(b.x, b.y + BAR_TOP * s, b.w, BAR_H * s);
-            canvas.draw_rrect(gfx::rrect(track, BAR_H * 0.5 * s), &gfx::fill(Rgba::hex(0x1A1A1A)));
-            let lit = self.hover == Hit::Bar || matches!(self.drag, Some(Drag::Bar { .. }));
-            let th = vg::Rect::from_xywh(b.x + tx * s, b.y + BAR_TOP * s, tw * s, BAR_H * s);
-            canvas.draw_rrect(gfx::rrect(th, BAR_H * 0.5 * s), &gfx::fill(Rgba::hex(if lit { 0x6A6A6A } else { 0x4A4A4A })));
-        }
         canvas.restore();
+    }
+}
+
+/// The chain's scroll bar, over the boxes' bottom margin: a 4 px track
+/// across the view and its thumb (lighter while hovered or dragged). It
+/// takes no event itself: the chain view under it does (`Hit::Bar`).
+pub struct ChainBar {
+    bar: Signal<Option<(f32, f32, bool)>>,
+}
+
+impl View for ChainBar {
+    fn element(&self) -> Option<&'static str> {
+        Some("device-chain-bar")
+    }
+
+    fn draw(&self, cx: &mut DrawContext, canvas: &Canvas) {
+        let Some((tx, tw, lit)) = self.bar.get_untracked() else { return };
+        let b = cx.bounds();
+        let s = cx.scale_factor();
+        let y = b.y + (BAR_TOP - (DEVICE_H - BAR_BAND)) * s;
+        let track = vg::Rect::from_xywh(b.x, y, b.w, BAR_H * s);
+        canvas.draw_rrect(gfx::rrect(track, BAR_H * 0.5 * s), &gfx::fill(Rgba::hex(0x0A0A0A)));
+        let th = vg::Rect::from_xywh(b.x + tx * s, y, tw * s, BAR_H * s);
+        canvas.draw_rrect(gfx::rrect(th, BAR_H * 0.5 * s), &gfx::fill(Rgba::hex(if lit { 0x8A8A8A } else { 0x5A5A5A })));
     }
 }
 
