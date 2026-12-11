@@ -31,9 +31,20 @@
 //!   line shrinks the lines to fit (otherwise a short decay in a big room
 //!   is a handful of separate echoes, not a tail).
 //! - **Pre-delay** (0 to 250 ms) delays the wet signal only. **Width**
-//!   narrows the wet signal toward mono (0 %: mono). **Mix** blends dry and
-//!   wet linearly; at 0 % the output is the input bit for bit (the network
-//!   still runs, so raising Mix brings in a tail that is already there).
+//!   narrows the wet signal toward mono (0 %: mono).
+//! - **Mix** is an equal-loudness blend (the owner's choice,
+//!   d-2026-12-10-36): the level stays the same at any Mix. Two parts:
+//!   the wet signal is scaled to the dry signal's level ([`Coefs`]' `norm`:
+//!   for white noise of power σ² per side, the lines settle at power
+//!   `8·IN_GAIN²·σ² / Σ(1 − gᵢ²)`, since the Hadamard mix keeps energy, and
+//!   each side's tap sum has that power, so `norm = √(Σ(1 − gᵢ²) / 8) /
+//!   IN_GAIN` gives the wet side σ² whatever the Decay and Size; Damping is
+//!   left out of it, so with Damping the wet's highs are quieter, which is
+//!   what Damping is for, and its lows stay at the dry level), and the
+//!   two are crossfaded at equal power, dry `cos(π/2·m)`, wet `sin(π/2·m)`
+//!   (dry and wet are uncorrelated, so their powers add to σ²). At 0 % the
+//!   output is the input bit for bit (the network still runs, so raising
+//!   Mix brings in a tail that is already there).
 //! - **The audio thread.** Every buffer is allocated in [`Reverb::new`] (UI
 //!   thread), sized for [`MAX_RATE`]: the lines for the largest Size, the
 //!   pre-delay for 250 ms. A rate change on the audio thread only picks how
@@ -215,10 +226,12 @@ struct Coefs {
     a: [f32; LINES],
     /// The diffusers' gain per stage (the longer side's length sets it).
     dg: [f32; 4],
+    /// The wet level that matches the dry level (see Mix above).
+    norm: f32,
 }
 
 impl Coefs {
-    const NONE: Coefs = Coefs { key: [u32::MAX; 3], len: [1.0; LINES], g: [0.0; LINES], a: [0.0; LINES], dg: [0.0; 4] };
+    const NONE: Coefs = Coefs { key: [u32::MAX; 3], len: [1.0; LINES], g: [0.0; LINES], a: [0.0; LINES], dg: [0.0; 4], norm: 0.0 };
 
     fn key(p: &[f32]) -> [u32; 3] {
         [p[SIZE].to_bits(), p[DECAY].to_bits(), p[DAMPING].to_bits()]
@@ -246,6 +259,13 @@ impl Coefs {
             c.g[i] = chip::math::exp(ln_g) as f32;
             c.a[i] = pole_for(chip::math::exp(ln_g * (k - 1.0)), w) as f32;
         }
+        // The wet level: for white noise of power σ² per side the lines
+        // settle where what the loops lose equals what comes in (the
+        // Hadamard mix keeps energy), at 8·IN_GAIN²·σ² / Σ(1 − gᵢ²), and
+        // each side's tap sum has that power. Damping is left out: it takes
+        // highs away, as it should, and leaves the lows at the dry level.
+        let loss: f64 = c.g.iter().map(|&g| 1.0 - g as f64 * g as f64).sum();
+        c.norm = (chip::math::sqrt(loss / LINES as f64) / IN_GAIN as f64) as f32;
         for (i, dg) in c.dg.iter_mut().enumerate() {
             let len = chip::math::round(DIFF_MS[0][i].max(DIFF_MS[1][i]) * 0.001 * rate).max(1.0);
             *dg = chip::math::exp(per_sample * DIFF_SPEED * len).min(DIFF_G) as f32;
@@ -267,6 +287,8 @@ pub struct Reverb {
     max_len: [f32; LINES],
     /// The coefficients at the last block's start and end.
     cache: Box<[Coefs; 2]>,
+    /// The Mix law's gains (dry, wet) for the last Mix value (bits).
+    mix_gains: (u32, f32, f32),
 }
 
 impl Reverb {
@@ -280,6 +302,7 @@ impl Reverb {
             damp: [0.0; LINES],
             max_len: [1.0; LINES],
             cache: Box::new([Coefs::NONE; 2]),
+            mix_gains: (0f32.to_bits(), 1.0, 0.0),
         };
         r.set_sample_rate(rate);
         r
@@ -321,6 +344,31 @@ impl Reverb {
         } else {
             Coefs::new(p, self.rate, &self.max_len)
         }
+    }
+}
+
+/// The equal-power law: (dry, wet) gains at Mix `pct` (0 to 100): exactly
+/// (1, 0) at 0 % and (0, 1) at 100 %.
+pub fn mix_law(pct: f32) -> (f32, f32) {
+    let m = (pct.clamp(0.0, 100.0) as f64) * 0.01;
+    if m == 0.0 {
+        return (1.0, 0.0);
+    }
+    if m == 1.0 {
+        return (0.0, 1.0);
+    }
+    let x = 0.5 * chip::math::PI * m;
+    (chip::math::cos(x) as f32, chip::math::sin(x) as f32)
+}
+
+impl Reverb {
+    /// [`mix_law`], remembered for the last value (a Mix at rest costs nothing).
+    fn mix_gains(&mut self, pct: f32) -> (f32, f32) {
+        if pct.to_bits() != self.mix_gains.0 {
+            let (d, w) = mix_law(pct);
+            self.mix_gains = (pct.to_bits(), d, w);
+        }
+        (self.mix_gains.1, self.mix_gains.2)
     }
 }
 
@@ -388,7 +436,10 @@ impl Fx for Reverb {
         let dry_only = b.now[MIX] == 0.0 && b.next[MIX] == 0.0;
         let ms_to_samples = (self.rate * 0.001) as f32;
         let pre_max = self.pre[0].max_delay();
-        let (mut len, mut g, mut a, mut dg) = (c0.len, c0.g, c0.a, c0.dg);
+        let (mut len, mut g, mut a, mut dg, mut norm) = (c0.len, c0.g, c0.a, c0.dg, c0.norm);
+        // The Mix law's gains at the block's two ends, a straight line between.
+        let (d0, w0) = self.mix_gains(b.now[MIX]);
+        let (d1, w1) = if b.next[MIX] == b.now[MIX] { (d0, w0) } else { mix_law(b.next[MIX]) };
         for i in 0..l.len().min(r.len()) {
             let (xl, xr) = (l[i], r[i]);
             if moving {
@@ -401,6 +452,7 @@ impl Fx for Reverb {
                 for k in 0..4 {
                     dg[k] = c0.dg[k] + (c1.dg[k] - c0.dg[k]) * x;
                 }
+                norm = c0.norm + (c1.norm - c0.norm) * x;
             }
             // Pre-delay, then the input diffusion, per side.
             let d = (b.value(PREDELAY, i) * ms_to_samples).clamp(0.0, pre_max);
@@ -432,12 +484,13 @@ impl Fx for Reverb {
                 continue;
             }
             // Width on the wet signal (mid and side), then the mix.
-            let (wl, wr) = (wl * TAP, wr * TAP);
+            let (wl, wr) = (wl * TAP * norm, wr * TAP * norm);
             let mid = 0.5 * (wl + wr);
             let side = 0.5 * (wl - wr) * (b.value(WIDTH, i) * 0.01);
-            let m = b.value(MIX, i) * 0.01;
-            l[i] = xl + ((mid + side) - xl) * m;
-            r[i] = xr + ((mid - side) - xr) * m;
+            let x = (b.offset + i) as f32 * (1.0 / BLOCK as f32);
+            let (dry, wet) = (d0 + (d1 - d0) * x, w0 + (w1 - w0) * x);
+            l[i] = xl * dry + (mid + side) * wet;
+            r[i] = xr * dry + (mid - side) * wet;
         }
     }
 }

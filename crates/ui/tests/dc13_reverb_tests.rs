@@ -69,6 +69,13 @@ fn db(x: f32) -> f32 {
     20.0 * x.max(1e-12).log10()
 }
 
+/// Integrated loudness (LUFS) of stereo interleaved `x`.
+fn lufs(x: &[f32]) -> f64 {
+    let mut m = ebur128::EbuR128::new(2, SAMPLE_RATE, ebur128::Mode::I).unwrap();
+    m.add_frames_f32(x).unwrap();
+    m.loudness_global().unwrap()
+}
+
 fn bits(x: &[f32]) -> Vec<u32> {
     x.iter().map(|v| v.to_bits()).collect()
 }
@@ -87,6 +94,26 @@ fn the_demo_song_through_a_reverb_on_main() {
     assert!(wet.iter().all(|v| v.is_finite()));
     println!("DC13 song: dry peak {:.2} dB rms {:.2} dB; default reverb peak {:.2} dB rms {:.2} dB", db(peak(&dry)), db(rms(&dry)), db(peak(&wet)), db(rms(&wet)));
     assert!(peak(&wet) <= peak(&dry) * 1.413, "within 3 dB of the dry peak");
+}
+
+/// Equal loudness on the song (d-2026-12-10-36): 30 s of the demo song with
+/// a Reverb on Main at each listening setting, at Mix 0, 50 and 100 %: the
+/// integrated loudness, as the report gives it.
+#[test]
+#[ignore = "renders 30 s of the song 10 times: run with --release --include-ignored"]
+fn the_song_keeps_its_loudness_at_any_mix() {
+    let p = load(LISTEN);
+    let dry = lufs(&render(&p, 30.0, None));
+    for (tag, set) in SETTINGS {
+        let mut row = Vec::new();
+        for mix in [0.0f32, 50.0, 100.0] {
+            let mut s: Vec<(usize, f32)> = set.iter().copied().filter(|&(i, _)| i != reverb::MIX).collect();
+            s.push((reverb::MIX, mix));
+            row.push(lufs(&render(&p, 30.0, Some(&s))) - dry);
+        }
+        println!("DC13 song loudness, {tag}: dry {dry:.2} LUFS; mix 0/50/100 % → {:+.2} / {:+.2} / {:+.2} LU", row[0], row[1], row[2]);
+        assert!(row.iter().all(|d| d.abs() <= 1.0), "{tag}: {row:?}");
+    }
 }
 
 /// A dry noise burst every two seconds (a snare-like hit), stereo.

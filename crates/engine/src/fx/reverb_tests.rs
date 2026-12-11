@@ -209,6 +209,70 @@ fn mix_zero_is_the_dry_signal() {
     }
 }
 
+/// Seeded white noise, uncorrelated sides.
+fn noise(n: usize, seed: u32) -> (Vec<f32>, Vec<f32>) {
+    let mut g = Lcg(seed);
+    let l = (0..n).map(|_| 0.5 * g.signed()).collect();
+    let r = (0..n).map(|_| 0.5 * g.signed()).collect();
+    (l, r)
+}
+
+fn power(x: &[f32]) -> f64 {
+    x.iter().map(|&v| v as f64 * v as f64).sum::<f64>() / x.len().max(1) as f64
+}
+
+/// The Mix law (d-2026-12-10-36): equal power, exact at the ends.
+#[test]
+fn the_mix_law_is_equal_power() {
+    assert_eq!(mix_law(0.0), (1.0, 0.0));
+    assert_eq!(mix_law(100.0), (0.0, 1.0));
+    for pct in [10.0f32, 30.0, 50.0, 70.0, 90.0] {
+        let (d, w) = mix_law(pct);
+        assert!((d * d + w * w - 1.0).abs() < 1e-6, "{pct} %: {d}² + {w}²");
+    }
+    let (d, w) = mix_law(50.0);
+    assert!((d - w).abs() < 1e-7);
+}
+
+/// Equal loudness (d-2026-12-10-36): steady white noise comes out at the
+/// same level at Mix 0, 50 and 100 % (within 1 dB) without Damping, for
+/// short and long decays, small and large rooms; with Damping the level
+/// only drops (the highs go; the lows, below 500 Hz, stay within 1 dB).
+/// Measured after the tail has built up.
+#[test]
+fn the_level_is_the_same_at_any_mix() {
+    let rate = 48_000.0;
+    let mut worst = 0f64;
+    let low = |x: &[f32]| power(&low_pass(x, 500.0, rate));
+    for (size, decay, damping) in [(50.0f32, 2.0f32, 0.0f32), (0.0, 0.3, 0.0), (100.0, 8.0, 0.0), (100.0, 0.1, 0.0), (20.0, 20.0, 0.0), (50.0, 2.0, 50.0), (100.0, 6.0, 100.0)] {
+        let secs = (decay as f64 * 1.5).max(1.0) + 2.0;
+        let n = (secs * rate) as usize;
+        let (l0, r0) = noise(n, 21);
+        let from = n - (2.0 * rate) as usize;
+        let (mut all, mut lows) = (Vec::new(), Vec::new());
+        for mix in [0.0f32, 50.0, 100.0] {
+            let p = params(&[(SIZE, size), (DECAY, decay), (DAMPING, damping), (MIX, mix)]);
+            let (mut l, mut r) = (l0.clone(), r0.clone());
+            process(&mut Reverb::new(rate), &p, &mut l, &mut r, 0);
+            let db = |f: &dyn Fn(&[f32]) -> f64| 10.0 * ((f(&l[from..]) + f(&r[from..])) / (f(&l0[from..]) + f(&r0[from..]))).log10();
+            all.push(db(&power));
+            lows.push(db(&low));
+        }
+        eprintln!(
+            "DC13 level: size {size} %, decay {decay} s, damping {damping} %: mix 0/50/100 % → {:+.2} / {:+.2} / {:+.2} dB (below 500 Hz {:+.2} / {:+.2} / {:+.2})",
+            all[0], all[1], all[2], lows[0], lows[1], lows[2]
+        );
+        if damping == 0.0 {
+            worst = worst.max(all.iter().fold(0f64, |m, d| m.max(d.abs())));
+            assert!(all.iter().all(|d| d.abs() <= 1.0), "size {size}, decay {decay}: {all:?}");
+        } else {
+            assert!(all.iter().all(|&d| d <= 0.5), "damping only takes away: {all:?}");
+            assert!(lows.iter().all(|d| d.abs() <= 1.0), "size {size}, decay {decay}, damping {damping}: lows {lows:?}");
+        }
+    }
+    eprintln!("DC13 level: worst {worst:.2} dB (no damping)");
+}
+
 /// Width 0 % is mono when both sides are alike; at 100 % the two sides'
 /// tails differ (decorrelated).
 #[test]
