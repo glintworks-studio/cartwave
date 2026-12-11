@@ -18,6 +18,7 @@
 use vizia::prelude::{Code, Modifiers};
 
 pub const MACOS: bool = cfg!(target_os = "macos");
+const LINUX: bool = cfg!(target_os = "linux");
 
 /// A key with modifiers. `cmd` is Ctrl on Windows and ⌘ on macOS; `alt` is
 /// Alt / ⌥ Option.
@@ -361,10 +362,11 @@ pub static TABLE: &[Shortcut] = &[
     sc!(TextPaste, "text.paste", "Paste text", "Text fields", &[cmd(Code::KeyV)], &[cmd(Code::KeyV)], TEXT),
     sc!(CloseDialog, "dialog.close", "Close the dialog", "Dialogs", &[k(Code::Escape)], &[k(Code::Escape)], MODAL),
     sc!(ConfirmDialog, "dialog.confirm", "Press the default (white) button", "Dialogs", &[k(Code::Enter), k(Code::NumpadEnter)], &[k(Code::Enter), k(Code::NumpadEnter)], MODAL),
-    // LX10: Cartwave's own save question (Linux without zenity). D or Alt+D: a letter of the button,
-    // as native dialogs give their buttons one (GTK's Alt+W "Close without Saving"; Windows' N "Don't
-    // Save"); ⌘⌫ on macOS (its save sheets since 10.7) and the older ⌘D. Enter is Save, Esc Cancel.
-    sc!(DontSave, "dialog.dont_save", "Don't Save (the save question)", "Dialogs", &[k(Code::KeyD), alt(Code::KeyD)], &[cmd(Code::Backspace), cmd(Code::KeyD)], MODAL),
+    // LX10: Cartwave's own save question, which shows only on Linux without zenity. D or Alt+D: a
+    // letter of the button, as native dialogs give their buttons one (GTK's Alt+W "Close without
+    // Saving"). Enter is Save, Esc Cancel. On Windows and macOS the question is always the system's,
+    // with its own keys, so the entry has none there (not in the Help sheet either).
+    sc!(DontSave, "dialog.dont_save", "Don't Save (the save question)", "Dialogs", if LINUX { &[k(Code::KeyD), alt(Code::KeyD)] } else { &[] }, &[], MODAL),
     // Live 12 manual, Accessibility and Keyboard Navigation: Ctrl+Tab (Win) / Option+Tab (Mac) between the Settings tabs.
     sc!(NextDialogTab, "dialog.next_tab", "Next Settings tab", "Dialogs", &[cmd(Code::Tab)], &[alt(Code::Tab)], MODAL),
     sc!(PrevDialogTab, "dialog.prev_tab", "Previous Settings tab", "Dialogs", &[cmd_shift(Code::Tab)], &[alt_shift(Code::Tab)], MODAL),

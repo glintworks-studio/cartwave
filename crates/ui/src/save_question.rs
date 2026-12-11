@@ -53,6 +53,35 @@ impl Answer {
     }
 }
 
+/// What the save question does when it must be Cartwave's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// It opens, on top of everything.
+    Open,
+    /// One already waits: it stays, and this action stops.
+    Waiting,
+    /// Another in-app dialog is open (Settings, Export, the voice table…):
+    /// the question would be drawn under it yet take its keys (D would close
+    /// the window unsaved), so it doesn't open; the action stops and the
+    /// status line says why (review of batch 9, finding 1).
+    Refused,
+}
+
+/// Whether the question opens: `waiting`, one already does; `other_dialog`,
+/// another in-app dialog is open.
+pub fn opening(waiting: bool, other_dialog: bool) -> Opening {
+    if waiting {
+        Opening::Waiting
+    } else if other_dialog {
+        Opening::Refused
+    } else {
+        Opening::Open
+    }
+}
+
+/// The status line when the question can't open over another dialog.
+pub const CLOSE_DIALOG_FIRST: &str = "Close the open dialog first: Cartwave needs to ask whether to save your changes.";
+
 /// The action that asked, run again once the question is answered.
 pub type Again = Box<dyn FnOnce(&mut AppState, &mut EventContext)>;
 
@@ -146,11 +175,18 @@ impl AppState {
         if crate::dialogs::can_ask() {
             return self.ask(cx, text, SAVE, Some(DONT_SAVE));
         }
-        if self.save_q.open(again) {
-            if crate::dev::enabled() {
-                eprintln!("dev: save question (in the app) | {}", text.replace('\n', " / "));
+        match opening(self.save_q.is_open(), self.s.dialog_open()) {
+            Opening::Waiting => {}
+            Opening::Refused => self.set_status(CLOSE_DIALOG_FIRST.to_string()),
+            Opening::Open => {
+                self.save_q.open(again);
+                if crate::dev::enabled() {
+                    eprintln!("dev: save question (in the app) | {}", text.replace('\n', " / "));
+                }
+                // A menu closes, as for any dialog.
+                self.s.menu.set(None);
+                self.s.save_question.set(Some(text.to_string()));
             }
-            self.s.save_question.set(Some(text.to_string()));
         }
         None
     }
@@ -175,8 +211,10 @@ impl AppState {
 pub fn build(cx: &mut Context, s: Signals) {
     Binding::new(cx, s.save_question, move |cx| {
         let Some(text) = s.save_question.get() else {
-            // The restore offer's binding resets the shared focus state too;
-            // both only ever show alone.
+            // It shares the dialogs' focus state (`views/dialog.rs`), which
+            // is safe: it opens only when no other in-app dialog is open
+            // (`opening`), and none opens over it (its backdrop takes every
+            // click, its frame every key, and a MIDI drop waits).
             crate::views::dialog::closed();
             return;
         };

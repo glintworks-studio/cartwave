@@ -183,6 +183,12 @@ impl AppState {
 
     /// A `.mid` dropped on the window: tracks added where it landed.
     pub(crate) fn midi_drop(&mut self, path: &Path) {
+        // LX10: no import (nor its voice table) under Cartwave's own save
+        // question; the question is answered first.
+        if self.save_question_open() {
+            self.midi_hover_end();
+            return;
+        }
         let pos = cursor_client(self.hwnd).or_else(|| self.s.midi_drag.with_untracked(|d| d.as_ref().and_then(|d| d.pos)));
         self.midi_hover_end();
         let (target, at) = self.s.arrangement.with_untracked(|a| target_at(a, pos));

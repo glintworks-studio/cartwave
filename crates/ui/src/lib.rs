@@ -3664,11 +3664,12 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         views::report::build(cx, s);
         views::fix_list::build(cx, s);
         views::restore::build(cx, s);
-        save_question::build(cx, s);
         views::voice_table::build(cx, s);
         views::modal::build(cx, s);
         // The device's preset picker (§6).
         views::picker::build(cx, s);
+        // Cartwave's own save question (LX10), above every dialog.
+        save_question::build(cx, s);
         // Menus open above the modal panels too (Settings' colour grid).
         context_menu(cx, s);
         // The menu bar's open menu, above everything.

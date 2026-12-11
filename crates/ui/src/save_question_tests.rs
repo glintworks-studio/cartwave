@@ -94,20 +94,55 @@ fn the_question_shows_as_the_native_one_said_it() {
 }
 
 #[test]
-fn keys_enter_saves_esc_cancels_d_does_not_save() {
+fn keys_enter_saves_esc_cancels_d_does_not_save_on_linux_only() {
     let none = Modifiers::empty();
     assert_eq!(shortcuts::lookup(Code::Enter, &none, Ctx::Modal), Some(Action::ConfirmDialog));
     assert_eq!(shortcuts::lookup(Code::Escape, &none, Ctx::Modal), Some(Action::CloseDialog));
-    if shortcuts::MACOS {
-        // macOS: ⌘⌫ (and the older ⌘D) press Don't Save.
-        assert_eq!(shortcuts::lookup(Code::Backspace, &Modifiers::SUPER, Ctx::Modal), Some(Action::DontSave));
-        assert_eq!(shortcuts::lookup(Code::KeyD, &Modifiers::SUPER, Ctx::Modal), Some(Action::DontSave));
+    let d = shortcuts::lookup(Code::KeyD, &none, Ctx::Modal);
+    let alt_d = shortcuts::lookup(Code::KeyD, &Modifiers::ALT, Ctx::Modal);
+    if cfg!(target_os = "linux") {
+        assert_eq!((d, alt_d), (Some(Action::DontSave), Some(Action::DontSave)));
     } else {
-        assert_eq!(shortcuts::lookup(Code::KeyD, &none, Ctx::Modal), Some(Action::DontSave));
-        assert_eq!(shortcuts::lookup(Code::KeyD, &Modifiers::ALT, Ctx::Modal), Some(Action::DontSave));
+        // Review finding 2: Windows and macOS always ask natively (their own
+        // keys), so the table binds nothing there.
+        assert_eq!((d, alt_d), (None, None));
+        for m in [Modifiers::SUPER, Modifiers::CTRL] {
+            assert_ne!(shortcuts::lookup(Code::Backspace, &m, Ctx::Modal), Some(Action::DontSave));
+            assert_ne!(shortcuts::lookup(Code::KeyD, &m, Ctx::Modal), Some(Action::DontSave));
+        }
     }
     // Only in a dialog: D in the song is still what it was.
     assert_ne!(shortcuts::lookup(Code::KeyD, &none, Ctx::Arrangement), Some(Action::DontSave));
+}
+
+#[test]
+fn the_shortcut_sheet_lists_dont_save_on_linux_only() {
+    let listed = |mac: bool| shortcuts::sheet(mac).iter().any(|(_, rows)| rows.iter().any(|(name, _)| name.starts_with("Don't Save")));
+    assert_eq!(listed(false), cfg!(target_os = "linux"), "Help > Keyboard Shortcuts, Windows / Linux layout");
+    assert!(!listed(true), "macOS never shows Cartwave's own question");
+}
+
+#[test]
+fn the_question_never_opens_under_another_dialog() {
+    use save_question::{opening, Opening};
+    // Review finding 1: Settings (or any in-app dialog) open, then the
+    // window's close is asked for: the question would be drawn under it yet
+    // take D. It doesn't open; the action stops and the status line says why,
+    // so a "d" typed next goes to Settings and nothing closes.
+    assert_eq!(opening(false, true), Opening::Refused);
+    assert_eq!(opening(false, false), Opening::Open);
+    // One already waits: it stays (whatever else is open).
+    assert_eq!(opening(true, false), Opening::Waiting);
+    assert_eq!(opening(true, true), Opening::Waiting);
+    let w = save_question::CLOSE_DIALOG_FIRST;
+    assert!(w.len() <= 105, "fits the status bar's message slot: {} chars", w.len());
+    assert!(w.contains("dialog") && w.contains("save"), "{w}");
+
+    // And with the question refused, a D (or any answer) finds nothing to
+    // answer: nothing runs again.
+    let mut q: Pending<&str> = Pending::default();
+    assert_eq!(q.answer(Answer::DontSave), None);
+    assert_eq!(q.take(), None);
 }
 
 #[test]
