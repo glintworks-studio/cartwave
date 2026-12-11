@@ -1,6 +1,6 @@
 <repo>/docs/batch4a/audio/data_DEMO_256/recovery.chipdaw	0x2dfaafae1934b8b9	0x718e7038e7ea2392	1	0x5080530f47f64c64	0
-cartwave/docs/batch4a/audio/data_S64M_256/recovery.chipdaw	0x857667aff410aa04	0x101b18a4262fe446	1	0x371b7d19b1bd5325	64
-<repo>/docs/batch4a/audio/data_S64_256/recovery.chipdaw	0x2991a43dc92db6c1	0xfd7b6d14aa5ccb11	1	0x371b7d19b1bd5325	64
+cartwave/docs/batch4a/audio/data_S64M_256/recovery.chipdaw	0x51dbc1bea21e93c8	0x1e42fe496a73acac	1	0x371b7d19b1bd5325	64
+<repo>/docs/batch4a/audio/data_S64_256/recovery.chipdaw	0xb3041cd3fa7f510d	0xbb495f0ab1483515	1	0x371b7d19b1bd5325	64
 <repo>/docs/batch4a/perf/ab5/data-b4a-1/recovery.chipdaw	0x6a1ecd9e8e71e42a	0x1b783135891c0fff	1	0x21ce2497cacae440	0
 <repo>/docs/batch4a/perf/ab5/data-b4a-2/recovery.chipdaw	0x1b11a44be5d4d75b	0x288f5893ee04fc50	1	0xd8c6143df552634d	0
 <repo>/docs/batch4a/perf/ab5/data-b4a-3/recovery.chipdaw	0xdc6cc48d5c1b7db3	0x4ec24adc7411dc81	1	0x6f8cf2dfa0286951	0
@@ -30,8 +30,8 @@ cartwave/docs/batch4a/audio/data_S64M_256/recovery.chipdaw	0x857667aff410aa04	0x
 <repo>/docs/batch4a/perf/final/data-base-5/recovery.chipdaw	0x69c4273c4dec8dbd	0x652caab2ebe43930	1	0x044f3ba6eaa48559	0
 <repo>/docs/batch4a/perf/final/piano_bench.chipdaw	0x6fa6d67eff0d23cf	0x292798d1b554bbee	1	0xbdbca281998abb7e	3
 <repo>/docs/batch4a/perf/piano_bench.chipdaw	0x6fa6d67eff0d23cf	0x292798d1b554bbee	1	0xbdbca281998abb7e	3
-<repo>/docs/batch4a/songs/stress64.chipdaw	0x2991a43dc92db6c1	0xfd7b6d14aa5ccb11	1	0x371b7d19b1bd5325	64
-cartwave/docs/batch4a/songs/stress64_main-40.chipdaw	0x857667aff410aa04	0x101b18a4262fe446	1	0x371b7d19b1bd5325	64
+<repo>/docs/batch4a/songs/stress64.chipdaw	0xb3041cd3fa7f510d	0xbb495f0ab1483515	1	0x371b7d19b1bd5325	64
+cartwave/docs/batch4a/songs/stress64_main-40.chipdaw	0x51dbc1bea21e93c8	0x1e42fe496a73acac	1	0x371b7d19b1bd5325	64
 <repo>/docs/batch4a/suites/b4a/b401.chipdaw	0xa61721e8bf6ffe8e	0xc7e5277143805895	1	0x8b326d2dab69ebe1	3
 <repo>/docs/batch4a/suites/b4a/b401_after_export.chipdaw	0xa61721e8bf6ffe8e	0xc7e5277143805895	1	0x8b326d2dab69ebe1	3
 <repo>/docs/batch4a/suites/b4a/b401_after_modal.chipdaw	0xa61721e8bf6ffe8e	0xc7e5277143805895	1	0x8b326d2dab69ebe1	3
