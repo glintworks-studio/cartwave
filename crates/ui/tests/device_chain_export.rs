@@ -234,12 +234,18 @@ fn the_nes_side_editor_plays_what_its_mono_wav_exports() {
     }
 }
 
-/// A Studio project whose music is a few notes in its first bar, with a
-/// one-bar loop from bar 3 that has no notes of its own, and long tails: a
-/// Delay at 85 % feedback on the part and a 10 s Reverb on Main. What the
-/// loop holds is the tail ringing on: the hardest case for a seamless
-/// loop, since nothing in the loop's own music hides a tail that jumps.
+/// A Studio project with a one-bar loop from bar 3: a few notes in the
+/// first bar (the intro) and in the loop's bar, with tails much longer than
+/// the loop: a Delay at 85 % feedback on the part and a 10 s Reverb on Main.
 fn looped() -> Project {
+    looped_with(true)
+}
+
+/// `looped`; `in_loop: false`: no notes in the loop's bar, so the loop holds
+/// only the tail ringing on (and its dry part is silent: the emulator's
+/// oscillators run on through a pass, so a loop with notes never repeats
+/// itself sample for sample, while the tail must).
+fn looped_with(in_loop: bool) -> Project {
     use ui::notes::Note;
     let mut p = Project::new_legacy();
     p.target = Target::None;
@@ -248,7 +254,10 @@ fn looped() -> Project {
     p.loop_end_ticks = 3 * TICKS_PER_BAR;
     p.arrangement.instruments = ui::instruments::InstrumentTable::from_lanes(vec![ui::instruments::LaneInstrument::plain(); 8]);
     let q = TICKS_PER_BAR / 4;
-    let notes = (0..4).map(|i| Note::new(i + 1, i * q, q / 2, [60, 64, 67, 72][i as usize])).collect();
+    let mut notes: Vec<Note> = (0..4).map(|i| Note::new(i + 1, i * q, q / 2, [60, 64, 67, 72][i as usize])).collect();
+    if in_loop {
+        notes.extend((0..2).map(|i| Note::new(i + 5, 2 * TICKS_PER_BAR + i * 2 * q, q / 2, [67, 71][i as usize])));
+    }
     p.arrangement.clips.push(Arc::new(ui::state::Clip::new(1, 0, 0, 4 * TICKS_PER_BAR, "a".into(), notes)));
     let t0 = track(&p, 0);
     add(&mut p, t0, AudioEffect::Delay, &[("Sync", 0.0), ("Time", 333.0), ("Feedback", 85.0), ("Mix", 50.0)]);
@@ -261,21 +270,30 @@ fn rms_db(x: &[f32]) -> f64 {
     10.0 * (e / x.len().max(1) as f64).max(1e-30).log10()
 }
 
-/// The loop's start carries the effects' tails as continuous playback has
-/// them (Live's Render as Loop): played on past its end (what a player
-/// looping the file hears next), the loop starts again as it started in the
-/// file. With one pass before the loop (the export before this ticket) a
-/// long tail is still ringing where the loop starts and falls by the loop's
-/// end: a jump at every repeat.
+/// The loop's start and what follows its end: the RMS (dBFS) of their
+/// difference over `n` frames, and of the start.
+fn seam(head: &[f32], after: &[f32]) -> (f64, f64) {
+    let d: Vec<f32> = head.iter().zip(after).map(|(s, t)| s - t).collect();
+    (rms_db(&d), rms_db(head))
+}
+
+/// Render as Loop (owner, d-2026-12-10-39 (3)): with a tail longer than the
+/// loop, `_intro.wav` holds only the intro and the tail wraps into the
+/// loop's start, so the loop is seamless: played on past its end (what a
+/// player looping the file hears next), it starts again as the file's loop
+/// starts, sample for sample (the loop's own music is silent here, so the
+/// seam measures the tail alone). One pass before the loop (the old latch)
+/// leaves the tail ringing at the loop's start and falling by its end: a
+/// jump at every repeat.
 #[test]
-fn a_long_reverb_and_delay_tail_is_in_the_loop() {
-    let p = looped();
+fn a_long_reverb_and_delay_tail_wraps_into_the_loop() {
+    let p = looped_with(false);
     let (x, layout) = gx::render(&p, RATE, 0, Range::Loop, 2, None).unwrap();
     let ch = layout.channels as usize;
     let (a, b) = layout.loop_.unwrap();
-    let len = b - a;
-    let warm = (a - layout.musical_loop_start) / len;
-    assert_eq!((a - layout.musical_loop_start) % len, 0);
+    let (len, warm, intro) = (b - a, layout.warm, layout.musical_loop_start);
+    assert!(layout.wrapped, "a device is on: the tail wraps");
+    assert_eq!(a, intro, "_intro.wav is the intro only");
     assert_eq!(layout.total, b, "passes 2: the file ends with the loop");
     // The same render by hand, to go on past the loop's end.
     let heard = gx::heard_for_mask(&p, 0);
@@ -283,30 +301,62 @@ fn a_long_reverb_and_delay_tail_is_in_the_loop() {
     let start = |m: &mut engine::Mixdown| Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: None }.play(&mut m.player);
     let (mut m, snap) = offline::mixdown_fx(&p, RATE, &heard, true);
     start(&mut m);
-    let mut mine = offline::render(&mut Mix(&mut m, &snap), span(a));
+    let mut mine = offline::render(&mut Mix(&mut m, &snap), span(intro));
+    let _ = offline::render(&mut Mix(&mut m, &snap), span(warm * len));
     let mut q = m.clone();
     mine.extend(offline::render(&mut Mix(&mut q, &snap), span(len)));
     assert_eq!(first_diff(&mine, &x), None, "the export is this render");
     let quarter = len / 4;
     let after = offline::render(&mut Mix(&mut q, &snap), span(quarter));
-    let jump = |head: &[f32], after: &[f32]| {
-        let d: Vec<f32> = head.iter().zip(after).map(|(s, t)| s - t).collect();
-        rms_db(&d)
-    };
-    let (head, err) = (rms_db(&x[a * ch..(a + quarter) * ch]), jump(&x[a * ch..(a + quarter) * ch], &after));
-    eprintln!("loop {len} frames, {warm} pass(es) before it; loop start {head:.1} dBFS RMS, jump at the seam {err:.1} dBFS RMS");
+    let (err, head) = seam(&x[a * ch..(a + quarter) * ch], &after);
+    eprintln!("loop {len} frames, {warm} pass(es) before it, not in the file; loop start {head:.1} dBFS RMS, jump at the seam {err:.1} dBFS RMS");
     assert!(err < -110.0, "the loop's start isn't what follows its end: {err:.1} dBFS");
     if real(FxKind::Reverb) && real(FxKind::Delay) {
         assert!(warm > 1, "a 10 s reverb on a one-bar loop needs more than one pass: {warm}");
-        // One pass before the loop, as before this ticket.
+        // One pass before the loop, as the latch was before this ticket.
         let (mut m1, snap1) = offline::mixdown_fx(&p, RATE, &heard, true);
         start(&mut m1);
-        let _ = offline::render(&mut Mix(&mut m1, &snap1), span(layout.musical_loop_start + len));
+        let _ = offline::render(&mut Mix(&mut m1, &snap1), span(intro + len));
         let loop1 = offline::render(&mut Mix(&mut m1, &snap1), span(len));
         let after1 = offline::render(&mut Mix(&mut m1, &snap1), span(quarter));
-        let (head1, err1) = (rms_db(&loop1[..quarter * ch]), jump(&loop1[..quarter * ch], &after1));
+        let (err1, head1) = seam(&loop1[..quarter * ch], &after1);
         eprintln!("with one pass: loop start {head1:.1} dBFS RMS, jump {err1:.1} dBFS RMS");
         assert!(head1 > -70.0 && err1 > -70.0, "the tail rings at the one-pass loop's start and jumps: {head1:.1}, {err1:.1} dBFS");
+    }
+}
+
+/// With notes in the loop and tails longer than it: the intro file is the
+/// intro only, and the loop's start carries the tail as playing on past its
+/// end does: the same level (the oscillators' phases run on, so the
+/// samples themselves can't repeat, see `looped_with`), well above the
+/// loop's start without its effects.
+#[test]
+fn a_loop_with_music_starts_with_its_own_tail() {
+    let p = looped();
+    let (x, l) = gx::render(&p, RATE, 0, Range::Loop, 2, None).unwrap();
+    let ch = l.channels as usize;
+    let (a, b) = l.loop_.unwrap();
+    let len = b - a;
+    assert!(l.wrapped && a == l.musical_loop_start, "{l:?}");
+    let heard = gx::heard_for_mask(&p, 0);
+    let span = |frames| Span { frames, block: 4096, channels: l.channels, stop: Stop::Never };
+    let (mut m, snap) = offline::mixdown_fx(&p, RATE, &heard, true);
+    Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: None }.play(&mut m.player);
+    let _ = offline::render(&mut Mix(&mut m, &snap), span(a + (l.warm + 1) * len));
+    let after = offline::render(&mut Mix(&mut m, &snap), span(len / 8));
+    let head = &x[a * ch..(a + len / 8) * ch];
+    let (h, n) = (rms_db(head), rms_db(&after));
+    let mut dry = p.clone();
+    dry.arrangement.lanes[0].devices.audio.clear();
+    dry.arrangement.main_devices.audio.clear();
+    let (y, ld) = gx::render(&dry, RATE, 0, Range::Loop, 2, None).unwrap();
+    let (ad, _) = ld.loop_.unwrap();
+    let cd = ld.channels as usize;
+    let d = rms_db(&y[ad * cd..(ad + len / 8) * cd]);
+    eprintln!("loop start {h:.2} dBFS RMS, after its end {n:.2}, without effects {d:.2} ({} warm passes)", l.warm);
+    assert!((h - n).abs() < 0.5, "the loop's start and what follows its end: {h:.2} against {n:.2} dBFS");
+    if real(FxKind::Reverb) && real(FxKind::Delay) {
+        assert!(l.warm > 1 && h > d + 3.0, "the tail is in the loop's start: {h:.2} against {d:.2} dBFS dry");
     }
 }
 
@@ -318,6 +368,7 @@ fn without_effects_the_layout_is_as_before() {
     let (_, l) = gx::render(&p, RATE, 0, Range::Loop, 2, None).unwrap();
     let (a, b) = l.loop_.unwrap();
     assert_eq!(a - l.musical_loop_start, b - a, "one pass before the loop");
+    assert_eq!((l.warm, l.wrapped), (1, false), "in the intro, as before");
     let (x, l) = gx::render(&p, RATE, 0, Range::Song, 2, None).unwrap();
     let body = ui::tempo::samples(&p, 0.0, ui::export::song_end_ticks(&p) as f64, RATE);
     assert_eq!(l.total, body + (gx::TAIL_SECONDS * RATE as f64) as usize);
@@ -358,7 +409,7 @@ fn stems_sum_to_the_pre_main_mix() {
     let range = Range::Loop;
     let all = gx::heard_for_mask(&p, 0);
     let (mix, lm) = gx::render_shaped(&p, RATE, &all, range, 2, None, Shape { channels: ch, main: true, warm: None, total: None }).unwrap();
-    let warm = lm.loop_.map(|(a, b)| (a - lm.musical_loop_start) / (b - a));
+    let warm = Some((lm.warm, lm.wrapped));
     let pre = Shape { channels: ch, main: false, warm, total: Some(lm.total) };
     let (pre_main, lp) = gx::render_shaped(&p, RATE, &all, range, 2, None, pre).unwrap();
     assert_eq!(lp, lm, "the stems' layout is the mix's");
@@ -394,6 +445,11 @@ fn the_dialog_writes_the_stems_on_the_mix_layout() {
         let k = (x.len(), lp);
         assert_eq!(*seen.get_or_insert(k), k, "{f}");
     }
+    // Render as Loop (d-39 (3)): the intro file is the intro only.
+    let l = r.layout.unwrap();
+    let (intro, _, _, _) = gx::read_wav(&std::fs::read(dir.join("song_intro.wav")).unwrap()).unwrap();
+    assert!(l.wrapped);
+    assert_eq!(intro.len(), l.musical_loop_start * l.channels as usize);
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -441,4 +497,55 @@ fn no_export_passes_full_scale() {
             assert!(pk < 1.0 && pk <= ceil * (1.0 + 1e-6), "{name} {range:?}: peak {:.4} dBFS", db(pk as f64));
         }
     }
+}
+
+/// d-2026-12-10-39 (1): with effects a song's tail rings until they are
+/// under −90 dBFS, at most 10 s; never under the 2 s of before.
+#[test]
+fn a_song_tail_rings_at_most_ten_seconds() {
+    let p = studio_fx();
+    let (x, l) = export(&p, 2);
+    let body = ui::tempo::samples(&p, 0.0, ui::export::song_end_ticks(&p) as f64, RATE);
+    let tail = l.total - body;
+    eprintln!("song tail {:.2} s, last 100 ms at {:.1} dBFS RMS", tail as f64 / RATE as f64, rms_db(&x[x.len() - 9_600..]));
+    assert!(tail >= (gx::TAIL_SECONDS * RATE as f64) as usize && tail <= (gx::MAX_SONG_TAIL_SECONDS * RATE as f64) as usize, "{tail}");
+    if real(FxKind::Reverb) {
+        assert!(tail > 2 * RATE as usize, "a 6 s reverb rings past 2 s");
+    }
+}
+
+/// d-2026-12-10-39 (2): an NES part with an audio effect plays dry on its
+/// channel on the NES side everywhere. The editor's NES-side playback, the
+/// NES-side WAV and the NSF/ROM all play it as if it had no effect (the
+/// part stays on its channel, nothing is silent), and the fix list names
+/// the effect that is left out.
+#[test]
+fn an_nes_part_with_an_effect_plays_dry_on_the_nes_side_everywhere() {
+    use ui::checker::Rule;
+    use ui::hw_export::{export as hw, meta_for, Target as Hw};
+    let dry = demo();
+    let mut wet = demo();
+    let t0 = track(&wet, 0);
+    add(&mut wet, t0, AudioEffect::Reverb, &[("Decay", 4.0), ("Mix", 60.0)]);
+    let a = &wet.arrangement;
+    assert_eq!(a.console(&a.lanes[0], wet.target), dry.arrangement.console(&dry.arrangement.lanes[0], dry.target), "the part stays on its channel");
+    assert!(a.console(&a.lanes[0], wet.target).is_some());
+    assert!(ui::side::voiced(a, wet.target, &gx::heard_for_mask(&wet, 0))[0], "heard on the NES side");
+    // The NES-side WAV and the editor: the part dry, as without the effect.
+    let (x_dry, _) = export(&dry, 1);
+    let (x_wet, _) = export(&wet, 1);
+    assert_eq!(first_diff(&x_dry, &x_wet), None, "the NES-side WAV plays the part dry");
+    let frames = ((SECONDS * RATE as f64) as usize).min(x_wet.len());
+    let ed: Vec<f32> = editor(&wet, 441, frames).chunks(2).map(|f| f[0]).collect();
+    assert_eq!(first_diff(&ed, &x_wet[..frames]), None, "the NES-side editor plays what the WAV has");
+    assert!(peak(&ed) > 0.05);
+    // NSF, NSFe and ROM: the same bytes as without the effect.
+    for t in [Hw::Nsf, Hw::Nsfe, Hw::Rom] {
+        assert!(hw(&dry, t, false, &meta_for("Song")).unwrap().bytes == hw(&wet, t, false, &meta_for("Song")).unwrap().bytes, "{t:?}");
+    }
+    // The fix list names the effect that is left out.
+    let k = ui::checker::adapter::check_project(a, wet.target, wet.master_db, wet.filter != chip::filter::FilterMode::Off);
+    let m: Vec<_> = k.report.of(Rule::K07).collect();
+    assert_eq!(m.len(), 1, "{:?}", k.report);
+    assert!(m[0].message.contains("the Reverb is left out on the NES side"), "{}", m[0].message);
 }

@@ -416,10 +416,6 @@ fn on_devices(a: &Arrangement, b: &Built, report: &mut Report) {
         first
     };
     let position = |t: usize, id: u32| a.lanes.get(t).and_then(|l| l.devices.iter().position(|d| d.id == id));
-    // Whether a track has a studio mark other than its audio effects (the
-    // K-07 words then don't promise the NES sound back on their own).
-    let other_studio = |t: usize| report.findings.iter().any(|f| f.studio && f.rule != Rule::K07 && track_of(f.place) == Some(t));
-    let others: Vec<bool> = (0..b.song.tracks.len()).map(other_studio).collect();
     let mut seen: Vec<(usize, u32)> = Vec::new();
     let mut out = Vec::with_capacity(report.findings.len());
     for mut f in report.findings.drain(..) {
@@ -429,7 +425,7 @@ fn on_devices(a: &Arrangement, b: &Built, report: &mut Report) {
                     f.place = Place::Device { track, device: pos };
                     if let Some(d) = a.lanes[track].devices.iter().nth(pos) {
                         let count = b.song.tracks[track].audio_effects.len();
-                        f.message = k07_words(&a.lanes[track].name, d.kind.name(), count, others[track]);
+                        f.message = k07_words(&a.lanes[track].name, d.kind.name(), count);
                     }
                 }
             }
@@ -465,16 +461,15 @@ fn on_devices(a: &Arrangement, b: &Built, report: &mut Report) {
 }
 
 /// K-07 in plain words (the fix list shows them without the part's name):
-/// what the effect does to the part, and that removing it brings back the
-/// NES sound; with more than one audio effect, all of them; with other
-/// studio marks on the part, those too.
-fn k07_words(part: &str, effect: &str, count: usize, others: bool) -> String {
-    let remove = match count {
-        0 | 1 => format!("the {effect}"),
-        n => format!("its {n} audio effects"),
+/// the effect is left out on the NES side, where the part plays dry on its
+/// channel (owner, d-2026-12-10-39 (2)); with more than one audio effect,
+/// each mark says which of them it is.
+fn k07_words(part: &str, effect: &str, count: usize) -> String {
+    let which = match count {
+        0 | 1 => String::new(),
+        n => format!(" (one of its {n} audio effects)"),
     };
-    let rest = if others { ", and fixing the rest listed for this part," } else { "" };
-    format!("\"{part}\": the {effect} is an audio effect, and the NES has none, so this part plays on the Studio side. Removing {remove}{rest} brings back its NES sound.")
+    format!("\"{part}\": the {effect}{which} is left out on the NES side: the NES has no audio effects, so this part plays there without it.")
 }
 
 /// Changes whenever anything the checker reads changes: the notes, the

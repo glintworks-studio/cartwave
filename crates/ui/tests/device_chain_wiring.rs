@@ -291,13 +291,14 @@ fn an_audio_effect_added_in_the_ui_reaches_the_engines_chain() {
     assert!(!sync.sync(&p.arrangement, target, 44_100.0).is_empty());
 }
 
-/// K-07 (device-chain spec §5, DC9's routing): a console track with an
-/// audio effect that is on plays as a studio track and gets an engine chain;
-/// with the effect off it stays on its channel and has none. A project's
+/// K-07 (device-chain spec §5; owner, d-2026-12-10-39 (2)): a console track
+/// with an audio effect stays on its channel and plays dry: no engine chain,
+/// the effect on or off; the same part with no channel (a studio part) gets
+/// its chain. A project's
 /// offline render gets the chains of its studio tracks and Main, and none for
 /// devices all off.
 #[test]
-fn a_console_track_gets_an_engine_chain_only_while_its_audio_effect_is_on_and_offline_follows_the_switches() {
+fn a_console_track_plays_dry_a_studio_part_gets_its_chain_and_offline_follows_the_switches() {
     let rows = v13();
     let (_, mut p, ..) = rows.into_iter().find(|(n, ..)| n == "v10_locked_automation").unwrap();
     let target = p.target;
@@ -306,16 +307,22 @@ fn a_console_track_gets_an_engine_chain_only_while_its_audio_effect_is_on_and_of
     let t = AutoOwner::Track(id);
     let delay = p.arrangement.add_device(t, Kind::Audio(AudioEffect::Delay), None).unwrap();
 
-    // On: a studio track (K-07), with its chain.
-    assert_eq!(p.arrangement.console(&p.arrangement.lanes[ix], target), None, "an effect that is on: a studio track");
+    // On: still on its channel (K-07: the effect is left out), no chain.
+    assert!(p.arrangement.console(&p.arrangement.lanes[ix], target).is_some(), "an effect that is on: on its channel, dry");
     let mut sync = FxSync::new();
     let cmds = sync.sync(&p.arrangement, target, 48_000.0);
-    assert!(cmds.iter().any(|c| matches!(c, engine::Command::TrackFx { id: i, fx: Some(_) } if *i == id)), "the K-07 track's chain is sent");
+    assert!(!cmds.iter().any(|c| matches!(c, engine::Command::TrackFx { id: i, fx: Some(_) } if *i == id)), "no chain for a console track");
+    // The same part as a studio part (no channel): its chain is sent.
+    let mut studio = p.clone();
+    studio.arrangement.lanes[ix].channel = None;
+    let mut sync = FxSync::new();
+    let cmds = sync.sync(&studio.arrangement, target, 48_000.0);
+    assert!(cmds.iter().any(|c| matches!(c, engine::Command::TrackFx { id: i, fx: Some(_) } if *i == id)), "the studio part's chain is sent");
     assert_eq!(sync.track(id).map(|d| d.iter().map(|x| x.id).collect::<Vec<_>>()), Some(vec![delay]));
 
-    // Off: back on its channel (a temporary delete, manual 23.2.1), no chain.
+    // Off: on its channel (a temporary delete, manual 23.2.1), no chain.
     assert!(p.arrangement.set_device_on(t, delay, false));
-    assert!(p.arrangement.console(&p.arrangement.lanes[ix], target).is_some(), "off: on its channel again");
+    assert!(p.arrangement.console(&p.arrangement.lanes[ix], target).is_some(), "off: on its channel");
     let mut fresh = FxSync::new();
     let cmds = fresh.sync(&p.arrangement, target, 48_000.0);
     assert!(cmds.iter().all(|c| matches!(c, engine::Command::TrackFx { fx: None, .. } | engine::Command::MainFx(None))), "no chain for a console track");

@@ -352,7 +352,7 @@ fn marks_in_its_own_process() {
     assert!(chain::device_marked(&s, t, delay), "the Delay is marked");
     assert!(!chain::device_marked(&s, t, scale), "the Scale is not");
     let words = chain::device_mark_words(&s, t, delay);
-    assert!(words.iter().any(|w| w.contains("Delay is an audio effect")), "the checker's words: {words:?}");
+    assert!(words.iter().any(|w| w.contains("Delay is left out on the NES side")), "the checker's words: {words:?}");
     assert!(!chain::device_marked(&s, AutoOwner::Main, delay), "Main's devices are never marked");
     // The title bar's hover line leads with the mark's words.
     let ch = app.bounds::<ChainView>();
@@ -361,7 +361,7 @@ fn marks_in_its_own_process() {
     let dx = inst.x - row.inst.unwrap().0 + row.slot(delay).unwrap().x;
     app.window(WindowEvent::MouseMove(dx + 100.0, ch.y + 20.0));
     let help = app.state(|st| st.s.hover_help.get_untracked());
-    assert!(help.starts_with('\u{26A0}') && help.contains("Delay is an audio effect"), "the hover line: {help}");
+    assert!(help.starts_with('\u{26A0}') && help.contains("Delay is left out on the NES side"), "the hover line: {help}");
     // The Studio side shows no marks.
     s.side.set(crate::parts::Side::Studio);
     assert!(!chain::device_marked(&s, t, delay), "no mark on the Studio side");

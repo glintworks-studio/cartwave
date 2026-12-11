@@ -394,7 +394,7 @@ impl Automation {
     /// parameters the track has now, never an overridden one. Its audio
     /// effects' envelopes (`AutoTarget::FxParam` / `FxActive`, for the
     /// track's engine chain: `engine::fx`) only where it plays as a studio
-    /// track, which it does whenever an audio effect is on (K-07, `console`);
+    /// track (on the console an audio effect is left out: K-07, `console`);
     /// its MIDI effects' never: the note rewrite reads them (`midi_value`).
     pub fn engine_track(&self, lane: &Lane, t: crate::state::Target) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
         let owner = AutoOwner::Track(lane.id);
@@ -516,14 +516,14 @@ impl Automation {
     /// Unison above 1 or Drift above 0, is a studio feature, as the same pan
     /// knob or dial is (`Lane::console_by_fields`); the track plays as a
     /// studio track, where the envelope is heard, and the checker marks it.
-    /// K-07 (device-chain spec §5): an audio effect that is on, too: the
-    /// console has no audio path, so the track plays as a studio track (its
-    /// own chip voices, its chain, the mixer), which is how the editor can
-    /// play it at all; the checker marks the effect. A device that is off is
-    /// like a temporary delete (manual 23.2.1): the track stays on its
-    /// channel.
+    /// K-07 (device-chain spec §5; owner, d-2026-12-10-39 (2)): an audio
+    /// effect doesn't move a part off its channel. The console has no audio
+    /// path, so on the NES side the part plays dry on its channel
+    /// everywhere: the editor, the NES-side WAV, NSF and ROM alike; the
+    /// checker marks the effect as left out. The Studio side (no console)
+    /// plays it with its effects.
     pub fn console(&self, lane: &Lane, t: crate::state::Target) -> Option<usize> {
-        lane.console_by_fields(t).filter(|_| !has_audio_effect(lane) && self.studio_feature(lane.id, lane.voice).is_none())
+        lane.console_by_fields(t).filter(|_| self.studio_feature(lane.id, lane.voice).is_none())
     }
 
     /// The studio feature track `id`'s automation plays, if any (the engine's
@@ -791,8 +791,8 @@ pub fn registry_in(a: &crate::state::Arrangement, owner: AutoOwner) -> Option<Ve
     Some(v)
 }
 
-/// Whether an audio effect of track `l` is on (K-07: it plays as a studio
-/// track).
+/// Whether an audio effect of track `l` is on (K-07: on the NES side it is
+/// left out).
 pub fn has_audio_effect(l: &Lane) -> bool {
     l.devices.audio.iter().any(|d| d.on)
 }

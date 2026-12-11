@@ -2,8 +2,9 @@
 //! spec K-07, N-01, K-10).
 //!
 //! - K-07: an audio effect that is on, on a console track, is a studio mark
-//!   on that device (its chain position), in words that say removing it
-//!   brings back the NES sound; the fix list shows those words.
+//!   on that device (its chain position), in words that say the effect is
+//!   left out on the NES side, where the part plays dry on its channel
+//!   (owner, d-2026-12-10-39 (2)); the fix list shows those words.
 //! - N-01 is judged on the notes after the MIDI effects: overlapping notes a
 //!   MIDI effect made are one mark on that effect; an output that is one
 //!   note at a time is never marked, whatever the effects are. The note
@@ -131,8 +132,8 @@ fn too_low(_: &Arrangement, _: usize, notes: &[Note]) -> Vec<ChainNote> {
 // ---- K-07 ----
 
 /// An audio effect on a console track: one studio mark per effect, on the
-/// device's chain position; the header shows it; the words say removing it
-/// brings back the NES sound. Off, on a studio track, or in a studio
+/// device's chain position; the header shows it; the words say the effect
+/// is left out on the NES side (d-2026-12-10-39 (2)). Off, on a studio track, or in a studio
 /// project: no mark.
 #[test]
 fn k07_an_audio_effect_on_a_console_track_is_a_studio_mark_on_its_device() {
@@ -143,7 +144,7 @@ fn k07_an_audio_effect_on_a_console_track_is_a_studio_mark_on_its_device() {
     let m: Vec<_> = k.report.of(Rule::K07).collect();
     assert_eq!(m.len(), 1, "{:?}", k.report);
     assert_eq!((m[0].place, m[0].studio, m[0].severity), (Place::Device { track: 0, device: 1 }, true, Severity::Mark), "position 1: after the Scale");
-    assert_eq!(m[0].message, "\"Melody\": the Reverb is an audio effect, and the NES has none, so this part plays on the Studio side. Removing the Reverb brings back its NES sound.");
+    assert_eq!(m[0].message, "\"Melody\": the Reverb is left out on the NES side: the NES has no audio effects, so this part plays there without it.");
     assert!(k.device_at_marked(0, 1) && !k.device_at_marked(0, 0), "the Reverb's header, not the Scale's");
     assert_eq!(k.device_marks(0, 1).count(), 1);
     assert!(k.track_marked(0) && k.device_marked(0));
@@ -151,7 +152,7 @@ fn k07_an_audio_effect_on_a_console_track_is_a_studio_mark_on_its_device() {
     // The fix list says it in the same words, without the part's name.
     let rows = ui::fixes::rows(&a, &k);
     let row = rows.iter().find(|r| r.lane == Some(0)).expect("a row for Pulse 1");
-    assert_eq!(row.says, "The Reverb is an audio effect, and the NES has none, so this part plays on the Studio side. Removing the Reverb brings back its NES sound.");
+    assert_eq!(row.says, "The Reverb is left out on the NES side: the NES has no audio effects, so this part plays there without it.");
     // The report panel names the device.
     let p = panel::rows(&a, &k).into_iter().find(|r| r.rule == "K-07").unwrap();
     assert_eq!(p.place, "Reverb on \"Melody\"");
@@ -171,8 +172,9 @@ fn k07_an_audio_effect_on_a_console_track_is_a_studio_mark_on_its_device() {
     assert!(check_project(&a, Target::None, 0.0, false).report.findings.is_empty());
 }
 
-/// Two audio effects: a mark on each; the words say removing both; an effect
-/// switched off before them still counts for the position.
+/// Two audio effects: a mark on each, naming its own effect as one of the
+/// two left out (d-2026-12-10-39 (2)); an effect switched off before them
+/// still counts for the position.
 #[test]
 fn k07_each_audio_effect_is_marked_at_its_place_in_the_chain() {
     let (mut a, _) = with_notes(vec![note(1, 0, 240, 60)]);
@@ -184,13 +186,23 @@ fn k07_each_audio_effect_is_marked_at_its_place_in_the_chain() {
     let k = check_project(&a, T, 0.0, false);
     let places: Vec<Place> = k.report.of(Rule::K07).map(|f| f.place).collect();
     assert_eq!(places, vec![Place::Device { track: 0, device: 1 }, Place::Device { track: 0, device: 2 }]);
-    assert!(k.report.of(Rule::K07).all(|f| f.message.ends_with("Removing its 2 audio effects brings back its NES sound.")), "{:?}", k.report);
+    let words: Vec<&str> = k.report.of(Rule::K07).map(|f| f.message.as_str()).collect();
+    assert_eq!(
+        words,
+        [
+            "\"Melody\": the Delay (one of its 2 audio effects) is left out on the NES side: the NES has no audio effects, so this part plays there without it.",
+            "\"Melody\": the Reverb (one of its 2 audio effects) is left out on the NES side: the NES has no audio effects, so this part plays there without it.",
+        ],
+        "{:?}",
+        k.report
+    );
     assert!(!k.device_at_marked(0, 0) && k.device_at_marked(0, 1) && k.device_at_marked(0, 2));
-    // With another studio feature on the part, the words don't promise the
-    // NES sound from the effects alone.
+    // With another studio feature on the part, the same words: each mark
+    // says only what the NES side leaves out of it.
     a.lanes[0].unison.voices = 3;
     let k = check_project(&a, T, 0.0, false);
-    assert!(k.report.of(Rule::K07).all(|f| f.message.ends_with("Removing its 2 audio effects, and fixing the rest listed for this part, brings back its NES sound.")), "{:?}", k.report);
+    assert_eq!(k.report.of(Rule::K07).count(), 2, "{:?}", k.report);
+    assert!(k.report.of(Rule::K07).all(|f| f.message.ends_with("is left out on the NES side: the NES has no audio effects, so this part plays there without it.")), "{:?}", k.report);
 }
 
 // ---- N-01 from the chain's output ----

@@ -1,6 +1,6 @@
 //! DC9: automating devices' parameters (device-chain spec §5, §6; Live 12
 //! manual 26.5.2) and K-07's routing: a console track with an audio effect
-//! that is on plays as a studio track.
+//! stays on its channel and plays dry (owner, d-2026-12-10-39 (2)).
 
 use super::*;
 use crate::devices::{AudioEffect, Device, Kind, MidiKind};
@@ -30,11 +30,11 @@ fn mix() -> String {
     params::DeviceParamId { kind: DELAY, device: 2, param: DELAY.param_index("mix") }.id().to_string()
 }
 
-/// K-07: an audio effect that is on takes a console track off its channel
-/// (it plays as a studio track); off, or a MIDI effect, leaves it there; a
-/// studio target has no channel to leave.
+/// K-07 (owner, d-2026-12-10-39 (2)): an audio effect, on or off, leaves a
+/// console track on its channel, where it plays dry (the effect is left out
+/// on the NES side); a studio target has no channel.
 #[test]
-fn k07_an_audio_effect_that_is_on_plays_the_track_as_a_studio_track() {
+fn k07_an_audio_effect_leaves_the_track_on_its_channel() {
     let a = Automation::default();
     let t = Target::FamicomVrc6;
     let mut l = lane(false);
@@ -43,25 +43,26 @@ fn k07_an_audio_effect_that_is_on_plays_the_track_as_a_studio_track() {
     assert_eq!(a.console(&l, t), Some(chip::driver::LANE_P1), "a MIDI effect only: on its channel");
     let l = lane(true);
     assert!(has_audio_effect(&l));
-    assert_eq!(a.console(&l, t), None, "a Delay that is on: a studio track");
-    assert_eq!(a.console(&l, Target::Nes2A03), None);
+    assert_eq!(a.console(&l, t), Some(chip::driver::LANE_P1), "a Delay that is on: still on its channel, dry");
+    assert_eq!(a.console(&l, Target::Nes2A03), Some(chip::driver::LANE_P1));
     assert_eq!(a.console(&l, Target::None), None);
     // The arrangement asks the same question (exports, marks, the rack).
     let mut arr = Arrangement::empty();
     arr.lanes[0].devices.insert(Device::new(1, DELAY), None);
-    assert_eq!(arr.console(&arr.lanes[0], Target::Nes2A03), None);
+    assert_eq!(arr.console(&arr.lanes[0], Target::Nes2A03), Some(0));
     assert_eq!(arr.console(&arr.lanes[1], Target::Nes2A03), Some(1), "the other tracks stay");
     arr.set_device_on(AutoOwner::Track(arr.lanes[0].id), 1, false);
-    assert_eq!(arr.console(&arr.lanes[0], Target::Nes2A03), Some(0), "off: back on its channel");
+    assert_eq!(arr.console(&arr.lanes[0], Target::Nes2A03), Some(0), "off: on its channel too");
 }
 
 /// An audio effect's envelopes reach the engine as its device's targets
 /// (index into the kind's table, `FxActive` for Device On); a MIDI effect's,
 /// a device the chain doesn't have and a device of another kind don't; on
-/// the console (the Delay off) none do; an overridden one doesn't.
+/// the console (the Delay on or off: d-2026-12-10-39 (2)) none do; an
+/// overridden one doesn't. The studio track is the Studio side's.
 #[test]
 fn an_audio_effects_envelopes_reach_the_engine_as_its_targets() {
-    let t = Target::FamicomVrc6;
+    let t = Target::None;
     let mut a = Automation::default();
     let o = AutoOwner::Track(4);
     *a.edit(&(o, mix())) = env(&[(0, 0.0), (960, 100.0)]);
@@ -81,9 +82,12 @@ fn an_audio_effects_envelopes_reach_the_engine_as_its_targets() {
     ];
     want.sort_by_key(|(t, _)| format!("{t:?}"));
     assert_eq!(got, want);
-    // The Delay off: the track is on its channel, which has no audio path.
-    let (envs, _) = a.engine_track(&lane(false), t);
-    assert_eq!(envs.iter().map(|e| e.target).collect::<Vec<_>>(), [AutoTarget::Chip(ParamId::Duty)]);
+    // On the console, the Delay off or on: the track is on its channel,
+    // which has no audio path.
+    for on in [false, true] {
+        let (envs, _) = a.engine_track(&lane(on), Target::FamicomVrc6);
+        assert_eq!(envs.iter().map(|e| e.target).collect::<Vec<_>>(), [AutoTarget::Chip(ParamId::Duty)], "on: {on}");
+    }
     // Overridden (the control moved by hand): the manual value plays.
     assert!(a.override_key(&(o, mix())));
     assert!(!a.engine_track(&lane(true), t).0.iter().any(|e| e.target == AutoTarget::FxParam { device: 2, param: mix_ix }));
@@ -255,17 +259,20 @@ fn device_automation_is_not_a_track_parameter() {
     assert_eq!(a.console(&lane(false), Target::FamicomVrc6), Some(chip::driver::LANE_P1));
 }
 
-/// The song snapshot (what the editor and every render play) has the
-/// K-07 track among the studio tracks with its effect's envelope, and not
-/// on its channel; the rack has a voice slot for it.
+/// The song snapshot (what the editor and every render play): a K-07
+/// track stays on its channel, dry (d-2026-12-10-39 (2)); the same part
+/// with no channel (a studio part) is among the studio tracks with its
+/// effect's envelope, and the rack has a voice slot for it.
 #[test]
-fn the_snapshot_plays_a_k07_track_as_a_studio_track_with_its_envelopes() {
+fn the_snapshot_plays_a_k07_track_dry_and_a_studio_part_with_its_envelopes() {
     let mut arr = Arrangement::empty();
     let o = AutoOwner::Track(arr.lanes[0].id);
     let before = arr.song_snapshot(Target::FamicomVrc6, 0);
     assert!(before.studio.is_empty());
     let id = arr.add_device(o, DELAY, None).unwrap();
     *arr.automation.edit(&(o, format!("fx.delay.{id}.mix"))) = env(&[(0, 0.0), (960, 100.0)]);
+    assert!(arr.song_snapshot(Target::FamicomVrc6, 0).studio.is_empty(), "K-07: on its channel, dry");
+    arr.lanes[0].channel = None;
     let snap = arr.song_snapshot(Target::FamicomVrc6, 0);
     assert_eq!(snap.studio.len(), 1);
     let s = &snap.studio[0];

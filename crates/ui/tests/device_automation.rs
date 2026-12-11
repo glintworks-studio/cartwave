@@ -1,7 +1,8 @@
 //! DC9: an automated device parameter plays the same in the editor and in
 //! the offline render (device-chain spec §6, §8 part 2; the batch plan's
 //! exit for DC9), and K-07's routing: a console track with an audio effect
-//! that is on plays as a studio track (spec §5).
+//! that is on stays on its channel and plays dry (spec §5; owner,
+//! d-2026-12-10-39 (2)).
 //!
 //! **The editor** here is the app's audio thread: `engine::core::Core` fed
 //! the commands the app sends (`lib.rs`: the snapshot, the rack, the
@@ -156,7 +157,9 @@ fn peak(v: &[f32]) -> f32 {
     v.iter().fold(0f32, |m, x| m.max(x.abs()))
 }
 
-/// The demo band with a Delay on the Melody (a console track): its Mix
+/// The demo band with a Delay on the Melody, made a studio part (no
+/// channel: on the console an audio effect is left out, d-2026-12-10-39
+/// (2)): its Mix
 /// swept 0 → 100 % over two bars and switched off and on again (Device On).
 /// Its fader at −6 dB: after a chain the fader is a ramp of its own (DC2),
 /// so a render with the chain attached differs from one without it in the
@@ -165,6 +168,7 @@ fn automated() -> (Project, u32) {
     let mut p = demo();
     let a = &mut p.arrangement;
     a.lanes[0].vol_db = -6.0;
+    a.lanes[0].channel = None;
     let o = AutoOwner::Track(a.lanes[0].id);
     let id = a.add_device(o, DELAY, None).unwrap();
     let bar = ui::state::TICKS_PER_BAR;
@@ -179,7 +183,7 @@ fn automated() -> (Project, u32) {
 fn an_automated_device_plays_the_same_in_the_editor_and_the_offline_render() {
     let (p, id) = automated();
     let snap = p.arrangement.song_snapshot(p.target, 0);
-    let melody = snap.studio.iter().find(|s| s.id == p.arrangement.lanes[0].id).expect("the Melody plays as a studio track (K-07)");
+    let melody = snap.studio.iter().find(|s| s.id == p.arrangement.lanes[0].id).expect("the Melody plays as a studio track");
     let mix = DELAY.param_index("mix").unwrap() as u8;
     let targets: Vec<_> = melody.auto.iter().map(|e| e.target).collect();
     assert!(targets.contains(&chip::auto::AutoTarget::FxParam { device: id, param: mix }) && targets.contains(&chip::auto::AutoTarget::FxActive { device: id }), "{targets:?}");
@@ -202,22 +206,18 @@ fn an_automated_device_plays_the_same_in_the_editor_and_the_offline_render() {
     }
 }
 
-/// K-07: the Melody with a Delay that is on plays as a studio track, bit
-/// for bit as the same song with the Melody made a studio track by hand;
-/// with the Delay off it plays on its channel, as with no Delay.
+/// K-07 (owner, d-2026-12-10-39 (2)): the Melody with a Delay that is on
+/// stays on its channel and plays dry, bit for bit as with no Delay; off,
+/// the same.
 #[test]
-fn k07_a_console_track_with_an_audio_effect_plays_as_a_studio_track() {
+fn k07_a_console_track_with_an_audio_effect_plays_dry_on_its_channel() {
     let plain = demo();
     let mut fx = demo();
     let o = AutoOwner::Track(fx.arrangement.lanes[0].id);
     let id = fx.arrangement.add_device(o, DELAY, None).unwrap();
-    assert_eq!(fx.arrangement.console(&fx.arrangement.lanes[0], fx.target), None);
-    let mut by_hand = fx.clone();
-    by_hand.arrangement.lanes[0].channel = None;
-    let (k07, studio, console) = (offline(&fx), offline(&by_hand), offline(&plain));
-    assert_eq!(bits(&k07), bits(&studio), "plays as a studio track");
-    assert_ne!(bits(&k07), bits(&console), "not on its channel");
-    // Off: like a temporary delete (manual 23.2.1): back on its channel.
+    assert_eq!(fx.arrangement.console(&fx.arrangement.lanes[0], fx.target), Some(0));
+    let console = offline(&plain);
+    assert_eq!(bits(&offline(&fx)), bits(&console), "on its channel, dry");
     fx.arrangement.set_device_on(o, id, false);
     assert_eq!(fx.arrangement.console(&fx.arrangement.lanes[0], fx.target), Some(0));
     assert_eq!(bits(&offline(&fx)), bits(&console), "off: as with no Delay");

@@ -17,14 +17,16 @@
 //! (`render`, tested in `tests/export_loop.rs`).
 //!
 //! **Effects (DC14).** Every render runs the tracks' and Main's audio
-//! effects as the editor does (`offline::mixdown_fx`). A loop's start must
-//! carry the effects' tails as continuous playback has them, as Live's
-//! Render as Loop does with its first pass: the latch comes after as many
-//! passes as the longest tail needs (`warm_passes`; one, as before, when
-//! the tail is shorter than the loop, or with no effect on). Stems are
-//! pre-Main: they bypass Main's devices (and the last limiter after them),
-//! so they sum to the mix before Main. The mix and every stem share the
-//! mix's layout.
+//! effects as the editor does (`offline::mixdown_fx`). With a device on, a
+//! loop export is Live's Render as Loop (owner, d-2026-12-10-39 (3)):
+//! `_intro.wav` holds only the intro, and the effects' tail wraps into the
+//! start of `_loop.wav`, so the loop is seamless: the latch comes after as
+//! many passes as the longest tail needs (`warm_passes`), and those passes
+//! aren't written. With no device on, the loop is as before (above). A song
+//! or selection rings until the effects are under -90 dBFS, at most 10 s
+//! more (d-39 (1)). Stems are pre-Main: they bypass Main's devices (and the
+//! last limiter after them), so they sum to the mix before Main. The mix
+//! and every stem share the mix's layout.
 //!
 //! Rates: the emulator renders natively at any rate (its band-limited step
 //! synthesis and output filters are built for the rate), so 44.1 kHz needs
@@ -46,10 +48,15 @@ const CHUNK: usize = 4096;
 /// it, a tail still ringing (a Delay at full feedback) is cut where the loop
 /// starts.
 pub const MAX_TAIL_SECONDS: f64 = 60.0;
-/// An effect's tail has ended when its answer to a full-scale click stays
-/// under this (−120 dBFS, under a 24-bit file's last bit at the levels
-/// music reaches)…
+/// A loop's tail has ended when the effects' answer to a full-scale click
+/// stays under this (−120 dBFS, under a 24-bit file's last bit at the
+/// levels music reaches)…
 const TAIL_FLOOR: f32 = 1.0e-6;
+/// A song or selection's tail rings until the effects are under −90 dBFS
+/// (owner, d-2026-12-10-39 (1))…
+const SONG_TAIL_FLOOR: f32 = 3.162_278e-5;
+/// …at most this long after the song (seconds; at least `TAIL_SECONDS`).
+pub const MAX_SONG_TAIL_SECONDS: f64 = 10.0;
 /// …for this long (seconds): longer than any echo's gap (a Delay's line
 /// holds 5 s).
 const TAIL_QUIET_SECONDS: f64 = 6.0;
@@ -128,7 +135,8 @@ impl Default for Options {
 pub struct Layout {
     pub total: usize,
     /// The loop in the files: start (inclusive) and end (exclusive). It is
-    /// the second pass; `start` is also the length of `_intro.wav`.
+    /// the second pass (`wrapped`: the pass after the warm ones, right after
+    /// the intro); `start` is also the length of `_intro.wav`.
     pub loop_: Option<(usize, usize)>,
     /// Where the loop region musically starts (the end of the intro proper).
     pub musical_loop_start: usize,
@@ -139,6 +147,12 @@ pub struct Layout {
     /// driver, and the times the engine stopped because its writes differed
     /// (`None`: no engine: a studio-only project, or the compiler refused).
     pub engine: Option<(u64, u64, u32)>,
+    /// DC14, a loop: the passes played before the loop's (0 for a song), and
+    /// whether they were left out of the file (`wrapped`: a device is on,
+    /// the intro is the intro only and the tail wraps into the loop's start;
+    /// otherwise the one pass before the loop is in the intro, as before).
+    pub warm: usize,
+    pub wrapped: bool,
 }
 
 /// Progress (0..=1000) and cancel flag, shared with the UI thread.
@@ -189,9 +203,10 @@ pub struct Shape {
     pub channels: u16,
     /// Main's devices run (the mix); a stem is pre-Main (`false`).
     pub main: bool,
-    /// A loop's passes before the one in the file (`None`: as the effects'
-    /// tails need, `warm_passes`); a stem takes the mix's.
-    pub warm: Option<usize>,
+    /// A loop's passes before the loop's and whether they are left out of
+    /// the file (`None`: as the effects need, `warm_passes`, wrapped while a
+    /// device is on); a stem takes the mix's (`Layout::warm`, `wrapped`).
+    pub warm: Option<(usize, bool)>,
     /// A song or selection's whole length (frames; `None`: the body and a
     /// tail as long as the effects ring, `tail_frames`); a stem takes the
     /// mix's.
@@ -199,15 +214,16 @@ pub struct Shape {
 }
 
 /// The tail after a song or selection export (frames): two seconds, or as
-/// long as the effects on `m` ring (`Mixdown::fx_tail`), whichever is
-/// longer; exactly two seconds with no effect on.
+/// long as the effects on `m` ring above −90 dBFS (`Mixdown::fx_tail`, at
+/// most 10 s), whichever is longer (d-2026-12-10-39 (1)); exactly two
+/// seconds with no effect on.
 pub fn tail_frames(m: &engine::Mixdown, rate: u32) -> usize {
     let r = rate as f64;
     let base = (TAIL_SECONDS * r) as usize;
     if !m.fx_sounding() {
         return base;
     }
-    base.max(m.fx_tail((MAX_TAIL_SECONDS * r) as usize, TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize))
+    base.max(m.fx_tail((MAX_SONG_TAIL_SECONDS * r) as usize, SONG_TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize))
 }
 
 /// The passes a loop export plays before the latch, so the loop's start
@@ -302,28 +318,42 @@ pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passe
             let intro = crate::tempo::samples(p, 0.0, ls as f64, rate);
             let len = crate::tempo::samples(p, ls as f64, le as f64, rate).max(1);
             let passes = passes.max(2);
-            // DC14: the passes before the loop's (one with no effect on).
-            let warm = shape.warm.unwrap_or_else(|| warm_passes(&m, rate, len)).max(1);
-            let total = intro + (warm + passes - 1) * len;
+            // DC14: the passes before the loop's (one with no effect on),
+            // and whether they stay out of the file (a device is on: the
+            // intro is the intro only, the tail wraps into the loop).
+            let (warm, wrapped) = shape.warm.unwrap_or_else(|| (warm_passes(&m, rate, len), m.fx_sounding()));
+            let warm = warm.max(1);
+            // The file: the intro, the warm passes unless wrapped, then the
+            // loop's pass and the passes after it.
+            let shown = if wrapped { 0 } else { warm };
+            let total = intro + (shown + passes - 1) * len;
             Start { loop_start: Some(ls as f64), loop_end: Some(le as f64), seek: None }.play(&mut m.player);
             // T49b: the console through our 6502 engine, compiled over the
             // intro and the passes to the loop's (the latch replays it).
             offline::console_engine(p, &mut m, &snap, intro + (warm + 1) * len, None);
             let mut out = Vec::with_capacity(total * channels as usize);
-            run(&mut m, &mut out, intro + warm * len, Stop::Never, 0, total)?;
+            if wrapped {
+                run(&mut m, &mut out, intro, Stop::Never, 0, total)?;
+                // The warm passes play on, unwritten: the tail they leave is
+                // what the loop's start carries.
+                let mut warmup = Vec::with_capacity(warm * len * channels as usize);
+                run(&mut m, &mut warmup, warm * len, Stop::Never, intro, total)?;
+            } else {
+                run(&mut m, &mut out, intro + warm * len, Stop::Never, 0, total)?;
+            }
             // The latch: the whole emulator (console, studio voices, effects,
             // Main) at the start of the loop's pass.
             let latch = m.clone();
             // The engine's frame counts: the latch's, then each pass's own.
             let mut engine = engine_frames(&latch);
-            for k in warm..warm + passes - 1 {
+            for k in shown..shown + passes - 1 {
                 let mut q = latch.clone();
                 run(&mut q, &mut out, len, Stop::Never, intro + k * len, total)?;
                 if let (Some((e, d, x)), Some(l), Some(p)) = (engine, engine_frames(&latch), engine_frames(&q)) {
                     engine = Some((e + p.0 - l.0, d + p.1 - l.1, x + p.2 - l.2));
                 }
             }
-            Ok((out, Layout { total, loop_: Some((intro + warm * len, intro + (warm + 1) * len)), musical_loop_start: intro, channels, engine }))
+            Ok((out, Layout { total, loop_: Some((intro + shown * len, intro + (shown + 1) * len)), musical_loop_start: intro, channels, engine, warm, wrapped }))
         }
         Range::Song | Range::Selection { .. } => {
             let (start, end) = match range {
@@ -338,7 +368,7 @@ pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passe
             let mut out = Vec::with_capacity(total * channels as usize);
             // Stop so held notes release and their tails ring out.
             run(&mut m, &mut out, total, Stop::At(body), 0, total)?;
-            Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels, engine: engine_frames(&m) }))
+            Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels, engine: engine_frames(&m), warm: 0, wrapped: false }))
         }
     }
 }
@@ -677,7 +707,7 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
         // warm-up; the stems are pre-Main, on the mix's layout.
         let shape = match rendered.first() {
             None => Shape { channels, main: true, warm: None, total: None },
-            Some((_, _, l)) => Shape { channels, main: false, warm: l.loop_.map(|(a, b)| (a - l.musical_loop_start) / (b - a).max(1)), total: Some(l.total) },
+            Some((_, _, l)) => Shape { channels, main: false, warm: l.loop_.map(|_| (l.warm, l.wrapped)), total: Some(l.total) },
         };
         let (x, layout) = render_shaped(p, o.rate, heard, o.range, 2, Some((ctl, i as f64 * share, share)), shape)?;
         rendered.push((name.clone(), x, layout));
