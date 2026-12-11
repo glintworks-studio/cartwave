@@ -31,6 +31,10 @@
 //! hidden on the noise and the DPCM, where it does nothing (the owner,
 //! 2026-12-05; `has_drift`).
 //!
+//! **The chain (DC4).** This box is the instrument in the selected track's
+//! device chain: `views::chain` places it after the track's MIDI effects
+//! and before its audio effects, and hides it while the panel shows Main.
+//!
 //! **Performance.** Everything but the meter's lit segments is drawn into
 //! one cached image, rebuilt only when what it shows changes (an edit, a
 //! hover, a drag); a frame while playing blits it and draws 22 segments.
@@ -518,7 +522,17 @@ pub struct DeviceView {
 }
 
 impl DeviceView {
-    pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
+    /// The device panel's device area: the selected track's chain (its MIDI
+    /// effects, this instrument, its audio effects), or Main's (DC4,
+    /// `views::chain`). Named as before, so the panel's builder in `lib.rs`
+    /// is unchanged.
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, super::chain::ChainView> {
+        super::chain::ChainView::new(cx, s)
+    }
+
+    /// The instrument's box alone (the chain places it).
+    pub(crate) fn instrument(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
         Self { s, tab: 0, hover: Part::None, drag: None, pressed: None, wheel: Default::default(), cache: RefCell::new(None), reported: RefCell::new(String::new()), said: String::new() }
             .build(cx, |_| {})
             .class("device-view")
@@ -1033,7 +1047,7 @@ fn preset_label(d: &Dev) -> String {
 }
 
 /// The board's key: `#0B0B0B → #262626`, a `#101010` border, the top sheen.
-fn key_body(c: &vg::Canvas, r: vg::Rect, s: f32, hover: bool) {
+pub(crate) fn key_body(c: &vg::Canvas, r: vg::Rect, s: f32, hover: bool) {
     let rr = gfx::rrect(r, 4.0 * s);
     c.draw_rrect(rr, &gfx::vgrad(r, Rgba::hex(0x0B0B0B), Rgba::hex(if hover { 0x2E2E2E } else { 0x262626 })));
     gfx::ring(c, &rr, gfx::hairline(s), &gfx::fill(Rgba::hex(0x101010)));
@@ -1041,7 +1055,7 @@ fn key_body(c: &vg::Canvas, r: vg::Rect, s: f32, hover: bool) {
 }
 
 /// A recessed field (`#0E0E0E`, inner shadow, a `#2E2E2E` ring).
-fn field_body(c: &vg::Canvas, r: vg::Rect, s: f32, hover: bool) {
+pub(crate) fn field_body(c: &vg::Canvas, r: vg::Rect, s: f32, hover: bool) {
     let rr = gfx::rrect(r, 4.0 * s);
     c.draw_rrect(rr, &gfx::fill(Rgba::hex(if hover { 0x141414 } else { 0x0E0E0E })));
     gfx::inner_shadow(c, &rr, 0.0, s, s, Rgba::black(0.7));
@@ -1057,7 +1071,7 @@ fn chevron(c: &vg::Canvas, d: &str, o: (f32, f32), s: f32, ink: Rgba) {
 /// The machined knob (option A) at any size: the 270° track ring with the
 /// value arc from the minimum, the knurled skirt, the brushed cap and its
 /// indicator (the board's 40 px knob, scaled).
-fn knob(c: &vg::Canvas, o: (f32, f32), d: f32, norm: f32, s: f32, inert: bool) {
+pub(crate) fn knob(c: &vg::Canvas, o: (f32, f32), d: f32, norm: f32, s: f32, inert: bool) {
     let k = d / 40.0;
     let r = d * 0.5 * s;
     let ring = vg::Rect::from_xywh(o.0 - r + s, o.1 - r + s, 2.0 * r - 2.0 * s, 2.0 * r - 2.0 * s);
@@ -1110,7 +1124,7 @@ fn sweep(o: (f32, f32), colours: &[Rgba], pos: &[f32]) -> Option<vg::Shader> {
 }
 
 /// The device panel (the board's): gradient, top light, grain, border.
-fn panel(c: &vg::Canvas, r: vg::Rect, s: f32) {
+pub(crate) fn panel(c: &vg::Canvas, r: vg::Rect, s: f32) {
     let rr = gfx::rrect(r, 8.0 * s);
     gfx::drop_shadow(c, &rr, 0.0, 4.0 * s, 12.0 * s, 0.0, Rgba::black(0.6));
     c.draw_rrect(rr, &gfx::vgrad(r, Rgba::hex(0x1E1E1E), Rgba::hex(0x141414)));
@@ -1129,7 +1143,7 @@ fn panel(c: &vg::Canvas, r: vg::Rect, s: f32) {
 }
 
 /// A section's recessed sub-panel and its title.
-fn section(c: &vg::Canvas, at: &dyn Fn(f32, f32, f32, f32) -> vg::Rect, x: f32, w: f32, title: &str, s: f32) {
+pub(crate) fn section(c: &vg::Canvas, at: &dyn Fn(f32, f32, f32, f32) -> vg::Rect, x: f32, w: f32, title: &str, s: f32) {
     let r = at(x, SEC_Y, w, SEC_H);
     let rr = gfx::rrect(r, 6.0 * s);
     c.draw_rrect(rr, &gfx::fill(Rgba::black(0.18)));

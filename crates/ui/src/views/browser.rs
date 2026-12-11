@@ -9,7 +9,12 @@
 //! and PLACES (User Library, Current Project), and a **content pane** of
 //! folders with disclosure chevrons, the main way to browse. **Search**
 //! looks across everything, tags included. Labels with no content yet
-//! (Audio Effects, MIDI Effects, Imported Projects) aren't shown.
+//! (Imported Projects) aren't shown. **Audio Effects** and **MIDI Effects**
+//! (DC4) list the device chain's effects: double-click adds one to the
+//! selected track's chain (or Main's, while the device panel shows Main);
+//! drag one onto a track, onto Main or into the device panel's chain
+//! (`views::chain`). A MIDI effect never goes on Main (Live 12 manual, ch.
+//! 23: MIDI effects only on MIDI tracks).
 //!
 //! Select an item to preview it (the header's Preview key), double-click or
 //! drag it to load it: onto a track (or a clip), or onto empty space for a
@@ -161,6 +166,11 @@ pub struct PresetDrag {
     pub clip: Option<u32>,
     /// Over empty space below the tracks: the drop makes a new track.
     pub empty: bool,
+    /// Over the Main track's row (DC4: an audio effect goes on Main).
+    pub main: bool,
+    /// Over the device panel's chain: whose chain and the place in the
+    /// dragged device's list (DC4, `views::chain::drop_at`).
+    pub chain: Option<(crate::automation::AutoOwner, usize)>,
 }
 
 impl PresetDrag {
@@ -183,6 +193,36 @@ thread_local! {
     /// The project's track count when the arrangement last drew: rows past
     /// it are stale (a project with fewer tracks; PB-08 caught it).
     static TRACKS: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// The Main track's header and lane as last drawn (physical px; DC4).
+    static MAIN_ROWS: Cell<[Option<Area>; 2]> = const { Cell::new([None, None]) };
+}
+
+/// A drop area: x, y, width, height (physical px).
+type Area = (f32, f32, f32, f32);
+
+/// Called by the Main track's header (0) and lane (1) when they draw: drop
+/// targets for an audio effect (DC4).
+pub fn register_main_row(part: usize, b: BoundingBox) {
+    MAIN_ROWS.with(|c| {
+        let mut v = c.get();
+        if let Some(slot) = v.get_mut(part) {
+            *slot = Some((b.x, b.y, b.w, b.h));
+        }
+        c.set(v);
+    });
+}
+
+/// Whether a window position is over the Main track (its header or lane).
+pub fn over_main(x: f32, y: f32) -> bool {
+    MAIN_ROWS.with(|c| c.get().iter().flatten().any(|&(bx, by, bw, bh)| x >= bx && x < bx + bw && y >= by && y < by + bh))
+}
+
+/// While an item is dragged: how Main looks, as [`drag_state`] for a track.
+/// Main takes audio effects only; anything else dims it (DC4).
+pub fn main_drag_state(s: &Signals) -> Option<(bool, bool)> {
+    let d = s.drag_preset.get_untracked()?;
+    let fits = matches!(d.item, Item::Device(i) if bank::device_kind(i).is_some_and(|k| !k.is_midi()));
+    Some((fits, d.main && fits))
 }
 
 /// Called by the arrangement when it draws: how many tracks there are.
@@ -262,7 +302,9 @@ pub fn drag_state(s: &Signals, lane: usize) -> Option<(bool, bool)> {
                 }
             }
             Item::Sample(_) => l.voice == chip::voice::VoiceKind::Dpcm,
-            Item::Clip(_) | Item::Band(_) | Item::ImportAudio => true,
+            // Every track takes MIDI and audio effects (each is an
+            // instrument track: Live's MIDI track, manual ch. 23).
+            Item::Clip(_) | Item::Band(_) | Item::ImportAudio | Item::Device(_) => true,
         }
     });
     Some((fits, target))
@@ -277,6 +319,8 @@ pub enum Section {
     Sounds,
     Drums,
     Instruments,
+    AudioEffects,
+    MidiEffects,
     Hardware,
     Clips,
     Samples,
@@ -301,7 +345,10 @@ impl Section {
         if let Some(n) = k.strip_prefix("Collection ").and_then(|n| n.parse().ok()) {
             return Section::Collection(n);
         }
-        [Section::Sounds, Section::Drums, Section::Instruments, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::Project].into_iter().find(|s| s.key() == k).unwrap_or(Section::Sounds)
+        [Section::Sounds, Section::Drums, Section::Instruments, Section::AudioEffects, Section::MidiEffects, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::Project]
+            .into_iter()
+            .find(|s| s.key() == k)
+            .unwrap_or(Section::Sounds)
     }
 
     pub fn label(self) -> &'static str {
@@ -310,6 +357,8 @@ impl Section {
             Section::Sounds => "Sounds",
             Section::Drums => "Drums",
             Section::Instruments => "Instruments",
+            Section::AudioEffects => bank::AUDIO_EFFECTS,
+            Section::MidiEffects => bank::MIDI_EFFECTS,
             Section::Hardware => bank::NES_SOUNDS,
             Section::Clips => "Clips",
             Section::Samples => "Samples",
@@ -383,6 +432,7 @@ fn item_name(s: &Signals, it: Item) -> String {
             let free = s.arrangement.with_untracked(|a| crate::dpcm::free_bytes(&a.samples));
             format!("Import audio as a sample…  ·  {:.1} KB free", free as f32 / 1024.0)
         }
+        Item::Device(i) => bank::device_kind(i).map_or(String::new(), |k| k.name().to_string()),
     }
 }
 
@@ -417,6 +467,7 @@ pub(crate) fn item_matches(s: &Signals, it: Item, words: &[String]) -> bool {
                 Item::User(_) => "your preset".to_string(),
                 Item::Band(i) => chip::presets::LAYOUTS.get(i).map_or("band".into(), |l| format!("band {} {}", l.blurb, l.formerly.join(" "))),
                 Item::Clip(_) => "MIDI clip".into(),
+                Item::Device(i) => if bank::device_kind(i).is_some_and(|k| k.is_midi()) { "MIDI effect" } else { "audio effect" }.into(),
                 _ => "sample".into(),
             };
             let hay = format!("{} {kind}", item_name(s, other)).to_lowercase();
@@ -445,6 +496,13 @@ fn item_help(s: &Signals, it: Item) -> String {
         Item::Clip(i) => bank::PHRASES.get(i).map_or(String::new(), |p| format!("{}: a {}-bar MIDI clip · double-click: on the selected part at the insert marker · drag onto a part, or onto empty space", p.name, p.bars)),
         Item::Sample(i) => format!("{}: a sample · click to hear it · double-click or drag onto a Samples part (empty space: a new one)", sample_name(s, i)),
         Item::ImportAudio => "Import a WAV file as a sample (into a free slot)".into(),
+        Item::Device(i) => bank::device_kind(i).map_or(String::new(), |k| {
+            if k.is_midi() {
+                format!("{}: a MIDI effect, it plays before the track's instrument · double-click: onto the selected track · drag onto a track or into its device chain", k.name())
+            } else {
+                format!("{}: an audio effect, after the track's instrument · double-click: onto the selected track (or Main) · drag onto a track, Main or into a device chain", k.name())
+            }
+        }),
     }
 }
 
@@ -507,7 +565,8 @@ impl LibraryView {
             }
         }
         v.push(Side::Title("LIBRARY"));
-        for s in [Section::Sounds, Section::Drums, Section::Instruments, Section::Hardware, Section::Clips, Section::Samples] {
+        // Live's order (manual 4.6): the effects after Instruments.
+        for s in [Section::Sounds, Section::Drums, Section::Instruments, Section::AudioEffects, Section::MidiEffects, Section::Hardware, Section::Clips, Section::Samples] {
             v.push(Side::Entry(s));
         }
         v.push(Side::Title("PLACES"));
@@ -523,6 +582,8 @@ impl LibraryView {
             Section::Sounds => lib.sounds.clone(),
             Section::Drums => lib.drums.clone(),
             Section::Instruments => lib.instruments.clone(),
+            Section::AudioEffects => lib.audio_effects.clone(),
+            Section::MidiEffects => lib.midi_effects.clone(),
             Section::Hardware => lib.hardware.clone(),
             Section::Clips => lib.clips.clone(),
             Section::Samples => {
@@ -579,7 +640,7 @@ impl LibraryView {
             }),
             Item::User(u) => self.s.user_presets.with_untracked(|v| v.get(u).is_none_or(|p| kind_fits(p.kinds))),
             Item::Sample(_) => dpcm,
-            Item::Clip(_) | Item::Band(_) | Item::ImportAudio => true,
+            Item::Clip(_) | Item::Band(_) | Item::ImportAudio | Item::Device(_) => true,
         }
     }
 
@@ -609,7 +670,8 @@ impl LibraryView {
         } else {
             // Name matches first (F6): each section by its best match.
             let mut parts: Vec<(u8, Vec<Row>)> = Vec::new();
-            for sec in [Section::Sounds, Section::Drums, Section::Hardware, Section::Clips, Section::Samples, Section::User] {
+            // The effects last: among equal matches, sounds come first (DC4).
+            for sec in [Section::Sounds, Section::Drums, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::AudioEffects, Section::MidiEffects] {
                 let f = self.folder_of(sec);
                 // Among equal name matches, what loads on the selected part
                 // as it is comes first (SR1: "kit" with Drums selected).
@@ -784,6 +846,13 @@ impl LibraryView {
             Item::Clip(i) => cx.emit(AppEvent::InsertPhrase { phrase: i, lane: (sel < n).then_some(sel), tick: None }),
             Item::Sample(i) => cx.emit(AppEvent::AssignSample { slot: i, lane: dpcm }),
             Item::ImportAudio => cx.emit(AppEvent::ImportAudio),
+            // Live 23.2: appended to the selected track's chain (Main's
+            // while the device panel shows Main).
+            Item::Device(i) => {
+                if let Some(k) = bank::device_kind(i) {
+                    super::chain::add_to_shown(cx, &self.s, k);
+                }
+            }
         }
     }
 
@@ -1085,12 +1154,16 @@ impl View for LibraryView {
                             let out = !Self::inside(cx);
                             let target = lane_at(*x, *y).filter(|_| out);
                             let n = self.s.arrangement.with_untracked(|a| a.lanes.len());
-                            let empty = out && target.is_none() && over_empty_space(*x, *y, n);
+                            let device = if let Item::Device(i) = item { bank::device_kind(*i) } else { None };
+                            // A device makes no new track (DC4: follow-up).
+                            let empty = out && target.is_none() && device.is_none() && over_empty_space(*x, *y, n);
                             let is_preset = matches!(item, Item::Preset(_) | Item::User(_));
                             let clip = target
                                 .filter(|_| is_preset)
                                 .and_then(|_| self.s.arrangement.with_untracked(|a| super::arrangement::clip_at(a, *x, *y)));
-                            self.s.drag_preset.set(Some(PresetDrag { item: *item, x: *x, y: *y, target, clip, empty }));
+                            let main = out && device.is_some() && over_main(*x, *y);
+                            let chain = device.filter(|_| out).and_then(|k| super::chain::drop_at(*x, *y, k));
+                            self.s.drag_preset.set(Some(PresetDrag { item: *item, x: *x, y: *y, target, clip, empty, main, chain }));
                         }
                     }
                 } else {
@@ -1134,6 +1207,11 @@ impl View for LibraryView {
                             (Item::Clip(i), None, _, true) => cx.emit(AppEvent::InsertPhrase { phrase: i, lane: None, tick }),
                             (Item::Sample(i), Some(lane), _, _) => cx.emit(AppEvent::AssignSample { slot: i, lane: Some(lane) }),
                             (Item::Sample(i), None, _, true) => cx.emit(AppEvent::AssignSample { slot: i, lane: None }),
+                            (Item::Device(i), target, _, _) => {
+                                if let Some(k) = bank::device_kind(i) {
+                                    super::chain::drop_device(cx, &self.s, k, &d, target);
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -1466,7 +1544,22 @@ impl View for DragGhost {
         let fits = d.target.and_then(|l| drag_state(&self.s, l)).map(|(f, _)| f);
         let f = gfx::font(Face::SemiBold, 12.0 * s);
         let track = |l: usize| self.s.arrangement.with_untracked(|a| a.lanes.get(l).map_or(String::new(), |t| t.name.clone()));
+        // DC4: a device onto Main or into a device chain.
+        let device = if let Item::Device(i) = d.item { bank::device_kind(i) } else { None };
+        let on_main = device.is_some() && (d.main || matches!(d.chain, Some((crate::automation::AutoOwner::Main, _))));
+        let fits = if on_main { Some(device.is_some_and(|k| !k.is_midi())) } else { fits };
+        let fits = match (device, d.chain) {
+            (Some(_), Some((crate::automation::AutoOwner::Track(_), _))) => Some(true),
+            _ => fits,
+        };
+        let chain_track = match d.chain {
+            Some((crate::automation::AutoOwner::Track(id), _)) => self.s.arrangement.with_untracked(|a| a.lanes.iter().find(|l| l.id == id).map(|l| l.name.clone())),
+            _ => None,
+        };
         let label = match (d.target, fits, d.empty) {
+            _ if on_main && fits == Some(true) => format!("{name}  →  Main"),
+            _ if on_main => format!("{name}  →  Main takes audio effects only"),
+            _ if chain_track.is_some() => format!("{name}  →  {}", chain_track.unwrap_or_default()),
             (Some(_), Some(true), _) if d.clip.is_some() => format!("{name}  →  this clip"),
             (Some(l), Some(true), _) => format!("{name}  →  {}", track(l)),
             (Some(l), Some(false), _) => format!("{name}  →  {} (asks first)", track(l)),
@@ -1572,13 +1665,12 @@ mod tests {
 
     #[test]
     fn sections_round_trip_and_nothing_pretends() {
-        for s in [Section::Sounds, Section::Drums, Section::Instruments, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::Project, Section::Collection(3)] {
+        for s in [Section::Sounds, Section::Drums, Section::Instruments, Section::AudioEffects, Section::MidiEffects, Section::Hardware, Section::Clips, Section::Samples, Section::User, Section::Project, Section::Collection(3)] {
             assert_eq!(Section::from_key(&s.key()), s);
         }
-        // No section for content that doesn't exist yet.
-        for name in ["Audio Effects", "MIDI Effects", "Imported Projects"] {
-            assert_eq!(Section::from_key(name), Section::Sounds, "{name}");
-        }
+        // No section for content that doesn't exist yet (DC4: Audio Effects
+        // and MIDI Effects have their devices now, and round-trip above).
+        assert_eq!(Section::from_key("Imported Projects"), Section::Sounds);
     }
 
     fn folder(name: &str, open: bool) -> Row {

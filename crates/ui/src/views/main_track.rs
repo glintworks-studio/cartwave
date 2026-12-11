@@ -13,6 +13,13 @@
 //! comes from `HeaderLayout`. The lane: darker (`#0D0D0D`), the grid and
 //! the playhead only. In Automation Mode Main's automation lanes (its gain,
 //! the song's tempo) are below the row, as a track's (manual 26.5.2, 26.9.1).
+//!
+//! DC4: a click on the header (not on PEAK or the fader) shows Main's
+//! device chain in the device panel (Live 23.1: a selected track's devices;
+//! Main's are audio effects only) and lifts the header as a selected
+//! track's; a new selection shows the track again (`views::chain`). An
+//! audio effect dragged from the browser onto the header or the lane goes
+//! on Main (the row lights; anything else dims it).
 
 use std::cell::RefCell;
 
@@ -120,6 +127,8 @@ impl MainHeader {
             .bind(s.master_db, |mut h| h.needs_redraw())
             .bind(s.out_device, |mut h| h.needs_redraw())
             .bind(s.header, |mut h| h.needs_redraw())
+            .bind(super::chain::main_signal(), |mut h| h.needs_redraw())
+            .bind(s.drag_preset, |mut h| h.needs_redraw())
     }
 
     /// The PEAK block's box (logical, row-relative): a click resets it.
@@ -150,6 +159,10 @@ impl View for MainHeader {
                 let r = self.peak_rect();
                 if x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3 {
                     cx.emit(AppEvent::ResetPeak);
+                } else {
+                    // DC4: Main's device chain in the device panel.
+                    super::chain::show_main(&self.s);
+                    cx.emit(AppEvent::ShowDevice);
                 }
                 meta.consume();
             }
@@ -179,6 +192,26 @@ impl View for MainHeader {
         }
         if let Some((_, img)) = text.as_ref() {
             canvas.draw_image(img, (r.left, r.top), None);
+        }
+        // DC4: selected (its chain in the device panel), a drop target.
+        let body = vg::Rect::from_ltrb(r.left, r.top + gfx::hairline(s), r.right, r.bottom);
+        if super::chain::main_shown() {
+            canvas.draw_rect(body, &gfx::fill(Rgba::white(HEADER_SELECTED)));
+        }
+        super::browser::register_main_row(0, b);
+        draw_drop(&self.s, canvas, body, s);
+    }
+}
+
+/// While the browser drags something: Main lit when an audio effect would
+/// land on it, dimmed for anything it can't take (as a track row, DC4).
+fn draw_drop(s: &Signals, canvas: &Canvas, body: vg::Rect, k: f32) {
+    if let Some((fits, target)) = super::browser::main_drag_state(s) {
+        if !fits {
+            canvas.draw_rect(body, &gfx::fill(Rgba::black(0.62)));
+        } else if target {
+            canvas.draw_rect(body, &gfx::fill(Rgba::white(0.05)));
+            gfx::ring(canvas, &gfx::rrect(body, 0.0), 2.0 * k, &gfx::fill(NEUTRAL_HI.with_alpha(0.8)));
         }
     }
 }
@@ -327,6 +360,7 @@ impl MainLane {
             )
             // The playhead: redraw only when its pixel column moves (not on
             // every transport update while playing).
+            .bind(s.drag_preset, |mut h| h.needs_redraw())
             .bind(s.transport, move |mut h| {
                 let (p, v) = (s.transport.with_untracked(|t| t.playhead_ticks), s.arrangement.with_untracked(|a| a.view));
                 let col = (v.tick_to_x(p) * 4.0).round();
@@ -470,6 +504,9 @@ impl View for MainLane {
         if px >= r.left && px < r.right {
             canvas.draw_rect(vg::Rect::from_xywh(px, body.top, hl, body.height()), &gfx::fill(NEUTRAL_HI.with_alpha(0.85)));
         }
+        // DC4: the row (not its lanes) takes an audio effect from the browser.
+        super::browser::register_main_row(1, BoundingBox { x: b.x, y: b.y, w: b.w, h: row_h });
+        draw_drop(&self.s, canvas, vg::Rect::from_ltrb(r.left, r.top + hl, r.right, r.top + row_h), s);
     }
 }
 

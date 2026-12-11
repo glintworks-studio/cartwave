@@ -26,6 +26,7 @@ pub fn key(item: Item, user: &[crate::user_presets::UserPreset]) -> Option<Strin
         Item::Clip(i) => format!("clip:{}", bank::PHRASES.get(i)?.name),
         Item::Sample(i) => format!("sample:{i}"),
         Item::ImportAudio => return None,
+        Item::Device(i) => format!("device:{}", bank::device_kind(i)?.key()),
     })
 }
 
@@ -38,6 +39,7 @@ pub fn item(key: &str, user: &[crate::user_presets::UserPreset]) -> Option<Item>
         "band" => chip::presets::LAYOUTS.iter().position(|l| l.name == name || l.formerly.contains(&name)).map(Item::Band),
         "clip" => bank::PHRASES.iter().position(|p| p.name == name).map(Item::Clip),
         "sample" => name.parse().ok().map(Item::Sample),
+        "device" => crate::devices::Kind::of_key(name).map(bank::device_item),
         _ => None,
     }
 }

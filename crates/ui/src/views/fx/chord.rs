@@ -1,0 +1,8 @@
+//! Chord's card in the device chain (DC4 stub: the generic card, its
+//! parameters in table order; DC6 owns this file and lays out its own).
+
+use crate::devices::{MidiKind, Kind};
+
+pub fn layout() -> super::Layout {
+    super::generic(Kind::Midi(MidiKind::Chord))
+}

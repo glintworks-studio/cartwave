@@ -433,6 +433,19 @@ pub enum Item {
     Sample(usize),
     /// The "Import audio as DPCM…" row of the Samples folder.
     ImportAudio,
+    /// A MIDI or audio effect (`devices::Kind::ALL[i]`; DC4): the Audio
+    /// Effects and MIDI Effects folders.
+    Device(usize),
+}
+
+/// The device an [`Item::Device`] names.
+pub fn device_kind(i: usize) -> Option<crate::devices::Kind> {
+    crate::devices::Kind::ALL.get(i).copied()
+}
+
+/// The item for a device.
+pub fn device_item(k: crate::devices::Kind) -> Item {
+    Item::Device(crate::devices::Kind::ALL.iter().position(|x| *x == k).unwrap_or(0))
 }
 
 /// A folder: sub-folders first, then its items (Live's content pane).
@@ -494,16 +507,24 @@ impl Folder {
     }
 }
 
-/// The library's static sections (Sounds, Drums, Instruments, Hardware,
-/// Clips), built once. Samples, the User Library and the Current Project
+/// The library's static sections (Sounds, Drums, Instruments, Audio
+/// Effects, MIDI Effects, Hardware, Clips), built once. Samples, the User Library and the Current Project
 /// change with the project and the user's files: the browser builds them.
 pub struct Library {
     pub sounds: Folder,
     pub drums: Folder,
     pub instruments: Folder,
+    /// The audio effects (Live's Audio Effects label, manual 4.6; DC4).
+    pub audio_effects: Folder,
+    /// The MIDI effects (Live's MIDI Effects label).
+    pub midi_effects: Folder,
     pub hardware: Folder,
     pub clips: Folder,
 }
+
+/// The Audio Effects and MIDI Effects folders' names (the sidebar's too).
+pub const AUDIO_EFFECTS: &str = "Audio Effects";
+pub const MIDI_EFFECTS: &str = "MIDI Effects";
 
 /// The order of the role folders (VISION.md's list).
 const SOUND_ORDER: [&str; 7] = ["Leads", "Basses", "Arpeggios", "Pads", "Bells & Keys", "FX", "Game Sounds"];
@@ -583,7 +604,15 @@ fn build() -> Library {
     instruments.folders = vec![synth, dpcm];
     let mut clips = Folder::new("Clips");
     clips.items = (0..PHRASES.len()).map(Item::Clip).collect();
-    Library { sounds, drums, instruments, hardware, clips }
+    // The effects, in the device list's order (DC4).
+    let effects = |midi: bool, name: &str| {
+        let mut f = Folder::new(name);
+        f.items = crate::devices::Kind::ALL.iter().enumerate().filter(|(_, k)| k.is_midi() == midi).map(|(i, _)| Item::Device(i)).collect();
+        f
+    };
+    let audio_effects = effects(false, AUDIO_EFFECTS);
+    let midi_effects = effects(true, MIDI_EFFECTS);
+    Library { sounds, drums, instruments, audio_effects, midi_effects, hardware, clips }
 }
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
