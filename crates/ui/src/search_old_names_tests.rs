@@ -143,11 +143,9 @@ fn old_names_in_its_own_process() {
         let (sel, help) = app.first_result(q);
         assert_eq!(sel.as_deref(), Some(now), "\"{q}\": Down selected {sel:?} (help '{help}')");
     }
-    // A current name still comes first: for "sample kick" a name that has
-    // the words (Sample Kick or Sampled Kick: MS4 doesn't tell them apart).
-    let (sel, _) = app.first_result("sample kick");
-    let name = sel.unwrap_or_default();
-    assert_eq!(crate::views::browser::name_rank(&name, &words("sample kick")), 0, "\"sample kick\": Down selected {name}");
+    // A current name still comes first, whole words before prefixes (SR3).
+    let (sel, help) = app.first_result("sample kick");
+    assert_eq!(sel.as_deref(), Some("Sample Kick"), "\"sample kick\": Down selected {sel:?} (help '{help}')");
     // A renamed band (d-2026-12-10-4), shown by its current name.
     let (sel, help) = app.first_result("Classic 2A03 Band");
     assert!(sel.is_none() && help.starts_with("NES Band:"), "\"Classic 2A03 Band\": Down selected {sel:?}, help '{help}'");

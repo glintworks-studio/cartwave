@@ -614,7 +614,7 @@ impl LibraryView {
                 // Among equal name matches, what loads on the selected part
                 // as it is comes first (SR1: "kit" with Drums selected).
                 // A current name above an old one (SR2).
-                let rank = |it: &Item| self.matches(*it, &words).then(|| names_rank(&item_name(&self.s, *it), &item_formerly(*it), &words) * 2 + u8::from(!self.fits_selected(*it)));
+                let rank = |it: &Item| self.matches(*it, &words).then(|| search_rank(&item_name(&self.s, *it), &item_formerly(*it), &words, self.fits_selected(*it)));
                 let mut part = vec![Row::Folder { path: vec![sec.key()], depth: 0, open: true }];
                 if let Some(r) = push_ranked(&mut part, &f, &[sec.key()], 1, &rank) {
                     parts.push((r, part));
@@ -866,6 +866,24 @@ pub(crate) fn names_rank(name: &str, formerly: &[String], words: &[String]) -> u
         _ if formerly.iter().any(|o| name_rank(o, words) < 2) => 2,
         _ => 3,
     }
+}
+
+/// An item's place in a search's results, lower first: its `names_rank`;
+/// then, among names where each word starts a word (level 0), the fewer
+/// words that only start one (SR3: "sample kick" puts Sample Kick above
+/// Sampled Kick); then what loads on the selected part (SR1).
+pub(crate) fn search_rank(name: &str, formerly: &[String], words: &[String], fits: bool) -> u8 {
+    let level = names_rank(name, formerly, words);
+    let partial = if level == 0 { partial_words(name, words).min(15) } else { 0 };
+    level * 32 + partial * 2 + u8::from(!fits)
+}
+
+/// How many of the words are not a whole word of the name.
+fn partial_words(name: &str, words: &[String]) -> u8 {
+    let name = name.to_lowercase();
+    let parts: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let n = words.iter().filter(|w| !parts.contains(&w.as_str())).count();
+    u8::try_from(n).unwrap_or(u8::MAX)
 }
 
 /// A search's rows below `path`, all folders open: the items `rank` keeps,
