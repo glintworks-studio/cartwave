@@ -1,5 +1,5 @@
-//! Compressor (audio effect; DC1 stub: the parameter table only, the DSP is
-//! DC10's).
+//! Compressor (audio effect; the sound is the engine's,
+//! `engine::fx::compressor`, DC10).
 //!
 //! Parameters and ranges from the device-chain spec §4: Threshold (−60 to
 //! 0 dB), Ratio (1:1 to 20:1, and ∞: the Infinite switch), Attack (0.1 to
@@ -7,6 +7,14 @@
 //! or Auto), Mix (0 to 100 %) and Peak/RMS detection; Live's Compressor is
 //! manual 29.9. Defaults the spec doesn't give are ours: −20 dB, 4:1, 10 ms,
 //! 100 ms, 6 dB, 0 dB, Auto off, 100 %, Peak.
+//!
+//! What they mean in the sound (DC10): Attack and Release are time
+//! constants (63 % of a change in gain reduction); Knee is measured on each
+//! side of the threshold, as in the reference (a 6 dB knee at −20 dB starts
+//! at −26 and is fully on at −14); Auto makeup gives back what the curve
+//! takes from a 0 dBFS level, up to Makeup's 24 dB. The engine's table
+//! (`engine::fx::compressor::PARAMS`) is this one, index for index: the
+//! values go over as they are (`devices::engine_map`).
 
 use super::{Choice, Param, Unit};
 
@@ -24,3 +32,7 @@ pub const PARAMS: &[Param] = &[
     Param::number("mix", "Mix", 0.0, 100.0, 100.0, 0.0, Unit::Percent),
     Param::choice("detection", "Detection", DETECTION, 0),
 ];
+
+#[cfg(test)]
+#[path = "compressor_tests.rs"]
+mod tests;
