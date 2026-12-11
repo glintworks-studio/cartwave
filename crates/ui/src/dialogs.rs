@@ -117,13 +117,14 @@ pub(crate) fn none_could_open(portal: Portal, zenity: bool) -> bool {
 }
 
 /// What the app says when no file chooser could open for `what` (Open,
-/// Save, Import, Export).
+/// Save, Import, Export). Short enough for the status bar's message slot
+/// at 1440 px (FI-24's clip).
 pub(crate) fn no_chooser_words(what: &str) -> String {
-    format!("{what} needs your system's file chooser, and none is running. Install xdg-desktop-portal-gtk or zenity, then try again.")
+    format!("{what} needs your system's file chooser, and none is running: install xdg-desktop-portal-gtk or zenity.")
 }
 
 /// What the app says when it can't ask a question (Linux without zenity).
-pub(crate) const NO_QUESTION: &str = "Cartwave couldn't ask its question: on Linux it asks with zenity, which isn't installed. Install zenity, then try again.";
+pub(crate) const NO_QUESTION: &str = "Cartwave couldn't ask: its questions need zenity, which isn't installed. Install zenity.";
 
 /// Whether there is a session bus to ask: its address, or the runtime
 /// folder's `bus` socket.

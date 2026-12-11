@@ -53,12 +53,15 @@ fn the_words_say_what_failed_and_what_to_install() {
     assert!(w.starts_with("Open needs your system's file chooser"), "{w}");
     assert!(w.contains("none is running"), "{w}");
     assert!(w.contains("xdg-desktop-portal-gtk") && w.contains("zenity"), "{w}");
-    assert!(w.ends_with("then try again."), "{w}");
+    assert!(w.ends_with("zenity."), "{w}");
+    // It fits the status bar's message slot (about 110 characters at 1440 px).
+    assert!(w.chars().count() <= 105, "{} characters: {w}", w.chars().count());
     for what in ["Save", "Import", "Export"] {
         assert!(dialogs::no_chooser_words(what).starts_with(&format!("{what} needs ")));
     }
     let q = dialogs::NO_QUESTION;
     assert!(q.contains("zenity") && q.contains("isn't installed"), "{q}");
+    assert!(q.chars().count() <= 105, "{} characters: {q}", q.chars().count());
     // No key names in words (the shortcut table names keys: CLAUDE.md §3).
     for w in [w.as_str(), q] {
         assert!(!w.contains("Ctrl") && !w.contains("Cmd"), "{w}");
