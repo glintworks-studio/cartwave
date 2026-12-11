@@ -192,7 +192,7 @@ impl AppState {
     /// File ▸ Import ▸ MIDI File…: new tracks after the last one, at the
     /// insert marker's bar.
     pub(crate) fn import_midi_menu(&mut self) {
-        let Some(path) = pick_midi() else { return };
+        let Some(path) = self.pick_midi() else { return };
         self.import_midi_file(&path);
     }
 
@@ -375,11 +375,16 @@ impl AppState {
     }
 }
 
-/// The file to import: `CARTWAVE_IMPORT_FROM=file.mid` (dev, scripted UI
-/// tests: no native dialog), else the native open dialog.
-pub(crate) fn pick_midi() -> Option<PathBuf> {
-    match crate::dev::var_os("CARTWAVE_IMPORT_FROM") {
-        Some(p) => Some(PathBuf::from(p)),
-        None => rfd::FileDialog::new().add_filter("MIDI file", &["mid", "midi"]).pick_file(),
+impl AppState {
+    /// The file to import: `CARTWAVE_IMPORT_FROM=file.mid` (dev, scripted UI
+    /// tests: no native dialog), else the native open dialog. When none can
+    /// open (Linux with no desktop portal file chooser and no zenity), the
+    /// status line says so (LX10, LX4's check) instead of nothing happening.
+    pub(crate) fn pick_midi(&mut self) -> Option<PathBuf> {
+        if let Some(p) = crate::dev::var_os("CARTWAVE_IMPORT_FROM") {
+            return Some(PathBuf::from(p));
+        }
+        let r = crate::dialogs::Chooser::midi().pick(crate::dialogs::IMPORT_MIDI);
+        self.picked(r)
     }
 }

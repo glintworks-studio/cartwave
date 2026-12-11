@@ -298,7 +298,11 @@ impl AppState {
                 return c;
             }
         }
-        let (c, dont) = crate::warn::show(q, self.warn_parent());
+        let Some((c, dont)) = crate::warn::show(q, self.warn_parent()) else {
+            // LX10: Linux without zenity can't ask; say so, as `ask` does.
+            self.set_status(crate::dialogs::NO_QUESTION.to_string());
+            return Choice::Cancel;
+        };
         self.last_activity = std::time::Instant::now();
         if dont {
             self.settings.silenced.retain(|s| !s.starts_with(&format!("{}=", kind.id())));

@@ -131,8 +131,10 @@ pub struct Ask<'a> {
 }
 
 /// Shows the question; returns the answer and whether "Don't ask again" was
-/// ticked. `hwnd`: the main window (Windows), for a modal dialog.
-pub fn show(q: &Ask, hwnd: Option<isize>) -> (Choice, bool) {
+/// ticked. `hwnd`: the main window (Windows), for a modal dialog. `None`:
+/// it couldn't be asked (Linux without zenity: rfd asks only through it,
+/// LX10), which the caller says; nothing changes, as with Cancel.
+pub fn show(q: &Ask, hwnd: Option<isize>) -> Option<(Choice, bool)> {
     if crate::dev::enabled() {
         eprintln!("dev: warning {} | {}", q.title, q.text.replace('\n', " / "));
     }
@@ -143,9 +145,12 @@ pub fn show(q: &Ask, hwnd: Option<isize>) -> (Choice, bool) {
             "unlock" if q.unlock.is_some() => Choice::Studio,
             _ => Choice::Cancel,
         };
-        return (c, a.contains("dont"));
+        return Some((c, a.contains("dont")));
     }
-    platform::show(q, hwnd)
+    if !crate::dialogs::can_ask() {
+        return None;
+    }
+    Some(platform::show(q, hwnd))
 }
 
 #[cfg(all(windows, feature = "menus"))]

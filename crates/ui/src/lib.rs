@@ -65,6 +65,9 @@ mod fix_ui;
 mod dialogs;
 #[cfg(test)]
 mod dialogs_tests;
+mod save_question;
+#[cfg(test)]
+mod save_question_tests;
 pub mod warn;
 pub mod tap;
 pub mod help_words;
@@ -277,6 +280,8 @@ pub struct Signals {
     pub status: Signal<String>,
     /// The last session crashed and left a recovery file.
     pub recovery_offer: Signal<bool>,
+    /// Cartwave's own save question, while it shows: its text (LX10).
+    pub save_question: Signal<Option<String>>,
     /// The MIDI import's voice table (Studio | NES spec §3, screen 6): open
     /// while a part of the file has no voice.
     pub voice_table: Signal<Option<views::voice_table::VoiceTable>>,
@@ -374,7 +379,7 @@ impl Signals {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.fix_open.get_untracked() || self.recovery_offer.get_untracked() || self.voice_table.with_untracked(|v| v.is_some())
+        self.modal.with_untracked(|m| m.is_some()) || self.export_dlg.with_untracked(|d| d.is_some()) || self.report_open.get_untracked() || self.fix_open.get_untracked() || self.recovery_offer.get_untracked() || self.voice_table.with_untracked(|v| v.is_some()) || self.save_question.with_untracked(|q| q.is_some())
     }
 }
 
@@ -571,6 +576,8 @@ pub struct AppState {
     saved: saved::Saved,
     /// The window is closing (the user already answered the save prompt).
     quitting: bool,
+    /// Cartwave's own save question, while it waits (LX10).
+    save_q: save_question::Pending<save_question::Again>,
     /// The window title last set.
     title: String,
     /// settings.json (the `settings` signal mirrors it).
@@ -761,6 +768,8 @@ pub enum AppEvent {
     PasteNotes,
     RecoverAccept,
     RecoverDiscard,
+    /// An answer to Cartwave's own save question (LX10).
+    SaveQuestion(save_question::Answer),
     /// The voice table (screen 6): a Studio only row's menu, at its button
     /// (row, window logical px), Import, and Cancel.
     VoiceMenu(usize, f32, f32),
@@ -1475,13 +1484,13 @@ impl Model for AppState {
             AppEvent::Undo => self.undo(false),
             AppEvent::Redo => self.undo(true),
             AppEvent::NewProject => {
-                if self.ask_save(cx, "starting a new project") == Proceed::Stop {
+                if self.ask_save(cx, "starting a new project", save_question::again(AppEvent::NewProject)) == Proceed::Stop {
                     return;
                 }
                 self.start_new_project(new_project::Choice::of_key(&self.settings.new_project));
             }
             AppEvent::NewProjectScreen => {
-                if self.ask_save(cx, "starting a new project") == Proceed::Stop {
+                if self.ask_save(cx, "starting a new project", save_question::again(AppEvent::NewProjectScreen)) == Proceed::Stop {
                     return;
                 }
                 self.open_modal(Modal::NewProject(new_project::Choice::of_key(&self.settings.new_project)));
@@ -1495,7 +1504,7 @@ impl Model for AppState {
             AppEvent::NewProjectCancel => self.close_new_project(false),
             AppEvent::NewProjectMidi => {
                 if self.new_project_choice().is_some() {
-                    if let Some(path) = midi_drop::pick_midi() {
+                    if let Some(path) = self.pick_midi() {
                         cx.emit(AppEvent::NewProjectFromMidi(path));
                     }
                 }
@@ -1539,10 +1548,10 @@ impl Model for AppState {
             // File > New from MIDI File: a new song of the file's parts
             // (`voices`, SN3), so it asks to save first.
             AppEvent::NewFromMidi => {
-                if self.ask_save(cx, "replacing the song with a MIDI file") == Proceed::Stop {
+                if self.ask_save(cx, "replacing the song with a MIDI file", save_question::again(AppEvent::NewFromMidi)) == Proceed::Stop {
                     return;
                 }
-                if let Some(path) = midi_drop::pick_midi() {
+                if let Some(path) = self.pick_midi() {
                     self.new_from_midi(&path);
                 }
             }
@@ -1679,7 +1688,7 @@ impl Model for AppState {
                 self.save_project_as();
             }
             AppEvent::OpenProject => {
-                if self.ask_save(cx, "opening another project") == Proceed::Stop {
+                if self.ask_save(cx, "opening another project", save_question::again(AppEvent::OpenProject)) == Proceed::Stop {
                     return;
                 }
                 let Some(path) = self.native_file(false) else { return };
@@ -1712,6 +1721,7 @@ impl Model for AppState {
                     }
                 }
             }
+            AppEvent::SaveQuestion(a) => self.save_question_answer(cx, *a),
             AppEvent::RecoverDiscard => {
                 self.s.recovery_offer.set(false);
                 if let Some(r) = self.recovery.as_ref() {
@@ -1762,7 +1772,7 @@ impl Model for AppState {
                     .extension()
                     .and_then(|e| e.to_str())
                     .is_some_and(file::is_project_extension);
-                if replaces && self.ask_save(cx, "opening the dropped file") == Proceed::Stop {
+                if replaces && self.ask_save(cx, "opening the dropped file", save_question::again(WindowEvent::Drop(DropData::File(path.clone())))) == Proceed::Stop {
                     return;
                 }
                 self.open_dropped(&path);
@@ -1777,7 +1787,7 @@ impl Model for AppState {
             if let WindowEvent::WindowClose = we {
                 if !self.quitting {
                     self.keep_window_geometry(true);
-                    let choice = self.ask_save(cx, "closing");
+                    let choice = self.ask_save(cx, "closing", save_question::again_close());
                     if choice == Proceed::Stop {
                         // Cancel: the window stays (models see the event
                         // before the window view that would close it).
@@ -3333,6 +3343,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         file_path: Signal::new(String::new()),
         status: Signal::new(String::new()),
         recovery_offer: Signal::new(false),
+        save_question: Signal::new(None),
         voice_table: Signal::new(None),
         audio_load: Signal::new((0, 0)),
         filter_label: Signal::new(""),
@@ -3480,6 +3491,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
             format: (file::DEFAULT_PROJECT_RATE, file::DEFAULT_BIT_DEPTH),
         })),
         quitting: false,
+        save_q: Default::default(),
         title: String::new(),
         settings,
         #[cfg(feature = "menus")]
@@ -3652,6 +3664,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         views::report::build(cx, s);
         views::fix_list::build(cx, s);
         views::restore::build(cx, s);
+        save_question::build(cx, s);
         views::voice_table::build(cx, s);
         views::modal::build(cx, s);
         // The device's preset picker (§6).
@@ -5442,7 +5455,9 @@ impl AppState {
 
     /// F-01: before something replaces or closes the document, ask "Save /
     /// Don't Save / Cancel" if it has unsaved changes. No prompt when clean.
-    fn ask_save(&mut self, cx: &mut EventContext, doing: &str) -> Proceed {
+    /// `again`: the action, run again once Cartwave's own question (LX10)
+    /// is answered.
+    fn ask_save(&mut self, cx: &mut EventContext, doing: &str, again: save_question::Again) -> Proceed {
         // An edit still in flight counts.
         self.commit();
         self.update_dirty();
@@ -5451,7 +5466,7 @@ impl AppState {
         }
         let name = self.project_name();
         let text = format!("Do you want to save the changes to \"{name}\" before {doing}?\n\nIf you don't save, your changes will be lost.");
-        match self.ask(cx, &text, "Save", Some("Don't Save")) {
+        match self.save_question(cx, &text, again) {
             Some(true) => {
                 if self.save_cmd(cx) {
                     Proceed::Clean
@@ -5627,7 +5642,7 @@ impl AppState {
             self.set_status(format!("{} was moved or deleted, so it was removed from Open Recent.", shown::file_name(std::path::Path::new(&path))));
             return;
         }
-        if self.ask_save(cx, "opening another project") == Proceed::Stop {
+        if self.ask_save(cx, "opening another project", save_question::again(AppEvent::OpenRecent(i))) == Proceed::Stop {
             return;
         }
         self.open_project_file(std::path::Path::new(&path));
@@ -5877,7 +5892,9 @@ impl AppState {
                 if !self.s.dialog_open() || views::dialog::enter(cx) {
                     return true;
                 }
-                if self.s.recovery_offer.get_untracked() {
+                if self.save_question_open() {
+                    cx.emit(AppEvent::SaveQuestion(save_question::Answer::Save));
+                } else if self.s.recovery_offer.get_untracked() {
                     cx.emit(AppEvent::RecoverAccept);
                 } else if self.s.voice_table.with_untracked(|v| v.is_some()) {
                     cx.emit(AppEvent::VoiceImport);
@@ -5902,11 +5919,19 @@ impl AppState {
                 }
             }
             Action::Shorten | Action::Lengthen | Action::PrevNote | Action::NextNote => return false,
+            // D (⌘⌫ on macOS) in Cartwave's own save question (LX10).
+            Action::DontSave => {
+                if self.save_question_open() {
+                    cx.emit(AppEvent::SaveQuestion(save_question::Answer::DontSave));
+                }
+            }
             Action::CloseDialog => {
                 // Esc in the restore offer is Don't Restore (the owner, Run 17):
                 // the copy is kept aside as recovery-declined.cartwave, so no
                 // work is lost to the key.
-                if self.s.recovery_offer.get_untracked() {
+                if self.save_question_open() {
+                    cx.emit(AppEvent::SaveQuestion(save_question::Answer::Cancel));
+                } else if self.s.recovery_offer.get_untracked() {
                     cx.emit(AppEvent::RecoverDiscard);
                 } else if self.s.voice_table.with_untracked(|v| v.is_some()) {
                     cx.emit(AppEvent::VoiceCancel);
@@ -6339,6 +6364,9 @@ impl AppState {
         if self.s.recovery_offer.get_untracked() {
             ids.extend(so::RESTORE_REGIONS);
         }
+        if self.save_question_open() {
+            ids.extend(save_question::REGIONS);
+        }
         if self.s.voice_table.with_untracked(|v| v.is_some()) {
             ids.extend(so::VOICE_REGIONS);
         }
@@ -6424,7 +6452,10 @@ impl AppState {
                 sub: m.sub.as_ref().map(|s| s.items.iter().map(item).collect()),
             })
         });
-        let dialog = if let Some(m) = self.s.modal.get_untracked() {
+        let dialog = if let Some(text) = self.s.save_question.get_untracked() {
+            let buttons = save_question::BUTTONS.map(String::from).to_vec();
+            Some(so::Dialog { name: "save-question".into(), buttons, default: save_question::SAVE.into(), lines: save_question::lines(&text), ..Default::default() })
+        } else if let Some(m) = self.s.modal.get_untracked() {
             let (name, tab) = match m {
                 Modal::Settings(t) => ("settings", format!("{t:?}")),
                 Modal::ProjectSettings => ("project-settings", String::new()),

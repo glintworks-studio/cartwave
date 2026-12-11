@@ -205,11 +205,21 @@ fn after_nothing(what: &str) -> Picked {
     Picked::Canceled
 }
 
-/// Whether the app can ask a native question: on Linux rfd asks with
-/// zenity only.
-fn can_ask() -> bool {
-    !cfg!(target_os = "linux") || zenity(&Env::current())
+/// Whether native questions can be asked: Windows and macOS always have
+/// their own; on Linux rfd asks with zenity only (never the portal).
+pub(crate) fn native_questions(linux: bool, zenity: bool) -> bool {
+    !linux || zenity
 }
+
+/// Whether the app can ask a native question here, now. When it can't,
+/// the save question is Cartwave's own (`save_question.rs`, LX10).
+pub(crate) fn can_ask() -> bool {
+    native_questions(cfg!(target_os = "linux"), cfg!(target_os = "linux") && zenity(&Env::current()))
+}
+
+/// What Import MIDI File… and New from MIDI File… are called in the words
+/// shown when no chooser can open.
+pub(crate) const IMPORT_MIDI: &str = "Import";
 
 /// A file chooser: its filters (name, extensions), the folder it starts in
 /// and the file name it offers.
@@ -263,6 +273,12 @@ impl Chooser {
         Chooser::default().filter("WAV audio", &["wav"])
     }
 
+    /// File ▸ Import ▸ MIDI File… and File ▸ New from MIDI File…: a MIDI
+    /// file (LX10; was `midi_drop::pick_midi`'s own dialog, unchanged).
+    pub fn midi() -> Chooser {
+        Chooser::default().filter("MIDI file", &["mid", "midi"])
+    }
+
     fn rfd(&self) -> rfd::FileDialog {
         let mut d = rfd::FileDialog::new();
         for (name, exts) in &self.filters {
@@ -299,7 +315,7 @@ impl Chooser {
 impl AppState {
     /// A chooser's answer as a path; when none could open, the status line
     /// says so.
-    fn picked(&mut self, r: Picked) -> Option<PathBuf> {
+    pub(crate) fn picked(&mut self, r: Picked) -> Option<PathBuf> {
         match r {
             Picked::File(p) => Some(p),
             Picked::Canceled => None,
