@@ -226,7 +226,7 @@ pub fn written(_: &Arrangement, _: usize, notes: &[Note]) -> Vec<ChainNote> {
 /// note rewrite exists (DC3) the editor plays the written notes, so the
 /// checker reads them: a MIDI effect changes nothing yet, and there is
 /// nothing to mark for it. DC3 points this at its rewrite.
-pub const MIDI_CHAIN: MidiChain = written;
+pub const MIDI_CHAIN: MidiChain = crate::devices::midi::rewrite;
 
 /// The checker's song for `a` under `target` (`main_db`: the Main gain;
 /// `filter`: the output filter is on), and each track's notes as (clip id,

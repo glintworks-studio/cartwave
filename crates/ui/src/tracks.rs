@@ -12,6 +12,7 @@
 //! duplicate / reorder, lock / unlock) and how tracks map onto the engine
 //! (the console's eight lanes, the studio rack).
 
+use crate::checker::adapter::{MidiChain, MIDI_CHAIN};
 use crate::state::{db_to_gain, Arrangement, Clip, Lane, Target};
 use chip::voice::VoiceKind;
 use engine::{ClipInput, SongSnapshot, StudioLane};
@@ -523,7 +524,10 @@ impl Arrangement {
         if self.lanes.iter().all(|l| self.console(l, t).is_some()) {
             return Vec::new();
         }
-        let snap = self.studio_lanes(t, &self.resolved_clips(), &crate::instruments::bank(&self.instruments, None));
+        let clips = self.resolved_clips();
+        // Only the studio tracks' clips: this runs on every content change.
+        let notes = self.clip_notes(&clips, MIDI_CHAIN, |l| self.console(l, t).is_none());
+        let snap = self.studio_lanes(t, &clips, &notes, &crate::instruments::bank(&self.instruments, None));
         self.lanes
             .iter()
             .filter(|l| self.console(l, t).is_none())
@@ -536,51 +540,82 @@ impl Arrangement {
             .collect()
     }
 
+    /// What the engine plays of each resolved clip (indexed like `clips`):
+    /// its notes, and whether they are in arrangement ticks. A clip on a
+    /// track with a MIDI effect on holds the chain's output for that clip, in
+    /// arrangement ticks (`devices::midi::played`: the notes the checker
+    /// and the exporters read too); every other clip its audible notes, from
+    /// its start, as before. Only the tracks `want` picks (the others' clips
+    /// stay empty).
+    fn clip_notes(&self, clips: &[Arc<Clip>], chain: MidiChain, want: impl Fn(&Lane) -> bool) -> Vec<ClipNotes> {
+        let mut out: Vec<ClipNotes> = vec![(Vec::new(), false); clips.len()];
+        let wanted: Vec<bool> = self.lanes.iter().map(want).collect();
+        let mut chained = vec![false; self.lanes.len()];
+        for (ix, done) in chained.iter_mut().enumerate().filter(|(ix, _)| wanted[*ix]) {
+            if let Some(groups) = crate::devices::midi::played(self, clips, ix, chain) {
+                for (k, n) in groups {
+                    out[k] = (n, true);
+                }
+                *done = true;
+            }
+        }
+        for (c, o) in clips.iter().zip(out.iter_mut()) {
+            if wanted.get(c.lane).copied().unwrap_or(true) && !chained.get(c.lane).copied().unwrap_or(false) {
+                o.0 = c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect();
+            }
+        }
+        out
+    }
+
+    /// Clip `c`'s input to the engine on `lane` with its `notes`
+    /// ([`Self::clip_notes`]). Notes in arrangement ticks start the input at
+    /// tick 0 with no end of its own: the chain already cut them where they
+    /// end.
+    fn clip_input<'a>(&self, c: &Clip, lane: usize, notes: &'a ClipNotes, b: &crate::instruments::Bank) -> ClipInput<'a> {
+        let (start, len) = if notes.1 { (0, u32::MAX) } else { (c.start_ticks, c.len_ticks) };
+        ClipInput {
+            lane,
+            start,
+            len,
+            // Only a real override: lane-default clips follow the lane.
+            inst: c.instrument.filter(|id| self.instruments.contains(*id)).map_or(chip::instrument::NONE, |id| b.of(id)),
+            notes: &notes.0,
+        }
+    }
+
     /// Studio tracks' notes for the engine, in track order.
     /// `clips`: the resolved clips (the caller has them already: resolving
-    /// clones the arrangement while an edit is in progress).
-    fn studio_lanes(&self, t: Target, clips: &[Arc<Clip>], b: &crate::instruments::Bank) -> Vec<StudioLane> {
+    /// clones the arrangement while an edit is in progress); `notes`: what
+    /// each plays ([`Self::clip_notes`]).
+    fn studio_lanes(&self, t: Target, clips: &[Arc<Clip>], notes: &[ClipNotes], b: &crate::instruments::Bank) -> Vec<StudioLane> {
         self.lanes
             .iter()
             .enumerate()
             .filter(|(_, l)| self.console(l, t).is_none())
             .map(|(i, l)| {
-                let notes: Vec<(u32, Vec<engine::NoteInput>)> = clips
-                    .iter()
-                    .filter(|c| c.lane == i)
-                    .map(|c| (c.id, c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect()))
-                    .collect();
-                let inputs = clips.iter().filter(|c| c.lane == i).zip(&notes).map(|(c, (_, n))| ClipInput {
-                    lane: i,
-                    start: c.start_ticks,
-                    len: c.len_ticks,
-                    inst: c.instrument.filter(|id| self.instruments.contains(*id)).map_or(chip::instrument::NONE, |id| b.of(id)),
-                    notes: n,
-                });
+                let inputs = clips.iter().zip(notes).filter(|(c, _)| c.lane == i).map(|(c, n)| self.clip_input(c, i, n, b));
                 StudioLane::build(l.id, b.of(self.instruments.lane_id(i)), inputs)
             })
             .collect()
     }
 
     /// Builds the engine's immutable snapshot (UI thread): locked tracks'
-    /// clips on their channels, studio tracks' notes by id.
+    /// clips on their channels, studio tracks' notes by id; each track's
+    /// notes after its MIDI effects ([`Self::clip_notes`]), the note list
+    /// the checker and the NSF, NSFe and ROM exports read.
     pub fn song_snapshot(&self, t: Target, version: u64) -> SongSnapshot {
+        self.song_snapshot_with(t, version, MIDI_CHAIN)
+    }
+
+    /// [`Self::song_snapshot`] with any MIDI `chain` (tests: a chain that
+    /// moves and makes notes, before the devices that do exist).
+    pub fn song_snapshot_with(&self, t: Target, version: u64, chain: MidiChain) -> SongSnapshot {
         let clips = self.resolved_clips();
         let b = crate::instruments::bank(&self.instruments, self.audition.as_ref());
-        let notes: Vec<Vec<engine::NoteInput>> = clips
-            .iter()
-            .map(|c| c.audible_notes().map(|n| (n.start, n.len, n.pitch, n.volume)).collect())
-            .collect();
+        let notes = self.clip_notes(&clips, chain, |_| true);
         let console = clips.iter().zip(&notes).filter_map(|(c, n)| {
             let chan = self.lanes.get(c.lane).and_then(|l| self.console(l, t))?;
-            Some(ClipInput {
-                lane: chan,
-                start: c.start_ticks,
-                len: c.len_ticks,
-                // Only a real override: lane-default clips follow the lane.
-                inst: c.instrument.filter(|id| self.instruments.contains(*id)).map_or(chip::instrument::NONE, |id| b.of(id)),
-                notes: n,
-            })
+            Some(self.clip_input(c, chan, n, &b))
         });
         let mut lane_inst = [chip::instrument::NONE; engine::LANES];
         for (i, l) in self.lanes.iter().enumerate() {
@@ -588,7 +623,7 @@ impl Arrangement {
                 lane_inst[c] = b.of(self.instruments.lane_id(i));
             }
         }
-        let mut studio = self.studio_lanes(t, &clips, &b);
+        let mut studio = self.studio_lanes(t, &clips, &notes, &b);
         // Batch 5: automation. Locked tracks on their channels, studio tracks
         // by id, the Main gain.
         let mut auto: [Vec<chip::auto::AutoEnv>; engine::LANES] = Default::default();
@@ -620,6 +655,11 @@ impl Arrangement {
             .with_tempo(crate::tempo::map(self))
     }
 }
+
+/// What the engine plays of one clip: its notes, and whether they are in
+/// arrangement ticks (after its track's MIDI effects) or from the clip's
+/// start (as written).
+type ClipNotes = (Vec<engine::NoteInput>, bool);
 
 /// How many channels the project's audio has (Batch 4b §4, RUNLOG B4B-D*):
 /// 2 once a studio track is panned off centre, by its pan knob or by a pan

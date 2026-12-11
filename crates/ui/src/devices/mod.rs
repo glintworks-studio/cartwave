@@ -33,8 +33,10 @@ pub mod chip_arp;
 pub mod chord;
 pub mod compressor;
 pub mod delay;
+pub mod engine_map;
 pub mod events;
 pub mod limiter;
+pub mod midi;
 pub mod reverb;
 pub mod scale;
 
