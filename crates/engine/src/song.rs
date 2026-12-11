@@ -103,6 +103,11 @@ pub struct SongSnapshot {
     pub auto: [Vec<AutoEnv>; LANES],
     pub auto_points: Vec<AutoPoint>,
     pub main_auto: Vec<AutoPoint>,
+    /// Batch 4: the envelopes of Main's audio effects (`AutoTarget::FxParam`,
+    /// `AutoTarget::FxActive`) and the points they index. A studio track's
+    /// effect envelopes are in its `StudioLane::auto`.
+    pub main_fx_auto: Vec<AutoEnv>,
+    pub main_fx_points: Vec<AutoPoint>,
     /// Tempo automation (`None`: the player's own tempo).
     pub tempo: Option<Arc<crate::tempo::TempoMap>>,
 }
@@ -154,9 +159,16 @@ impl SongSnapshot {
         self
     }
 
+    /// Adds the envelopes of Main's audio effects (batch 4).
+    pub fn with_main_fx_auto(mut self, envs: Vec<AutoEnv>, points: Vec<AutoPoint>) -> Self {
+        self.main_fx_auto = envs;
+        self.main_fx_points = points;
+        self
+    }
+
     /// Whether any envelope is in the song.
     pub fn has_auto(&self) -> bool {
-        !self.main_auto.is_empty() || self.auto.iter().any(|a| !a.is_empty()) || self.studio.iter().any(|l| !l.auto.is_empty())
+        !self.main_auto.is_empty() || !self.main_fx_auto.is_empty() || self.auto.iter().any(|a| !a.is_empty()) || self.studio.iter().any(|l| !l.auto.is_empty())
     }
 
     /// Flattens clips into lanes. Notes are cut at their clip's end. Within a
@@ -208,6 +220,8 @@ impl SongSnapshot {
             auto: Default::default(),
             auto_points: Vec::new(),
             main_auto: Vec::new(),
+            main_fx_auto: Vec::new(),
+            main_fx_points: Vec::new(),
             tempo: None,
         }
     }

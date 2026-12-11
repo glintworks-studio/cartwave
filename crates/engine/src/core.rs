@@ -10,9 +10,10 @@
 use crate::alloc_check::NoAllocGuard;
 use crate::command::Command;
 use crate::console::Live;
+use crate::fx::Chain;
 use chip::engine6502::console::Queued;
 use crate::mixdown::Mixdown;
-use crate::studio::Rack;
+use crate::studio::{Rack, TrackFx};
 use crate::shared::{PositionSnapshot, Shared};
 use crate::song::SongSnapshot;
 use chip::blep::DELAY as BLEP_DELAY;
@@ -36,6 +37,10 @@ pub enum Garbage {
     Song(Box<SongSnapshot>),
     Rack(Box<Rack>),
     Console(Box<Live>),
+    /// Batch 4: a track's audio effects (replaced, taken off and drained,
+    /// or sent for a track that isn't there), and Main's old chain.
+    TrackFx(Box<TrackFx>),
+    Chain(Box<Chain>),
 }
 
 pub struct Core {
@@ -154,7 +159,7 @@ impl Core {
         loop {
             // A new song or rack needs a free garbage slot for the old one;
             // otherwise leave it queued until the UI has collected garbage.
-            if let Ok(Command::Song(_) | Command::Rack(_) | Command::Console(_)) = self.cmds.peek() {
+            if let Ok(Command::Song(_) | Command::Rack(_) | Command::Console(_) | Command::TrackFx { .. } | Command::MainFx(_)) = self.cmds.peek() {
                 if self.garbage.slots() == 0 {
                     break;
                 }
@@ -213,6 +218,18 @@ impl Core {
                     self.join_live(if same { at } else { None });
                 }
                 Command::MasterGain(g) => mix.set_master(g),
+                Command::TrackFx { id, fx } => {
+                    if let Some(old) = mix.set_track_fx(id, fx) {
+                        // Cannot fail: checked above.
+                        let _ = self.garbage.push(Garbage::TrackFx(old));
+                    }
+                }
+                Command::MainFx(chain) => {
+                    if let Some(old) = mix.set_main_fx(chain) {
+                        // Cannot fail: checked above.
+                        let _ = self.garbage.push(Garbage::Chain(old));
+                    }
+                }
                 Command::Play => {
                     let from_stop = !mix.player.playing();
                     mix.player.play();
@@ -442,6 +459,11 @@ impl Core {
         sh.ahead_ns.store(ahead_ns, Ordering::Relaxed);
 
         self.drain_commands();
+        // Tracks whose effects have drained go back to the UI thread.
+        while self.garbage.slots() > 0 {
+            let Some(d) = self.mix.take_drained() else { break };
+            let _ = self.garbage.push(Garbage::TrackFx(d));
+        }
 
         // ---- render
         self.mix.player.sync_tempo(&self.song.view());
@@ -562,6 +584,8 @@ fn preview(p: &mut chip::player::Player, serial: &mut u32, lane: u8, note: Optio
 
 #[cfg(test)]
 mod queue_stress;
+#[cfg(test)]
+mod fx_swap_tests;
 
 #[cfg(test)]
 mod tests {

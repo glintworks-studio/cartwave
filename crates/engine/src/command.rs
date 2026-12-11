@@ -1,7 +1,8 @@
 //! UI -> engine commands, carried by a lock-free SPSC queue.
 
+use crate::fx::Chain;
 use crate::song::SongSnapshot;
-use crate::studio::Rack;
+use crate::studio::{Rack, TrackFx};
 use chip::driver::ParamId;
 use chip::filter::FilterMode;
 use std::collections::VecDeque;
@@ -45,6 +46,17 @@ pub enum Command {
     Console(Box<crate::console::Live>),
     /// The Main track's gain (linear), after the whole mix.
     MasterGain(f32),
+    /// Batch 4: a studio track's audio effects (`None`: none), built on the
+    /// UI thread (`TrackFx::new`). Send the rack with the track first; if the
+    /// track isn't in the rack yet (a held rack arrives after it), the
+    /// effects wait for it (`Mixdown::set_track_fx`). The effects it had go
+    /// back to the UI thread to be freed (`Garbage::TrackFx`); devices still
+    /// in the new chain (same id and kind) keep their tails.
+    TrackFx { id: u32, fx: Option<Box<TrackFx>> },
+    /// Batch 4: Main's audio effects (`None`: none), after the mix and the
+    /// safety limiter, before the master gain. The old chain goes back to
+    /// the UI thread (`Garbage::Chain`).
+    MainFx(Option<Box<Chain>>),
     /// Test only: busy-wait this many microseconds inside the next callback,
     /// to validate the underrun detectors.
     TestStall(u32),
@@ -70,7 +82,7 @@ pub enum Command {
 /// only from a stop; a seek and a loop end wrap the position by the loop as it
 /// is then.
 pub(crate) fn hold(held: &mut VecDeque<Command>, cmd: Command) {
-    use Command::{Audition, LoopEnd, LoopStart, Param, Play, Preview, Seek, Stop};
+    use Command::{Audition, LoopEnd, LoopStart, Param, Play, Preview, Seek, Stop, TrackFx};
     let playing = held.iter().rev().find_map(|c| match c {
         Play => Some(true),
         Stop => Some(false),
@@ -93,6 +105,8 @@ pub(crate) fn hold(held: &mut VecDeque<Command>, cmd: Command) {
         }
         Play | Stop | Seek(_) | LoopStart(_) | LoopEnd(_) => {}
         _ => held.retain(|old| match (&cmd, old) {
+            // One track's effects replace that track's only.
+            (TrackFx { id: a, .. }, TrackFx { id: b, .. }) => a != b,
             (Param { lane: a, id: i, .. }, Param { lane: b, id: j, .. }) => a != b || i != j,
             // Both set what the lane auditions.
             (Preview { lane: a, .. } | Audition { lane: a, .. }, Preview { lane: b, .. } | Audition { lane: b, .. }) => a != b,

@@ -20,10 +20,20 @@
 //! Live controls (gain, audible, the channel controls, the cap) are atomics in
 //! `TrackCtl`, written by the UI thread whenever it likes; meters go the other
 //! way through the same struct.
+//!
+//! **Audio effects (batch 4).** A track with effects has a [`TrackFx`]: its
+//! voices play into the track's own step buffers instead of the shared bus,
+//! at unity gain and centred; the buffers are filtered as the bus is, run
+//! through the chain, and the track's fader and pan come after the chain (as
+//! in the reference: the devices, then the mixer). A track without effects
+//! has none and plays into the shared bus exactly as before.
 
+use crate::fx::Chain;
 use crate::song::StudioLane;
 use chip::auto::{self as auto, AutoTarget, LaneAuto};
-use chip::blep::Blep;
+use chip::blep::{Blep, DELAY as BLEP_DELAY, MAX_FRAMES};
+use chip::filter::{FilterMode, OutputFilter};
+use chip::tables::CPU_HZ_NTSC;
 use chip::dmc::ROM_SIZE;
 use chip::driver::{Note, ParamId, Song};
 use chip::instrument::NONE;
@@ -275,6 +285,10 @@ pub struct StudioTrack {
     /// value (four fixed steps after a frame tick).
     automated: bool,
     ramp: Option<AutoRamp>,
+    /// Batch 4: the track's audio effects (`None`: it plays into the shared
+    /// bus). Attached by `Mixdown::set_track_fx`; carried into a new rack
+    /// by the track's id.
+    pub(crate) fx: Option<Box<TrackFx>>,
 }
 
 /// A fader / pan ramp at fixed CPU cycles (Batch 5): steps `k = 1..=4` at
@@ -333,7 +347,78 @@ impl StudioTrack {
                 Slot { voice, want: None, uni: 0, taken: false, given: false }
             })
             .collect();
-        Self { id, kind, ctl, slots, gain_now: g, pan_now: pan, fresh: true, automated: false, ramp: None }
+        Self { id, kind, ctl, slots, gain_now: g, pan_now: pan, fresh: true, automated: false, ramp: None, fx: None }
+    }
+
+    /// The track's audio effects, if it has any.
+    pub fn fx(&self) -> Option<&TrackFx> {
+        self.fx.as_deref()
+    }
+
+    /// Silent voices (a fresh pool) take the gain and pan they play at:
+    /// unity and centred with effects (the fader and pan come after the
+    /// chain), else the track's.
+    fn reset_silent_voices(&mut self) {
+        let (g, p) = if self.fx.is_some() { (1.0, CENTRE) } else { (self.gain_now as f64, pan_split(self.pan_now.0, self.pan_now.1)) };
+        for s in self.slots.iter_mut() {
+            let _ = s.voice.set_gain_silently(g);
+            let _ = s.voice.set_pan_silently(p);
+        }
+    }
+
+    /// Moves every voice from `from` to `to` at its current cycle (audio
+    /// thread): its contribution leaves one buffer as one band-limited step
+    /// and enters the other as the opposite step at the same cycle, so the
+    /// sum is unchanged; in `to` it plays at `gain` and `pan`.
+    fn move_voices(&mut self, from: &mut Steps, to: &mut Steps, gain: f64, pan: [f64; 3]) {
+        for s in self.slots.iter_mut() {
+            s.voice.set_gain(0.0, from);
+            // Silent now: the pan moves nothing.
+            s.voice.set_pan(pan, to);
+            s.voice.set_gain(gain, to);
+        }
+    }
+
+    /// Attaches effects to a track playing into the shared bus `shared`
+    /// (audio thread, no allocation): its voices move into the effects' own
+    /// buffers at unity, and the fader and pan they had move after the
+    /// chain. Returns the effects it had (to free on the UI thread).
+    pub(crate) fn attach_fx(&mut self, mut new: Box<TrackFx>, shared: &mut Steps, console: &Blep, mode: FilterMode) -> Option<Box<TrackFx>> {
+        new.set_filter(mode);
+        match self.fx.take() {
+            Some(mut old) => {
+                // A new chain on a track that has one: the buffers (the
+                // voices' state), the filters and the fader's ramp stay; the
+                // devices that are still there keep their tails.
+                std::mem::swap(&mut new.steps, &mut old.steps);
+                std::mem::swap(&mut new.filter, &mut old.filter);
+                std::mem::swap(&mut new.filter_l, &mut old.filter_l);
+                std::mem::swap(&mut new.filter_r, &mut old.filter_r);
+                std::mem::swap(&mut new.post, &mut old.post);
+                new.synced = old.synced;
+                new.chain.adopt(&mut old.chain);
+                self.fx = Some(new);
+                Some(old)
+            }
+            None => {
+                new.sync(console);
+                self.ramp = None;
+                new.post.reset(Gains::of(self.gain_now, self.pan_now));
+                self.move_voices(shared, &mut new.steps, 1.0, CENTRE);
+                self.fx = Some(new);
+                None
+            }
+        }
+    }
+
+    /// Takes the effects off (audio thread): the voices move back into the
+    /// shared bus at the track's fader and pan. Returns the effects, whose
+    /// buffers still hold the voices' last steps (`Mixdown` drains them).
+    pub(crate) fn detach_fx(&mut self, shared: &mut Steps) -> Option<Box<TrackFx>> {
+        let mut old = self.fx.take()?;
+        let (g, p) = (self.gain_now as f64, pan_split(self.pan_now.0, self.pan_now.1));
+        self.move_voices(&mut old.steps, shared, g, p);
+        Some(old)
     }
 
     pub fn capacity(&self) -> usize {
@@ -375,6 +460,13 @@ impl Rack {
     pub fn adopt(&mut self, old: &mut Rack, cycle: u64, user: &[SampleRef; USER_SLOTS]) {
         self.ticks = old.ticks;
         for t in self.tracks.iter_mut() {
+            // Batch 4: the track's effects carry over by its id (a new rack
+            // never brings its own; `Mixdown::set_track_fx` attaches them).
+            if t.fx.is_none() {
+                if let Some(o) = old.tracks.iter_mut().find(|o| o.id == t.id) {
+                    t.fx = o.fx.take();
+                }
+            }
             if let Some(o) = old.tracks.iter_mut().find(|o| o.id == t.id && o.kind == t.kind) {
                 if o.slots.len() == t.slots.len() {
                     std::mem::swap(&mut o.slots, &mut t.slots);
@@ -399,7 +491,31 @@ impl Rack {
                 }
                 t.fresh = false;
             }
+            if t.fx.is_some() {
+                t.reset_silent_voices();
+            }
         }
+    }
+
+    /// The track with id `id`.
+    pub fn track_mut(&mut self, id: u32) -> Option<&mut StudioTrack> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Renders every track's effects for the chunk ending at CPU cycle `end`
+    /// (`n` samples from absolute sample `start`) and sums them, in rack
+    /// order, into `l` and `r`. Returns whether any track has effects (else
+    /// `l` and `r` are untouched).
+    pub(crate) fn mix_fx(&mut self, n: usize, end: u64, start: u64, ticks_per_sample: f64, l: &mut [f32], r: &mut [f32]) -> bool {
+        let mut any = false;
+        for t in self.tracks.iter_mut() {
+            let Some(fx) = t.fx.as_deref_mut() else { continue };
+            let peak = fx.render(n, end, start, ticks_per_sample, true);
+            t.ctl.merge_out_peak(peak);
+            fx.sum_into(n, l, r, any);
+            any = true;
+        }
+        any
     }
 
     /// New imported DPCM samples (their bytes are already in the ROM).
@@ -428,6 +544,12 @@ impl Rack {
         self.ticks += 1;
         let tick = self.ticks;
         for (i, t) in self.tracks.iter_mut().enumerate() {
+            // A track with effects plays into its own buffers.
+            let mut fx = t.fx.take();
+            let (blep, mut chain): (&mut Steps, Option<(&mut Chain, &mut Post)>) = match fx.as_deref_mut() {
+                Some(TrackFx { steps, chain, post, .. }) => (steps, Some((chain, post))),
+                None => (&mut *blep, None),
+            };
             t.run_to(cycle, rom, blep);
             let lane = lanes.get(i).filter(|l| l.id == t.id);
             let mut audible = t.ctl.audible();
@@ -437,10 +559,18 @@ impl Rack {
             let envs = lane.map_or(&[][..], |l| &l.auto[..]);
             let la = if envs.is_empty() { LaneAuto::default() } else { LaneAuto::eval(envs, &lane.unwrap().auto_points, ch, pos) };
             let (mut g_auto, mut p_auto, mut uni_auto) = (None, None, [None; 3]);
+            if let Some((c, _)) = chain.as_mut() {
+                c.begin_tick();
+            }
             for e in envs {
                 let pts = e.points(&lane.unwrap().auto_points);
                 let Some(v) = auto::eval(pts, pos) else { continue };
                 match e.target {
+                    AutoTarget::FxParam { .. } | AutoTarget::FxActive { .. } => {
+                        if let Some((c, _)) = chain.as_mut() {
+                            c.auto(cycle, e.target, v);
+                        }
+                    }
                     AutoTarget::Gain => g_auto = Some(auto::db_to_gain(v)),
                     AutoTarget::Pan => p_auto = Some(auto::quantise(v, -(PAN_MAX as i32), PAN_MAX as i32) as i8),
                     AutoTarget::Active => audible &= auto::quantise(v, 0, 1) != 0,
@@ -449,6 +579,9 @@ impl Rack {
                     AutoTarget::Drift => uni_auto[2] = Some(auto::quantise(v, 0, DRIFT_MAX as i32) as u8),
                     _ => {}
                 }
+            }
+            if let Some((c, _)) = chain.as_mut() {
+                c.end_tick(cycle);
             }
             let cap = match t.ctl.cap() {
                 0 => t.slots.len(),
@@ -468,7 +601,11 @@ impl Rack {
                 let g = if unison <= 1 { g } else { (g as f64 * unison_trim(unison)) as f32 };
                 let p = pan_gains(p_auto.unwrap_or(t.ctl.pan()));
                 if (g, p) != (t.gain_now, t.pan_now) {
-                    t.ramp = Some(AutoRamp { start: cycle, k: 1, from: (t.gain_now, t.pan_now), to: (g, p) });
+                    match chain.as_mut() {
+                        // With effects the fader and pan ramp after the chain.
+                        Some((c, post)) => post.auto(cycle, Gains::of(g, p), c.sample_rate()),
+                        None => t.ramp = Some(AutoRamp { start: cycle, k: 1, from: (t.gain_now, t.pan_now), to: (g, p) }),
+                    }
                     t.gain_now = g;
                     t.pan_now = p;
                 }
@@ -499,20 +636,33 @@ impl Rack {
                 }
             }
             t.ctl.sounding.store(sounding, Ordering::Relaxed);
+            t.fx = fx;
         }
     }
 
     /// The end of a rendered chunk: gains ramp (4 steps over the chunk), every
     /// voice runs to `end`, meters are published.
-    pub fn chunk(&mut self, end: u64, rom: &[u8; ROM_SIZE], blep: &mut Steps) {
+    pub fn chunk(&mut self, end: u64, rom: &[u8; ROM_SIZE], shared: &mut Steps) {
         for t in self.tracks.iter_mut() {
+            // A track with effects plays into its own buffers.
+            let mut fx = t.fx.take();
+            let (blep, post): (&mut Steps, Option<&mut Post>) = match fx.as_deref_mut() {
+                Some(TrackFx { steps, post, .. }) => (steps, Some(post)),
+                None => (&mut *shared, None),
+            };
             // An automation ramp (fixed cycles) first; an automated fader
             // or pan has no block ramp.
             if t.ramp.is_some() {
                 t.run_to(end, rom, blep);
             }
             let (target, pan) = if t.automated || t.ramp.is_some() { (t.gain_now, t.pan_now) } else { (StudioTrack::target_gain(&t.ctl), pan_gains(t.ctl.pan())) };
-            let ramp = target != t.gain_now || pan != t.pan_now;
+            let mut ramp = target != t.gain_now || pan != t.pan_now;
+            if let (true, Some(post)) = (ramp, post) {
+                // With effects the voices stay at unity: the fader and pan
+                // ramp after the chain, over this chunk.
+                post.pending = Some(Gains::of(target, pan));
+                ramp = false;
+            }
             let (g0, p0) = (t.gain_now as f64, t.pan_now);
             let mut level = 0f32;
             let mut bound = 0f64;
@@ -540,9 +690,13 @@ impl Rack {
             t.pan_now = pan;
             t.ctl.merge_level(level);
             // The louder channel's share of the bound (the voices' gain is in
-            // `peak_out`; the pan adds up to +3 dB on one side).
-            t.ctl.merge_out_peak((bound * pan.0.max(pan.1)) as f32);
+            // `peak_out`; the pan adds up to +3 dB on one side). With
+            // effects, the chain's output peak (`mix_fx`).
+            if fx.is_none() {
+                t.ctl.merge_out_peak((bound * pan.0.max(pan.1)) as f32);
+            }
             t.ctl.note_ons.store(ons, Ordering::Relaxed);
+            t.fx = fx;
         }
     }
 }
@@ -683,5 +837,272 @@ pub fn pool_size(need: usize, cap: u16) -> usize {
         n.min(cap as usize).max(1)
     } else {
         n
+    }
+}
+
+/// A centred voice's split (all centre).
+const CENTRE: [f64; 3] = [1.0, 0.0, 0.0];
+
+/// The fader times the pan law, per channel: what a track with effects
+/// multiplies its chain's output by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Gains {
+    l: f32,
+    r: f32,
+}
+
+impl Gains {
+    const UNITY: Gains = Gains { l: 1.0, r: 1.0 };
+
+    pub(crate) fn of(g: f32, pan: (f64, f64)) -> Self {
+        Self { l: (g as f64 * pan.0) as f32, r: (g as f64 * pan.1) as f32 }
+    }
+
+    fn lerp(a: Gains, b: Gains, x: f32) -> Gains {
+        Gains { l: a.l + (b.l - a.l) * x, r: a.r + (b.r - a.r) * x }
+    }
+}
+
+/// Breakpoints the post-chain gains hold at once (a few frame ticks' worth).
+const POST_POINTS: usize = 32;
+
+/// A track's fader and pan after its chain: straight lines between
+/// breakpoints on the absolute sample clock. An envelope's change ramps
+/// over four automation steps' time (`RAMP_CYCLES`, about 4 ms) from its
+/// frame tick's sample; a change of the fader or pan by hand ramps over the
+/// next chunk (as the voices' gains do on a track without effects).
+#[derive(Clone)]
+pub(crate) struct Post {
+    /// The last breakpoint passed.
+    last: (u64, Gains),
+    pts: [(u64, Gains); POST_POINTS],
+    n: usize,
+    /// A change by hand, to ramp over the next render.
+    pub(crate) pending: Option<Gains>,
+}
+
+impl Post {
+    fn new() -> Self {
+        Self { last: (0, Gains::UNITY), pts: [(0, Gains::UNITY); POST_POINTS], n: 0, pending: None }
+    }
+
+    /// Holds `v` from now on, with nothing queued.
+    fn reset(&mut self, v: Gains) {
+        self.last = (0, v);
+        self.n = 0;
+        self.pending = None;
+    }
+
+    /// The gains at sample `s` (at or after the last breakpoint passed).
+    fn value_at(&self, s: u64) -> Gains {
+        let mut prev = self.last;
+        for &p in &self.pts[..self.n] {
+            if s < p.0 {
+                let x = (s - prev.0) as f32 / (p.0 - prev.0) as f32;
+                return Gains::lerp(prev.1, p.1, x);
+            }
+            prev = p;
+        }
+        prev.1
+    }
+
+    /// A ramp from the value at sample `from` to `v` at sample `to`.
+    fn ramp(&mut self, from: u64, to: u64, v: Gains) {
+        let tail = if self.n > 0 { self.pts[self.n - 1].0 } else { self.last.0 };
+        let from = from.max(tail);
+        let to = to.max(from + 1);
+        if self.n + 2 > POST_POINTS {
+            // Full (many envelope changes in one render call): this value
+            // holds from the last breakpoint on.
+            self.pts[self.n - 1].1 = v;
+            return;
+        }
+        let v0 = self.value_at(from);
+        self.pts[self.n] = (from, v0);
+        self.pts[self.n + 1] = (to, v);
+        self.n += 2;
+    }
+
+    /// An envelope's new value at the frame tick at `cycle`. A track without
+    /// effects steps its voices' gain four times, one `RAMP_CYCLES` apart
+    /// from the tick, heard the step kernel's delay later; this line runs
+    /// through the middle of each of those steps (from half a step to four
+    /// and a half), so it is never more than an eighth of the change away.
+    pub(crate) fn auto(&mut self, cycle: u64, v: Gains, rate: f64) {
+        let at = |c: u64| (c as f64 * rate / CPU_HZ_NTSC) as u64 + BLEP_DELAY as u64;
+        let half = RAMP_CYCLES / 2;
+        self.ramp(at(cycle + half), at(cycle + RAMP_STEPS * RAMP_CYCLES + half), v);
+    }
+
+    /// Multiplies `l` and `r` (absolute samples from `start`) by the gains.
+    fn apply(&mut self, start: u64, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len();
+        if let Some(v) = self.pending.take() {
+            // As the voices' gains do on a track without effects: over the
+            // chunk, heard the step kernel's delay later.
+            let d = BLEP_DELAY as u64;
+            self.ramp((start + d).saturating_sub(1), start + d + n as u64 - 1, v);
+        }
+        if self.n == 0 {
+            let g = self.last.1;
+            if g != Gains::UNITY {
+                for v in l.iter_mut() {
+                    *v *= g.l;
+                }
+                for v in r.iter_mut() {
+                    *v *= g.r;
+                }
+            }
+            return;
+        }
+        for i in 0..n {
+            let s = start + i as u64;
+            while self.n > 0 && self.pts[0].0 <= s {
+                self.last = self.pts[0];
+                self.pts.copy_within(1..self.n, 0);
+                self.n -= 1;
+            }
+            let g = if self.n == 0 { self.last.1 } else { Gains::lerp(self.last.1, self.pts[0].1, (s - self.last.0) as f32 / (self.pts[0].0 - self.last.0) as f32) };
+            l[i] *= g.l;
+            r[i] *= g.r;
+        }
+    }
+}
+
+/// A studio track's audio effects (batch 4, the device chain): the track's
+/// own step buffers (its voices play into them, at unity and centred,
+/// instead of into the shared bus), their output filters (the bus's mode),
+/// the chain, and the track's fader and pan after the chain.
+///
+/// Built on the UI thread (`TrackFx::new`: every buffer is allocated here)
+/// and attached with `Command::TrackFx`; the old one goes back to the UI
+/// thread to be freed. Nothing in it allocates on the audio thread,
+/// including a sample-rate change.
+#[derive(Clone)]
+pub struct TrackFx {
+    pub chain: Chain,
+    steps: Steps,
+    filter: OutputFilter,
+    filter_l: OutputFilter,
+    filter_r: OutputFilter,
+    c: Box<[f32; MAX_FRAMES]>,
+    sl: Box<[f32; MAX_FRAMES]>,
+    sr: Box<[f32; MAX_FRAMES]>,
+    /// The track's output of the last render (after the chain, the fader
+    /// and the pan).
+    l: Box<[f32; MAX_FRAMES]>,
+    r: Box<[f32; MAX_FRAMES]>,
+    synced: bool,
+    post: Post,
+    /// Samples left to drain after it was taken off (`Mixdown`).
+    pub(crate) drain_left: usize,
+}
+
+impl TrackFx {
+    /// A track's effects around `chain` (UI thread), at the chain's rate.
+    pub fn new(chain: Chain) -> Self {
+        let rate = chain.sample_rate();
+        let mode = FilterMode::default();
+        Self {
+            chain,
+            steps: Steps::new(CPU_HZ_NTSC, rate),
+            filter: OutputFilter::new(mode, rate),
+            filter_l: OutputFilter::new(mode, rate),
+            filter_r: OutputFilter::new(mode, rate),
+            c: Box::new([0.0; MAX_FRAMES]),
+            sl: Box::new([0.0; MAX_FRAMES]),
+            sr: Box::new([0.0; MAX_FRAMES]),
+            l: Box::new([0.0; MAX_FRAMES]),
+            r: Box::new([0.0; MAX_FRAMES]),
+            synced: false,
+            post: Post::new(),
+            drain_left: 0,
+        }
+    }
+
+    /// Whether its voices' buffers follow the console's sample grid.
+    pub(crate) fn synced(&self) -> bool {
+        self.synced
+    }
+
+    /// Starts its buffers on the console's sample grid (`console`'s timing).
+    pub(crate) fn sync(&mut self, console: &Blep) {
+        self.steps.c.sync_timing(console);
+        self.steps.l.sync_timing(console);
+        self.steps.r.sync_timing(console);
+        self.synced = true;
+    }
+
+    /// The output filters' mode (the studio bus's).
+    pub(crate) fn set_filter(&mut self, mode: FilterMode) {
+        if mode != self.filter.mode {
+            let rate = self.chain.sample_rate();
+            self.filter = OutputFilter::new(mode, rate);
+            self.filter_l = OutputFilter::new(mode, rate);
+            self.filter_r = OutputFilter::new(mode, rate);
+        }
+    }
+
+    /// A new output rate (no allocation): the buffers restart empty (as the
+    /// shared bus does) and follow the console's grid at the next render.
+    pub(crate) fn set_sample_rate(&mut self, rate: f64) {
+        self.chain.set_sample_rate(rate);
+        for b in [&mut self.steps.c, &mut self.steps.l, &mut self.steps.r] {
+            b.restart(0);
+            b.sample_rate = rate;
+        }
+        let mode = self.filter.mode;
+        self.filter = OutputFilter::new(mode, rate);
+        self.filter_l = OutputFilter::new(mode, rate);
+        self.filter_r = OutputFilter::new(mode, rate);
+        self.synced = false;
+        let v = self.post.value_at(self.post.last.0);
+        self.post.reset(v);
+    }
+
+    /// Renders `n` samples (absolute index `start`, up to CPU cycle `end`)
+    /// into the track's output: its buffers, filtered, through the chain
+    /// (`with_chain`; a draining track skips it), times the fader and pan.
+    /// Returns the output's peak.
+    pub(crate) fn render(&mut self, n: usize, end: u64, start: u64, ticks_per_sample: f64, with_chain: bool) -> f32 {
+        let (c, l, r) = (&mut self.c[..n], &mut self.l[..n], &mut self.r[..n]);
+        self.steps.c.read(c, end);
+        if self.steps.side {
+            let (sl, sr) = (&mut self.sl[..n], &mut self.sr[..n]);
+            self.steps.l.read(sl, end);
+            self.steps.r.read(sr, end);
+            for i in 0..n {
+                let v = self.filter.process(c[i]);
+                l[i] = v + self.filter_l.process(sl[i]);
+                r[i] = v + self.filter_r.process(sr[i]);
+            }
+        } else {
+            for i in 0..n {
+                let v = self.filter.process(c[i]);
+                l[i] = v;
+                r[i] = v;
+            }
+        }
+        if with_chain {
+            self.chain.process(l, r, start, ticks_per_sample);
+        }
+        self.post.apply(start, l, r);
+        l.iter().chain(r.iter()).fold(0f32, |m, v| m.max(v.abs()))
+    }
+
+    /// Adds the last render's `n` samples into `l` and `r` (copies them if
+    /// `add` is false: the first track).
+    pub(crate) fn sum_into(&self, n: usize, l: &mut [f32], r: &mut [f32], add: bool) {
+        if add {
+            for (o, v) in l[..n].iter_mut().zip(&self.l[..n]) {
+                *o += *v;
+            }
+            for (o, v) in r[..n].iter_mut().zip(&self.r[..n]) {
+                *o += *v;
+            }
+        } else {
+            l[..n].copy_from_slice(&self.l[..n]);
+            r[..n].copy_from_slice(&self.r[..n]);
+        }
     }
 }

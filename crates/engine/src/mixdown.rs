@@ -23,11 +23,20 @@
 //! release, so chords, unison and many tracks can't drive the output past
 //! full scale. It does nothing (gain exactly 1.0, no multiply) while the bus
 //! stays under its ceiling, which a single note always does.
+//!
+//! **Audio effects (batch 4; docs/specs/device-chain.md §4).** A studio track
+//! with effects renders into its own buffers (`studio::TrackFx`), runs its
+//! chain, takes its fader and pan, and is added to the bus before the safety
+//! limiter, in rack order. Main's effects (`set_main_fx`) run on the whole
+//! mix after the safety limiter and before the master gain; the export's
+//! authentic option bypasses them (`set_main_fx_bypass`). With no effects
+//! anywhere nothing of this runs: every path above is unchanged, bit for bit.
 
+use crate::fx::Chain;
 use crate::song::SongSnapshot;
-use chip::auto::AutoPoint;
-use crate::studio::{Rack, Steps};
-use chip::blep::MAX_FRAMES;
+use chip::auto::{AutoEnv, AutoPoint};
+use crate::studio::{Rack, Steps, TrackFx};
+use chip::blep::{Blep, MAX_FRAMES};
 use chip::dmc::ROM_SIZE;
 use chip::driver::Song;
 use chip::filter::{FilterMode, OutputFilter};
@@ -39,6 +48,16 @@ use chip::tables::CPU_HZ_NTSC;
 pub const LIMIT_CEIL: f32 = 0.891_250_9;
 /// Its release time constant (seconds).
 const LIMIT_RELEASE_S: f64 = 0.150;
+
+/// Tracks whose effects were taken off can drain at once (their buffers
+/// still hold the voices' last steps and their filters' tails).
+const DRAINS: usize = 4;
+/// How long a track's buffers drain after its effects are taken off: past
+/// the step kernel and the slowest output filter's tail (37 Hz: about
+/// −100 dB after 50 ms).
+const DRAIN_S: f64 = 0.05;
+/// Tracks' effects that can wait for their track's rack at once.
+const PARKED: usize = 4;
 
 /// The studio tracks' shared step buffers (centre, left only, right only),
 /// their output filters and the safety limiter.
@@ -58,6 +77,12 @@ pub struct Bus {
     release: f32,
     /// The bus follows the console's buffer timing (set on first use).
     synced: bool,
+    /// Batch 4: the tracks with effects, summed for the chunk (left,
+    /// right), and whether they have made the output stereo (latched, as a
+    /// panned track does: from the first chunk whose two sides differ).
+    fx_l: Box<[f32; MAX_FRAMES]>,
+    fx_r: Box<[f32; MAX_FRAMES]>,
+    fx_side: bool,
 }
 
 impl Bus {
@@ -73,7 +98,16 @@ impl Bus {
             limit: 1.0,
             release: (1.0 - (-1.0 / (LIMIT_RELEASE_S * sample_rate)).exp()) as f32,
             synced: false,
+            fx_l: Box::new([0.0; MAX_FRAMES]),
+            fx_r: Box::new([0.0; MAX_FRAMES]),
+            fx_side: false,
         }
+    }
+
+    /// Whether the bus is stereo: a track panned off centre, or a track's
+    /// effects with two different sides.
+    fn stereo(&self) -> bool {
+        self.steps.side || self.fx_side
     }
 
     /// The limiter's gain for a sample whose louder channel is `peak`: drops
@@ -148,11 +182,29 @@ impl MainAuto {
 struct MainHook<'a> {
     main: &'a mut MainAuto,
     pts: &'a [AutoPoint],
+    main_fx: Option<&'a mut Chain>,
+    snap: &'a SongSnapshot,
+}
+
+/// Main's effect envelopes at the frame tick at `cycle`.
+fn main_fx_tick(chain: Option<&mut Chain>, envs: &[AutoEnv], points: &[AutoPoint], cycle: u64, pos: f64) {
+    let Some(c) = chain else { return };
+    if envs.is_empty() {
+        return;
+    }
+    c.begin_tick();
+    for e in envs {
+        if let Some(v) = chip::auto::eval(e.points(points), pos) {
+            c.auto(cycle, e.target, v);
+        }
+    }
+    c.end_tick(cycle);
 }
 
 impl TickHook for MainHook<'_> {
     fn tick(&mut self, _: &[u8; ROM_SIZE], cycle: u64, _: Option<f64>, pos: f64, _: Option<f64>, _: bool) {
         self.main.tick(self.pts, cycle, pos);
+        main_fx_tick(self.main_fx.as_deref_mut(), &self.snap.main_fx_auto, &self.snap.main_fx_points, cycle, pos);
     }
     fn chunk(&mut self, _: &[u8; ROM_SIZE], _: u64, _: &mut [f32]) {}
 }
@@ -173,6 +225,18 @@ pub struct Mixdown {
     /// Output samples rendered so far (the Main automation's clock).
     samples: u64,
     main_auto: MainAuto,
+    /// Batch 4: Main's audio effects, bypassed by the export's authentic
+    /// option; whether they have made the output stereo (latched); the
+    /// right channel for a mono render; tracks whose effects were taken off,
+    /// draining.
+    main_fx: Option<Box<Chain>>,
+    main_fx_bypass: bool,
+    main_side: bool,
+    main_r: Box<[f32; MAX_FRAMES]>,
+    drain: [Option<Box<TrackFx>>; DRAINS],
+    /// Effects for a track that isn't in the rack yet (by its id): attached
+    /// when a rack with it arrives.
+    parked: [Option<(u32, Box<TrackFx>)>; PARKED],
 }
 
 struct Hook<'a> {
@@ -183,6 +247,11 @@ struct Hook<'a> {
     /// The limiter's smallest gain this chunk (for the meters and tests).
     min_gain: f32,
     main: &'a mut MainAuto,
+    main_fx: Option<&'a mut Chain>,
+    drain: &'a mut [Option<Box<TrackFx>>; DRAINS],
+    /// The absolute index of the next chunk's first sample, and the tempo.
+    start: u64,
+    ticks_per_sample: f64,
 }
 
 impl TickHook for Hook<'_> {
@@ -190,6 +259,7 @@ impl TickHook for Hook<'_> {
         if !self.snap.main_auto.is_empty() {
             self.main.tick(&self.snap.main_auto, cycle, pos);
         }
+        main_fx_tick(self.main_fx.as_deref_mut(), &self.snap.main_fx_auto, &self.snap.main_fx_points, cycle, pos);
         self.rack.tick(self.song, &self.snap.studio, cycle, prev, pos, wrapped, playing, rom, &mut self.bus.steps);
     }
 
@@ -197,10 +267,41 @@ impl TickHook for Hook<'_> {
         let bus = &mut *self.bus;
         self.rack.chunk(end, rom, &mut bus.steps);
         let n = out.len();
+        // Batch 4: the tracks with effects (and those draining), summed.
+        let (fl, fr) = (&mut bus.fx_l[..n], &mut bus.fx_r[..n]);
+        let mut fx = self.rack.mix_fx(n, end, self.start, self.ticks_per_sample, fl, fr);
+        for d in self.drain.iter_mut().flatten() {
+            if d.drain_left > 0 {
+                d.render(n, end, self.start, self.ticks_per_sample, false);
+                d.sum_into(n, fl, fr, fx);
+                fx = true;
+                d.drain_left = d.drain_left.saturating_sub(n);
+            }
+        }
+        self.start += n as u64;
+        if fx && !(bus.steps.side || bus.fx_side) && fl.iter().zip(fr.iter()).any(|(a, b)| a.to_bits() != b.to_bits()) {
+            // The effects' sides differ: stereo from now on. The side
+            // buffers were never read: they start on the centre's grid.
+            let c: &Blep = &bus.steps.c;
+            bus.steps.l.sync_timing(c);
+            bus.steps.r.sync_timing(c);
+            bus.fx_side = true;
+        }
         let buf = &mut bus.scratch[..n];
         bus.steps.c.read(buf, end);
-        if !bus.steps.side {
+        if !(bus.steps.side || bus.fx_side) {
             // Mono (no track panned yet): the centre only, as before.
+            if fx {
+                // The tracks with effects are mono too: into the centre,
+                // before the limiter.
+                for ((o, v), f) in out.iter_mut().zip(buf.iter()).zip(fl.iter()) {
+                    let c = bus.filter.process(*v) + *f;
+                    let g = if c.abs() > LIMIT_CEIL || bus.limit != 1.0 { Bus::limiter(&mut bus.limit, bus.release, c.abs()) } else { 1.0 };
+                    self.min_gain = self.min_gain.min(g);
+                    *o += if g == 1.0 { c } else { c * g };
+                }
+                return;
+            }
             for (o, v) in out.iter_mut().zip(buf.iter()) {
                 let c = bus.filter.process(*v);
                 let g = if c.abs() > LIMIT_CEIL || bus.limit != 1.0 { Bus::limiter(&mut bus.limit, bus.release, c.abs()) } else { 1.0 };
@@ -214,7 +315,13 @@ impl TickHook for Hook<'_> {
         bus.steps.r.read(sr, end);
         for i in 0..n {
             let c = bus.filter.process(buf[i]);
-            let (l, r) = (bus.filter_l.process(sl[i]), bus.filter_r.process(sr[i]));
+            let (mut l, mut r) = (bus.filter_l.process(sl[i]), bus.filter_r.process(sr[i]));
+            if fx {
+                // A track with effects adds to the sides: left = centre +
+                // left side, right = centre + right side.
+                l += fl[i];
+                r += fr[i];
+            }
             let peak = (c + l).abs().max((c + r).abs());
             let g = if peak > LIMIT_CEIL || bus.limit != 1.0 { Bus::limiter(&mut bus.limit, bus.release, peak) } else { 1.0 };
             self.min_gain = self.min_gain.min(g);
@@ -237,7 +344,121 @@ impl Mixdown {
             limiter_min: 1.0,
             samples: 0,
             main_auto: MainAuto::new(sample_rate),
+            main_fx: None,
+            main_fx_bypass: false,
+            main_side: false,
+            main_r: Box::new([0.0; MAX_FRAMES]),
+            drain: Default::default(),
+            parked: Default::default(),
         }
+    }
+
+    /// Attaches a track's audio effects (`None` takes them off); returns
+    /// what the UI thread frees: the effects the track had. Audio thread, no
+    /// allocation.
+    ///
+    /// For a track that isn't in the rack yet, the effects wait (up to four
+    /// tracks' at once) and are attached by the rack that brings the track
+    /// (`adopt_rack`); newer effects for it replace the waiting ones, `None`
+    /// withdraws them. With no room to wait, `fx` comes straight back.
+    ///
+    /// The first effects on a track move its sounding voices into the
+    /// effects' buffers without a click (the same steps leave the bus and
+    /// enter the track's buffers at the same cycle). A new chain on a track
+    /// that has one keeps the buffers, and each device still there (same id
+    /// and kind) keeps its tail. Taking the effects off moves the voices back
+    /// and drains the track's buffers for 50 ms (`take_drained` hands them
+    /// back); an empty chain instead keeps the track where it is, which is
+    /// the smoother choice while a song plays.
+    pub fn set_track_fx(&mut self, id: u32, fx: Option<Box<TrackFx>>) -> Option<Box<TrackFx>> {
+        let rate = self.player.synth.sample_rate();
+        let mode = self.bus.filter.mode;
+        let Some(t) = self.rack.track_mut(id) else { return self.park(id, fx) };
+        match fx {
+            Some(mut new) => {
+                if new.chain.sample_rate() != rate {
+                    new.set_sample_rate(rate);
+                }
+                t.attach_fx(new, &mut self.bus.steps, self.player.synth.blep(), mode)
+            }
+            None => {
+                let mut old = t.detach_fx(&mut self.bus.steps)?;
+                match self.drain.iter_mut().find(|d| d.is_none()) {
+                    Some(slot) => {
+                        old.drain_left = (rate * DRAIN_S) as usize;
+                        *slot = Some(old);
+                        None
+                    }
+                    None => Some(old),
+                }
+            }
+        }
+    }
+
+    /// Effects for track `id`, which isn't in the rack: they wait for it.
+    /// Returns what to free (the ones that waited before, or `fx` if there
+    /// is no room).
+    fn park(&mut self, id: u32, fx: Option<Box<TrackFx>>) -> Option<Box<TrackFx>> {
+        let waiting = self.parked.iter_mut().find(|p| p.as_ref().is_some_and(|(i, _)| *i == id));
+        let old = waiting.and_then(Option::take).map(|(_, f)| f);
+        let Some(fx) = fx else { return old };
+        match self.parked.iter_mut().find(|p| p.is_none()) {
+            Some(slot) => {
+                *slot = Some((id, fx));
+                old
+            }
+            // No room: these come back (and the older ones stay waiting).
+            None => Some(fx),
+        }
+    }
+
+    /// A track's effects that have finished draining, for the UI thread to
+    /// free (call until `None`).
+    pub fn take_drained(&mut self) -> Option<Box<TrackFx>> {
+        self.drain.iter_mut().find(|d| d.as_ref().is_some_and(|f| f.drain_left == 0)).and_then(Option::take)
+    }
+
+    /// Main's audio effects (`None`: none); returns the old chain for the UI
+    /// thread to free. Devices still there keep their tails. Audio thread,
+    /// no allocation.
+    pub fn set_main_fx(&mut self, chain: Option<Box<Chain>>) -> Option<Box<Chain>> {
+        match chain {
+            Some(mut new) => {
+                let rate = self.player.synth.sample_rate();
+                if new.sample_rate() != rate {
+                    new.set_sample_rate(rate);
+                }
+                if let Some(old) = self.main_fx.as_deref_mut() {
+                    new.adopt(old);
+                }
+                self.main_fx.replace(new)
+            }
+            None => self.main_fx.take(),
+        }
+    }
+
+    /// Main's effects, if any.
+    pub fn main_fx(&self) -> Option<&Chain> {
+        self.main_fx.as_deref()
+    }
+
+    /// The export's authentic option (spec §7): Main's effects are skipped
+    /// (default off).
+    pub fn set_main_fx_bypass(&mut self, on: bool) {
+        self.main_fx_bypass = on;
+    }
+
+    /// Runs Main's effects on `l` and `r` (both channels; `r` a copy of `l`
+    /// while the mix is mono). Returns whether the output is stereo now.
+    fn main_effects(&mut self, l: &mut [f32], r: &mut [f32], stereo: bool) -> bool {
+        let start = self.samples;
+        let tps = self.player.ticks_per_sample();
+        let Some(chain) = self.main_fx.as_deref_mut().filter(|_| !self.main_fx_bypass) else { return stereo };
+        chain.process(l, r, start, tps);
+        if !stereo && !self.main_side && l.iter().zip(r.iter()).any(|(a, b)| a.to_bits() != b.to_bits()) {
+            self.main_side = true;
+        }
+        stereo || self.main_side
     }
 
     /// The studio bus limiter's smallest gain since the last call (1.0 = it
@@ -249,7 +470,7 @@ impl Mixdown {
     /// Whether a studio track has been panned off centre (the output is
     /// stereo from then on).
     pub fn stereo(&self) -> bool {
-        self.bus.steps.side
+        self.bus.stereo() || self.main_side
     }
 
     /// The master gain (linear, the Main track's fader): applied after the
@@ -279,15 +500,35 @@ impl Mixdown {
             self.bus.filter_l = OutputFilter::new(mode, sr);
             self.bus.filter_r = OutputFilter::new(mode, sr);
         }
+        for t in self.rack.tracks.iter_mut() {
+            if let Some(f) = t.fx.as_deref_mut() {
+                f.set_filter(mode);
+            }
+        }
     }
 
     /// A new output rate (no stream running): the console and the bus.
+    /// The effects only recompute (their buffers were sized for
+    /// `fx::MAX_RATE`); tracks still draining stop.
     pub fn set_sample_rate(&mut self, sample_rate: f64) {
         self.player.synth.set_sample_rate(sample_rate);
         self.main_auto = MainAuto::new(sample_rate);
         self.samples = (self.player.synth.cycle as f64 * sample_rate / CPU_HZ_NTSC) as u64;
         let mode = self.bus.filter.mode;
+        let fx_side = self.bus.fx_side;
         self.bus = Bus::new(sample_rate, mode);
+        self.bus.fx_side = fx_side;
+        if let Some(c) = self.main_fx.as_deref_mut() {
+            c.set_sample_rate(sample_rate);
+        }
+        for t in self.rack.tracks.iter_mut() {
+            if let Some(f) = t.fx.as_deref_mut() {
+                f.set_sample_rate(sample_rate);
+            }
+        }
+        for d in self.drain.iter_mut().flatten() {
+            d.drain_left = 0;
+        }
     }
 
     /// Takes a new rack (from the UI), keeping the sounding voices; returns
@@ -295,6 +536,25 @@ impl Mixdown {
     pub fn adopt_rack(&mut self, mut new: Box<Rack>) -> Box<Rack> {
         new.adopt(&mut self.rack, self.player.synth.cycle, &self.user);
         std::mem::swap(&mut self.rack, &mut *new);
+        // Effects that waited for a track this rack brings.
+        for k in 0..PARKED {
+            let Some(id) = self.parked[k].as_ref().map(|p| p.0) else { continue };
+            if self.rack.track_mut(id).is_none() {
+                continue;
+            }
+            if let Some((id, fx)) = self.parked[k].take() {
+                if let Some(old) = self.set_track_fx(id, Some(fx)) {
+                    // Not with a rack the UI builds (its tracks never bring
+                    // effects): handed back with the drained ones, or, with
+                    // no room, kept from being freed on this thread.
+                    debug_assert!(false, "a new rack's track {id} brought effects");
+                    match self.drain.iter_mut().find(|d| d.is_none()) {
+                        Some(slot) => *slot = Some(old),
+                        None => std::mem::forget(old),
+                    }
+                }
+            }
+        }
         new
     }
 
@@ -311,6 +571,22 @@ impl Mixdown {
     /// project can be stereo.)
     pub fn render(&mut self, snap: &SongSnapshot, out: &mut [f32]) {
         self.render_parts(snap, out, None);
+        if let Some(chain) = self.main_fx.as_deref_mut().filter(|_| !self.main_fx_bypass) {
+            // Main's effects run in stereo; a mono render takes the middle
+            // (exactly the left while both sides are equal).
+            let (base, tps) = (self.samples, self.player.ticks_per_sample());
+            let mut at = 0;
+            while at < out.len() {
+                let n = (out.len() - at).min(MAX_FRAMES);
+                let (l, r) = (&mut out[at..at + n], &mut self.main_r[..n]);
+                r.copy_from_slice(l);
+                chain.process(l, r, base + at as u64, tps);
+                for (a, b) in l.iter_mut().zip(r.iter()) {
+                    *a = 0.5 * (*a + *b);
+                }
+                at += n;
+            }
+        }
         self.apply_master(snap, out, None);
     }
 
@@ -321,7 +597,10 @@ impl Mixdown {
     pub fn render_stereo(&mut self, snap: &SongSnapshot, l: &mut [f32], r: &mut [f32]) -> bool {
         debug_assert_eq!(l.len(), r.len());
         self.render_parts(snap, l, Some(r));
-        let stereo = self.bus.steps.side;
+        let mut stereo = self.bus.stereo();
+        if self.main_fx.is_some() {
+            stereo = self.main_effects(l, r, stereo);
+        }
         if stereo {
             self.apply_master(snap, l, Some(r));
         } else {
@@ -335,14 +614,27 @@ impl Mixdown {
     /// the right channel there and the left side added into `out`.
     fn render_parts(&mut self, snap: &SongSnapshot, out: &mut [f32], mut right: Option<&mut [f32]>) {
         let song = snap.view();
-        if self.rack.is_empty() && !snap.main_auto.is_empty() {
+        if snap.main_fx_auto.is_empty() {
+            // No envelope on Main's effects (any more): the controls rule.
+            if let Some(c) = self.main_fx.as_deref_mut() {
+                c.release_all(self.player.synth.cycle);
+            }
+        }
+        let main_fx_ticks = self.main_fx.is_some() && !snap.main_fx_auto.is_empty();
+        if self.rack.is_empty() {
+            // No track to drain into the bus any more.
+            for d in self.drain.iter_mut().flatten() {
+                d.drain_left = 0;
+            }
+        }
+        if self.rack.is_empty() && (!snap.main_auto.is_empty() || main_fx_ticks) {
             // Main automation, no studio track: the console with a hook that
-            // only records the Main gain's frame ticks.
+            // only records the Main gain's (and Main's effects') frame ticks.
             self.bus.synced = false;
             let mut at = 0;
             while at < out.len() {
                 let n = (out.len() - at).min(MAX_FRAMES);
-                let mut hook = MainHook { main: &mut self.main_auto, pts: &snap.main_auto };
+                let mut hook = MainHook { main: &mut self.main_auto, pts: &snap.main_auto, main_fx: self.main_fx.as_deref_mut(), snap };
                 self.player.render_with(&song, &mut out[at..at + n], &mut hook);
                 at += n;
             }
@@ -366,20 +658,44 @@ impl Mixdown {
             self.bus.steps.l.sync_timing(b);
             self.bus.steps.r.sync_timing(b);
             self.bus.synced = true;
+            for t in self.rack.tracks.iter_mut() {
+                if let Some(f) = t.fx.as_deref_mut() {
+                    f.sync(b);
+                }
+            }
         }
+        // A track's effects attached since (or after a rate change) start on
+        // the grid too.
+        for t in self.rack.tracks.iter_mut() {
+            if let Some(f) = t.fx.as_deref_mut().filter(|f| !f.synced()) {
+                f.sync(self.player.synth.blep());
+            }
+        }
+        let tps = self.player.ticks_per_sample();
         // Pieces of at most one chunk (the player's own chunking), so each
         // piece's sides are the bus's last chunk.
         let mut at = 0;
         while at < out.len() {
             let n = (out.len() - at).min(MAX_FRAMES);
             let piece = &mut out[at..at + n];
-            let mut hook = Hook { rack: &mut self.rack, bus: &mut self.bus, song: &song, snap, min_gain: 1.0, main: &mut self.main_auto };
+            let mut hook = Hook {
+                rack: &mut self.rack,
+                bus: &mut self.bus,
+                song: &song,
+                snap,
+                min_gain: 1.0,
+                main: &mut self.main_auto,
+                main_fx: self.main_fx.as_deref_mut(),
+                drain: &mut self.drain,
+                start: self.samples + at as u64,
+                ticks_per_sample: tps,
+            };
             self.player.render_with(&song, piece, &mut hook);
             let min_gain = hook.min_gain;
             self.limiter_min = self.limiter_min.min(min_gain);
             if let Some(r) = right.as_deref_mut() {
                 let r = &mut r[at..at + n];
-                if self.bus.steps.side {
+                if self.bus.stereo() {
                     for i in 0..n {
                         r[i] = piece[i] + self.bus.side_r[i];
                         piece[i] += self.bus.side_l[i];

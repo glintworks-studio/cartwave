@@ -58,6 +58,12 @@ pub enum AutoTarget {
     MainGain,
     /// The song's tempo (BPM): it reaches the engine as a tempo map.
     Tempo,
+    /// An audio effect's parameter (batch 4, the device chain), in the
+    /// parameter's own units: the device by the UI's id for it (stable when
+    /// devices move), the parameter by its index in the device's list.
+    FxParam { device: u32, param: u8 },
+    /// An audio effect's activator (0 off, 1 on).
+    FxActive { device: u32 },
 }
 
 /// One envelope: its target and its points (`points[start .. start + len]`

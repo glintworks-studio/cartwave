@@ -128,6 +128,7 @@ fn op_of(c: &Command) -> Op {
         Command::TestClickAt(t) => Op::Click(*t),
         Command::TestMarker(on) => Op::Marker(*on),
         Command::Console(_) => unreachable!("the stress test sends no console"),
+        Command::TrackFx { .. } | Command::MainFx(_) => unreachable!("the stress test sends no effects"),
     }
 }
 

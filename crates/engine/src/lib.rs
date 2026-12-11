@@ -13,6 +13,7 @@ pub mod console;
 pub mod env;
 pub mod core;
 pub mod cpu;
+pub mod fx;
 mod host;
 pub mod mixdown;
 mod rate;
@@ -34,7 +35,8 @@ pub use rate::khz;
 pub use shared::{device_error, PositionSnapshot, Shared};
 pub use song::{ClipInput, DpcmBank, NoteInput, SongSnapshot, StudioLane};
 pub use mixdown::Mixdown;
-pub use studio::{Rack, StudioTrack, TrackCtl};
+pub use studio::{Rack, StudioTrack, TrackCtl, TrackFx};
+pub use fx::{Chain, Device, DeviceCtl, FxKind};
 pub use tempo::TempoMap;
 
 use host::CoreCell;
