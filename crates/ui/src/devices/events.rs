@@ -58,3 +58,7 @@ pub fn apply(a: &mut Arrangement, e: &DeviceEvent) -> bool {
 #[cfg(test)]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "events_ids_tests.rs"]
+mod ids_tests;
