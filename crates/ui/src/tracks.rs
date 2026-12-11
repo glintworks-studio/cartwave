@@ -647,11 +647,13 @@ impl Arrangement {
                 }
             }
         }
+        let main_fx = self.automation.engine_main_fx(&self.main_devices);
         SongSnapshot::build(console, version)
             .with_instruments(b.bank, lane_inst, b.preview)
             .with_dpcm(crate::dpcm::bank(&self.samples))
             .with_studio(studio)
             .with_auto(auto, auto_points, self.automation.engine_main())
+            .with_main_fx_auto(main_fx.0, main_fx.1)
             .with_tempo(crate::tempo::map(self))
     }
 }

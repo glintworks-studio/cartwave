@@ -30,12 +30,31 @@ pub enum DeviceEvent {
 pub fn apply(a: &mut Arrangement, e: &DeviceEvent) -> bool {
     match *e {
         DeviceEvent::Add { owner, kind, at } => a.add_device(owner, kind, at).is_some(),
-        DeviceEvent::Remove { owner, id } => a.remove_device(owner, id).is_some(),
+        // A device's automation goes with it, in the same edit (one undo
+        // step; device-chain spec §6), so a new device that later gets its
+        // id starts with none.
+        DeviceEvent::Remove { owner, id } => {
+            let gone = a.remove_device(owner, id).is_some();
+            if gone {
+                a.automation.device_gone(owner, id);
+            }
+            gone
+        }
         DeviceEvent::Move { from, id, to, at } => {
             let before = (a.chain(from).cloned(), a.chain(to).cloned());
-            a.move_device(from, id, to, at).is_some() && (a.chain(from).cloned(), a.chain(to).cloned()) != before
+            match a.move_device(from, id, to, at) {
+                Some(new_id) => {
+                    a.automation.device_moved(from, id, to, new_id);
+                    (a.chain(from).cloned(), a.chain(to).cloned()) != before
+                }
+                None => false,
+            }
         }
         DeviceEvent::SetOn { owner, id, on } => a.set_device_on(owner, id, on),
         DeviceEvent::SetParam { owner, id, param, value } => a.set_device_param(owner, id, param, value),
     }
 }
+
+#[cfg(test)]
+#[path = "events_tests.rs"]
+mod tests;
