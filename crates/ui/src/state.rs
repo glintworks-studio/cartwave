@@ -148,6 +148,9 @@ pub struct Lane {
     /// the editor; it is never on a channel (Studio only) and the checker
     /// never marks it.
     pub voiceless: bool,
+    /// The track's devices around its instrument: MIDI effects before it,
+    /// audio effects after it (DC1; format 14). Part of the document.
+    pub devices: crate::devices::Chain,
 }
 
 /// A studio track's unison voices per note (1–4), their detune spread
@@ -198,6 +201,7 @@ impl Lane {
             role: None,
             original: None,
             voiceless: false,
+            devices: crate::devices::Chain::default(),
         }
     }
 
@@ -220,6 +224,7 @@ impl Lane {
             role: None,
             original: None,
             voiceless: false,
+            devices: crate::devices::Chain::default(),
         }
     }
 
@@ -845,6 +850,9 @@ pub struct Arrangement {
     pub automation: crate::automation::Automation,
     /// Automation Mode (A): each track shows its lanes under it (view state).
     pub auto_mode: bool,
+    /// Main's devices: audio effects after the chip mix (DC1; format 14).
+    /// Part of the document.
+    pub main_devices: crate::devices::Chain,
 }
 
 impl Arrangement {
@@ -881,6 +889,7 @@ impl Arrangement {
             samples: Vec::new(),
             automation: Default::default(),
             auto_mode: false,
+            main_devices: crate::devices::Chain::default(),
         }
     }
 
@@ -1164,6 +1173,11 @@ impl Arrangement {
         self.samples.hash(&mut h);
         // Batch 5: what the automation plays.
         self.automation.content_hash().hash(&mut h);
+        // DC1: the device chains (what they do is the engine's, DC2/DC3).
+        for l in &self.lanes {
+            l.devices.hash_into(&mut h);
+        }
+        self.main_devices.hash_into(&mut h);
         h.finish()
     }
 

@@ -1,7 +1,8 @@
 //! Global undo / redo (PIANOROLL.md §4).
 //!
 //! **Snapshot-based.** The undoable document ([`Doc`]) is the clips (with
-//! their notes), the next clip id, the tempo and the lane parameters. Clips
+//! their notes), the next clip id, the tempo and the lane parameters, and
+//! the device chains (each track's with its lane, Main's on its own: DC1). Clips
 //! are `Arc`s and every edit copies only the clip it changes
 //! (`Arrangement::clip_mut`), so a snapshot costs one pointer per clip plus
 //! the clips that really changed. Undo replaces the document with the
@@ -61,6 +62,8 @@ pub struct Doc {
     pub song: SongState,
     /// Batch 5: the envelopes (shared: a pointer each).
     pub auto: std::collections::BTreeMap<crate::automation::AutoKey, std::sync::Arc<crate::automation::Envelope>>,
+    /// DC1: Main's devices (the tracks' are in `lanes`).
+    pub main_devices: crate::devices::Chain,
 }
 
 /// Equal envelopes (shared ones by pointer, else by value).
@@ -81,6 +84,7 @@ impl Doc {
             lanes: a.lanes.iter().map(Lane::unfitted).collect(),
             song: SongState::default(),
             auto: a.automation.envs.clone(),
+            main_devices: a.main_devices.clone(),
         }
     }
 
@@ -99,6 +103,7 @@ impl Doc {
         a.samples = self.samples.clone();
         a.lanes = self.lanes.clone();
         a.automation.envs = self.auto.clone();
+        a.main_devices = self.main_devices.clone();
         a.automation.prune();
         a.automation.drop_gone(&a.lanes);
         a.editing.clear();
@@ -126,6 +131,7 @@ impl Doc {
             && self.lanes.iter().zip(&a.lanes).all(|(d, l)| d.same_chosen(l))
             && self.song == song
             && same_auto(&self.auto, &a.automation.envs)
+            && self.main_devices == a.main_devices
             && self.clips.len() == a.clips.len()
             && (self.clips.iter().zip(&a.clips).all(|(x, y)| same(x, y)) || {
                 let by_id = |v: &[Arc<Clip>]| {
@@ -147,6 +153,7 @@ impl Doc {
             && self.lanes == o.lanes
             && self.song == o.song
             && same_auto(&self.auto, &o.auto)
+            && self.main_devices == o.main_devices
             && self.clips.len() == o.clips.len()
             && (self.clips.iter().zip(&o.clips).all(|(a, b)| same(a, b)) || {
                 let by_id = |v: &[Arc<Clip>]| {

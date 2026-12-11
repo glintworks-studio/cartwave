@@ -9,6 +9,7 @@ pub mod bank;
 pub mod checker;
 pub mod collections;
 pub mod dev;
+pub mod devices;
 pub mod headless;
 pub mod hover;
 pub mod preset_ui;
@@ -679,6 +680,8 @@ pub enum AppEvent {
     SetLaneVolume(usize, f32),
     /// A track's pan, −50 … 50 (polish 2 §3: saved; heard on studio tracks from Batch 4b).
     SetLanePan(usize, i8),
+    /// An edit of a track's or Main's device chain (DC1): one undo step.
+    Device(devices::events::DeviceEvent),
     /// The status bar's hover-help line (empty: none).
     HoverHelp(String),
     /// A view the pointer left clears its own help line, unless the next
@@ -1017,6 +1020,13 @@ impl Model for AppState {
                 if self.s.arrangement.with_untracked(|a| a.lanes.get(*lane).is_some_and(|l| l.pan != pan)) {
                     self.s.arrangement.update(|a| a.lanes[*lane].pan = pan);
                     self.auto_touch_track(TrackIx(*lane), "track.pan", pan as f32);
+                }
+            }
+            AppEvent::Device(e) => {
+                let mut changed = false;
+                self.s.arrangement.update(|a| changed = devices::events::apply(a, e));
+                if changed {
+                    self.commit();
                 }
             }
             AppEvent::ShowProblems(x, y) => self.open_context_menu(edit::MenuSite::Problems, *x, *y),
