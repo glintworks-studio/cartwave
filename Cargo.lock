@@ -3327,7 +3327,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vizia"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "skia-safe",
  "vizia_core",
@@ -3337,7 +3337,7 @@ dependencies = [
 [[package]]
 name = "vizia_core"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "accesskit",
  "bitflags 2.13.2",
@@ -3371,12 +3371,12 @@ dependencies = [
 [[package]]
 name = "vizia_id"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 
 [[package]]
 name = "vizia_input"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "bitflags 2.13.2",
  "keyboard-types 0.7.0",
@@ -3386,7 +3386,7 @@ dependencies = [
 [[package]]
 name = "vizia_reactive"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "parking_lot",
  "smallvec",
@@ -3395,7 +3395,7 @@ dependencies = [
 [[package]]
 name = "vizia_storage"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "vizia_id",
 ]
@@ -3403,7 +3403,7 @@ dependencies = [
 [[package]]
 name = "vizia_style"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -3418,7 +3418,7 @@ dependencies = [
 [[package]]
 name = "vizia_window"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "bitflags 2.13.2",
  "vizia_input",
@@ -3427,7 +3427,7 @@ dependencies = [
 [[package]]
 name = "vizia_winit"
 version = "0.4.0"
-source = "git+https://github.com/jeffreyfrederick/vizia?rev=3430c44ac924feae52039de15e2e043d9d369b6b#3430c44ac924feae52039de15e2e043d9d369b6b"
+source = "git+https://github.com/jeffreyfrederick/vizia?rev=2f1c491f0786a8c45409fb7d82577ae2777d7d82#2f1c491f0786a8c45409fb7d82577ae2777d7d82"
 dependencies = [
  "accesskit",
  "accesskit_winit",
