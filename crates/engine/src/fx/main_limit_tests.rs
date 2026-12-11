@@ -65,6 +65,8 @@ fn mono(m: &mut Mixdown, secs: f64, block: usize) -> Vec<f32> {
 /// gain up as well (it comes before the limiter now).
 #[test]
 fn plus_24_db_on_main_never_passes_full_scale() {
+    // The ceiling (−1 dBFS) is under full scale.
+    const { assert!(LIMIT_CEIL < 1.0) };
     let quiet = peak(&stereo(&mut mix(0), 1.5, 512).0);
     assert!(quiet * 15.0 > 1.0, "the test is loud enough: {quiet} × 16 passes full scale");
     for (pan, master) in [(0, 1.0), (-20, 1.0), (0, 2.0), (20, 4.0)] {
@@ -73,13 +75,13 @@ fn plus_24_db_on_main_never_passes_full_scale() {
         assert!(m.set_main_fx(Some(plus_24_db())).is_none());
         let (l, r) = stereo(&mut m, 1.5, 512);
         let p = peak(&l).max(peak(&r));
-        assert!(p <= LIMIT_CEIL + 1e-6 && p < 1.0, "stereo, pan {pan}, master {master}: peak {p}");
+        assert!(p <= LIMIT_CEIL + 1e-6, "stereo, pan {pan}, master {master}: peak {p}");
         assert!(p > 0.5 * LIMIT_CEIL, "it still plays loud: {p}");
         let mut m = mix(pan);
         m.set_master(master);
         m.set_main_fx(Some(plus_24_db()));
         let p = peak(&mono(&mut m, 1.5, 333));
-        assert!(p <= LIMIT_CEIL + 1e-6 && p < 1.0, "mono, pan {pan}, master {master}: peak {p}");
+        assert!(p <= LIMIT_CEIL + 1e-6, "mono, pan {pan}, master {master}: peak {p}");
     }
 }
 
