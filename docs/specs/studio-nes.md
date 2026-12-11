@@ -318,7 +318,7 @@ rendered pages, annotations excluded), first screen where each appears; then the
 | all | STUDIO · NES | ✓ | the owner's switch; hover says what each does |
 | all | (export key, icon) | ✓ | the share/upload arrow; hover help "Export: save your song as audio, an NES file or MIDI." |
 | all | BROWSER · Search sounds and clips | ✓ | today "Search sounds, devices, clips": "devices" ✗ until devices exist |
-| all | COLLECTIONS · Favourites · LIBRARY · Sounds · Drums · Instruments · Clips · Samples | ✓ | |
+| all | COLLECTIONS · Favorites · LIBRARY · Sounds · Drums · Instruments · Clips · Samples | ✓ | |
 | all | NES sounds | ✗→✓ | today **Hardware**: a newcomer asks "what hardware?". Sounds made for the NES's voices |
 | all | SOUNDS · Leads · Basses · Pads · Bells & Keys · Game Sounds | ✓ | |
 | all | Arpeggios | ✗→✓ | today **Arps** (slang) |

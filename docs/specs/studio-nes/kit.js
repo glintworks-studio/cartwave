@@ -36,7 +36,7 @@
   const top2 = `<div class="top2"><div class="spec">${bars}</div>
     <div class="switch" id="switch"><b class="${S.mode === 'console' ? '' : 'on'}">STUDIO</b><b class="${S.mode === 'console' ? 'on' : ''}">${con}</b></div></div>`;
   const browser = `<div class="browser"><h4>BROWSER</h4><div class="search">Search sounds and clips</div>
-    <div class="sec">COLLECTIONS</div><div class="it">Favourites</div><div class="sec">LIBRARY</div>${['Sounds', 'Drums', 'Instruments', 'NES sounds', 'Clips', 'Samples'].map((x, i) => `<div class="it ${i === 0 ? 'sel' : ''}">${x}</div>`).join('')}
+    <div class="sec">COLLECTIONS</div><div class="it">Favorites</div><div class="sec">LIBRARY</div>${['Sounds', 'Drums', 'Instruments', 'NES sounds', 'Clips', 'Samples'].map((x, i) => `<div class="it ${i === 0 ? 'sel' : ''}">${x}</div>`).join('')}
     <div class="sec">SOUNDS</div>${['Leads', 'Basses', 'Arpeggios', 'Pads', 'Bells & Keys', 'Game Sounds'].map(x => `<div class="it">› ${x}</div>`).join('')}
     <div class="sec">PLACES</div><div class="it">My sounds</div><div class="it">This project</div></div>`;
   const tracks = S.tracks || [];

@@ -111,7 +111,7 @@ All in RUNLOG **PB-D1…D22**; the ones that shape what the owner sees:
    the strips to the space left, or hide the pane in the mixer until Shift+Tab.
 4. **The browser isn't resizable**: at the board's 420 px the lanes are 180 px narrower; a draggable
    edge (as the headers') is a small follow-up (IDEAS.md).
-5. **Collections have fixed names** (Favourites and six colours); renaming is a follow-up.
+5. **Collections have fixed names** (Favorites and six colors); renaming is a follow-up.
 6. The prompt says 60 classic presets; the table has 61 (PB-D5).
 7. **The perf gate failed once** (PB-D21): the bench aimed past main's shorter pane, and the
    device's CPU-drawn cache cost 13–35 ms on a track change. Both fixed; the second run passes.
