@@ -84,8 +84,8 @@ pub fn rewrite(a: &Arrangement, ix: usize, notes: &[Note]) -> Vec<ChainNote> {
 /// frame-locked arp). Every device is the identity until its ticket.
 fn run(d: &Device, a: &Arrangement, ix: usize, notes: Vec<ChainNote>) -> Vec<ChainNote> {
     match d.kind {
-        // DC5: `chip_arp`.
-        Kind::Midi(MidiKind::ChipArp) => notes,
+        // DC5: on the song's frame grid (its tempo and tempo envelope).
+        Kind::Midi(MidiKind::ChipArp) => super::chip_arp::run(d, a, ix, &super::chip_arp::Clock::new(a.bpm, crate::tempo::map(a)), notes),
         // DC6: `chord`.
         Kind::Midi(MidiKind::Chord) => super::chord::run(d, a, ix, notes),
         // DC7: `scale`.

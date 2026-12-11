@@ -853,6 +853,12 @@ pub struct Arrangement {
     /// Main's devices: audio effects after the chip mix (DC1; format 14).
     /// Part of the document.
     pub main_devices: crate::devices::Chain,
+    /// The song's one tempo (BPM), mirrored here from the transport and the
+    /// project so the MIDI chain can read it: a Chip Arp's steps are console
+    /// frames, so where they land in ticks depends on the tempo (DC5). A
+    /// runtime copy, never saved (the project file keeps its own `bpm`); set
+    /// on load, on every tempo change and by [`Arrangement::at_bpm`].
+    pub bpm: f32,
 }
 
 impl Arrangement {
@@ -890,7 +896,26 @@ impl Arrangement {
             automation: Default::default(),
             auto_mode: false,
             main_devices: crate::devices::Chain::default(),
+            bpm: Transport::DEFAULT_BPM,
         }
+    }
+
+    /// This arrangement with its tempo mirror at `bpm` (a copy only when it
+    /// differs): for the readers that hold a project, whose `bpm` is the
+    /// song's (exports, the checker's export song).
+    pub fn at_bpm(&self, bpm: f32) -> std::borrow::Cow<'_, Arrangement> {
+        if self.bpm == bpm {
+            std::borrow::Cow::Borrowed(self)
+        } else {
+            std::borrow::Cow::Owned(Arrangement { bpm, ..self.clone() })
+        }
+    }
+
+    /// Whether a track has a Chip Arp that is on (its notes then depend on
+    /// the tempo).
+    pub fn tempo_shapes_notes(&self) -> bool {
+        use crate::devices::{Kind, MidiKind};
+        self.lanes.iter().any(|l| l.devices.midi.iter().any(|d| d.on && d.kind == Kind::Midi(MidiKind::ChipArp)))
     }
 
     /// The channel of the track at row `t`; `None` past the last track.
@@ -1178,6 +1203,11 @@ impl Arrangement {
             l.devices.hash_into(&mut h);
         }
         self.main_devices.hash_into(&mut h);
+        // DC5: a Chip Arp's notes follow the tempo; other songs keep their
+        // keys.
+        if self.tempo_shapes_notes() {
+            self.bpm.to_bits().hash(&mut h);
+        }
         h.finish()
     }
 

@@ -2909,6 +2909,12 @@ impl AppState {
             None => Default::default(),
         };
         self.s.dial_state.set_if_changed(st);
+        // DC5: the arrangement's tempo copy follows the transport (a tempo
+        // change, undo, a song opened), before the checker and the key read it.
+        let bpm = self.s.transport.with_untracked(|t| t.bpm);
+        if self.s.arrangement.with_untracked(|a| a.bpm != bpm) {
+            self.s.arrangement.update(|a| a.bpm = bpm);
+        }
         self.sync_gains();
         self.sync_checker();
         self.sync_nes_marks();
@@ -4419,7 +4425,7 @@ impl AppState {
     fn project(&self) -> Project {
         let tr = self.s.transport.get_untracked();
         Project {
-            arrangement: self.s.arrangement.get_untracked(),
+            arrangement: state::Arrangement { bpm: tr.bpm, ..self.s.arrangement.get_untracked() },
             bpm: tr.bpm,
             target: self.s.target.get_untracked(),
             filter: self.filter,

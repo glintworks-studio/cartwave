@@ -55,7 +55,7 @@ type Span = (u32, u32, u8, u8);
 
 /// The song as a Standard MIDI File (Type 1, 960 PPQ). The caller saves it.
 pub fn write(p: &Project, which: Notes) -> Vec<u8> {
-    let a = &p.arrangement;
+    let a = &*p.arrangement.at_bpm(p.bpm);
     let channels = channels(a);
     let nes = (which == Notes::NesPlays).then(|| a.song_snapshot(p.target, 0));
     let mut tracks = vec![conductor(p)];

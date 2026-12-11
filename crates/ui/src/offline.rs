@@ -26,7 +26,9 @@ use crate::tracks::{build_rack, console_mute};
 /// project's profile, filter, tempo and Main gain. `samples: false` leaves
 /// imported samples out of the ROM (the golden render never loaded them).
 pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mixdown>, SongSnapshot) {
-    let (a, profile, filter, bpm, master_db) = (&p.arrangement, p.target, p.filter, p.bpm as f64, p.master_db);
+    // The project's tempo is the song's (DC5: a Chip Arp's steps follow it).
+    let a = p.arrangement.at_bpm(p.bpm);
+    let (a, profile, filter, bpm, master_db) = (&*a, p.target, p.filter, p.bpm as f64, p.master_db);
     let mut m = Box::new(Mixdown::new(rate as f64));
     m.player.set_bpm(bpm);
     m.player.set_vrc6(profile.vrc6());

@@ -118,3 +118,70 @@ fn the_checker_marks_the_chord_and_not_the_arp() {
     assert!(n01(&written) > 0, "the chord on one channel");
     assert_eq!(n01(&arped), 0, "one note at a time");
 }
+
+/// A song with a C-E-G-B chord on Melody and, if `arp`, a Chip Arp (Up,
+/// 3 frames) on it, at `bpm` (the project's tempo and the arrangement's copy).
+fn arp_song(bpm: f32, arp: bool) -> Project {
+    let mut p = song(bpm, &chord(0));
+    p.arrangement.bpm = bpm;
+    if arp {
+        let t = AutoOwner::Track(p.arrangement.lanes[0].id);
+        let id = p.arrangement.add_device(t, Kind::Midi(MidiKind::ChipArp), None).unwrap();
+        p.arrangement.set_device_param(t, id, chip_arp::RATE, 3.0);
+    }
+    p
+}
+
+/// The hub's check (DC5 wiring): a tempo change re-runs the rewrite. With a
+/// Chip Arp on, the song's key moves with the tempo (so the app rebuilds
+/// the snapshot and re-checks), and the snapshot plays the arp at the new
+/// tempo: the same as its output written as notes at that tempo. Without
+/// one, the key ignores the tempo, as before.
+#[test]
+fn a_tempo_change_reruns_the_rewrite() {
+    let t = Target::Nes2A03;
+    // One song, only the tempo changed (two built songs differ in their
+    // clips' revisions, which the key reads).
+    let at = |p: &Project, bpm: f32| Project { bpm, arrangement: ui::state::Arrangement { bpm, ..p.arrangement.clone() }, ..p.clone() };
+    let slow = arp_song(120.0, true);
+    let fast = at(&slow, 150.0);
+    assert_ne!(slow.arrangement.content_key(t), fast.arrangement.content_key(t), "the key follows the tempo");
+    let plain = arp_song(120.0, false);
+    assert_eq!(plain.arrangement.content_key(t), at(&plain, 150.0).arrangement.content_key(t), "no Chip Arp: today's key");
+    let mut off = arp_song(120.0, true);
+    let id = off.arrangement.lanes[0].devices.midi[0].id;
+    off.arrangement.set_device_on(AutoOwner::Track(off.arrangement.lanes[0].id), id, false);
+    let mut off_fast = off.clone();
+    off_fast.arrangement.bpm = 150.0;
+    assert_eq!(off.arrangement.content_key(t), off_fast.arrangement.content_key(t), "a Chip Arp switched off: no tempo in the key");
+    for bpm in [120.0f32, 150.0] {
+        let p = arp_song(bpm, true);
+        let d = p.arrangement.lanes[0].devices.midi[0];
+        let baked = song(bpm, &arp(&d, &Clock::new(bpm, None), &chord(0)));
+        assert_eq!(p.arrangement.song_snapshot(t, 1), baked.arrangement.song_snapshot(t, 1), "{bpm} BPM: the editor plays the arp at its tempo");
+    }
+    assert_ne!(slow.arrangement.song_snapshot(t, 1), fast.arrangement.song_snapshot(t, 1));
+    // A project whose arrangement copy is stale still exports at its own
+    // tempo (the readers that hold a project use `at_bpm`).
+    let mut stale = arp_song(120.0, true);
+    stale.arrangement.bpm = 150.0;
+    assert_eq!(ui::nsf::trace_driver(&stale, 400), ui::nsf::trace_driver(&slow, 400));
+    assert_eq!(ui::checker::adapter::project_song(&stale), ui::checker::adapter::project_song(&slow));
+}
+
+/// The arrangement's tempo copy is never saved: the file is byte for byte
+/// the same whatever it holds, and opening a song sets it from the file's
+/// tempo.
+#[test]
+fn the_tempo_copy_is_never_saved_and_is_set_on_load() {
+    let p = arp_song(133.0, true);
+    let text = ui::file::to_string(&p);
+    let mut other = p.clone();
+    other.arrangement.bpm = 77.0;
+    assert_eq!(ui::file::to_string(&other), text);
+    let q = ui::file::from_str(&text).unwrap();
+    assert_eq!((q.bpm, q.arrangement.bpm), (133.0, 133.0));
+    // A song with no device: the same bytes as before DC5 (no field).
+    let plain = song(133.0, &chord(0));
+    assert_eq!(ui::file::from_str(&ui::file::to_string(&plain)).unwrap().arrangement.bpm, 133.0);
+}

@@ -345,3 +345,7 @@ pub fn run(d: &Device, a: &Arrangement, ix: usize, clock: &Clock, notes: Vec<Cha
 #[cfg(test)]
 #[path = "chip_arp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chip_arp_app_tests.rs"]
+mod app_tests;

@@ -368,7 +368,7 @@ fn build(a: &Arrangement, target: Target, main_db: f32, filter: bool, chain: Mid
 /// The export's song: [`song_of`] under the project's own target, Main and
 /// output filter.
 pub fn project_song(p: &Project) -> Song {
-    song_of(&p.arrangement, p.target, p.master_db, p.filter != chip::filter::FilterMode::Off).0
+    song_of(&p.arrangement.at_bpm(p.bpm), p.target, p.master_db, p.filter != chip::filter::FilterMode::Off).0
 }
 
 /// Checks `a` under `target`: the report, the note map and the marks.

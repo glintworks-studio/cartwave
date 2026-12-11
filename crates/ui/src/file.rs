@@ -1007,6 +1007,8 @@ pub fn from_str(text: &str) -> Result<Project, String> {
         side: crate::parts::Side::default(),
         load_report: Vec::new(),
     };
+    // DC5: the arrangement's runtime copy of the tempo (never saved).
+    p.arrangement.bpm = p.bpm;
     if h.version.unwrap_or(VERSION) < 3 {
         migrate_v2(&mut p.arrangement, &mut params, &mut p.load_report);
     }
@@ -1503,6 +1505,8 @@ fn from_v7(text: &str) -> Result<Project, String> {
         side,
         load_report,
     };
+    // DC5: the arrangement's runtime copy of the tempo (never saved).
+    p.arrangement.bpm = p.bpm;
     if !v12 {
         mute_silenced(&mut p);
     }
