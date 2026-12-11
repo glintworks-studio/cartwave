@@ -87,7 +87,7 @@ fn run(d: &Device, a: &Arrangement, ix: usize, notes: Vec<ChainNote>) -> Vec<Cha
         // DC5: `chip_arp`.
         Kind::Midi(MidiKind::ChipArp) => notes,
         // DC6: `chord`.
-        Kind::Midi(MidiKind::Chord) => notes,
+        Kind::Midi(MidiKind::Chord) => super::chord::run(d, a, ix, notes),
         // DC7: `scale`.
         Kind::Midi(MidiKind::Scale) => super::scale::run(d, a.lanes.get(ix), notes),
         // Never in a MIDI chain (the model refuses it); passes through.
