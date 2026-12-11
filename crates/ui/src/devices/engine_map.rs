@@ -14,8 +14,9 @@
 //!   [`DeviceCtl`] (atomics), with no command.
 //!
 //! Console (locked) tracks have no engine chain (DC2): an audio effect on one
-//! is K-07's, which makes it a studio track (DC9's routing), and then it is
-//! in the rack and gets its chain here.
+//! is K-07's, left out on the NES side, where the part plays dry on its
+//! channel (owner, d-2026-12-10-39 (2)); on the Studio side it is a studio
+//! track and gets its chain here.
 //!
 //! [`FxSync`] remembers what the engine has and sends only the difference;
 //! the app runs it once per pump tick after the rack. A parameter's value
@@ -197,18 +198,30 @@ impl FxSync {
     }
 }
 
+/// Whether audio effect `d` of `owner` may play in a render: its switch is
+/// on, or a Device On envelope (not overridden) switches it (review G2).
+pub fn may_play(a: &Arrangement, owner: crate::automation::AutoOwner, d: &Device) -> bool {
+    if d.on {
+        return true;
+    }
+    let key = (owner, crate::params::DeviceParamId { kind: d.kind, device: d.id, param: None }.id().to_string());
+    a.automation.get(&key).is_some_and(|e| !e.is_empty()) && !a.automation.overridden.contains(&key)
+}
+
 /// Puts `a`'s chains on an offline mixdown under `t` at `rate`, after its
 /// rack (`Mixdown::adopt_rack`), for offline renders and exports (DC14). A
-/// track or Main whose devices are all off gets no chain, so switching every
-/// device off renders exactly as deleting them (spec §8 d); the app's live
-/// chain keeps them, for a switch without a rebuild.
+/// track or Main none of whose devices may play (`may_play`) gets no chain,
+/// so switching every device off renders exactly as deleting them (spec §8
+/// d); one a Device On envelope switches gets it, as in the editor. The
+/// app's live chain keeps them all, for a switch without a rebuild.
 pub fn attach(m: &mut engine::Mixdown, a: &Arrangement, t: Target, rate: f64) {
-    let on = |c: &Chain| audio(c).any(|(d, _)| d.on);
-    for l in a.lanes.iter().filter(|l| a.console(l, t).is_none() && on(&l.devices)) {
+    use crate::automation::AutoOwner;
+    let on = |c: &Chain, o: AutoOwner| audio(c).any(|(d, _)| may_play(a, o, d));
+    for l in a.lanes.iter().filter(|l| a.console(l, t).is_none() && on(&l.devices, AutoOwner::Track(l.id))) {
         let (chain, _) = build(&l.devices, &[], rate);
         drop(m.set_track_fx(l.id, Some(Box::new(engine::TrackFx::new(chain)))));
     }
-    if on(&a.main_devices) {
+    if on(&a.main_devices, AutoOwner::Main) {
         let (chain, _) = build(&a.main_devices, &[], rate);
         drop(m.set_main_fx(Some(Box::new(chain))));
     }

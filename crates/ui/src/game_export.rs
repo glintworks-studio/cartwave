@@ -225,16 +225,17 @@ pub struct Shape {
 /// most 10 s), whichever is longer (d-2026-12-10-39 (1)); exactly two
 /// seconds with no effect on; and whether the tail hit the cap still
 /// ringing (then the export fades its last 100 ms out, d-2026-12-10-40).
-pub fn tail_frames(m: &engine::Mixdown, rate: u32) -> (usize, bool) {
+/// `tps`: the tempo a synced Delay is measured at (`slowest_tps`).
+pub fn tail_frames(m: &engine::Mixdown, rate: u32, tps: f64) -> (usize, bool) {
     let r = rate as f64;
     let base = (TAIL_SECONDS * r) as usize;
-    if !m.fx_sounding() {
+    if !m.has_fx() {
         return (base, false);
     }
     let (cap, quiet) = ((MAX_SONG_TAIL_SECONDS * r) as usize, (TAIL_QUIET_SECONDS * r) as usize);
     // Measured past the cap (by the quiet window), so a tail still ringing
     // there is told from one that ends just before it.
-    let tail = m.fx_tail(cap + quiet, SONG_TAIL_FLOOR, quiet);
+    let tail = m.fx_tail(cap + quiet, SONG_TAIL_FLOOR, quiet, tps);
     (base.max(tail.min(cap)), tail > cap)
 }
 
@@ -261,13 +262,25 @@ fn fade_out(out: &mut [f32], channels: u16, rate: u32) {
 /// Loop): the tail measured on the mixdown `m` (`Mixdown::fx_tail`) over the
 /// loop's length `len`, at least one (today's two-pass loop), and exactly
 /// one with no effect on.
-pub fn warm_passes(m: &engine::Mixdown, rate: u32, len: usize) -> usize {
-    if !m.fx_sounding() {
+pub fn warm_passes(m: &engine::Mixdown, rate: u32, len: usize, tps: f64) -> usize {
+    if !m.has_fx() {
         return 1;
     }
     let r = rate as f64;
-    let tail = m.fx_tail((MAX_TAIL_SECONDS * r) as usize, TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize);
+    let tail = m.fx_tail((MAX_TAIL_SECONDS * r) as usize, TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize, tps);
     tail.div_ceil(len.max(1)).max(1)
+}
+
+/// The song's slowest tempo in ticks per sample at `rate` (review G1): the
+/// tempo map's slowest step, else the project's tempo. A synced Delay's tail
+/// is measured at it, so its echoes are never measured closer than they
+/// play.
+pub fn slowest_tps(p: &Project, rate: u32) -> f64 {
+    let r = rate as f64;
+    match crate::tempo::map(&p.arrangement) {
+        Some(m) if !m.cells().is_empty() => m.cells().iter().map(|c| c.tpc).fold(f64::INFINITY, f64::min) * chip::tables::CPU_HZ_NTSC / r,
+        _ => p.bpm as f64 / 60.0 * PPQ as f64 / r,
+    }
 }
 
 /// The channels a WAV export of `p` has: the NES side is mono (the
@@ -280,10 +293,12 @@ pub fn export_channels(p: &Project) -> u16 {
         return 1;
     }
     let a = &p.arrangement;
-    let wide = |c: &crate::devices::Chain| {
-        c.audio.iter().any(|d| d.on && matches!(d.kind, crate::devices::Kind::Audio(crate::devices::AudioEffect::Delay | crate::devices::AudioEffect::Reverb)))
+    use crate::automation::AutoOwner;
+    // A device that may play (on, or switched by its envelope: review G2).
+    let wide = |c: &crate::devices::Chain, o: AutoOwner| {
+        c.audio.iter().any(|d| crate::devices::engine_map::may_play(a, o, d) && matches!(d.kind, crate::devices::Kind::Audio(crate::devices::AudioEffect::Delay | crate::devices::AudioEffect::Reverb)))
     };
-    if wide(&a.main_devices) || a.lanes.iter().any(|l| wide(&l.devices)) {
+    if wide(&a.main_devices, AutoOwner::Main) || a.lanes.iter().any(|l| wide(&l.devices, AutoOwner::Track(l.id))) {
         2
     } else {
         crate::tracks::channels(a, p.target)
@@ -351,7 +366,7 @@ pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passe
             // DC14: the passes before the loop's (one with no effect on),
             // and whether they stay out of the file (a device is on: the
             // intro is the intro only, the tail wraps into the loop).
-            let (warm, wrapped) = shape.warm.unwrap_or_else(|| (warm_passes(&m, rate, len), m.fx_sounding()));
+            let (warm, wrapped) = shape.warm.unwrap_or_else(|| (warm_passes(&m, rate, len, slowest_tps(p, rate)), m.has_fx()));
             let warm = warm.max(1);
             // The file: the intro, the warm passes unless wrapped, then the
             // loop's pass and the passes after it.
@@ -393,7 +408,7 @@ pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passe
             let body = crate::tempo::samples(p, start as f64, end as f64, rate);
             // DC14: the effects' tails ring out (a stem: the mix's length).
             let (total, faded) = shape.total.unwrap_or_else(|| {
-                let (tail, capped) = tail_frames(&m, rate);
+                let (tail, capped) = tail_frames(&m, rate, slowest_tps(p, rate));
                 (body + tail, capped)
             });
             Start { loop_start: None, loop_end: Some(crate::NO_LOOP_TICKS), seek: Some(start as f64) }.play(&mut m.player);
@@ -772,6 +787,20 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
             }
         }
     }
+    // Stems never clip (owner, d-2026-12-10-41): if one would pass −1 dBFS,
+    // every stem gets the same cut (the mix doesn't), so they stay under it
+    // and still add up to each other.
+    let ceil = engine::mixdown::LIMIT_CEIL;
+    let stems_peak = rendered.iter().skip(1).flat_map(|(_, x, _)| x.iter()).fold(0f32, |a, v| a.max(v.abs()));
+    if stems_peak > ceil {
+        let cut = ceil / stems_peak;
+        for (_, x, _) in rendered.iter_mut().skip(1) {
+            for v in x.iter_mut() {
+                *v *= cut;
+            }
+        }
+        report.notes.push(format!("The stems are turned down by {:.1} dB, all alike, so none passes -1 dBFS; they still add up to each other.", -20.0 * cut.log10()));
+    }
     let peak = rendered[0].1.iter().fold(0f32, |a, v| a.max(v.abs()));
     if peak > 1.0 {
         report.notes.push(format!("The mix peaks at {:+.1} dBFS and clips; pick a loudness option to fix it.", 20.0 * peak.log10()));
@@ -789,7 +818,9 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
                 }
                 if o.split {
                     let k = ch as usize;
-                    for (suffix, part) in [("intro", &x[..a * k]), ("loop", &x[a * k..b * k])] {
+                    // A loop from the song's start has no intro: no file
+                    // (owner, d-2026-12-10-41).
+                    for (suffix, part) in [("intro", &x[..a * k]), ("loop", &x[a * k..b * k])].into_iter().filter(|(_, part)| !part.is_empty()) {
                         let f = dir.join(format!("{n}_{suffix}.wav"));
                         write(&f, &wav_bytes_ch(part, o.rate, o.bits, ch, None))?;
                         report.files.push(f);
@@ -826,7 +857,7 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
             "tracks": names,
             "files": {
                 "single": o.single.then(|| format!("{base}.wav")),
-                "intro": o.split.then(|| format!("{base}_intro.wav")),
+                "intro": (o.split && a > 0).then(|| format!("{base}_intro.wav")),
                 "loop": o.split.then(|| format!("{base}_loop.wav")),
             },
             "note": "Play from sample 0; when playback reaches loop_end_sample, continue at loop_start_sample. With the split files: play the intro once, then repeat the loop file.",

@@ -598,3 +598,117 @@ fn a_tail_cut_at_the_cap_fades_out_and_only_then() {
     let (z, _) = gx::render_shaped(&q, RATE, &heard, Range::Song, 2, None, Shape { channels: 2, main: true, warm: None, total: Some((lq.total, false)) }).unwrap();
     assert_eq!(first_diff(&y, &z), None);
 }
+
+/// Review G1: a synced Delay's tail is measured at the song's tempo, not at
+/// 120 BPM. A 60 BPM song with the default Delay (Sync, 1 beat, Feedback
+/// 50 %): its echoes are 1 s apart and ring past the 10 s cap, so the tail
+/// is the cap and fades out (d-2026-12-10-40).
+#[test]
+fn a_synced_delay_tail_follows_the_song_tempo() {
+    let mut p = ui::side::project_on(&demo(), Side::Studio);
+    p.bpm = 60.0;
+    assert!(ui::tempo::map(&p.arrangement).is_none());
+    let t0 = track(&p, 0);
+    add(&mut p, t0, AudioEffect::Delay, &[]);
+    let (_, l) = export(&p, gx::export_channels(&p));
+    let body = ui::tempo::samples(&p, 0.0, ui::export::song_end_ticks(&p) as f64, RATE);
+    let tail = (l.total - body) as f64 / RATE as f64;
+    eprintln!("60 BPM, default Delay: tail {tail:.2} s, faded {}", l.faded);
+    if real(FxKind::Delay) {
+        assert!(tail >= gx::MAX_SONG_TAIL_SECONDS && l.faded, "tail {tail:.2} s, faded {}", l.faded);
+    }
+}
+
+/// Review G2: a device switched off with a Device On envelope plays where
+/// the envelope switches it on, in the export as in the editor: the chain
+/// is attached, the file is stereo like the editor, bit for bit.
+#[test]
+fn an_envelope_switched_device_plays_in_the_export_as_in_the_editor() {
+    let mut p = ui::side::project_on(&demo(), Side::Studio);
+    let t1 = track(&p, 1);
+    let id = add(&mut p, t1, AudioEffect::Reverb, &[("Decay", 3.0), ("Mix", 60.0)]);
+    assert!(p.arrangement.set_device_on(t1, id, false));
+    let key = ui::params::DeviceParamId { kind: Kind::Audio(AudioEffect::Reverb), device: id, param: None }.id().to_string();
+    let b = TICKS_PER_BAR;
+    *p.arrangement.automation.edit(&(t1, key)) = Envelope::new(vec![Pt::new(0, 0.0), Pt::new(b, 0.0), Pt::new(b, 1.0), Pt::new(2 * b, 1.0), Pt::new(2 * b, 0.0)]);
+    let ch = gx::export_channels(&p);
+    assert_eq!(ch, 2, "a Reverb the envelope switches on can make the mix stereo");
+    let (x, l) = export(&p, ch);
+    let frames = ((SECONDS * RATE as f64) as usize).min(l.total);
+    let x = &x[..frames * 2];
+    let ed = editor(&p, 441, frames);
+    let first = first_diff(&ed, x);
+    assert_eq!(first, None, "editor ≠ export from frame {:?}", first.map(|i| i / 2));
+    if real(FxKind::Reverb) {
+        assert_ne!(bits(&without_chains(&p, frames, 2)), bits(x), "the Reverb is in the export");
+    }
+}
+
+/// d-2026-12-10-41 (G4): stems never clip. With Main's fader at +12 dB and
+/// the tracks' at +6 dB the
+/// stems (pre-Main, no last limiter) would pass full scale: all of them get
+/// the same cut so none passes −1 dBFS (so they still add up to each
+/// other), and the export says so.
+#[test]
+fn stems_never_clip_and_still_add_up() {
+    let mut p = ui::side::project_on(&demo(), Side::Studio);
+    p.master_db = 12.0;
+    for l in p.arrangement.lanes.iter_mut() {
+        l.vol_db = 6.0;
+    }
+    let t1 = track(&p, 1);
+    add(&mut p, t1, AudioEffect::Compressor, &[("Ratio", 1.0)]);
+    let dir = std::env::temp_dir().join(format!("cartwave-dc14-g4-{}", std::process::id()));
+    let o = gx::Options { range: Range::Song, stems: gx::Stems::Channels, bits: 24, single: true, split: false, json: false, ..Default::default() };
+    let r = gx::export(&p, &o, &dir, "song", &gx::Control::default()).unwrap();
+    let note = r.notes.iter().find(|n| n.starts_with("The stems are turned down by")).unwrap_or_else(|| panic!("{:?}", r.notes));
+    eprintln!("{note}");
+    let read = |f: &std::path::Path| -> Vec<f64> { gx::read_wav(&std::fs::read(f).unwrap()).unwrap().0.iter().map(|v| *v as f64 / 8_388_608.0).collect() };
+    let stems: Vec<Vec<f64>> = r.files.iter().filter(|f| f.to_string_lossy().contains("_stem_")).map(|f| read(f)).collect();
+    assert!(stems.len() > 2);
+    let ceil = engine::mixdown::LIMIT_CEIL as f64;
+    for s in &stems {
+        assert!(s.iter().all(|v| v.abs() <= ceil + 1e-6), "a stem passes -1 dBFS");
+    }
+    // The same cut for all (so they still add up to each other): each file is
+    // its stem's render times one gain, to the file's last bit.
+    let l = r.layout.unwrap();
+    let n = p.arrangement.lanes.len();
+    let pre = Shape { channels: l.channels, main: false, warm: None, total: Some((l.total, l.faded)) };
+    let mut cuts = Vec::new();
+    for (i, s) in stems.iter().enumerate() {
+        let heard: Vec<bool> = (0..n).map(|j| j == i).collect();
+        let (x, _) = gx::render_shaped(&p, RATE, &heard, Range::Song, 2, None, pre).unwrap();
+        let (pk, at) = x.iter().enumerate().fold((0f64, 0), |m, (k, v)| if (*v as f64).abs() > m.0 { ((*v as f64).abs(), k) } else { m });
+        if pk < 1e-3 {
+            continue;
+        }
+        let cut = s[at] / x[at] as f64;
+        let err = x.iter().zip(s).map(|(v, w)| (w - cut * *v as f64).abs()).fold(0f64, f64::max);
+        assert!(db(err) < -120.0, "stem {i}: not one gain ({:.1} dBFS)", db(err));
+        cuts.push(cut);
+    }
+    let (lo, hi) = cuts.iter().fold((f64::MAX, 0f64), |m, c| (m.0.min(*c), m.1.max(*c)));
+    eprintln!("{} stems, cut {:.3} to {:.3} dB", cuts.len(), 20.0 * lo.log10(), 20.0 * hi.log10());
+    assert!(cuts.len() > 2 && hi < 1.0 && 20.0 * (hi / lo).log10() < 0.01, "one cut for all: {lo} .. {hi}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// d-2026-12-10-41 (G5): a loop from the song's start (with a device on,
+/// Render as Loop) has no intro: no `_intro.wav`, and the JSON says null.
+#[test]
+fn a_loop_from_the_start_writes_no_intro() {
+    let mut p = looped();
+    p.loop_start_ticks = 0;
+    p.loop_end_ticks = TICKS_PER_BAR;
+    let dir = std::env::temp_dir().join(format!("cartwave-dc14-g5-{}", std::process::id()));
+    let o = gx::Options { split: true, json: true, ..Default::default() };
+    let r = gx::export(&p, &o, &dir, "song", &gx::Control::default()).unwrap();
+    let l = r.layout.unwrap();
+    assert!(l.wrapped && l.musical_loop_start == 0, "{l:?}");
+    assert!(!dir.join("song_intro.wav").exists() && dir.join("song_loop.wav").exists(), "{:?}", r.files);
+    let json = r.files.iter().find(|f| f.extension().is_some_and(|e| e == "json")).expect("the JSON");
+    let j: serde_json::Value = serde_json::from_slice(&std::fs::read(json).unwrap()).unwrap();
+    assert!(j["files"]["intro"].is_null() && j["files"]["loop"] == "song_loop.wav", "{}", j["files"]);
+    std::fs::remove_dir_all(&dir).ok();
+}

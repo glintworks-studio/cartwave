@@ -617,12 +617,21 @@ impl Chain {
     /// sides and then silence, and the tail is the frames until its output
     /// last reached `floor` and then stayed under it for `quiet` frames (a
     /// delay's echoes have silence between them), at most `max` (DC14: how
-    /// many loop passes an export plays before its loop).
-    pub fn tail(&self, max: usize, floor: f32, quiet: usize) -> usize {
-        if !self.sounding() {
+    /// many loop passes an export plays before its loop). The copy runs at
+    /// `ticks_per_sample` (a synced Delay's time: the caller's slowest tempo,
+    /// review G1) with every device on (one switched off may be switched on
+    /// by its envelope, review G2: the chain exists only if one may play).
+    pub fn tail(&self, max: usize, floor: f32, quiet: usize, ticks_per_sample: f64) -> usize {
+        if self.devices.is_empty() {
             return 0;
         }
         let mut c = self.clone();
+        c.n_tempos = 0;
+        c.tps = Some(ticks_per_sample);
+        c.last_tps = Some(ticks_per_sample);
+        for d in c.devices.iter_mut() {
+            d.auto_on = Some(true);
+        }
         let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
         let mut at = self.next_sample.unwrap_or(0);
         let (mut done, mut last) = (0, 0);
@@ -632,7 +641,7 @@ impl Chain {
             if done == 0 {
                 (l[0], r[0]) = (1.0, 1.0);
             }
-            c.process(&mut l, &mut r, at, c.tps.unwrap_or(0.0));
+            c.process(&mut l, &mut r, at, ticks_per_sample);
             for (i, (a, b)) in l.iter().zip(r.iter()).enumerate() {
                 if a.abs() > floor || b.abs() > floor {
                     last = done + i + 1;

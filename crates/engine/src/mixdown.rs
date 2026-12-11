@@ -509,14 +509,22 @@ impl Mixdown {
         self.main_fx.as_deref().is_some_and(Chain::sounding) || self.rack.tracks.iter().any(|t| t.fx.as_deref().is_some_and(|f| f.chain.sounding()))
     }
 
+    /// Whether it has a chain anywhere, a track's or Main's (not bypassed).
+    /// An offline mixdown gets one only where a device may play
+    /// (`engine_map::attach`), so this is "the export has effects".
+    pub fn has_fx(&self) -> bool {
+        (self.main_fx.is_some() && !self.main_fx_bypass) || self.rack.tracks.iter().any(|t| t.fx.is_some())
+    }
+
     /// How long the effects ring after the music stops (frames; UI thread,
-    /// offline: `Chain::tail` clones each chain): the longest track chain's
-    /// tail plus Main's (a track's tail goes on through Main), at most `max`.
-    /// 0 with no device on.
-    pub fn fx_tail(&self, max: usize, floor: f32, quiet: usize) -> usize {
-        let tracks = self.rack.tracks.iter().filter_map(|t| t.fx.as_deref()).map(|f| f.chain.tail(max, floor, quiet)).max().unwrap_or(0);
+    /// offline: `Chain::tail` clones each chain, at `ticks_per_sample`): the
+    /// longest track chain's tail plus Main's (a track's tail goes on through
+    /// Main), at most `max`. 0 with no chain.
+    pub fn fx_tail(&self, max: usize, floor: f32, quiet: usize, ticks_per_sample: f64) -> usize {
+        let tail = |c: &Chain| c.tail(max, floor, quiet, ticks_per_sample);
+        let tracks = self.rack.tracks.iter().filter_map(|t| t.fx.as_deref()).map(|f| tail(&f.chain)).max().unwrap_or(0);
         let main = match self.main_fx.as_deref() {
-            Some(c) if !self.main_fx_bypass => c.tail(max, floor, quiet),
+            Some(c) if !self.main_fx_bypass => tail(c),
             _ => 0,
         };
         (tracks + main).min(max)
@@ -702,9 +710,10 @@ impl Mixdown {
     }
 
     /// The last stage: the safety limiter on the whole output, after Main's
-    /// effects and the master gain (d-2026-12-10-29). It runs while Main's
-    /// effects play (and until it has recovered after they go), so a song
-    /// with nothing on Main is unchanged, bit for bit. Linked on both sides.
+    /// effects and the master gain (d-2026-12-10-29). It runs while a device
+    /// plays anywhere, on Main or a track (and until it has recovered after
+    /// they stop), never for the stems (`set_main_fx_bypass`), so a song with
+    /// no device on is unchanged, bit for bit. Linked on both sides.
     fn last_limiter(&mut self, l: &mut [f32], mut r: Option<&mut [f32]>) {
         // DC14: while a device is on anywhere (Main, or a track: the console
         // plus the studio bus could pass full scale), not for the stems
