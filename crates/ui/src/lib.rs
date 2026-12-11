@@ -452,6 +452,8 @@ pub struct AppState {
     sent_mute: Option<u8>,
     rack_shape: Vec<tracks::RackSlot>,
     rack_ctls: Vec<(u32, std::sync::Arc<engine::TrackCtl>)>,
+    /// The audio-effect chains the engine has (DC3): sent after the rack.
+    fx_sync: devices::engine_map::FxSync,
     /// The parsed parts of the `.mid` being dragged or imported.
     midi_plan: Option<(std::path::PathBuf, Vec<midi_tracks::PlannedPart>, String)>,
     /// The last drop target logged (dev).
@@ -2835,6 +2837,12 @@ impl AppState {
             }
         }
         self.s.arrangement.with_untracked(|a| tracks::sync_ctls(&self.rack_ctls, a, &heard, &mut self.ctls_sent));
+        // The tracks' and Main's audio effects, after the rack (DC3).
+        let rate = self.engine.as_ref().map_or(render::SAMPLE_RATE, |e| e.sample_rate()) as f64;
+        let t = self.heard_target();
+        for c in self.s.arrangement.with_untracked(|a| self.fx_sync.sync(a, t, rate)) {
+            self.send(c);
+        }
         let g = state::db_to_gain(self.s.master_db.get_untracked());
         if self.sent_master != Some(g) {
             self.sent_master = Some(g);
@@ -3429,6 +3437,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         sent_params: None,
         sent_mute: None,
         rack_shape: Vec::new(),
+        fx_sync: devices::engine_map::FxSync::new(),
         rack_ctls: Vec::new(),
         midi_plan: None,
         last_drag_log: None,
@@ -4368,6 +4377,7 @@ impl AppState {
         self.sent_master = None;
         self.rack_key = 0;
         self.rack_shape.clear();
+        self.fx_sync.forget();
         self.sync_tracks();
     }
 

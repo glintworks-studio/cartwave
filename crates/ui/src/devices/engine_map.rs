@@ -213,3 +213,7 @@ pub fn attach(m: &mut engine::Mixdown, a: &Arrangement, t: Target, rate: f64) {
         drop(m.set_main_fx(Some(Box::new(chain))));
     }
 }
+
+#[cfg(test)]
+#[path = "engine_map_app_tests.rs"]
+mod app_tests;
