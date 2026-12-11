@@ -55,6 +55,19 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
     (m, snap)
 }
 
+/// [`mixdown`] with the tracks' and Main's audio effects on it, as the
+/// editor runs them (`devices::engine_map::attach`; batch 4 review F6): what
+/// the WAV export renders (`game_export`), the mix and every stem. A project
+/// with no device that is on gets no chain and renders exactly as
+/// [`mixdown`] does. (`mixdown` itself stays without them: the reference
+/// renders, the console's trace for the NES files, and tests that attach
+/// their own chains.)
+pub fn mixdown_fx(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mixdown>, SongSnapshot) {
+    let (mut m, snap) = mixdown(p, rate, heard, samples);
+    crate::devices::engine_map::attach(&mut m, &p.arrangement, p.target, rate as f64);
+    (m, snap)
+}
+
 /// T49, "editor = export": a project with a hardware target plays its
 /// console through our 6502 engine (`engine::console`), for the next
 /// `samples` output samples of `m`, started as it will play, stopping after

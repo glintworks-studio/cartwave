@@ -54,6 +54,8 @@ mod mix_tests;
 mod neutral_tests;
 #[cfg(test)]
 mod main_limit_tests;
+#[cfg(test)]
+mod tempo_tests;
 
 /// The highest sample rate buffers are sized for (Hz). A device running
 /// faster clamps its time ranges to what the buffers hold.
@@ -72,6 +74,9 @@ pub const SMOOTH_MS: u64 = 5;
 const EVENTS: usize = 256;
 /// The activator's index in an event (not a parameter index).
 const ON: u8 = u8::MAX;
+/// Tempo changes a chain holds between a frame tick and the block that
+/// takes them (only changes are queued: one per frame tick at most).
+const TEMPOS: usize = 64;
 
 /// Below this a feedback state is zero (about −600 dB): no subnormals.
 pub const FLUSH: f32 = 1e-30;
@@ -549,12 +554,31 @@ pub struct Chain {
     ramp: u32,
     /// The next sample this chain expects (a gap restarts its block).
     next_sample: Option<u64>,
+    /// DC14, the tempo per control block: the song's tempo at each frame
+    /// tick (`tempo`), waiting for the first block at or after the tick's
+    /// sample, as automation does; the tempo the blocks get now (`None`:
+    /// none given yet, so `process`'s argument); the last one queued.
+    tempos: Box<[(u64, f64); TEMPOS]>,
+    n_tempos: usize,
+    tps: Option<f64>,
+    last_tps: Option<f64>,
 }
 
 impl Chain {
     /// A chain of `devices` (UI thread), at `rate`.
     pub fn new(devices: Vec<Device>, rate: f64) -> Self {
-        let mut c = Self { devices, events: Box::new([Event::default(); EVENTS]), n_events: 0, sample_rate: rate, ramp: 0, next_sample: None };
+        let mut c = Self {
+            devices,
+            events: Box::new([Event::default(); EVENTS]),
+            n_events: 0,
+            sample_rate: rate,
+            ramp: 0,
+            next_sample: None,
+            tempos: Box::new([(0, 0.0); TEMPOS]),
+            n_tempos: 0,
+            tps: None,
+            last_tps: None,
+        };
         c.ramp = ramp_blocks(rate);
         c
     }
@@ -582,6 +606,53 @@ impl Chain {
         }
         self.n_events = 0;
         self.next_sample = None;
+        // Ticks per sample depend on the rate: the next frame tick says.
+        self.n_tempos = 0;
+        self.tps = None;
+        self.last_tps = None;
+    }
+
+    /// How long its tail rings (UI thread, offline: it clones the chain):
+    /// a copy, from its state now, is given a full-scale click on both
+    /// sides and then silence, and the tail is the frames until its output
+    /// last reached `floor` and then stayed under it for `quiet` frames (a
+    /// delay's echoes have silence between them), at most `max` (DC14: how
+    /// many loop passes an export plays before its loop).
+    pub fn tail(&self, max: usize, floor: f32, quiet: usize) -> usize {
+        if !self.sounding() {
+            return 0;
+        }
+        let mut c = self.clone();
+        let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
+        let mut at = self.next_sample.unwrap_or(0);
+        let (mut done, mut last) = (0, 0);
+        while done < max && done - last < quiet {
+            l.fill(0.0);
+            r.fill(0.0);
+            if done == 0 {
+                (l[0], r[0]) = (1.0, 1.0);
+            }
+            c.process(&mut l, &mut r, at, c.tps.unwrap_or(0.0));
+            for (i, (a, b)) in l.iter().zip(r.iter()).enumerate() {
+                if a.abs() > floor || b.abs() > floor {
+                    last = done + i + 1;
+                }
+            }
+            done += BLOCK;
+            at += BLOCK as u64;
+        }
+        last.min(max)
+    }
+
+    /// The tempo its blocks run at now (`None`: none given by `tempo` yet).
+    pub fn block_tempo(&self) -> Option<f64> {
+        self.tps
+    }
+
+    /// Whether a device in it is (fading) on: switching every device off
+    /// is like deleting them (spec §8 d).
+    pub fn sounding(&self) -> bool {
+        self.devices.iter().any(Device::sounding)
     }
 
     /// Takes over `old`'s state (audio thread, no allocation): each device
@@ -603,6 +674,32 @@ impl Chain {
         }
         self.n_events = n;
         self.next_sample = old.next_sample;
+        self.tempos.copy_from_slice(&old.tempos[..]);
+        self.n_tempos = old.n_tempos;
+        self.tps = old.tps;
+        self.last_tps = old.last_tps;
+    }
+
+    /// The song's tempo (ticks per sample) at the frame tick at `cycle`
+    /// (DC14): the blocks from the first one starting at or after that
+    /// cycle's sample run at it, on the absolute sample clock like the
+    /// automation, so the tempo a block gets doesn't depend on how the host
+    /// cuts its buffers (the editor's callbacks, the export's blocks).
+    /// Audio thread, no allocation.
+    pub fn tempo(&mut self, cycle: u64, ticks_per_sample: f64) {
+        if self.last_tps == Some(ticks_per_sample) {
+            return;
+        }
+        self.last_tps = Some(ticks_per_sample);
+        if self.n_tempos == TEMPOS {
+            // Full (a render call longer than 64 tempo changes): the oldest
+            // takes effect now.
+            self.tps = Some(self.tempos[0].1);
+            self.tempos.copy_within(1.., 0);
+            self.n_tempos -= 1;
+        }
+        self.tempos[self.n_tempos] = (cycle, ticks_per_sample);
+        self.n_tempos += 1;
     }
 
     /// A frame tick starts: the envelopes it evaluates follow (`auto`).
@@ -698,6 +795,15 @@ impl Chain {
             self.events.copy_within(k..self.n_events, 0);
             self.n_events -= k;
         }
+        let mut k = 0;
+        while k < self.n_tempos && self.sample_of(self.tempos[k].0) <= s {
+            self.tps = Some(self.tempos[k].1);
+            k += 1;
+        }
+        if k > 0 {
+            self.tempos.copy_within(k..self.n_tempos, 0);
+            self.n_tempos -= k;
+        }
         let ramp = if jump { 0 } else { self.ramp };
         for d in self.devices.iter_mut() {
             d.boundary(ramp);
@@ -705,7 +811,9 @@ impl Chain {
     }
 
     /// Processes `l` and `r` in place (the same length), whose first sample
-    /// is absolute sample `start`. `ticks_per_sample`: the tempo now.
+    /// is absolute sample `start`. `ticks_per_sample`: the tempo now, for a
+    /// chain that has been given none by `tempo` (each block's tempo is the
+    /// last frame tick's before it).
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], start: u64, ticks_per_sample: f64) {
         debug_assert_eq!(l.len(), r.len());
         let n = l.len().min(r.len());
@@ -730,6 +838,7 @@ impl Chain {
             let len = (BLOCK - off).min(n - i);
             b.offset = off;
             b.sample = s;
+            b.ticks_per_sample = self.tps.unwrap_or(ticks_per_sample);
             let (pl, pr) = (&mut l[i..i + len], &mut r[i..i + len]);
             for d in self.devices.iter_mut() {
                 d.run(&mut b, pl, pr);

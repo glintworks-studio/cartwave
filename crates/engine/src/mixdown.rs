@@ -32,9 +32,17 @@
 //! peak limiter, on the whole output), with nothing after it, so Main's
 //! devices can't take playback or an export past full scale (owner,
 //! d-2026-12-10-29). The export's authentic option bypasses Main's effects
-//! (`set_main_fx_bypass`), and with no effects on Main the last limiter
-//! doesn't run. With no effects
-//! anywhere nothing of this runs: every path above is unchanged, bit for bit.
+//! (`set_main_fx_bypass`, which the stems use too: they are pre-Main). The
+//! last limiter runs while a device is on anywhere, on Main or on a track
+//! (DC14: an export with effects never passes full scale); with none on, it
+//! doesn't. With no effects anywhere nothing of this runs: every path above
+//! is unchanged, bit for bit.
+//!
+//! **Tempo (DC14).** Every chain is given the song's tempo at each frame
+//! tick (`Chain::tempo`), and takes it at the first control block from that
+//! tick's sample on, so the tracks and Main read the same tempo at the same
+//! sample whatever the host's buffer size: the editor and the export are the
+//! same under a tempo map too.
 
 use crate::fx::Chain;
 use crate::song::SongSnapshot;
@@ -179,13 +187,36 @@ impl MainAuto {
     }
 }
 
-/// The hook for a song with Main automation and no studio track: it only
-/// records the Main gain at each frame tick.
+/// The hook for a song with Main automation or effects and no studio
+/// track: it only records the Main gain and hands Main's effects their
+/// envelopes and the tempo at each frame tick.
 struct MainHook<'a> {
     main: &'a mut MainAuto,
     pts: &'a [AutoPoint],
     main_fx: Option<&'a mut Chain>,
     snap: &'a SongSnapshot,
+    tempo: TickTempo<'a>,
+}
+
+/// The song's tempo at a frame tick, in ticks per output sample (DC14): the
+/// tempo map's at the tick's position, else the project's tempo (`base`,
+/// read when the render call starts: it can't change inside one).
+#[derive(Clone, Copy)]
+struct TickTempo<'a> {
+    song: &'a Song<'a>,
+    base: f64,
+    rate: f64,
+}
+
+impl TickTempo<'_> {
+    fn at(&self, pos: f64) -> f64 {
+        let map = &self.song.tempo;
+        if map.id != 0 && !map.cells.is_empty() {
+            map.tpc_at(pos) * CPU_HZ_NTSC / self.rate
+        } else {
+            self.base
+        }
+    }
 }
 
 /// Main's effect envelopes at the frame tick at `cycle`.
@@ -205,7 +236,12 @@ fn main_fx_tick(chain: Option<&mut Chain>, envs: &[AutoEnv], points: &[AutoPoint
 
 impl TickHook for MainHook<'_> {
     fn tick(&mut self, _: &[u8; ROM_SIZE], cycle: u64, _: Option<f64>, pos: f64, _: Option<f64>, _: bool) {
-        self.main.tick(self.pts, cycle, pos);
+        if !self.pts.is_empty() {
+            self.main.tick(self.pts, cycle, pos);
+        }
+        if let Some(c) = self.main_fx.as_deref_mut() {
+            c.tempo(cycle, self.tempo.at(pos));
+        }
         main_fx_tick(self.main_fx.as_deref_mut(), &self.snap.main_fx_auto, &self.snap.main_fx_points, cycle, pos);
     }
     fn chunk(&mut self, _: &[u8; ROM_SIZE], _: u64, _: &mut [f32]) {}
@@ -268,15 +304,30 @@ struct Hook<'a> {
     main: &'a mut MainAuto,
     main_fx: Option<&'a mut Chain>,
     drain: &'a mut [Option<Box<TrackFx>>; DRAINS],
-    /// The absolute index of the next chunk's first sample, and the tempo.
+    /// The absolute index of the next chunk's first sample, and the tempo
+    /// (for chains not given one yet).
     start: u64,
     ticks_per_sample: f64,
+    tempo: TickTempo<'a>,
 }
 
 impl TickHook for Hook<'_> {
     fn tick(&mut self, rom: &[u8; ROM_SIZE], cycle: u64, prev: Option<f64>, pos: f64, wrapped: Option<f64>, playing: bool) {
         if !self.snap.main_auto.is_empty() {
             self.main.tick(&self.snap.main_auto, cycle, pos);
+        }
+        // DC14: every chain gets the tempo at this tick (only changes queue).
+        let tps = self.tempo.at(pos);
+        if let Some(c) = self.main_fx.as_deref_mut() {
+            c.tempo(cycle, tps);
+        }
+        for t in self.rack.tracks.iter_mut() {
+            if let Some(f) = t.fx.as_deref_mut() {
+                f.chain.tempo(cycle, tps);
+            }
+        }
+        for d in self.drain.iter_mut().flatten() {
+            d.chain.tempo(cycle, tps);
         }
         main_fx_tick(self.main_fx.as_deref_mut(), &self.snap.main_fx_auto, &self.snap.main_fx_points, cycle, pos);
         self.rack.tick(self.song, &self.snap.studio, cycle, prev, pos, wrapped, playing, rom, &mut self.bus.steps);
@@ -451,6 +502,24 @@ impl Mixdown {
             }
             None => self.main_fx.take(),
         }
+    }
+
+    /// Whether a device is on in any chain, Main's or a track's.
+    pub fn fx_sounding(&self) -> bool {
+        self.main_fx.as_deref().is_some_and(Chain::sounding) || self.rack.tracks.iter().any(|t| t.fx.as_deref().is_some_and(|f| f.chain.sounding()))
+    }
+
+    /// How long the effects ring after the music stops (frames; UI thread,
+    /// offline: `Chain::tail` clones each chain): the longest track chain's
+    /// tail plus Main's (a track's tail goes on through Main), at most `max`.
+    /// 0 with no device on.
+    pub fn fx_tail(&self, max: usize, floor: f32, quiet: usize) -> usize {
+        let tracks = self.rack.tracks.iter().filter_map(|t| t.fx.as_deref()).map(|f| f.chain.tail(max, floor, quiet)).max().unwrap_or(0);
+        let main = match self.main_fx.as_deref() {
+            Some(c) if !self.main_fx_bypass => c.tail(max, floor, quiet),
+            _ => 0,
+        };
+        (tracks + main).min(max)
     }
 
     /// Main's effects, if any.
@@ -637,7 +706,10 @@ impl Mixdown {
     /// effects play (and until it has recovered after they go), so a song
     /// with nothing on Main is unchanged, bit for bit. Linked on both sides.
     fn last_limiter(&mut self, l: &mut [f32], mut r: Option<&mut [f32]>) {
-        let active = self.main_fx.is_some() && !self.main_fx_bypass;
+        // DC14: while a device is on anywhere (Main, or a track: the console
+        // plus the studio bus could pass full scale), not for the stems
+        // (pre-Main: `set_main_fx_bypass`).
+        let active = !self.main_fx_bypass && self.fx_sounding();
         if !active && self.out_limit == 1.0 {
             return;
         }
@@ -668,7 +740,10 @@ impl Mixdown {
                 c.release_all(self.player.synth.cycle);
             }
         }
-        let main_fx_ticks = self.main_fx.is_some() && !snap.main_fx_auto.is_empty();
+        // DC14: Main's effects get the tempo at each frame tick, so with
+        // effects on Main the console runs with the hook too.
+        let main_fx_ticks = self.main_fx.is_some();
+        let tempo = TickTempo { song: &song, base: self.player.ticks_per_sample(), rate: self.player.synth.sample_rate() };
         if self.rack.is_empty() {
             // No track to drain into the bus any more.
             for d in self.drain.iter_mut().flatten() {
@@ -682,7 +757,7 @@ impl Mixdown {
             let mut at = 0;
             while at < out.len() {
                 let n = (out.len() - at).min(MAX_FRAMES);
-                let mut hook = MainHook { main: &mut self.main_auto, pts: &snap.main_auto, main_fx: self.main_fx.as_deref_mut(), snap };
+                let mut hook = MainHook { main: &mut self.main_auto, pts: &snap.main_auto, main_fx: self.main_fx.as_deref_mut(), snap, tempo };
                 self.player.render_with(&song, &mut out[at..at + n], &mut hook);
                 at += n;
             }
@@ -737,6 +812,7 @@ impl Mixdown {
                 drain: &mut self.drain,
                 start: self.samples + at as u64,
                 ticks_per_sample: tps,
+                tempo,
             };
             self.player.render_with(&song, piece, &mut hook);
             let min_gain = hook.min_gain;

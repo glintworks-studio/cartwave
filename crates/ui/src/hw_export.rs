@@ -132,12 +132,15 @@ fn run_over(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<ns
     if !p.arrangement.lanes.iter().any(|l| l.channel.is_some()) {
         return Err(("No part plays on an NES voice: the file would be silent.".into(), None, 0));
     }
+    // The checker sees the project as it is (K-07 marks its audio effects);
+    // the file is built without them (DC14).
     let song = checker::adapter::project_song(p);
+    let hw = console_only(p);
     let r = match target {
         Target::Wav => return Err(("WAV is not an NES file.".into(), None, 0)),
-        Target::Nsf => nsf::export(p, meta, Format::Nsf, mode(strict), song),
-        Target::Nsfe => nsf::export(p, meta, Format::Nsfe, mode(strict), song),
-        Target::Rom => crate::rom::export(p, mode(strict), song, meta),
+        Target::Nsf => nsf::export(&hw, meta, Format::Nsf, mode(strict), song),
+        Target::Nsfe => nsf::export(&hw, meta, Format::Nsfe, mode(strict), song),
+        Target::Rom => crate::rom::export(&hw, mode(strict), song, meta),
     };
     r.map_err(|e| {
         let (report, over) = match &e {
@@ -149,6 +152,25 @@ fn run_over(p: &Project, target: Target, strict: bool, meta: &Meta) -> Result<ns
 }
 
 /// Words for a refusal, per target.
+/// `p` as the NES files play it (DC14; the batch plan: NSF and ROM bypass
+/// Main and the audio effects): no audio effect on any part or on Main. The
+/// chip has no audio path, so a part with an effect plays its NES version,
+/// on its channel (K-07 says so); Main's devices and gain never reach a
+/// file. With no audio effect this is `p` unchanged. MIDI effects stay: they
+/// change the notes the NES plays.
+pub fn console_only(p: &Project) -> std::borrow::Cow<'_, Project> {
+    let a = &p.arrangement;
+    if a.main_devices.audio.is_empty() && a.lanes.iter().all(|l| l.devices.audio.is_empty()) {
+        return std::borrow::Cow::Borrowed(p);
+    }
+    let mut q = p.clone();
+    q.arrangement.main_devices.audio.clear();
+    for l in q.arrangement.lanes.iter_mut() {
+        l.devices.audio.clear();
+    }
+    std::borrow::Cow::Owned(q)
+}
+
 pub fn refusal(target: Target, r: &Refused) -> String {
     let what = if target == Target::Rom { "The ROM" } else { "The NSF" };
     match r {
@@ -213,7 +235,7 @@ pub fn check(p: &Project, target: Target, strict: bool) -> Check {
     if !target.hardware() {
         return Check::default();
     }
-    let built = nsf::build(p).ok();
+    let built = nsf::build(&console_only(p)).ok();
     let vrc6 = built.as_ref().is_some_and(|b| b.image.vrc6);
     let (refused, report, init, over, busy) = match run_over(p, target, strict, &meta_for("")) {
         Ok(x) => {

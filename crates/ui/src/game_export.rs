@@ -16,6 +16,16 @@
 //! pass. Then `intro + loop × n` is sample-identical to a continuous render
 //! (`render`, tested in `tests/export_loop.rs`).
 //!
+//! **Effects (DC14).** Every render runs the tracks' and Main's audio
+//! effects as the editor does (`offline::mixdown_fx`). A loop's start must
+//! carry the effects' tails as continuous playback has them, as Live's
+//! Render as Loop does with its first pass: the latch comes after as many
+//! passes as the longest tail needs (`warm_passes`; one, as before, when
+//! the tail is shorter than the loop, or with no effect on). Stems are
+//! pre-Main: they bypass Main's devices (and the last limiter after them),
+//! so they sum to the mix before Main. The mix and every stem share the
+//! mix's layout.
+//!
 //! Rates: the emulator renders natively at any rate (its band-limited step
 //! synthesis and output filters are built for the rate), so 44.1 kHz needs
 //! no resampling.
@@ -32,6 +42,17 @@ use crate::state::{PPQ, TICKS_PER_BAR};
 /// tail is baked into the loop start).
 pub const TAIL_SECONDS: f64 = 2.0;
 const CHUNK: usize = 4096;
+/// DC14: the longest effect tail a loop export waits for (seconds): past
+/// it, a tail still ringing (a Delay at full feedback) is cut where the loop
+/// starts.
+pub const MAX_TAIL_SECONDS: f64 = 60.0;
+/// An effect's tail has ended when its answer to a full-scale click stays
+/// under this (−120 dBFS, under a 24-bit file's last bit at the levels
+/// music reaches)…
+const TAIL_FLOOR: f32 = 1.0e-6;
+/// …for this long (seconds): longer than any echo's gap (a Delay's line
+/// holds 5 s).
+const TAIL_QUIET_SECONDS: f64 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Range {
@@ -161,9 +182,80 @@ pub fn render_heard(p: &Project, rate: u32, heard: &[bool], range: Range, passes
     render_ch(p, rate, heard, range, passes, ctl, crate::tracks::channels(&p.arrangement, p.target))
 }
 
+/// How one file of an export is rendered (DC14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    /// 1 (mono) or 2 (stereo, interleaved).
+    pub channels: u16,
+    /// Main's devices run (the mix); a stem is pre-Main (`false`).
+    pub main: bool,
+    /// A loop's passes before the one in the file (`None`: as the effects'
+    /// tails need, `warm_passes`); a stem takes the mix's.
+    pub warm: Option<usize>,
+    /// A song or selection's whole length (frames; `None`: the body and a
+    /// tail as long as the effects ring, `tail_frames`); a stem takes the
+    /// mix's.
+    pub total: Option<usize>,
+}
+
+/// The tail after a song or selection export (frames): two seconds, or as
+/// long as the effects on `m` ring (`Mixdown::fx_tail`), whichever is
+/// longer; exactly two seconds with no effect on.
+pub fn tail_frames(m: &engine::Mixdown, rate: u32) -> usize {
+    let r = rate as f64;
+    let base = (TAIL_SECONDS * r) as usize;
+    if !m.fx_sounding() {
+        return base;
+    }
+    base.max(m.fx_tail((MAX_TAIL_SECONDS * r) as usize, TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize))
+}
+
+/// The passes a loop export plays before the latch, so the loop's start
+/// carries the effects' tails as continuous playback does (Live's Render as
+/// Loop): the tail measured on the mixdown `m` (`Mixdown::fx_tail`) over the
+/// loop's length `len`, at least one (today's two-pass loop), and exactly
+/// one with no effect on.
+pub fn warm_passes(m: &engine::Mixdown, rate: u32, len: usize) -> usize {
+    if !m.fx_sounding() {
+        return 1;
+    }
+    let r = rate as f64;
+    let tail = m.fx_tail((MAX_TAIL_SECONDS * r) as usize, TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize);
+    tail.div_ceil(len.max(1)).max(1)
+}
+
+/// The channels a WAV export of `p` has: the NES side is mono (the
+/// hardware is); otherwise stereo once a studio track is panned
+/// (`tracks::channels`) or, DC14, a Delay or a Reverb is on anywhere (they
+/// can make the mix stereo in the editor: then the file is stereo too, as
+/// two equal sides when they don't).
+pub fn export_channels(p: &Project) -> u16 {
+    if p.target != crate::target::Target::None {
+        return 1;
+    }
+    let a = &p.arrangement;
+    let wide = |c: &crate::devices::Chain| {
+        c.audio.iter().any(|d| d.on && matches!(d.kind, crate::devices::Kind::Audio(crate::devices::AudioEffect::Delay | crate::devices::AudioEffect::Reverb)))
+    };
+    if wide(&a.main_devices) || a.lanes.iter().any(|l| wide(&l.devices)) {
+        2
+    } else {
+        crate::tracks::channels(a, p.target)
+    }
+}
+
 /// `render_heard` in `channels` channels.
 fn render_ch(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>, channels: u16) -> Result<(Vec<f32>, Layout), String> {
-    let (mut m, snap) = offline::mixdown(p, rate, heard, true);
+    render_shaped(p, rate, heard, range, passes, ctl, Shape { channels, main: true, warm: None, total: None })
+}
+
+/// `render_heard` as `shape` says (DC14: the export's mix and stems).
+pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize, ctl: Option<(&Control, f64, f64)>, shape: Shape) -> Result<(Vec<f32>, Layout), String> {
+    let channels = shape.channels;
+    let (mut m, snap) = offline::mixdown_fx(p, rate, heard, true);
+    if !shape.main {
+        m.set_main_fx_bypass(true);
+    }
     // T49b: a stem of a console project plays the mix's console (our 6502
     // engine compiled for the mix: its writes land at the mix's cycles, the
     // pulse phases with them) with the other channels silent at their
@@ -210,26 +302,28 @@ fn render_ch(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize
             let intro = crate::tempo::samples(p, 0.0, ls as f64, rate);
             let len = crate::tempo::samples(p, ls as f64, le as f64, rate).max(1);
             let passes = passes.max(2);
-            let total = intro + passes * len;
+            // DC14: the passes before the loop's (one with no effect on).
+            let warm = shape.warm.unwrap_or_else(|| warm_passes(&m, rate, len)).max(1);
+            let total = intro + (warm + passes - 1) * len;
             Start { loop_start: Some(ls as f64), loop_end: Some(le as f64), seek: None }.play(&mut m.player);
             // T49b: the console through our 6502 engine, compiled over the
-            // intro and two passes (the latch replays the second).
-            offline::console_engine(p, &mut m, &snap, intro + 2 * len, None);
+            // intro and the passes to the loop's (the latch replays it).
+            offline::console_engine(p, &mut m, &snap, intro + (warm + 1) * len, None);
             let mut out = Vec::with_capacity(total * channels as usize);
-            run(&mut m, &mut out, intro + len, Stop::Never, 0, total)?;
-            // The latch: the whole emulator (console, studio voices, Main) at
-            // the start of the second pass.
+            run(&mut m, &mut out, intro + warm * len, Stop::Never, 0, total)?;
+            // The latch: the whole emulator (console, studio voices, effects,
+            // Main) at the start of the loop's pass.
             let latch = m.clone();
             // The engine's frame counts: the latch's, then each pass's own.
             let mut engine = engine_frames(&latch);
-            for k in 1..passes {
+            for k in warm..warm + passes - 1 {
                 let mut q = latch.clone();
                 run(&mut q, &mut out, len, Stop::Never, intro + k * len, total)?;
                 if let (Some((e, d, x)), Some(l), Some(p)) = (engine, engine_frames(&latch), engine_frames(&q)) {
                     engine = Some((e + p.0 - l.0, d + p.1 - l.1, x + p.2 - l.2));
                 }
             }
-            Ok((out, Layout { total, loop_: Some((intro + len, intro + 2 * len)), musical_loop_start: intro, channels, engine }))
+            Ok((out, Layout { total, loop_: Some((intro + warm * len, intro + (warm + 1) * len)), musical_loop_start: intro, channels, engine }))
         }
         Range::Song | Range::Selection { .. } => {
             let (start, end) = match range {
@@ -237,8 +331,8 @@ fn render_ch(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize
                 _ => (0, crate::export::song_end_ticks(p).max(PPQ)),
             };
             let body = crate::tempo::samples(p, start as f64, end as f64, rate);
-            let tail = (TAIL_SECONDS * rate as f64) as usize;
-            let total = body + tail;
+            // DC14: the effects' tails ring out (a stem: the mix's length).
+            let total = shape.total.unwrap_or_else(|| body + tail_frames(&m, rate));
             Start { loop_start: None, loop_end: Some(crate::NO_LOOP_TICKS), seek: Some(start as f64) }.play(&mut m.player);
             offline::console_engine(p, &mut m, &snap, total, Some(body));
             let mut out = Vec::with_capacity(total * channels as usize);
@@ -575,12 +669,17 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     // The NES side is mono (d-2026-12-08-23): what it plays is the console,
     // centred, so the count never depends on the silent parts with no voice.
     // The Studio side (no console here, `side::audio_export`) as before.
-    let nes = p.target != crate::target::Target::None;
-    let channels = if nes { 1 } else { crate::tracks::channels(&p.arrangement, p.target) };
+    let channels = export_channels(p);
     let share = 1.0 / tracks.len() as f64;
-    let mut rendered = Vec::with_capacity(tracks.len());
+    let mut rendered: Vec<(String, Vec<f32>, Layout)> = Vec::with_capacity(tracks.len());
     for (i, (name, heard)) in tracks.iter().enumerate() {
-        let (x, layout) = render_ch(p, o.rate, heard, o.range, 2, Some((ctl, i as f64 * share, share)), channels)?;
+        // DC14: the mix (first) runs Main's devices and measures the loop's
+        // warm-up; the stems are pre-Main, on the mix's layout.
+        let shape = match rendered.first() {
+            None => Shape { channels, main: true, warm: None, total: None },
+            Some((_, _, l)) => Shape { channels, main: false, warm: l.loop_.map(|(a, b)| (a - l.musical_loop_start) / (b - a).max(1)), total: Some(l.total) },
+        };
+        let (x, layout) = render_shaped(p, o.rate, heard, o.range, 2, Some((ctl, i as f64 * share, share)), shape)?;
         rendered.push((name.clone(), x, layout));
     }
     let layout = rendered[0].2;
