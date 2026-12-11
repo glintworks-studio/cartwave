@@ -586,6 +586,8 @@ fn preview(p: &mut chip::player::Player, serial: &mut u32, lane: u8, note: Optio
 mod queue_stress;
 #[cfg(test)]
 mod fx_swap_tests;
+#[cfg(test)]
+mod fx_park_tests;
 
 #[cfg(test)]
 mod tests {

@@ -996,6 +996,12 @@ pub struct TrackFx {
     post: Post,
     /// Samples left to drain after it was taken off (`Mixdown`).
     pub(crate) drain_left: usize,
+    /// While it waits for the rack with its track (`Mixdown`): the track's
+    /// id, and the next waiting effects. The list's links live in the boxes
+    /// the UI thread built, so any number can wait (one per track) without
+    /// a slot to allocate or to run out of on the audio thread.
+    pub(crate) waiting_for: u32,
+    pub(crate) waiting_next: Option<Box<TrackFx>>,
 }
 
 impl TrackFx {
@@ -1017,6 +1023,8 @@ impl TrackFx {
             synced: false,
             post: Post::new(),
             drain_left: 0,
+            waiting_for: 0,
+            waiting_next: None,
         }
     }
 

@@ -52,6 +52,8 @@ mod chain_tests;
 mod mix_tests;
 #[cfg(test)]
 mod neutral_tests;
+#[cfg(test)]
+mod main_limit_tests;
 
 /// The highest sample rate buffers are sized for (Hz). A device running
 /// faster clamps its time ranges to what the buffers hold.

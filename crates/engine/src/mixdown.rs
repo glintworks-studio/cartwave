@@ -28,8 +28,12 @@
 //! with effects renders into its own buffers (`studio::TrackFx`), runs its
 //! chain, takes its fader and pan, and is added to the bus before the safety
 //! limiter, in rack order. Main's effects (`set_main_fx`) run on the whole
-//! mix after the safety limiter and before the master gain; the export's
-//! authentic option bypasses them (`set_main_fx_bypass`). With no effects
+//! mix, then the master gain, then a last safety limiter (the same −1 dBFS
+//! peak limiter, on the whole output), with nothing after it, so Main's
+//! devices can't take playback or an export past full scale (owner,
+//! d-2026-12-10-29). The export's authentic option bypasses Main's effects
+//! (`set_main_fx_bypass`), and with no effects on Main the last limiter
+//! doesn't run. With no effects
 //! anywhere nothing of this runs: every path above is unchanged, bit for bit.
 
 use crate::fx::Chain;
@@ -56,8 +60,6 @@ const DRAINS: usize = 4;
 /// the step kernel and the slowest output filter's tail (37 Hz: about
 /// −100 dB after 50 ms).
 const DRAIN_S: f64 = 0.05;
-/// Tracks' effects that can wait for their track's rack at once.
-const PARKED: usize = 4;
 
 /// The studio tracks' shared step buffers (centre, left only, right only),
 /// their output filters and the safety limiter.
@@ -233,10 +235,27 @@ pub struct Mixdown {
     main_fx_bypass: bool,
     main_side: bool,
     main_r: Box<[f32; MAX_FRAMES]>,
+    /// The last safety limiter's gain (after Main's effects and the master
+    /// gain; exactly 1.0 while it isn't working).
+    out_limit: f32,
     drain: [Option<Box<TrackFx>>; DRAINS],
-    /// Effects for a track that isn't in the rack yet (by its id): attached
-    /// when a rack with it arrives.
-    parked: [Option<(u32, Box<TrackFx>)>; PARKED],
+    /// Effects for tracks that aren't in the rack yet, one per track, linked
+    /// through the boxes themselves (`TrackFx::waiting_next`): attached when
+    /// a rack with the track arrives. However many tracks' effects arrive
+    /// before their rack (the held queue can put a rack behind them), none
+    /// is handed back unattached (review F5).
+    parked: Option<Box<TrackFx>>,
+}
+
+/// Takes track `id`'s effects out of the waiting list (no allocation).
+fn unlink(list: &mut Option<Box<TrackFx>>, id: u32) -> Option<Box<TrackFx>> {
+    let mut cur = list;
+    while cur.as_ref().is_some_and(|f| f.waiting_for != id) {
+        cur = &mut cur.as_mut()?.waiting_next;
+    }
+    let mut fx = cur.take()?;
+    *cur = fx.waiting_next.take();
+    Some(fx)
 }
 
 struct Hook<'a> {
@@ -348,8 +367,9 @@ impl Mixdown {
             main_fx_bypass: false,
             main_side: false,
             main_r: Box::new([0.0; MAX_FRAMES]),
+            out_limit: 1.0,
             drain: Default::default(),
-            parked: Default::default(),
+            parked: None,
         }
     }
 
@@ -357,10 +377,10 @@ impl Mixdown {
     /// what the UI thread frees: the effects the track had. Audio thread, no
     /// allocation.
     ///
-    /// For a track that isn't in the rack yet, the effects wait (up to four
-    /// tracks' at once) and are attached by the rack that brings the track
-    /// (`adopt_rack`); newer effects for it replace the waiting ones, `None`
-    /// withdraws them. With no room to wait, `fx` comes straight back.
+    /// For a track that isn't in the rack yet, the effects wait (any number
+    /// of tracks', one chain per track) and are attached by the rack that
+    /// brings the track (`adopt_rack`); newer effects for it replace the
+    /// waiting ones, `None` withdraws them.
     ///
     /// The first effects on a track move its sounding voices into the
     /// effects' buffers without a click (the same steps leave the bus and
@@ -396,20 +416,16 @@ impl Mixdown {
     }
 
     /// Effects for track `id`, which isn't in the rack: they wait for it.
-    /// Returns what to free (the ones that waited before, or `fx` if there
-    /// is no room).
+    /// Returns what to free: the ones that waited for it before. No
+    /// allocation: the list is linked through the boxes.
     fn park(&mut self, id: u32, fx: Option<Box<TrackFx>>) -> Option<Box<TrackFx>> {
-        let waiting = self.parked.iter_mut().find(|p| p.as_ref().is_some_and(|(i, _)| *i == id));
-        let old = waiting.and_then(Option::take).map(|(_, f)| f);
-        let Some(fx) = fx else { return old };
-        match self.parked.iter_mut().find(|p| p.is_none()) {
-            Some(slot) => {
-                *slot = Some((id, fx));
-                old
-            }
-            // No room: these come back (and the older ones stay waiting).
-            None => Some(fx),
+        let old = unlink(&mut self.parked, id);
+        if let Some(mut fx) = fx {
+            fx.waiting_for = id;
+            fx.waiting_next = self.parked.take();
+            self.parked = Some(fx);
         }
+        old
     }
 
     /// A track's effects that have finished draining, for the UI thread to
@@ -536,22 +552,25 @@ impl Mixdown {
     pub fn adopt_rack(&mut self, mut new: Box<Rack>) -> Box<Rack> {
         new.adopt(&mut self.rack, self.player.synth.cycle, &self.user);
         std::mem::swap(&mut self.rack, &mut *new);
-        // Effects that waited for a track this rack brings.
-        for k in 0..PARKED {
-            let Some(id) = self.parked[k].as_ref().map(|p| p.0) else { continue };
+        // Effects that waited for a track this rack brings; the others keep
+        // waiting.
+        let mut rest = self.parked.take();
+        while let Some(mut fx) = rest {
+            rest = fx.waiting_next.take();
+            let id = fx.waiting_for;
             if self.rack.track_mut(id).is_none() {
+                fx.waiting_next = self.parked.take();
+                self.parked = Some(fx);
                 continue;
             }
-            if let Some((id, fx)) = self.parked[k].take() {
-                if let Some(old) = self.set_track_fx(id, Some(fx)) {
-                    // Not with a rack the UI builds (its tracks never bring
-                    // effects): handed back with the drained ones, or, with
-                    // no room, kept from being freed on this thread.
-                    debug_assert!(false, "a new rack's track {id} brought effects");
-                    match self.drain.iter_mut().find(|d| d.is_none()) {
-                        Some(slot) => *slot = Some(old),
-                        None => std::mem::forget(old),
-                    }
+            if let Some(old) = self.set_track_fx(id, Some(fx)) {
+                // Not with a rack the UI builds (its tracks never bring
+                // effects): handed back with the drained ones, or, with no
+                // room, kept from being freed on this thread.
+                debug_assert!(false, "a new rack's track {id} brought effects");
+                match self.drain.iter_mut().find(|d| d.is_none()) {
+                    Some(slot) => *slot = Some(old),
+                    None => std::mem::forget(old),
                 }
             }
         }
@@ -588,6 +607,7 @@ impl Mixdown {
             }
         }
         self.apply_master(snap, out, None);
+        self.last_limiter(out, None);
     }
 
     /// Renders both channels: `l` and `r` get the console and the studio
@@ -603,11 +623,39 @@ impl Mixdown {
         }
         if stereo {
             self.apply_master(snap, l, Some(r));
+            self.last_limiter(l, Some(r));
         } else {
             self.apply_master(snap, l, None);
+            self.last_limiter(l, None);
             r.copy_from_slice(l);
         }
         stereo
+    }
+
+    /// The last stage: the safety limiter on the whole output, after Main's
+    /// effects and the master gain (d-2026-12-10-29). It runs while Main's
+    /// effects play (and until it has recovered after they go), so a song
+    /// with nothing on Main is unchanged, bit for bit. Linked on both sides.
+    fn last_limiter(&mut self, l: &mut [f32], mut r: Option<&mut [f32]>) {
+        let active = self.main_fx.is_some() && !self.main_fx_bypass;
+        if !active && self.out_limit == 1.0 {
+            return;
+        }
+        let release = self.bus.release;
+        for i in 0..l.len() {
+            let peak = match r.as_deref() {
+                Some(r) => l[i].abs().max(r[i].abs()),
+                None => l[i].abs(),
+            };
+            if peak <= LIMIT_CEIL && self.out_limit == 1.0 {
+                continue;
+            }
+            let g = Bus::limiter(&mut self.out_limit, release, peak);
+            l[i] *= g;
+            if let Some(r) = r.as_deref_mut() {
+                r[i] *= g;
+            }
+        }
     }
 
     /// The mix before the master gain: the centre into `out`; with `right`,
