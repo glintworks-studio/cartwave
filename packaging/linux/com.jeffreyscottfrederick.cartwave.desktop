@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Cartwave
+GenericName=Music Workstation
+Comment=A chiptune DAW: hear your song exactly as a real NES plays it
+Exec=cartwave %f
+Icon=com.jeffreyscottfrederick.cartwave
+Terminal=false
+Categories=AudioVideo;Audio;Midi;Sequencer;
+Keywords=chiptune;NES;Famicom;music;DAW;
+StartupWMClass=cartwave
+SingleMainWindow=true

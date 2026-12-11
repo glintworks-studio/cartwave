@@ -73,8 +73,19 @@ Layout:
 
 ## Platforms
 
-Cartwave runs on Windows and macOS, and builds and runs on Linux. Full Linux support (packaging,
-the last platform details) is planned for 1.0, which ships on all three.
+Cartwave runs on Windows and macOS, and builds and runs on Linux. Full Linux support (the last
+platform details) is planned for 1.0, which ships on all three.
+
+**Linux (x86_64):** `packaging/linux/build-appimage.sh` builds an AppImage,
+`target/appimage/Cartwave-<version>-x86_64.AppImage` (it needs `rsvg-convert` for the icon sizes).
+The AppImage runs on a desktop Linux with:
+
+- glibc as new as the build machine's, or newer (the script prints the version);
+- ALSA for sound, which PipeWire and PulseAudio serve through their ALSA plugins
+  (`pipewire-alsa` or `alsa-plugins`);
+- X11 or Wayland, OpenGL, fontconfig and FreeType.
+
+Where FUSE isn't available (some containers), run it with `--appimage-extract-and-run`.
 
 ## macOS: why Cartwave isn't notarised by Apple (yet)
 

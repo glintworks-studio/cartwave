@@ -1,0 +1,70 @@
+//! The Linux package (packaging/linux, LX6) names the app the way the app
+//! names itself: the desktop entry, its icon and the AppStream metadata carry
+//! `identity::APP_ID` (the Wayland app id, which a desktop matches to the
+//! entry's file name), and the copyright holder is `identity::AUTHOR`.
+
+use std::path::{Path, PathBuf};
+use ui::identity::{APP_ID, APP_NAME, AUTHOR};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(rel: &str) -> String {
+    let p = root().join(rel);
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The `key=value` lines of the desktop entry's main group.
+fn entry(text: &str) -> Vec<(String, String)> {
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("[Desktop Entry]"));
+    lines
+        .take_while(|l| !l.starts_with('['))
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (k, v) = l.split_once('=').unwrap_or_else(|| panic!("not key=value: {l}"));
+            (k.to_string(), v.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn the_desktop_entry_is_named_by_the_app_id() {
+    let e = entry(&read(&format!("packaging/linux/{APP_ID}.desktop")));
+    let get = |k: &str| e.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("Type"), Some("Application"));
+    assert_eq!(get("Name"), Some(APP_NAME));
+    assert_eq!(get("Icon"), Some(APP_ID));
+    // The binary the AppImage installs (crates/app/Cargo.toml [[bin]]), with one file.
+    assert_eq!(get("Exec"), Some("cartwave %f"));
+    assert_eq!(get("Terminal"), Some("false"));
+    let keys: Vec<&str> = e.iter().map(|(k, _)| k.as_str()).collect();
+    let mut unique = keys.clone();
+    unique.dedup();
+    assert_eq!(keys.len(), unique.len(), "a key twice: {keys:?}");
+}
+
+#[test]
+fn the_metadata_names_the_app_and_its_author() {
+    let m = read(&format!("packaging/linux/{APP_ID}.metainfo.xml"));
+    assert!(m.contains(&format!("<id>{APP_ID}</id>")));
+    assert!(m.contains(&format!("<name>{APP_NAME}</name>")));
+    assert!(m.contains(&format!("<name>{AUTHOR}</name>")), "the developer is {AUTHOR}");
+    assert!(m.contains(&format!("<launchable type=\"desktop-id\">{APP_ID}.desktop</launchable>")));
+    assert!(m.contains("<project_license>MIT OR Apache-2.0</project_license>"));
+}
+
+#[test]
+fn the_build_script_installs_what_the_entry_names() {
+    let s = read("packaging/linux/build-appimage.sh");
+    assert!(s.contains(&format!("ID={APP_ID}\n")), "build-appimage.sh's ID is the app id");
+    for icon in ["assets/icons/cartwave.svg", "assets/icons/cartwave-small.svg"] {
+        let svg = read(icon);
+        assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"512\""), "{icon}");
+        assert!(s.contains(&format!("$ROOT/{icon}")), "build-appimage.sh uses {icon}");
+    }
+    let run = read("packaging/linux/AppRun");
+    assert!(run.starts_with("#!/bin/sh\n"));
+    assert!(run.contains("exec \"$HERE/usr/bin/cartwave\" \"$@\""));
+}

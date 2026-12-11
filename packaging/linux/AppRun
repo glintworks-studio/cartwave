@@ -1,0 +1,8 @@
+#!/bin/sh
+# The AppImage's entry point: runs Cartwave from inside the image with the
+# arguments it was given (a project file, --size, ...). Nothing else is set:
+# the app uses the system's audio (ALSA, through PipeWire or PulseAudio where
+# they run), fonts, OpenGL and window system, and follows its light or dark
+# setting itself.
+HERE=$(dirname "$(readlink -f "$0")")
+exec "$HERE/usr/bin/cartwave" "$@"

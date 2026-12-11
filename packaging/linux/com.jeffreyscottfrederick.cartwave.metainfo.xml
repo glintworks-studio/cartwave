@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.jeffreyscottfrederick.cartwave</id>
+  <name>Cartwave</name>
+  <summary>A chiptune DAW: hear your song exactly as a real NES plays it</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer id="com.jeffreyscottfrederick">
+    <name>Jeffrey Scott Frederick</name>
+  </developer>
+  <description>
+    <p>Cartwave is a chiptune DAW. You write music the way you would in a modern DAW, with an arrangement, a piano roll, a mixer and a preset browser, and one switch, Studio | NES, lets you hear the song exactly as a real NES plays it.</p>
+  </description>
+  <launchable type="desktop-id">com.jeffreyscottfrederick.cartwave.desktop</launchable>
+  <url type="homepage">https://github.com/glintworks-studio/cartwave</url>
+  <content_rating type="oars-1.1"/>
+</component>
