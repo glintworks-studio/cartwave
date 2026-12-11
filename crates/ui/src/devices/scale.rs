@@ -2,13 +2,15 @@
 //! and the shared scale list are DC7's): moves each note into a scale, one
 //! note in, one note out.
 //!
-//! From Live's Scale (manual 30.7), kept to the root (Base), the scale and
-//! Transpose (±36 semitones on the input). The user note matrix, Fold,
-//! Lowest and Range are left out. The manual doesn't list its scales; these
-//! are the common ones (DC7 settles the list). Choices are saved by key, so
-//! the list can grow without changing saved songs.
+//! Parameters from the device-chain spec §3: Root (C to B), Scale (the piano
+//! roll's list, VISION.md "Scales"; it doesn't exist yet, so these are the
+//! common scales until DC7's shared list replaces them) and Mode: Snap (an
+//! out-of-scale note goes to the nearest in-scale pitch below it) or Degrees
+//! (a re-key). Live's Transpose, note matrix, Fold, Lowest and Range (manual
+//! 30.7) are not in the spec. Choices are saved by key, so the list can grow
+//! without changing saved songs. Defaults are ours: C, Major, Snap.
 
-use super::{Choice, Param, Unit};
+use super::{Choice, Param};
 
 pub const ROOTS: &[Choice] = &[
     Choice { key: "c", name: "C" },
@@ -40,8 +42,10 @@ pub const SCALES: &[Choice] = &[
     Choice { key: "blues", name: "Blues" },
 ];
 
+pub const MODES: &[Choice] = &[Choice { key: "snap", name: "Snap" }, Choice { key: "degrees", name: "Degrees" }];
+
 pub const PARAMS: &[Param] = &[
     Param::choice("root", "Root", ROOTS, 0),
     Param::choice("scale", "Scale", SCALES, 0),
-    Param::number("transpose", "Transpose", -36.0, 36.0, 0.0, 1.0, Unit::Semitones),
+    Param::choice("mode", "Mode", MODES, 0),
 ];

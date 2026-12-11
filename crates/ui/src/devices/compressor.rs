@@ -1,21 +1,26 @@
 //! Compressor (audio effect; DC1 stub: the parameter table only, the DSP is
 //! DC10's).
 //!
-//! From Live's Compressor (manual 29.9): Threshold, Ratio, Attack, Release,
-//! Knee, Output and Dry/Wet. Sidechain, Lookahead, the Expand mode and the
-//! Lin/Log envelope are left out. The manual gives no ranges; these are ours:
-//! threshold −60…0 dB (−20), ratio 1…20 (4; 1 is no compression), attack
-//! 0.1…100 ms (10), release 1…1000 ms (100), knee 0…18 dB (6; 0 is a hard
-//! knee), output −24…+24 dB (0), dry/wet 0…100 % (100).
+//! Parameters and ranges from the device-chain spec §4: Threshold (−60 to
+//! 0 dB), Ratio (1:1 to 20:1, and ∞: the Infinite switch), Attack (0.1 to
+//! 100 ms), Release (10 ms to 2 s), Knee (0 to 12 dB), Makeup (0 to 24 dB,
+//! or Auto), Mix (0 to 100 %) and Peak/RMS detection; Live's Compressor is
+//! manual 29.9. Defaults the spec doesn't give are ours: −20 dB, 4:1, 10 ms,
+//! 100 ms, 6 dB, 0 dB, Auto off, 100 %, Peak.
 
-use super::{Param, Unit};
+use super::{Choice, Param, Unit};
+
+pub const DETECTION: &[Choice] = &[Choice { key: "peak", name: "Peak" }, Choice { key: "rms", name: "RMS" }];
 
 pub const PARAMS: &[Param] = &[
     Param::number("threshold", "Threshold", -60.0, 0.0, -20.0, 0.0, Unit::Db),
     Param::number("ratio", "Ratio", 1.0, 20.0, 4.0, 0.0, Unit::Ratio),
+    Param::switch("ratio_infinite", "Infinite", false),
     Param::number("attack", "Attack", 0.1, 100.0, 10.0, 0.0, Unit::Ms),
-    Param::number("release", "Release", 1.0, 1000.0, 100.0, 0.0, Unit::Ms),
-    Param::number("knee", "Knee", 0.0, 18.0, 6.0, 0.0, Unit::Db),
-    Param::number("output", "Output", -24.0, 24.0, 0.0, 0.0, Unit::Db),
-    Param::number("dry_wet", "Dry/Wet", 0.0, 100.0, 100.0, 0.0, Unit::Percent),
+    Param::number("release", "Release", 10.0, 2000.0, 100.0, 0.0, Unit::Ms),
+    Param::number("knee", "Knee", 0.0, 12.0, 6.0, 0.0, Unit::Db),
+    Param::number("makeup", "Makeup", 0.0, 24.0, 0.0, 0.0, Unit::Db),
+    Param::switch("makeup_auto", "Auto", false),
+    Param::number("mix", "Mix", 0.0, 100.0, 100.0, 0.0, Unit::Percent),
+    Param::choice("detection", "Detection", DETECTION, 0),
 ];

@@ -110,9 +110,11 @@ fn the_checker_sees_the_devices_that_are_on() {
     let chord = a.add_device(o, CHORD, None).unwrap();
     a.add_device(o, ARP, None).unwrap();
     let delay = a.add_device(o, DELAY, None).unwrap();
-    // Shifts +4, +7, +4 again (sounds once) and 0 (none): two notes added.
-    for (i, v) in [4.0, 7.0, 4.0, 0.0].into_iter().enumerate() {
-        a.set_device_param(o, chord, i, v);
+    // Shifts on at +4, +7, +4 again (sounds once) and 0 (none), and +9
+    // switched off: two notes added.
+    for (n, v, on) in [(1, 4.0, 1.0), (2, 7.0, 1.0), (3, 4.0, 1.0), (4, 0.0, 1.0), (5, 9.0, 0.0)] {
+        a.set_device_param(o, chord, CHORD.param_index(&format!("shift_{n}")).unwrap(), v);
+        a.set_device_param(o, chord, CHORD.param_index(&format!("shift_{n}_on")).unwrap(), on);
     }
     let c = a.chain(o).unwrap();
     assert_eq!(c.checker_midi(), [MidiEffect::Chord { extra: 2 }, MidiEffect::ChipArp]);

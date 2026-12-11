@@ -34,11 +34,12 @@
 //! channel assignment is read as saved, never worked out again. A version
 //! 12 file is a version 13 file with none of these, so it opens unchanged
 //! and saves as version 13 with only its version number changed. Every
-//! project saves as version 13), 14 (DC1, VISION.md "The device chain":
-//! **devices**. A track may have `midi_effects` (before its instrument) and
-//! `audio_effects` (after it), the project `main_effects` (Main's audio
-//! effects); each device has an id, its kind, `"on": false` when switched
-//! off, and every parameter by name. Only a project with at least one device
+//! project saves as version 13), 14 (DC1, VISION.md "The device chain", the
+//! device-chain spec §9: **devices**. A track may have `devices`, in signal
+//! order (its MIDI effects, which play before its instrument, then its audio
+//! effects), the project `main_devices` (Main's audio effects); each device
+//! has an id, its kind, its own version, `"on": false` when switched off,
+//! and every parameter by name. Only a project with at least one device
 //! is written as version 14; every other is still written as version 13,
 //! byte for byte as before, so it opens in a build that reads format 13. A
 //! version 13 file is a version 14 file with no devices).
@@ -275,7 +276,7 @@ struct FileV7 {
     side: Option<String>,
     /// Version 14: Main's devices (audio effects), in signal order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    main_effects: Vec<DeviceV14>,
+    main_devices: Vec<DeviceV14>,
 }
 
 /// Version 14: one device of a chain.
@@ -286,6 +287,8 @@ struct DeviceV14 {
     id: u32,
     /// The kind's key (`devices::Kind::key`).
     device: String,
+    /// The device's own version (`devices::DEVICE_VERSION`).
+    version: u32,
     /// Written only when off.
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     on: bool,
@@ -448,12 +451,10 @@ struct TrackV7 {
     /// Version 13: the part's kept original, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     original: Option<OriginalV13>,
-    /// Version 14: the MIDI effects before the instrument, in signal order.
+    /// Version 14: the devices in signal order: the MIDI effects (before the
+    /// instrument), then the audio effects (after it).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    midi_effects: Vec<DeviceV14>,
-    /// Version 14: the audio effects after the instrument, in signal order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    audio_effects: Vec<DeviceV14>,
+    devices: Vec<DeviceV14>,
 }
 
 const VOICE_KEYS: [(VoiceKind, &str); 6] = [
@@ -783,8 +784,7 @@ pub fn to_string(p: &Project) -> String {
             drift: Some(l.unison.drift).filter(|v| *v != 0),
             role: l.role.map(|r| r.key().into()),
             original: l.original.as_ref().map(|k| original_to_file(&k.0, l.chan())),
-            midi_effects: l.devices.midi.iter().map(device_to_file).collect(),
-            audio_effects: l.devices.audio.iter().map(device_to_file).collect(),
+            devices: l.devices.iter().map(device_to_file).collect(),
         })
         .collect();
     let clips = a
@@ -834,7 +834,7 @@ pub fn to_string(p: &Project) -> String {
             .collect(),
         auto_lanes: a.automation.shown.iter().filter(|(_, v)| !v.is_empty()).map(|(o, v)| AutoLanesV10 { track: track_of(*o), params: v.clone() }).collect(),
         side: (p.side != crate::parts::Side::default()).then(|| p.side.key().into()),
-        main_effects: a.main_devices.audio.iter().map(device_to_file).collect(),
+        main_devices: a.main_devices.audio.iter().map(device_to_file).collect(),
     };
     compact_notes(&serde_json::to_string_pretty(&f).expect("project serialises"))
 }
@@ -1267,22 +1267,32 @@ fn device_to_file(d: &crate::devices::Device) -> DeviceV14 {
             (p.key.to_string(), value)
         })
         .collect();
-    DeviceV14 { id: d.id, device: d.kind.key().into(), on: d.on, params }
+    DeviceV14 { id: d.id, device: d.kind.key().into(), version: crate::devices::DEVICE_VERSION, on: d.on, params }
 }
 
-/// One list of a chain from the file: `midi`, the MIDI effects (else the
-/// audio effects) of `place` ("Track 2", "Main"). Errors are user-facing.
-fn chain_from_file(list: &[DeviceV14], midi: bool, place: &str) -> Result<Vec<crate::devices::Device>, String> {
-    use crate::devices::{Device, Kind, Unit};
-    let mut out: Vec<Device> = Vec::with_capacity(list.len());
+/// A chain from the file: the devices of `place` ("Track 2", "Main"), in
+/// signal order; `main`: Main's, which takes audio effects only. Errors are
+/// user-facing.
+fn chain_from_file(list: &[DeviceV14], main: bool, place: &str) -> Result<crate::devices::Chain, String> {
+    use crate::devices::{Chain, Device, Kind, Unit, DEVICE_VERSION};
+    let mut out = Chain::default();
     for f in list {
         let kind = Kind::of_key(&f.device).ok_or_else(|| format!("{place} has an unknown device \"{}\".", f.device))?;
-        if kind.is_midi() != midi {
-            let (is, list) = if midi { ("an audio effect", "MIDI effects") } else { ("a MIDI effect", "audio effects") };
-            return Err(format!("{place}'s {list} list {} ({is}).", kind.name()));
+        if kind.is_midi() && main {
+            return Err(format!("Main has a {}, a MIDI effect; Main takes audio effects only.", kind.name()));
         }
-        if f.id == 0 || f.id >= crate::state::MAX_ID || out.iter().any(|d| d.id == f.id) {
+        if let (true, Some(a)) = (kind.is_midi(), out.audio.first()) {
+            return Err(format!("{place} lists the {} after the {}: MIDI effects come before the instrument.", kind.name(), a.kind.name()));
+        }
+        if f.id == 0 || f.id >= crate::state::MAX_ID || out.get(f.id).is_some() {
             return Err(format!("{place} has a device with a bad or repeated id {}.", f.id));
+        }
+        if f.version == 0 || f.version > DEVICE_VERSION {
+            return Err(format!(
+                "{place}'s {} is version {} of the device; this Cartwave has version {DEVICE_VERSION}. Update Cartwave to open it.",
+                kind.name(),
+                f.version
+            ));
         }
         let mut d = Device::new(f.id, kind);
         d.on = f.on;
@@ -1298,7 +1308,7 @@ fn chain_from_file(list: &[DeviceV14], midi: bool, place: &str) -> Result<Vec<cr
                 (_, ParamV14::Number(_)) => return Err(bad()),
             };
         }
-        out.push(d);
+        out.insert(d, None);
     }
     Ok(out)
 }
@@ -1433,14 +1443,10 @@ fn from_v7(text: &str) -> Result<Project, String> {
         if let Some(o) = &t.original {
             l.original = Some(crate::parts::Kept(Arc::new(original_from_file(o, n, chan)?)));
         }
-        if !v14 && !(t.midi_effects.is_empty() && t.audio_effects.is_empty()) {
-            return Err(damaged(&format!("track {} has version 14 fields (`midi_effects`, `audio_effects`) in an older file.", n + 1)));
+        if !v14 && !t.devices.is_empty() {
+            return Err(damaged(&format!("track {} has a version 14 field (`devices`) in an older file.", n + 1)));
         }
-        let place = format!("Track {}", n + 1);
-        l.devices = crate::devices::Chain { midi: chain_from_file(&t.midi_effects, true, &place)?, audio: chain_from_file(&t.audio_effects, false, &place)? };
-        if let Some(d) = l.devices.midi.iter().find(|d| l.devices.audio.iter().any(|e| e.id == d.id)) {
-            return Err(format!("{place} has two devices with id {}.", d.id));
-        }
+        l.devices = chain_from_file(&t.devices, false, &format!("Track {}", n + 1))?;
         lanes_inst.push(t.inst);
         mute.set(t.id, t.mute);
         solo.set(t.id, t.solo);
@@ -1472,10 +1478,10 @@ fn from_v7(text: &str) -> Result<Project, String> {
     for l in &f.auto_lanes {
         arrangement.automation.shown.insert(owner_of(l.track), l.params.clone());
     }
-    if !v14 && !f.main_effects.is_empty() {
-        return Err(damaged("`main_effects` is a version 14 field."));
+    if !v14 && !f.main_devices.is_empty() {
+        return Err(damaged("`main_devices` is a version 14 field."));
     }
-    arrangement.main_devices.audio = chain_from_file(&f.main_effects, false, "Main")?;
+    arrangement.main_devices = chain_from_file(&f.main_devices, true, "Main")?;
     let loop_end_ticks = f.loop_end.clamp(crate::state::PPQ, crate::state::MAX_SONG_TICKS);
     let mut p = Project {
         arrangement,

@@ -1,6 +1,10 @@
 //! The device chain (VISION.md "The device chain"; DC1): every track runs its
 //! MIDI effects, then its instrument, then its audio effects, and Main runs
-//! audio effects after the chip mix.
+//! audio effects after the chip mix. The how is the device-chain spec
+//! (`docs/specs/device-chain.md`, a draft from Run 11): its §2 (the chain), §3
+//! and §4 (each device's parameters) and §9 (the format) are followed here,
+//! except its soft cap of 8 devices per kind, which VISION.md's "unlimited
+//! effects per track" overrides.
 //!
 //! As in Live (manual ch. 23, Using Devices): left of the instrument only MIDI
 //! effects, right of it only audio effects, signal left to right, so the
@@ -47,7 +51,12 @@ use crate::state::Arrangement;
 
 /// The most parameters a device has (its values live in a fixed array, so a
 /// device is `Copy` and never allocates).
-pub const MAX_PARAMS: usize = 12;
+pub const MAX_PARAMS: usize = 16;
+
+/// Each device's own version (spec §2), saved with it, so a parameter can be
+/// added later and a device saved before it keep its sound. Every device is
+/// at 1.
+pub const DEVICE_VERSION: u32 = 1;
 
 /// A MIDI effect's kind (before the instrument).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -145,17 +154,16 @@ pub struct Choice {
 pub enum Unit {
     Db,
     Ms,
+    Seconds,
     Hz,
     Percent,
     Semitones,
-    /// Console frames (1/60 s on the NES).
+    /// Console frames (60.0988 Hz on the NES).
     Frames,
-    /// Sixteenth notes (a tempo-synced time).
-    Sixteenths,
+    /// Beats (a tempo-synced time).
+    Beats,
     /// A compression ratio, n : 1.
     Ratio,
-    Octaves,
-    Degrees,
     /// A plain count.
     Count,
     /// Off (0) or on (1); saved as `false` / `true`.
@@ -260,18 +268,21 @@ impl Device {
     }
 
     /// What the checker sees of a MIDI effect (`None`: an audio effect). A
-    /// Chord adds one note for each distinct non-zero shift (Live, 30.3:
-    /// the same pitch on two shifts sounds once).
+    /// Chord adds one note for each distinct non-zero shift that is on (Live,
+    /// 30.3: the same pitch on two shifts sounds once).
     pub fn midi_effect(&self) -> Option<MidiEffect> {
         match self.kind {
             Kind::Midi(MidiKind::ChipArp) => Some(MidiEffect::ChipArp),
             Kind::Midi(MidiKind::Scale) => Some(MidiEffect::Scale),
             Kind::Midi(MidiKind::Chord) => {
+                // The table holds each shift's switch, then its interval.
                 let mut shifts: Vec<i32> = chord::PARAMS
                     .iter()
                     .zip(self.values)
-                    .filter(|(p, v)| p.unit == Unit::Semitones && *v != 0.0)
-                    .map(|(_, v)| v as i32)
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .filter(|w| w[0].0.unit == Unit::Switch && w[1].0.unit == Unit::Semitones && w[0].1 != 0.0 && w[1].1 != 0.0)
+                    .map(|w| w[1].1 as i32)
                     .collect();
                 shifts.sort_unstable();
                 shifts.dedup();

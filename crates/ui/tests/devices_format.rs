@@ -82,7 +82,11 @@ fn a_project_with_devices_saves_as_version_14_and_opens_as_itself() {
     assert_eq!(file::version_for(&p), file::VERSION_DEVICES);
     let text = file::to_string(&p);
     assert!(text.contains("\"version\": 14,"), "{}", &text[..200]);
-    assert!(text.contains("\"midi_effects\"") && text.contains("\"audio_effects\"") && text.contains("\"main_effects\""));
+    assert!(text.contains("\"devices\": [") && text.contains("\"main_devices\": ["));
+    assert_eq!(text.matches("\"version\": 1,").count(), 7, "every device saves its own version");
+    // Track 1's devices in signal order: MIDI effects, then audio effects.
+    let order: Vec<usize> = ["\"chip_arp\"", "\"chord\"", "\"delay\""].iter().map(|k| text.find(k).unwrap()).collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
     assert!(text.contains("\"device\": \"chip_arp\"") && text.contains("\"style\": \"up_down\"") && text.contains("\"ping_pong\": true"));
     assert!(text.contains("\"feedback\": 33.3") && text.contains("\"on\": false"));
     assert_eq!(text.matches("\"on\":").count(), 1, "only a switched-off device writes `on`");
@@ -125,7 +129,7 @@ fn a_file_leaving_parameters_out_gets_their_defaults_and_values_are_clamped() {
     let t = AutoOwner::Track(p.arrangement.lanes[0].id);
     p.arrangement.add_device(t, Kind::Audio(AudioEffect::Compressor), None).unwrap();
     let text = file::to_string(&p);
-    let fx = text.find("\"audio_effects\"").unwrap();
+    let fx = text.find("\"device\": \"compressor\"").unwrap();
     let start = fx + text[fx..].find("\"params\": {").unwrap();
     let end = start + text[start..].find('}').unwrap() + 1;
     // Only the ratio, far past its top; the rest left out.
@@ -139,12 +143,13 @@ fn a_file_leaving_parameters_out_gets_their_defaults_and_values_are_clamped() {
     }
 }
 
-/// The demo song saved with one Chord on track 1 and one Delay on Main,
+/// The demo song saved with a Chord and a Reverb on track 1 and a Delay on Main,
 /// then `edit` applied to its text.
 fn damaged(edit: impl Fn(&str) -> String) -> String {
     let mut p = demo();
     let t = AutoOwner::Track(p.arrangement.lanes[0].id);
     p.arrangement.add_device(t, Kind::Midi(MidiKind::Chord), None).unwrap();
+    p.arrangement.add_device(t, Kind::Audio(AudioEffect::Reverb), None).unwrap();
     p.arrangement.add_device(AutoOwner::Main, Kind::Audio(AudioEffect::Delay), None).unwrap();
     let text = file::to_string(&p);
     let out = edit(&text);
@@ -155,23 +160,32 @@ fn damaged(edit: impl Fn(&str) -> String) -> String {
 #[test]
 fn damaged_device_lists_are_refused_with_what_is_wrong() {
     let e = damaged(|t| t.replacen("\"version\": 14", "\"version\": 13", 1));
-    assert!(e.contains("version 14 fields") && e.contains("track 1"), "{e}");
+    assert!(e.contains("track 1 has a version 14 field (`devices`)"), "{e}");
     let mut p = demo();
     p.arrangement.add_device(AutoOwner::Main, Kind::Audio(AudioEffect::Delay), None).unwrap();
     let e = file::from_str(&file::to_string(&p).replacen("\"version\": 14", "\"version\": 13", 1)).err().unwrap();
-    assert!(e.contains("`main_effects` is a version 14 field"), "{e}");
+    assert!(e.contains("`main_devices` is a version 14 field"), "{e}");
     let e = damaged(|t| t.replacen("\"device\": \"chord\"", "\"device\": \"flanger\"", 1));
     assert!(e.contains("Track 1 has an unknown device \"flanger\""), "{e}");
-    let e = damaged(|t| t.replacen("\"device\": \"chord\"", "\"device\": \"delay\"", 1));
-    assert!(e.contains("Track 1's MIDI effects list Delay (an audio effect)"), "{e}");
-    let e = damaged(|t| t.replacen("\"device\": \"delay\"", "\"device\": \"scale\"", 1));
-    assert!(e.contains("Main's audio effects list Scale (a MIDI effect)"), "{e}");
+    let e = damaged(|t| {
+        let mut v: serde_json::Value = serde_json::from_str(t).unwrap();
+        v["tracks"][0]["devices"].as_array_mut().unwrap().swap(0, 1);
+        serde_json::to_string_pretty(&v).unwrap()
+    });
+    assert!(e.contains("Track 1 lists the Chord after the Reverb: MIDI effects come before the instrument"), "{e}");
+    let e = damaged(|t| {
+        let at = t.find("\"main_devices\"").unwrap();
+        format!("{}{}", &t[..at], t[at..].replacen("\"device\": \"delay\"", "\"device\": \"scale\"", 1))
+    });
+    assert!(e.contains("Main has a Scale, a MIDI effect; Main takes audio effects only"), "{e}");
+    let e = damaged(|t| t.replacen("\"version\": 1,", "\"version\": 2,", 1));
+    assert!(e.contains("Track 1's Chord is version 2 of the device; this Cartwave has version 1. Update Cartwave"), "{e}");
     let e = damaged(|t| t.replacen("\"shift_1\": 0.0", "\"shift_9\": 0.0", 1));
     assert!(e.contains("Track 1's Chord has no parameter \"shift_9\""), "{e}");
     let e = damaged(|t| t.replacen("\"shift_1\": 0.0", "\"shift_1\": \"up\"", 1));
     assert!(e.contains("bad value for \"shift_1\""), "{e}");
     let e = damaged(|t| t.replacen("\"sync\": true", "\"sync\": 1.0", 1));
-    assert!(e.contains("Main's Delay has a bad value for \"sync\""), "{e}");
+    assert!(e.contains("Delay has a bad value for \"sync\""), "{e}");
     let e = damaged(|t| t.replacen("\"id\": 1,\n          \"device\": \"chord\"", "\"id\": 0,\n          \"device\": \"chord\"", 1));
     assert!(e.contains("bad or repeated id 0"), "{e}");
 }
