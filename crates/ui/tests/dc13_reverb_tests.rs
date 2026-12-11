@@ -1,10 +1,9 @@
 //! DC13, the Reverb on a real song: on Main, after the whole mix, at its
 //! defaults, the demo song comes out finite and reverberated, and at Mix 0 %
 //! bit for bit as without it.
-//!   cargo test --release -p ui --test dc13_reverb_tests -- --include-ignored --nocapture
-//! `DC13_WAV_DIR=<dir>` with the ignored `listening_pack` writes the WAVs
-//! the owner listens to (the song dry and at three settings, and a
-//! noise-burst pattern through the same settings).
+//! The loudness stays the same at any Mix (d-2026-12-10-36).
+//!   cargo test -p ui --test dc13_reverb_tests -- --nocapture
+//! The owner's listening pack is `examples/dc13_listening.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,6 +22,9 @@ const SETTINGS: &[(&str, &[(usize, f32)])] = &[
     ("small-room", &[(reverb::SIZE, 15.0), (reverb::DECAY, 0.6), (reverb::PREDELAY, 5.0), (reverb::DAMPING, 30.0), (reverb::MIX, 25.0)]),
     ("hall", &[(reverb::SIZE, 100.0), (reverb::DECAY, 6.0), (reverb::PREDELAY, 40.0), (reverb::DAMPING, 60.0), (reverb::MIX, 40.0)]),
 ];
+
+/// The loudness test's length (s).
+const LOUDNESS_SECS: f64 = 30.0;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -96,74 +98,23 @@ fn the_demo_song_through_a_reverb_on_main() {
     assert!(peak(&wet) <= peak(&dry) * 1.413, "within 3 dB of the dry peak");
 }
 
-/// Equal loudness on the song (d-2026-12-10-36): 30 s of the demo song with
-/// a Reverb on Main at each listening setting, at Mix 0, 50 and 100 %: the
-/// integrated loudness, as the report gives it.
+/// Equal loudness on the song (d-2026-12-10-36): the demo song's first
+/// `LOUDNESS_SECS` with a Reverb on Main at each listening setting, at Mix 0,
+/// 50 and 100 %: the integrated loudness stays within 1 LU of the dry song.
+/// Not ignored (batch 4b review G8): 30 s ten times takes a few seconds in
+/// the normal suite (the engine is built optimized there too).
 #[test]
-#[ignore = "renders 30 s of the song 10 times: run with --release --include-ignored"]
 fn the_song_keeps_its_loudness_at_any_mix() {
     let p = load(LISTEN);
-    let dry = lufs(&render(&p, 30.0, None));
+    let dry = lufs(&render(&p, LOUDNESS_SECS, None));
     for (tag, set) in SETTINGS {
         let mut row = Vec::new();
         for mix in [0.0f32, 50.0, 100.0] {
             let mut s: Vec<(usize, f32)> = set.iter().copied().filter(|&(i, _)| i != reverb::MIX).collect();
             s.push((reverb::MIX, mix));
-            row.push(lufs(&render(&p, 30.0, Some(&s))) - dry);
+            row.push(lufs(&render(&p, LOUDNESS_SECS, Some(&s))) - dry);
         }
         println!("DC13 song loudness, {tag}: dry {dry:.2} LUFS; mix 0/50/100 % → {:+.2} / {:+.2} / {:+.2} LU", row[0], row[1], row[2]);
         assert!(row.iter().all(|d| d.abs() <= 1.0), "{tag}: {row:?}");
-    }
-}
-
-/// A dry noise burst every two seconds (a snare-like hit), stereo.
-fn bursts(secs: f64) -> (Vec<f32>, Vec<f32>) {
-    let n = (secs * SAMPLE_RATE as f64) as usize;
-    let mut x = 0x5eed_u32;
-    let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
-    let every = 2 * SAMPLE_RATE as usize;
-    for i in 0..n {
-        let k = i % every;
-        if k < 4_000 {
-            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let v = ((x >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * 0.5 * (1.0 - k as f32 / 4_000.0).powi(3);
-            l[i] = v;
-            r[i] = v;
-        }
-    }
-    (l, r)
-}
-
-/// The listening pack: the song dry and through each setting (30 s), and
-/// the bursts dry and through each setting (12 s), as 16-bit stereo WAVs.
-#[test]
-#[ignore = "writes WAV files: set DC13_WAV_DIR"]
-fn listening_pack() {
-    let Ok(dir) = std::env::var("DC13_WAV_DIR") else { return };
-    let dir = PathBuf::from(dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = load(LISTEN);
-    let name = Path::new(LISTEN).file_stem().unwrap().to_string_lossy().to_string();
-    let dry = render(&p, 30.0, None);
-    println!("song dry: peak {:.2} dB rms {:.2} dB", db(peak(&dry)), db(rms(&dry)));
-    ui::export::write_wav_ch(&dry, 2, &dir.join(format!("{name}-dry.wav"))).unwrap();
-    for (tag, set) in SETTINGS {
-        let x = render(&p, 30.0, Some(set));
-        println!("song {tag}: peak {:.2} dB rms {:.2} dB", db(peak(&x)), db(rms(&x)));
-        ui::export::write_wav_ch(&x, 2, &dir.join(format!("{name}-{tag}.wav"))).unwrap();
-    }
-    let (l0, r0) = bursts(12.0);
-    let inter = |l: &[f32], r: &[f32]| l.iter().zip(r).flat_map(|(a, b)| [*a, *b]).collect::<Vec<f32>>();
-    ui::export::write_wav_ch(&inter(&l0, &r0), 2, &dir.join("bursts-dry.wav")).unwrap();
-    let rate = SAMPLE_RATE as f64;
-    for (tag, set) in SETTINGS {
-        let mut ch = Chain::new(vec![Device::new(1, FxKind::Reverb, ctl(set), rate)], rate);
-        let (mut l, mut r) = (l0.clone(), r0.clone());
-        for (k, (a, b)) in l.chunks_mut(512).zip(r.chunks_mut(512)).enumerate() {
-            ch.process(a, b, (k * 512) as u64, 0.0);
-        }
-        let x = inter(&l, &r);
-        println!("bursts {tag}: peak {:.2} dB rms {:.2} dB", db(peak(&x)), db(rms(&x)));
-        ui::export::write_wav_ch(&x, 2, &dir.join(format!("bursts-{tag}.wav"))).unwrap();
     }
 }

@@ -497,6 +497,34 @@ fn the_worst_callback_leaves_room_in_the_period() {
     assert!(mean < 0.25 * period, "mean {:.1} % of the period", mean / period * 100.0);
 }
 
+/// Reset (the device switched back on) and a rate change clear the tail
+/// without a pass over the buffers (batch 4b review G10): after loud music
+/// at the longest settings, a reset Reverb renders bit for bit as a new one,
+/// at the same rate and after moving from 192 kHz down to 48 kHz.
+#[test]
+fn a_reset_reverb_sounds_like_a_new_one() {
+    let p = params(&[(SIZE, 100.0), (DECAY, 20.0), (PREDELAY, 250.0), (MIX, 70.0)]);
+    let (l0, r0) = music(24_000, 48_000.0, 8);
+    let render = |v: &mut Reverb| {
+        let (mut l, mut r) = (l0.clone(), r0.clone());
+        process(v, &p, &mut l, &mut r, 0);
+        (bits(&l), bits(&r))
+    };
+    let fresh = render(&mut Reverb::new(48_000.0));
+    let mut v = Reverb::new(48_000.0);
+    render(&mut v);
+    {
+        let _g = NoAllocGuard::new();
+        v.reset();
+    }
+    assert_eq!(render(&mut v), fresh, "reset");
+    let mut v = Reverb::new(MAX_RATE);
+    let (mut l, mut r) = music(96_000, MAX_RATE, 3);
+    process(&mut v, &p, &mut l, &mut r, 0);
+    v.set_sample_rate(48_000.0);
+    assert_eq!(render(&mut v), fresh, "192 kHz, then 48 kHz");
+}
+
 /// Its table: at most `MAX_PARAMS`, every default within its range, no
 /// latency, no meter.
 #[test]

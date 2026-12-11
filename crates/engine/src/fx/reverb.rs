@@ -122,18 +122,27 @@ struct Line {
     mask: usize,
     /// Where the next sample goes.
     w: usize,
+    /// Samples pushed since the line was cleared (at most `mask + 1`): older
+    /// slots hold what was there before and read as 0, so clearing is O(1)
+    /// on the audio thread (batch 4b review G10), not a pass over the buffer.
+    fresh: usize,
 }
 
 impl Line {
-    /// UI thread: the buffer for `ms` at `MAX_RATE`.
+    /// UI thread: the buffer for `ms` at `MAX_RATE`, written once here (not
+    /// a zeroed allocation the OS fills in lazily), so the audio thread's
+    /// first writes don't fault pages in (batch 4b review G10).
     fn new(ms: f64) -> Self {
-        Self { buf: vec![0.0; capacity(ms, MAX_RATE)].into_boxed_slice(), mask: 0, w: 0 }
+        let n = capacity(ms, MAX_RATE);
+        let mut buf = Vec::with_capacity(n);
+        buf.resize(n, 0.0f32);
+        Self { buf: buf.into_boxed_slice(), mask: 0, w: 0, fresh: 0 }
     }
 
-    /// The part in use for `ms` at `rate` (within the buffer).
+    /// The part in use for `ms` at `rate` (within the buffer); cleared.
     fn use_for(&mut self, ms: f64, rate: f64) {
         self.mask = capacity(ms, rate).min(self.buf.len()) - 1;
-        self.w &= self.mask;
+        self.clear();
     }
 
     /// The longest delay it holds now (samples).
@@ -141,14 +150,30 @@ impl Line {
         (self.mask - 1) as f32
     }
 
+    /// Every sample reads as 0 from now: O(1).
     fn clear(&mut self) {
-        self.buf[..=self.mask].fill(0.0);
+        self.w = 0;
+        self.fresh = 0;
     }
 
     #[inline]
     fn push(&mut self, x: f32) {
         self.buf[self.w] = flush(x);
         self.w = (self.w + 1) & self.mask;
+        if self.fresh <= self.mask {
+            self.fresh += 1;
+        }
+    }
+
+    /// The sample `k` pushes before the newest (0: the newest), or 0 if it
+    /// was pushed before the last clear.
+    #[inline]
+    fn at(&self, k: usize) -> f32 {
+        if k < self.fresh {
+            self.buf[self.w.wrapping_sub(1).wrapping_sub(k) & self.mask]
+        } else {
+            0.0
+        }
     }
 
     /// The sample written `d` pushes ago (`d` ≥ 1 is the newest but one; 0
@@ -158,20 +183,18 @@ impl Line {
     fn read(&self, d: f32) -> f32 {
         let i = d as usize; // d ≥ 0: toward zero is floor
         let f = d - i as f32;
-        let at = self.w.wrapping_sub(1).wrapping_sub(i);
-        let a = self.buf[at & self.mask];
+        let a = self.at(i);
         if f == 0.0 {
             a
         } else {
-            let b = self.buf[at.wrapping_sub(1) & self.mask];
-            a + (b - a) * f
+            a + (self.at(i + 1) - a) * f
         }
     }
 
     /// The sample written exactly `d` pushes before the next one (`d` ≥ 1).
     #[inline]
     fn tap(&self, d: usize) -> f32 {
-        self.buf[self.w.wrapping_sub(d) & self.mask]
+        self.at(d - 1)
     }
 }
 
@@ -312,8 +335,8 @@ impl Reverb {
         self.rate
     }
 
-    /// Tests: the largest magnitude held anywhere in the state, and the
-    /// smallest non-zero one (to show no subnormal is ever kept).
+    /// Tests: the largest magnitude held anywhere in the live state (what
+    /// the lines can still give back), and the smallest non-zero one (to show no subnormal is ever kept).
     #[cfg(test)]
     pub(crate) fn state_extremes(&self) -> (f32, f32) {
         let mut big = 0f32;
@@ -327,7 +350,7 @@ impl Reverb {
         };
         let all = self.pre.iter().chain(self.diff.iter().flatten().map(|a| &a.line)).chain(self.lines.iter());
         for l in all {
-            l.buf.iter().for_each(|&v| see(v));
+            (0..l.fresh).for_each(|k| see(l.at(k)));
         }
         self.damp.iter().for_each(|&v| see(v));
         (big, small)
@@ -418,6 +441,7 @@ impl Fx for Reverb {
         self.reset();
     }
 
+    /// O(1) per line: nothing is written (batch 4b review G10).
     fn reset(&mut self) {
         for l in self.pre.iter_mut().chain(self.lines.iter_mut()) {
             l.clear();
