@@ -18,6 +18,8 @@ mod dev_bundle_tests;
 mod dev_bundle_icon_tests;
 #[cfg(test)]
 mod app_name_tests;
+#[cfg(test)]
+mod wayland_tests;
 
 use vizia::prelude::*;
 
@@ -81,6 +83,25 @@ fn render_demo(dir: &str, secs: f64) {
             p.driver.note_ons
         );
     }
+}
+
+/// Whether the window will open on Wayland, by winit's own rule: a non-empty
+/// `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` wins over X11's `DISPLAY` (winit
+/// 0.30, `platform_impl/linux`). `var` reads the environment. Always `false`
+/// on Windows and macOS.
+fn wayland_session(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    cfg!(all(unix, not(target_os = "macos")))
+        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].into_iter().any(|k| var(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// Where the window opens: the last place (WN-07, FX5), except on Wayland,
+/// where an app can neither choose nor learn its window's place (the
+/// compositor places every window; winit reports no position and no moves),
+/// so a place saved under X11, Windows or macOS means nothing there and is
+/// not sent. Nothing new is saved on Wayland either: with no moves reported,
+/// the settings keep the place they had.
+fn start_place(place: Option<(i32, i32)>, wayland: bool) -> Option<(i32, i32)> {
+    place.filter(|_| !wayland)
 }
 
 /// macOS: one window, no tabs. AppKit otherwise adds View ▸ Show Tab Bar and
@@ -151,6 +172,7 @@ fn main() -> Result<(), ApplicationError> {
     // The last size and place (WN-07), unless `--size` says otherwise; winit
     // only applies the minimum to user resizes, so the start size is clamped too.
     let (size, place) = settings.start_window(size, DEFAULT_SIZE, ui::MIN_WINDOW_SIZE, bar);
+    let place = start_place(place, wayland_session(|k| std::env::var_os(k)));
     #[cfg(target_os = "macos")]
     no_window_tabbing();
     let app = Application::new(move |cx| {
