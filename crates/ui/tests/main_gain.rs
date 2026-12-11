@@ -29,7 +29,12 @@ fn stereo_song(master_db: f32) -> file::Project {
 /// Every offline render of `p`, by name: at least the first second.
 fn renders(p: &file::Project) -> Vec<(&'static str, Vec<f32>)> {
     let sel = Range::Selection { start: TICKS_PER_BAR, end: 3 * TICKS_PER_BAR };
+    let studio = ui::side::project_on(p, ui::parts::Side::Studio);
     vec![
+        // The Studio side's game export keeps Main (d-2026-12-10-29).
+        ("studio side, game export, song", gx::render(&studio, 48_000, 0, Range::Song, 1, None).unwrap().0),
+        ("studio side, game export, loop", gx::render(&studio, 44_100, 0, Range::Loop, 2, None).unwrap().0),
+        ("studio side, game export, selection", gx::render(&studio, 48_000, 0, sel, 1, None).unwrap().0),
         ("render", render::render(p, 1.0)),
         ("WAV export", export::render_limited(p, 1.0)),
         ("WAV export, channels", export::render_channels(p).0),
@@ -40,11 +45,19 @@ fn renders(p: &file::Project) -> Vec<(&'static str, Vec<f32>)> {
     ]
 }
 
+/// Whether render `name` of `p` bypasses Main: the game export of a project
+/// with a console target is the NES side's (XP3, d-2026-12-10-39 4).
+fn bypasses_main(p: &file::Project, name: &str) -> bool {
+    p.target != ui::target::Target::None && name.starts_with("game export")
+}
+
 /// Checks every render of `p` against the same render of `unity` (Main at
-/// 0 dB), times `g`, sample by sample from the first one.
+/// 0 dB), times `g` (the NES side's game export: exactly `unity`'s, as it
+/// bypasses Main), sample by sample from the first one.
 fn at_gain_throughout(unity: &file::Project, p: &file::Project, g: f32, what: &str) {
     let mut late = Vec::new();
     for ((name, a), (_, b)) in renders(unity).into_iter().zip(renders(p)) {
+        let g = if bypasses_main(p, name) { 1.0 } else { g };
         assert_eq!(a.len(), b.len(), "{what}, {name}");
         assert!(a[..512].iter().any(|v| v.abs() > 1e-3), "{what}, {name}: the first block isn't silent");
         let off: Vec<usize> = (0..a.len()).filter(|&i| (a[i] * g).to_bits() != b[i].to_bits()).collect();
@@ -65,10 +78,18 @@ fn b8_offline_renders_start_at_the_main_fader() {
     }
 }
 
-/// B8: with the Main fader at -inf an offline render is silent throughout.
+/// B8: with the Main fader at -inf an offline render is silent throughout;
+/// the NES side's game export bypasses Main (XP3): it is the 0 dB render
+/// exactly.
 #[test]
 fn b8_a_silent_main_fader_renders_silence() {
-    for (name, x) in renders(&song(f32::NEG_INFINITY)) {
+    let silent = song(f32::NEG_INFINITY);
+    for ((name, x), (_, unity)) in renders(&silent).into_iter().zip(renders(&song(0.0))) {
+        if bypasses_main(&silent, name) {
+            assert!(unity.iter().any(|v| *v != 0.0), "{name}: the 0 dB render is silent");
+            assert!(x.iter().map(|v| v.to_bits()).eq(unity.iter().map(|v| v.to_bits())), "{name}: the NES side's export isn't the 0 dB render");
+            continue;
+        }
         let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
         assert_eq!(peak, 0.0, "{name}: peak {peak}");
     }

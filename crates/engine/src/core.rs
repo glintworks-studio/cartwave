@@ -218,6 +218,7 @@ impl Core {
                     self.join_live(if same { at } else { None });
                 }
                 Command::MasterGain(g) => mix.set_master(g),
+                Command::MainBypass(on) => mix.set_main_bypass(on),
                 Command::TrackFx { id, fx } => {
                     if let Some(old) = mix.set_track_fx(id, fx) {
                         // Cannot fail: checked above.

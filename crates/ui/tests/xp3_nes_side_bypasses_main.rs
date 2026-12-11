@@ -3,7 +3,8 @@
 //! fader's envelope, as the NSF and ROM do. The authentic WAV is the console
 //! mix bit for bit, whatever Main's chain and fader are. The Studio side
 //! keeps Main (d-2026-12-10-29: Main's devices, then its gain, then the
-//! safety limiter, last).
+//! safety limiter, last). The editor's NES side bypasses Main too
+//! (the app sends `Command::MainBypass`, `xp3_app_tests`), so editor = WAV = console mix.
 
 use ui::automation::{AutoOwner, Envelope, Pt};
 use ui::devices::{AudioEffect, Kind};
@@ -126,4 +127,93 @@ fn the_studio_side_keeps_main() {
     let peak = |x: &[f32]| x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     let ratio = peak(&b) / peak(&a);
     assert!((ratio - 0.251).abs() < 0.01, "Main at -12 dB: peak ratio {ratio}");
+}
+
+/// The editor: the audio thread's core fed what the app sends (as
+/// `device_chain_export`'s editor: the song, the rack, `FxSync`'s commands,
+/// the Main bypass and fader, the console's 6502 engine), the first `frames` frames in
+/// `callback`-frame callbacks, stereo, interleaved.
+fn editor(p: &Project, callback: usize, frames: usize) -> Vec<f32> {
+    use engine::core::{Core, Garbage};
+    use engine::{rtrb, Command, ParamId};
+    let a = &p.arrangement;
+    let heard = side::voiced(a, p.target, &ui::tracks::audible(a, &p.mute, &p.solo));
+    let (mut tx, rx) = rtrb::RingBuffer::new(1024);
+    let (gtx, mut grx) = rtrb::RingBuffer::<Garbage>::new(64);
+    let mut c = Core::new(RATE, rx, gtx, std::sync::Arc::new(engine::Shared::default()), std::time::Instant::now());
+    let snap = a.song_snapshot(p.target, 1);
+    let params = a.console_params(p.target);
+    let mut cmds = vec![
+        Command::Vrc6(p.target.vrc6()),
+        Command::Bpm(p.bpm as f64),
+        Command::Filter(p.filter),
+        Command::LaneGains(a.gains(p.target)),
+        Command::LoopStart(0.0),
+        Command::LoopEnd(ui::NO_LOOP_TICKS),
+        Command::Mute(ui::tracks::console_mute(a, p.target, &heard)),
+        Command::Solo(0),
+    ];
+    for lane in 0..engine::LANES {
+        for &id in ParamId::for_lane(lane) {
+            cmds.push(Command::Param { lane: lane as u8, id, value: params.get(lane, id) as i8 });
+        }
+    }
+    cmds.push(Command::Song(Box::new(snap.clone())));
+    let shape = a.rack_shape(p.target);
+    if !shape.is_empty() {
+        cmds.push(Command::Rack(ui::tracks::build_rack(&shape, &mut Vec::new(), a, &heard)));
+    }
+    cmds.extend(ui::devices::engine_map::FxSync::new().sync(a, p.target, RATE as f64));
+    // The app's `sync_tracks`: Main bypassed on the NES side (XP3).
+    cmds.push(Command::MainBypass(p.target != Target::None));
+    cmds.push(Command::MasterGain(ui::state::db_to_gain(p.master_db)));
+    if let Some(live) = ui::offline::live_console(p, &snap, RATE, &heard, p.bpm as f64, 0.0, ui::NO_LOOP_TICKS) {
+        cmds.push(Command::Console(live.expect("compiles")));
+    }
+    cmds.push(Command::Play);
+    for cmd in cmds {
+        assert!(tx.push(cmd).is_ok());
+    }
+    let mut out = Vec::with_capacity(frames * 2 + callback * 2);
+    let mut buf = vec![0f32; callback * 2];
+    while out.len() < frames * 2 {
+        c.process(&mut buf, 2, 30_000_000);
+        while grx.pop().is_ok() {}
+        out.extend_from_slice(&buf);
+    }
+    out.truncate(frames * 2);
+    out
+}
+
+/// The editor's NES side plays the console mix with a hot Main (fader,
+/// gain envelope, Compressor, Delay, Reverb): its two sides are equal and
+/// each is, bit for bit, the NES side's WAV render and the editor's own
+/// render of the project with Main cleared, at three callback sizes.
+#[test]
+fn the_editor_nes_side_is_the_wav_and_the_console_mix() {
+    let hot = side::project_on(&hot_main(9.0), Side::Nes);
+    let plain = side::project_on(&console_mix(), Side::Nes);
+    // What the dialog's WAV renders: the parts heard on the NES side (a part
+    // with no voice is silent, `side::voiced`).
+    let heard = side::voiced(&hot.arrangement, hot.target, &gx::heard_for_mask(&hot, 0));
+    let (wav, _) = gx::render_heard(&hot, RATE, &heard, Range::Song, 2, None).unwrap();
+    let frames = (6 * RATE as usize).min(wav.len());
+    let wav = &wav[..frames];
+    assert!(wav.iter().any(|v| *v != 0.0), "the console mix is silent");
+    for callback in [256, 441, 512] {
+        let ed = editor(&hot, callback, frames);
+        assert!(ed.chunks(2).all(|f| f[0].to_bits() == f[1].to_bits()), "{callback}: the editor's NES side is dual mono");
+        let left: Vec<f32> = ed.chunks(2).map(|f| f[0]).collect();
+        assert!(bits(&left) == bits(wav), "{callback}-frame editor: not the NES side's WAV");
+        assert!(bits(&ed) == bits(&editor(&plain, callback, frames)), "{callback}-frame editor: Main changed the NES side");
+    }
+}
+
+/// The editor's Studio side keeps Main: the hot Main changes what it plays.
+#[test]
+fn the_editor_studio_side_keeps_main() {
+    let frames = 2 * RATE as usize;
+    let hot = editor(&side::project_on(&hot_main(-12.0), Side::Studio), 512, frames);
+    let plain = editor(&side::project_on(&console_mix(), Side::Studio), 512, frames);
+    assert!(bits(&hot) != bits(&plain), "Main is in the Studio side");
 }

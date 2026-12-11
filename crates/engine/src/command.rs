@@ -57,6 +57,10 @@ pub enum Command {
     /// safety limiter, before the master gain. The old chain goes back to
     /// the UI thread (`Garbage::Chain`).
     MainFx(Option<Box<Chain>>),
+    /// XP3: the whole of Main bypassed (its effects, its gain and the gain's
+    /// envelope, the last limiter: `Mixdown::set_main_bypass`) while the
+    /// editor plays the NES side (d-2026-12-10-39 4), as the NES side's export.
+    MainBypass(bool),
     /// Test only: busy-wait this many microseconds inside the next callback,
     /// to validate the underrun detectors.
     TestStall(u32),

@@ -129,6 +129,7 @@ fn op_of(c: &Command) -> Op {
         Command::TestMarker(on) => Op::Marker(*on),
         Command::Console(_) => unreachable!("the stress test sends no console"),
         Command::TrackFx { .. } | Command::MainFx(_) => unreachable!("the stress test sends no effects"),
+        Command::MainBypass(_) => unreachable!("the stress test sends no Main bypass"),
     }
 }
 

@@ -135,6 +135,9 @@ fn old_game(p: &Project, rate: u32, heard: &[bool], range: Range, passes: usize)
     // T49b: a stem of a console project plays the mix's console with the
     // other channels silent at their gains.
     if p.target != ui::target::Target::None {
+        // XP3 (d-2026-12-10-39 4): the NES side's export bypasses the whole
+        // of Main (devices, gain, the gain's envelope).
+        m.set_main_bypass(true);
         let a = &p.arrangement;
         let (mix, stem) = (tracks::console_mute(a, p.target, &tracks::audible(a, &p.mute, &p.solo)), tracks::console_mute(a, p.target, heard));
         m.player.driver.mute = mix & stem;

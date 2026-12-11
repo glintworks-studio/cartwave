@@ -140,6 +140,8 @@ mod short_fit_tests;
 #[cfg(test)]
 mod ms13_app_tests;
 #[cfg(test)]
+mod xp3_app_tests;
+#[cfg(test)]
 mod save_upgrade_tests;
 #[cfg(test)]
 mod panel_fit_tests;
@@ -469,6 +471,8 @@ pub struct AppState {
     /// song snapshot share it. `None` outside a pump tick.
     pump_key: Option<u64>,
     sent_master: Option<f32>,
+    /// XP3: whether the engine has Main bypassed (the NES side).
+    sent_main_bypass: Option<bool>,
     /// The main window's handle (Windows): the warning dialog's parent.
     hwnd: Option<isize>,
     /// Profile conflicts already in the document (they don't ask again).
@@ -2858,6 +2862,14 @@ impl AppState {
         for c in self.s.arrangement.with_untracked(|a| self.fx_sync.sync(a, t, rate)) {
             self.send(c);
         }
+        // XP3 (d-2026-12-10-39 4): the NES side (a console heard) bypasses
+        // the whole of Main, as its export does (`offline::mixdown_fx`): the
+        // editor plays the console mix there; the Studio side keeps Main.
+        let bypass = t != Target::None;
+        if self.sent_main_bypass != Some(bypass) {
+            self.sent_main_bypass = Some(bypass);
+            self.send(Command::MainBypass(bypass));
+        }
         let g = state::db_to_gain(self.s.master_db.get_untracked());
         if self.sent_master != Some(g) {
             self.sent_master = Some(g);
@@ -3488,6 +3500,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         rack_key: 0,
         pump_key: None,
         sent_master: None,
+        sent_main_bypass: None,
         hwnd: None,
         conflicts_seen: Vec::new(),
         song_key: 0,
@@ -4419,6 +4432,7 @@ impl AppState {
         self.sent_params = None;
         self.sent_mute = None;
         self.sent_master = None;
+        self.sent_main_bypass = None;
         self.rack_key = 0;
         self.rack_shape.clear();
         self.fx_sync.forget();

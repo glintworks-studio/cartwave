@@ -138,6 +138,8 @@ fn editor(p: &Project, callback: usize, frames: usize) -> Vec<f32> {
         cmds.push(Command::Rack(ui::tracks::build_rack(&shape, &mut Vec::new(), a, &heard)));
     }
     cmds.extend(FxSync::new().sync(a, p.target, RATE as f64));
+    // XP3: the NES side bypasses Main (the app's `sync_tracks`).
+    cmds.push(Command::MainBypass(p.target != Target::None));
     cmds.push(Command::MasterGain(db_to_gain(p.master_db)));
     if let Some(live) = offline::live_console(p, &snap, RATE, &heard, p.bpm as f64, 0.0, ui::NO_LOOP_TICKS) {
         cmds.push(Command::Console(live.expect("compiles")));
@@ -213,9 +215,10 @@ fn the_editor_plays_what_the_wav_exports() {
     eprintln!("editor = export: {frames} frames, peak {:.2} dBFS", db(peak(x) as f64));
 }
 
-/// The NES side: the console and Main's devices, mono (the NES side's WAV
-/// is mono; Main's Compressor and Limiter keep it so): the file is the
-/// editor's left channel, which is its right.
+/// The NES side: the console, mono, with Main bypassed (XP3,
+/// d-2026-12-10-39 4: Main's Compressor and Limiter play in neither): the
+/// file is the editor's left channel, which is its right, and both are the
+/// console mix with no chain at all.
 #[test]
 fn the_nes_side_editor_plays_what_its_mono_wav_exports() {
     let mut p = demo();
@@ -229,9 +232,7 @@ fn the_nes_side_editor_plays_what_its_mono_wav_exports() {
     let left: Vec<f32> = ed.chunks(2).map(|f| f[0]).collect();
     assert!(ed.chunks(2).all(|f| f[0].to_bits() == f[1].to_bits()), "the editor is dual mono");
     assert_eq!(first_diff(&left, x), None, "editor ≠ export");
-    if real(FxKind::Compressor) {
-        assert_ne!(bits(&without_chains(&p, frames, 1)), bits(x), "Main's chain is in the export");
-    }
+    assert_eq!(bits(&without_chains(&p, frames, 1)), bits(x), "the NES side bypasses Main: the export is the console mix");
 }
 
 /// A Studio project with a one-bar loop from bar 3: a few notes in the
