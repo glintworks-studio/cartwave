@@ -8,8 +8,10 @@ pub const AUTHOR: &str = "Jeffrey Scott Frederick";
 /// The copyright line: About shows it, and the macOS bundle's copyright
 /// (`crates/app/Cargo.toml`) is the same text.
 pub const COPYRIGHT: &str = "© 2026 Jeffrey Scott Frederick";
-/// The Windows app id (AppUserModelID: taskbar grouping, pinning) and, for a
-/// later macOS bundle, its `CFBundleIdentifier`. No folder or file is named
+/// The Windows app id (AppUserModelID: taskbar grouping, pinning), the Linux
+/// window's id (the Wayland `app_id` and X11 `WM_CLASS`, by which the desktop
+/// finds `<APP_ID>.desktop` for the taskbar icon, grouping and window rules)
+/// and, for a later macOS bundle, its `CFBundleIdentifier`. No folder or file is named
 /// after it: the data folder is `file::data_dir` ("Cartwave"), so renaming it
 /// (2026-12-07) moved no settings.
 pub const APP_ID: &str = "com.jeffreyscottfrederick.cartwave";

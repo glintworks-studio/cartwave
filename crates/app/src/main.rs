@@ -182,6 +182,9 @@ fn main() -> Result<(), ApplicationError> {
         }
     })
     .user_scale_factor(scale)
+    // Linux: the Wayland app_id and X11 WM_CLASS, by which the desktop finds
+    // the app's .desktop file (taskbar icon, grouping, window rules).
+    .app_id(ui::identity::APP_ID)
     .title(ui::identity::APP_NAME)
     .inner_size(size)
     // Below this the top bar's sides and the lanes would be cut off.
