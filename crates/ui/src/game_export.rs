@@ -231,9 +231,11 @@ pub fn tail_frames(m: &engine::Mixdown, rate: u32) -> (usize, bool) {
     if !m.fx_sounding() {
         return (base, false);
     }
-    let cap = (MAX_SONG_TAIL_SECONDS * r) as usize;
-    let tail = m.fx_tail(cap, SONG_TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize);
-    (base.max(tail), tail >= cap)
+    let (cap, quiet) = ((MAX_SONG_TAIL_SECONDS * r) as usize, (TAIL_QUIET_SECONDS * r) as usize);
+    // Measured past the cap (by the quiet window), so a tail still ringing
+    // there is told from one that ends just before it.
+    let tail = m.fx_tail(cap + quiet, SONG_TAIL_FLOOR, quiet);
+    (base.max(tail.min(cap)), tail > cap)
 }
 
 /// Fades the last `CAP_FADE_SECONDS` of `out` (`channels` interleaved) out,
