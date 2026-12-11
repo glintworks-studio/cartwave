@@ -139,6 +139,8 @@ mod short_fit_tests;
 #[cfg(test)]
 mod ms13_app_tests;
 #[cfg(test)]
+mod save_upgrade_tests;
+#[cfg(test)]
 mod panel_fit_tests;
 #[cfg(test)]
 mod lane_lit_tests;
@@ -500,6 +502,10 @@ pub struct AppState {
     /// next Save asks for Save As first, so the original stays openable in
     /// the older Cartwave. Cleared by a save.
     older_format: bool,
+    /// The format version of the file at `file_path` (`None`: no file yet):
+    /// a Save that would raise it (a device added to a format 13 song) asks
+    /// the same question (`file::save_upgrades`, d-2026-12-07c-13).
+    file_version: Option<u32>,
     /// The new-project screen is open on the app's first start: Cancel then
     /// opens an empty NES project (spec §1).
     first_start: bool,
@@ -1724,7 +1730,8 @@ impl Model for AppState {
                             // a song never saved stays untitled.
                             self.s.file_path.set(origin.as_ref().map(|o| o.display().to_string()).unwrap_or_default());
                             // Its own file may be from an older format.
-                            self.older_format = origin.and_then(|o| std::fs::read_to_string(o).ok()).and_then(|t| file::version_of(&t)).is_some_and(file::asks_save_as);
+                            self.file_version = origin.and_then(|o| std::fs::read_to_string(o).ok()).and_then(|t| file::version_of(&t));
+                            self.older_format = self.file_version.is_some_and(file::asks_save_as);
                             // Recovered work isn't saved anywhere yet.
                             self.mark_unsaved();
                             self.set_status("Restored the song you were working on. It isn't saved yet: use Save".into());
@@ -3236,6 +3243,14 @@ impl<V: View> HelpExt for Handle<'_, V> {
     }
 }
 
+/// Whether File > Save asks for Save As first (d-2026-12-07c-13): the open
+/// file is from an older format, or saving `p` over it would raise its format
+/// (`file_version`: the file's; a device added to a format 13 song makes it
+/// format 14, which a build that reads format 13 refuses).
+fn save_asks_save_as(older_format: bool, file_version: Option<u32>, p: &file::Project) -> bool {
+    older_format || file_version.is_some_and(|v| file::save_upgrades(v, p))
+}
+
 pub fn tip_wrap<'a>(cx: &'a mut Context, content: impl FnOnce(&mut Context)) -> Handle<'a, HStack> {
     HStack::new(cx, content).width(Auto).height(Auto).class("tip-wrap")
 }
@@ -3461,6 +3476,7 @@ pub(crate) fn build_ui_with(cx: &mut Context, with_engine: bool) {
         listening: None,
         fix_listen: None,
         older_format: false,
+        file_version: None,
         first_start: false,
         note_ons: [0; 8],
         studio_note_ons: Vec::new(),
@@ -4453,6 +4469,7 @@ impl AppState {
         self.filter_manual = !p.filter_auto;
         // New and Open set it again; a new project is current.
         self.older_format = false;
+        self.file_version = None;
         self.send(Command::Filter(self.filter));
         self.s.filter_label.set(self.filter.label());
         self.s.filter_state.set((self.filter, p.filter_auto));
@@ -4706,6 +4723,7 @@ impl AppState {
         match file::save(&self.project(), &path) {
             Ok(()) => {
                 self.older_format = false;
+                self.file_version = Some(file::version_for(&self.project()));
                 let full = path.display().to_string();
                 self.s.file_path.set(full.clone());
                 self.mark_saved();
@@ -4725,7 +4743,7 @@ impl AppState {
     /// 5.5.1), so the original stays openable in the older Cartwave. Cancel
     /// saves nothing (the next Save asks again).
     fn save_cmd(&mut self, cx: &mut EventContext) -> bool {
-        if self.older_format && !self.s.file_path.get_untracked().trim().is_empty() {
+        if save_asks_save_as(self.older_format, self.file_version, &self.project()) && !self.s.file_path.get_untracked().trim().is_empty() {
             let name = self.project_name();
             return match self.ask(cx, &file::older_format_question(&name), file::SAVE_AS_BUTTON, None) {
                 Some(true) => self.save_project_as(),
@@ -4757,6 +4775,7 @@ impl AppState {
                 let opened = reopen::opened(&shown::file_name(path), &p);
                 self.load_project(p);
                 self.older_format = file::asks_save_as(version);
+                self.file_version = Some(version);
                 let full = path.display().to_string();
                 self.s.file_path.set(full.clone());
                 self.mark_saved();
@@ -5330,6 +5349,7 @@ impl AppState {
                     let n = p.arrangement.clips.len();
                     self.load_project(p);
                     self.older_format = file::asks_save_as(version);
+                self.file_version = Some(version);
                     eprintln!("dev: CARTWAVE_PROJECT {} ({n} clips)", shown::without_home(&path));
                     self.s.file_path.set(path);
                     self.mark_saved();
