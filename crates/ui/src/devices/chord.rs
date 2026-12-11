@@ -24,7 +24,8 @@
 //! N-01 mark on the device). Its volume is the note's scaled by Level,
 //! rounded, 0–15; a note with no volume of its own starts from the track's
 //! Volume control. At 100 % the added notes keep the volume exactly as
-//! written. The parameters are read at each note's start (spec §3, §6:
+//! written; at 0 % there are none (the owner, d-2026-12-10-36), so the
+//! checker has nothing to mark. The parameters are read at each note's start (spec §3, §6:
 //! their envelopes, Device On included, are read there and held).
 //!
 //! Strum, Tension, Crescendo, Chance, Learn and Use Current Scale are not
@@ -95,8 +96,10 @@ impl Settings {
         Self { on: value(None) >= 0.5, shifts, level: value(Some(LEVEL)).clamp(0.0, 100.0) }
     }
 
+    /// Off, no shift on, or Level 0 % (under 0.5, what the card shows as
+    /// "0 %"): no added notes, so nothing for N-01 (d-2026-12-10-36).
     fn adds_nothing(&self) -> bool {
-        !self.on || self.shifts.iter().all(Option::is_none)
+        !self.on || self.level < 0.5 || self.shifts.iter().all(Option::is_none)
     }
 
     /// An added note's volume, from the note's (`own`) and the track's

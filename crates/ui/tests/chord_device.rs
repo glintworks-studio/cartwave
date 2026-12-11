@@ -93,6 +93,19 @@ fn a_chord_on_a_console_track_is_one_n01_mark_on_the_chord() {
     assert!(check_project(&a, T, 0.0, false).report.of(Rule::N01).next().is_none());
 }
 
+/// Level 0 % adds no notes (d-2026-12-10-36), so a console track's Chord
+/// at 0 % has no N-01 mark and plays as written.
+#[test]
+fn a_chord_at_level_zero_adds_nothing_and_is_not_marked() {
+    let (mut a, _, id) = console_with_chord();
+    let t = AutoOwner::Track(a.lanes[0].id);
+    assert!(apply(&mut a, &DeviceEvent::SetParam { owner: t, id, param: LEVEL, value: 0.0 }));
+    assert!(check_project(&a, T, 0.0, false).report.of(Rule::N01).next().is_none());
+    let mut plain = a.clone();
+    assert!(plain.set_device_on(t, id, false));
+    assert_eq!(a.song_snapshot(T, 1), plain.song_snapshot(T, 1), "as written");
+}
+
 /// The editor: the console channel plays the written notes (it keeps the
 /// last note given on one start, and the Chord gives the written note
 /// last); the same track as a studio track plays the whole chord.

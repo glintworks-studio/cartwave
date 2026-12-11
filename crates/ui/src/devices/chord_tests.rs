@@ -130,8 +130,30 @@ fn level_scales_the_added_notes_only() {
     let track = a.lanes[0].params[chip::driver::ParamId::Volume as usize];
     let half_track = ((track.clamp(0, 15) as f32) * 0.5).round() as u8;
     assert_eq!(vols(&a), [Some(6), Some(12), Some(half_track), None, Some(8), Some(15)]);
-    assert!(a.set_device_param(t, id, LEVEL, 0.0));
-    assert_eq!(vols(&a), [Some(0), Some(12), Some(0), None, Some(0), Some(15)]);
+    assert!(a.set_device_param(t, id, LEVEL, 1.0));
+    assert_eq!(vols(&a), [Some(0), Some(12), Some(0), None, Some(0), Some(15)], "1 %: added, rounded to 0");
+}
+
+/// Level 0 % (what the card shows as "0 %": under 0.5) adds no notes
+/// (d-2026-12-10-36): the written notes as they are, none made by the
+/// Chord; also when Level's envelope reaches 0 at a note.
+#[test]
+fn level_zero_adds_no_notes() {
+    let (mut a, t, id) = with_chord(&[(0, 4.0), (1, 7.0)]);
+    let w = notes();
+    for level in [0.0, 0.4] {
+        assert!(a.set_device_param(t, id, LEVEL, level));
+        let out = midi::rewrite(&a, 0, &w);
+        let got: Vec<_> = out.iter().map(|c| (c.note, c.source, c.made_by)).collect();
+        let want: Vec<_> = w.iter().enumerate().map(|(i, n)| (*n, i, None)).collect();
+        assert_eq!(got, want, "Level {level}");
+    }
+    assert!(a.set_device_param(t, id, LEVEL, 100.0));
+    // Level automated: 100 % until tick 480, 0 % from there.
+    let key = (t, DeviceParamId { kind: CHORD, device: id, param: Some(LEVEL) }.id().to_string());
+    *a.automation.edit(&key) = Envelope::new(vec![Pt::new(0, 100.0), Pt::new(479, 100.0), Pt::new(480, 0.0)]);
+    let made: Vec<u64> = midi::rewrite(&a, 0, &w).iter().filter(|c| c.made_by.is_some()).map(|c| c.note.start).collect();
+    assert_eq!(made, [0, 0], "only the first note, before Level reaches 0");
 }
 
 /// Automation is read at each note's start and held (device-chain spec
