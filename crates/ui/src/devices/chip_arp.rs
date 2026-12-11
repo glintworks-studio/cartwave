@@ -349,3 +349,7 @@ mod tests;
 #[cfg(test)]
 #[path = "chip_arp_app_tests.rs"]
 mod app_tests;
+
+#[cfg(test)]
+#[path = "chip_arp_tempo_app_tests.rs"]
+mod tempo_app_tests;
