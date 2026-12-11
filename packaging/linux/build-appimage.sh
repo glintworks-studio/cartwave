@@ -8,7 +8,8 @@
 # first run. appimagetool and the AppImage runtime come from the AppImage project's releases
 # (https://github.com/AppImage/appimagetool, https://github.com/AppImage/type2-runtime) into
 # target/appimage/tools/, once; their SHA-256 is printed, and APPIMAGETOOL_SHA256 / RUNTIME_SHA256
-# make the build refuse any other file. APPIMAGETOOL and RUNTIME name local copies instead.
+# make the build refuse any other file. APPIMAGETOOL and RUNTIME name local copies instead. The runtime ships
+# inside every AppImage: its licences are in THIRD_PARTY_NOTICES.md.
 #
 # The image holds the cartwave binary, its desktop entry, AppStream metadata and icons. It uses the
 # system's libraries, which every Linux desktop has: glibc, ALSA (PipeWire and PulseAudio reach it

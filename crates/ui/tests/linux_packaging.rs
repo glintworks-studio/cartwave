@@ -68,3 +68,14 @@ fn the_build_script_installs_what_the_entry_names() {
     assert!(run.starts_with("#!/bin/sh\n"));
     assert!(run.contains("exec \"$HERE/usr/bin/cartwave\" \"$@\""));
 }
+
+/// What the AppImage's runtime contains is in THIRD_PARTY_NOTICES, with a
+/// link to its source (d-2026-12-10-34).
+#[test]
+fn the_notices_list_the_appimage_runtime() {
+    let n = read("THIRD_PARTY_NOTICES.md");
+    for part in ["AppImage type2 runtime", "libfuse", "LGPL-2.1", "squashfuse", "musl", "zstd", "zlib", "https://github.com/AppImage/type2-runtime"] {
+        assert!(n.contains(part), "THIRD_PARTY_NOTICES.md names {part}");
+    }
+    assert!(read("packaging/linux/build-appimage.sh").contains("type2-runtime"));
+}
