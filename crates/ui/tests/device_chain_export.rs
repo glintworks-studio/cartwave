@@ -235,7 +235,8 @@ fn the_nes_side_editor_plays_what_its_mono_wav_exports() {
 }
 
 /// A Studio project with a one-bar loop from bar 3: a few notes in the
-/// first bar (the intro) and in the loop's bar, with tails much longer than
+/// first bar (the intro) and in the second half of the loop's bar (its
+/// first half has only what rings on), with tails much longer than
 /// the loop: a Delay at 85 % feedback on the part and a 10 s Reverb on Main.
 fn looped() -> Project {
     looped_with(true)
@@ -256,7 +257,7 @@ fn looped_with(in_loop: bool) -> Project {
     let q = TICKS_PER_BAR / 4;
     let mut notes: Vec<Note> = (0..4).map(|i| Note::new(i + 1, i * q, q / 2, [60, 64, 67, 72][i as usize])).collect();
     if in_loop {
-        notes.extend((0..2).map(|i| Note::new(i + 5, 2 * TICKS_PER_BAR + i * 2 * q, q / 2, [67, 71][i as usize])));
+        notes.extend((0..2).map(|i| Note::new(i + 5, 2 * TICKS_PER_BAR + (2 + i) * q, q / 2, [67, 71][i as usize])));
     }
     p.arrangement.clips.push(Arc::new(ui::state::Clip::new(1, 0, 0, 4 * TICKS_PER_BAR, "a".into(), notes)));
     let t0 = track(&p, 0);
@@ -326,10 +327,11 @@ fn a_long_reverb_and_delay_tail_wraps_into_the_loop() {
 }
 
 /// With notes in the loop and tails longer than it: the intro file is the
-/// intro only, and the loop's start carries the tail as playing on past its
-/// end does: the same level (the oscillators' phases run on, so the
-/// samples themselves can't repeat, see `looped_with`), well above the
-/// loop's start without its effects.
+/// intro only, and the loop's first quarter (before its notes) carries the
+/// tail of the loop's own notes and the passes before, wrapped into its
+/// start, at the level playing on past its end has (the oscillators' phases
+/// run on, so the samples themselves can't repeat, see `looped_with`);
+/// without effects that quarter is silent.
 #[test]
 fn a_loop_with_music_starts_with_its_own_tail() {
     let p = looped();
@@ -343,8 +345,8 @@ fn a_loop_with_music_starts_with_its_own_tail() {
     let (mut m, snap) = offline::mixdown_fx(&p, RATE, &heard, true);
     Start { loop_start: Some(p.loop_start_ticks as f64), loop_end: Some(p.loop_end_ticks as f64), seek: None }.play(&mut m.player);
     let _ = offline::render(&mut Mix(&mut m, &snap), span(a + (l.warm + 1) * len));
-    let after = offline::render(&mut Mix(&mut m, &snap), span(len / 8));
-    let head = &x[a * ch..(a + len / 8) * ch];
+    let after = offline::render(&mut Mix(&mut m, &snap), span(len / 4));
+    let head = &x[a * ch..(a + len / 4) * ch];
     let (h, n) = (rms_db(head), rms_db(&after));
     let mut dry = p.clone();
     dry.arrangement.lanes[0].devices.audio.clear();
@@ -352,11 +354,14 @@ fn a_loop_with_music_starts_with_its_own_tail() {
     let (y, ld) = gx::render(&dry, RATE, 0, Range::Loop, 2, None).unwrap();
     let (ad, _) = ld.loop_.unwrap();
     let cd = ld.channels as usize;
-    let d = rms_db(&y[ad * cd..(ad + len / 8) * cd]);
+    let d = rms_db(&y[ad * cd..(ad + len / 4) * cd]);
     eprintln!("loop start {h:.2} dBFS RMS, after its end {n:.2}, without effects {d:.2} ({} warm passes)", l.warm);
-    assert!((h - n).abs() < 0.5, "the loop's start and what follows its end: {h:.2} against {n:.2} dBFS");
+    // Within 1.5 dB: the echoes in that quarter are of notes whose
+    // oscillator phases differ pass to pass, so they add up a little
+    // differently (the sample-exact seam is `a_long_reverb_and_delay_tail_wraps_into_the_loop`).
+    assert!((h - n).abs() < 1.5, "the loop's start and what follows its end: {h:.2} against {n:.2} dBFS");
     if real(FxKind::Reverb) && real(FxKind::Delay) {
-        assert!(l.warm > 1 && h > d + 3.0, "the tail is in the loop's start: {h:.2} against {d:.2} dBFS dry");
+        assert!(l.warm > 1 && h > -60.0 && d < -100.0, "the tail is in the loop's start: {h:.2} dBFS, without effects {d:.2}");
     }
 }
 
