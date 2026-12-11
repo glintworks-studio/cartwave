@@ -1,5 +1,5 @@
-//! Delay (audio effect; DC1 stub: the parameter table only, the DSP is
-//! DC12's).
+//! Delay (audio effect; the sound is the engine's, `engine::fx::delay`,
+//! DC12).
 //!
 //! Parameters from the device-chain spec §4: Time (1 ms to 2 s, or synced
 //! to the tempo in beats, straight, dotted or triplet, following tempo
@@ -8,6 +8,17 @@
 //! Delay is manual 29.11. Defaults the spec doesn't give are ours: synced, one
 //! beat (Live's 4 sixteenths), straight, 250 ms, 50 %, ping-pong off, cuts at
 //! 20 Hz and 20 kHz (open), Mix 50 %.
+//!
+//! What they mean in the sound (DC12): a synced time follows the song's
+//! clock, so an echo lands on its beat even when the tempo changes between
+//! a hit and its echo; Sync off uses Time. 100 % feedback is 0.95 (a repeat
+//! 0.45 dB under the one before). The cuts are 12 dB per octave, −3 dB at
+//! the set frequency, inside the loop (the first echo is cut once, each
+//! repeat once more); at 20 Hz and 20 kHz they are off. Ping-pong sends the
+//! input's middle to the left, then the repeats go right, left …. The
+//! longest echo is 5 s (a longer synced time is held there). The engine's
+//! table (`engine::fx::delay::PARAMS`) is this one, index for index: the
+//! values go over as they are (`devices::engine_map`).
 
 use super::{Choice, Param, Unit};
 
@@ -28,3 +39,7 @@ pub const PARAMS: &[Param] = &[
     Param::number("high_cut", "High Cut", 20.0, 20000.0, 20000.0, 0.0, Unit::Hz),
     Param::number("mix", "Mix", 0.0, 100.0, 50.0, 0.0, Unit::Percent),
 ];
+
+#[cfg(test)]
+#[path = "delay_tests.rs"]
+mod tests;
