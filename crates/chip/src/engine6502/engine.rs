@@ -148,7 +148,8 @@ const F_ACL: u16 = 20; // the pitch macro's sum (1/16 semitones, signed 16 bits)
 const F_ACH: u16 = 21;
 const F_PB: u16 = 22; // vibrato phase
 const F_FRZ: u16 = 23; // sequences that can't move until a release or note-on (`Z_*`)
-const NFIELDS: u16 = 24;
+/// The lane fields (one byte per lane each).
+pub const NFIELDS: u16 = 24;
 // F_FRZ bits: the volume, arpeggio, duty and vibrato sequences.
 const Z_VOL: u8 = 1;
 const Z_ARP: u8 = 2;
@@ -409,11 +410,55 @@ pub fn build() -> Engine {
 
 /// Builds the engine for a 2A03 song, or with the VRC6 (`vrc6`).
 pub fn build_for(vrc6: bool) -> Engine {
+    program(vrc6).engine
+}
+
+/// The engine with its assembler as the build left it: besides the bytes,
+/// where each instruction starts, the labels and their names, and which
+/// operands are labels. The ca65 source of the player (EE1) is printed
+/// from it, so the source can't drift from [`Engine::code`].
+pub struct Program {
+    pub asm: Asm,
+    /// The song data's label: the first address after the code (in the
+    /// source, a symbol the song's file defines).
+    pub song: Label,
+    pub engine: Engine,
+}
+
+/// The zero page by name: (name, address, bytes), in address order,
+/// covering all [`ZP_BYTES`].
+pub const ZP_NAMES: [(&str, u8, u8); 10] = [
+    ("ptr", PTR, 2),
+    ("ip", IP, 2),
+    ("ppl", PPL, 2),
+    ("pph", PPH, 2),
+    ("ptl", PTL, 2),
+    ("pth", PTH, 2),
+    ("t0", T0, 1),
+    ("t1", T1, 1),
+    ("t2", T2, 1),
+    ("dirty", DIRTY, 1),
+];
+
+/// The RAM's globals by name: (name, address), one byte each, from [`RAM`].
+pub const GLOBAL_NAMES: [(&str, u16); 5] = [("fvol", FVOL), ("farp", FARP), ("fduty", FDUTY), ("nlo", NLO), ("nhi", NHI)];
+
+/// Where the lane fields start: field `k` of lane `x` is at
+/// `FIELDS_AT + k × lanes + x`; `wrote` follows the last field.
+pub const FIELDS_AT: u16 = FIELDS;
+
+/// The lane fields' names, by field number ([`NFIELDS`] of them).
+pub const FIELD_NAMES: [&str; NFIELDS as usize] = [
+    "spl", "sph", "wait", "on", "want", "rel", "pitch", "vol", "ipl", "iph", "pv", "pa", "pd", "hold", "ctl", "unused", "plo", "phi", "valid", "pp", "acl", "ach", "pb", "frz",
+];
+
+/// Builds the engine and keeps its assembler ([`Program`]).
+pub fn program(vrc6: bool) -> Program {
     let h = Header::new(vrc6);
     let ly = Ly { n: h.lanes };
     let lanes = h.lanes as u8;
-    let mut a = Asm::new(ORG);
-    let a = &mut a;
+    let mut asm_owned = Asm::new(ORG);
+    let a = &mut asm_owned;
     let song = a.label();
     let stab = a.label();
     let sx = |off: u16| AbsX(Addr::L(song, off));
@@ -445,6 +490,7 @@ pub fn build_for(vrc6: bool) -> Engine {
 
     // ---- INIT: the driver's power-up writes; lane state from the header.
     let init = a.here();
+    let init_l = a.here_label();
     a.i(LDA, Imm(0x0F));
     a.i(STA, ab(0x4015));
     a.i(LDA, Imm(0x40)); // 4-step sequence, IRQ inhibited
@@ -491,6 +537,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     // period low, high: `W_*`), each value from the lane's shadows. Then
     // this frame into the shadows, every lane in the driver's order.
     let play = a.here();
+    let play_l = a.here_label();
     flush(a, ly, &h, vrc6, wrote, [song, times4, v6hi, compute]);
     a.bind(compute);
     for x in 0..lanes - 1 {
@@ -520,6 +567,9 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(LDY, Imm(0));
     let rloop = a.here_label();
     let (ev_note, ev_rel, ev_inst, ev_vol, ev_wait, ev_hold, save) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
+    for (lb, name) in [(rloop, "read_event"), (ev_note, "ev_note"), (ev_rel, "ev_release"), (ev_inst, "ev_instrument"), (ev_vol, "ev_volume"), (ev_wait, "ev_wait"), (ev_hold, "ev_hold"), (save, "ev_save")] {
+        a.name(lb, name);
+    }
     a.i(LDA, IzY(PTR));
     a.i(INY, Imp);
     a.i(CMP, Imm(EV_WAIT)); // the most frequent first
@@ -534,6 +584,7 @@ pub fn build_for(vrc6: bool) -> Engine {
     a.i(CMP, Imm(EV_HOLD));
     a.i(BEQ, Rel(ev_hold));
     let ev_loop = l(a);
+    a.name(ev_loop, "ev_loop");
     a.i(CMP, Imm(EV_LOOP));
     a.i(BEQ, Rel(ev_loop));
     // EV_END: stay on it, every frame.
@@ -1465,39 +1516,44 @@ pub fn build_for(vrc6: bool) -> Engine {
     // The routines by name, for a profile and the listing.
     let mut marks = [("", 0u16); MAX_MARKS];
     let mut n_marks = 0;
+    // The routines by name: the listing's text, the source's label.
     let named = [
-        ("lane: events", lane),
-        ("lane: read", read),
-        ("update", update),
-        ("note_on", note_on),
-        ("advance", advance),
-        ("advance: arpeggio", adv_arp),
-        ("advance: volume", adv_noarp),
-        ("advance: duty", adv_d),
-        ("advance: vibrato", adv_v),
-        ("advance: pitch", adv_p),
-        ("advance: envelope", adv_env),
-        ("release", release),
-        ("relpos", relpos),
-        ("done", done),
-        ("apply", apply),
-        ("apply: pulse", ap_pulse),
-        ("apply: triangle", ap_tri),
-        ("apply: noise", ap_noise),
-        ("apply: dmc", ap_dmc),
-        ("volbits", volbits),
-        ("vperiod", vperiod),
-        ("pperiod", pperiod),
-        ("speriod", speriod),
-        ("eperiod", sp_env),
-        ("wperiod", wperiod),
-        ("note_off", note_off),
-        ("wmark", wmark),
-        ("scale table", stab),
+        ("lane: events", "lane", lane),
+        ("lane: read", "lane_read", read),
+        ("update", "update", update),
+        ("note_on", "note_on", note_on),
+        ("advance", "advance", advance),
+        ("advance: arpeggio", "adv_arpeggio", adv_arp),
+        ("advance: volume", "adv_volume", adv_noarp),
+        ("advance: duty", "adv_duty", adv_d),
+        ("advance: vibrato", "adv_vibrato", adv_v),
+        ("advance: pitch", "adv_pitch", adv_p),
+        ("advance: envelope", "adv_envelope", adv_env),
+        ("release", "release", release),
+        ("relpos", "relpos", relpos),
+        ("done", "tail_done", done),
+        ("apply", "apply", apply),
+        ("apply: pulse", "apply_pulse", ap_pulse),
+        ("apply: triangle", "apply_triangle", ap_tri),
+        ("apply: noise", "apply_noise", ap_noise),
+        ("apply: dmc", "apply_dmc", ap_dmc),
+        ("volbits", "volbits", volbits),
+        ("vperiod", "vperiod", vperiod),
+        ("pperiod", "pperiod", pperiod),
+        ("speriod", "speriod", speriod),
+        ("eperiod", "eperiod", sp_env),
+        ("wperiod", "wperiod", wperiod),
+        ("note_off", "note_off", note_off),
+        ("wmark", "wmark", wmark),
+        ("scale table", "scale_table", stab),
     ];
-    for (name, l) in named {
+    for (name, ident, l) in named {
         marks[n_marks] = (name, a.addr_of(l));
         n_marks += 1;
+        a.name(l, ident);
+    }
+    for (l, ident) in [(init_l, "cw_init"), (play_l, "cw_play"), (compute, "play_compute"), (times4, "times4"), (v6hi, "vrc6_page"), (song, "cw_song"), (ap_v6, "apply_vrc6"), (fvol, "frame_volume")] {
+        a.name(l, ident);
     }
     for (name, at) in [("INIT", init), ("PLAY: flush", play), ("PLAY: compute", a.addr_of(compute))] {
         marks[n_marks] = (name, at);
@@ -1511,7 +1567,8 @@ pub fn build_for(vrc6: bool) -> Engine {
     let code = a.finish();
     let mut bytes = [0u8; super::asm::MAX_BYTES];
     bytes[..code.len()].copy_from_slice(code);
-    Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h, marks, n_marks }
+    let engine = Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h, marks, n_marks };
+    Program { asm: asm_owned, song, engine }
 }
 
 /// One instruction's text (no allocation).
@@ -1572,6 +1629,8 @@ fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 4]
     };
     // The 2A03's pulses, triangle and noise (X = 0-3): $4000 + 4X on.
     let (apu, apu_n, a1, a2, a3) = (a.label(), a.label(), a.label(), a.label(), a.label());
+    a.name(apu, "flush_apu");
+    a.name(apu_n, "flush_apu_next");
     a.bind(apu);
     take(a, apu_n);
     a.i(LDY, AbsX(Addr::L(times4, 0)));
@@ -1601,6 +1660,9 @@ fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 4]
     a.i(BNE, Rel(apu));
     // The DMC (X = 4): a note-on's six writes, or a looping sample stopped.
     let (dmc_n, d_all, d_4015) = (a.label(), a.label(), a.label());
+    a.name(d_all, "flush_dmc_note_on");
+    a.name(d_4015, "flush_dmc_restart");
+    a.name(dmc_n, "flush_dmc_done");
     take(a, dmc_n);
     a.i(ASL, Zp(T0));
     a.i(BCS, Rel(d_all));
@@ -1636,6 +1698,8 @@ fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 4]
     // The VRC6's (X = 5-7): $9000, $A000, $B000 (T1, T2: the address; its
     // high byte from `v6hi`).
     let (v6, v6_n, b1, b2, b3) = (a.label(), a.label(), a.label(), a.label(), a.label());
+    a.name(v6, "flush_vrc6");
+    a.name(v6_n, "flush_vrc6_next");
     a.i(LDA, Imm(0));
     a.i(STA, Zp(T1));
     a.i(INX, Imp);
