@@ -404,6 +404,26 @@ fn no_subnormals() {
     assert!(l.iter().chain(&r).all(|v| v.is_normal()), "a tiny input gives normal output");
 }
 
+/// A NaN or an infinity in the input never gets into the loop: the line,
+/// the filter states and the echoes after it stay finite, and the signal
+/// after it echoes normally (review G11).
+#[test]
+fn a_nan_never_stays_in_the_loop() {
+    let p = params(&[(SYNC, 0.0), (TIME, 10.0), (FEEDBACK, 90.0), (MIX, 100.0), (LOW_CUT, 200.0), (HIGH_CUT, 5_000.0), (PING_PONG, 1.0)]);
+    let mut d = Delay::new(RATE);
+    let (mut l, mut r) = (vec![0.3f32; 4_800], vec![-0.3f32; 4_800]);
+    l[100] = f32::NAN;
+    r[200] = f32::INFINITY;
+    l[300] = f32::NEG_INFINITY;
+    process(&mut d, &p, &mut l, &mut r, 0, 0.0);
+    let (mut l, mut r) = (vec![0.5f32; 4_800], vec![0.5f32; 4_800]);
+    process(&mut d, &p, &mut l, &mut r, 4_800, 0.0);
+    assert!(l.iter().chain(&r).all(|v| v.is_finite()), "the echoes stay finite");
+    assert!(l.iter().any(|v| *v != 0.0), "and still sound");
+    assert!(d.0.l.iter().chain(d.0.r.iter()).all(|v| v.is_finite()));
+    assert!(d.0.low_s.iter().chain(&d.0.high_s).all(|s| s.s1.is_finite() && s.s2.is_finite()));
+}
+
 /// Without a tempo (`ticks_per_sample` 0, as the tests' renders give) a
 /// synced time runs at 120 BPM: one beat is 24,000 samples at 48 kHz.
 #[test]

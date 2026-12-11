@@ -38,7 +38,8 @@
 //!   `f32`/`f64` (the same on every machine); `chip::math::tan` only for the
 //!   filters' coefficients, once per changed frequency. Both lines are
 //!   allocated in [`Delay::new`] (UI thread) for [`MAX_SECONDS`] at
-//!   [`super::MAX_RATE`]; nothing on the audio thread allocates or clears
+//!   [`super::MAX_RATE`], and written there once (no page faults later on
+//!   the audio thread); nothing on the audio thread allocates or clears
 //!   them: `reset` and a rate change mark every sample written so far as
 //!   silence (`floor`), an O(1) step. The filters' states are flushed below
 //!   1e-30 (as [`super::flush`]) and what enters the line below
@@ -89,11 +90,12 @@ pub const DEFAULT_BPM: f64 = 120.0;
 /// plus the interpolation's second sample.
 const LEN: usize = 1 << 20;
 const MASK: u64 = LEN as u64 - 1;
-/// Tempo stretches remembered. The tempo changes at most once per render
-/// call (the player reads it per call), so this covers [`MAX_SECONDS`] of
-/// changes at every call down to 64-sample calls at 192 kHz (15,000). Past
-/// that the oldest is stretched back (an approximation only while more than
-/// this many changes sit inside one echo).
+/// Tempo stretches remembered. The chain is given a new tempo at most once
+/// per render call (and, where the player passes the tempo per frame tick,
+/// once per tick: 60 a second), so this covers [`MAX_SECONDS`] of changes at
+/// every call down to 64-sample calls at 192 kHz (15,000, plus 300 ticks).
+/// Past that the oldest is stretched back (an approximation only while more
+/// than this many changes sit inside one echo).
 const SEGS: usize = 16_384;
 /// Below this a filter state is zero (as [`super::FLUSH`]).
 const FLUSH64: f64 = 1e-30;
@@ -160,14 +162,39 @@ impl Biquad {
     }
 }
 
-/// What enters the line, with anything under [`LINE_FLUSH`] made 0.
+/// What enters the line, with anything under [`LINE_FLUSH`] (or not a
+/// number) made 0.
 #[inline]
 fn line_flush(x: f32) -> f32 {
-    if x.abs() < LINE_FLUSH {
+    // A NaN is 0 too (never kept in the loop).
+    if x.is_nan() || x.abs() < LINE_FLUSH {
         0.0
     } else {
         x
     }
+}
+
+/// `x`, or 0 if it is a NaN or an infinity.
+#[inline]
+fn finite(x: f32) -> f32 {
+    if x.is_finite() {
+        x
+    } else {
+        0.0
+    }
+}
+
+/// A line of `n` zeros whose memory is written here, on the UI thread: a
+/// zeroed allocation leaves its pages untouched until first written, and
+/// the audio thread would then take a page fault every 1,024 samples for the
+/// line's first lap. One store per page is enough; `black_box` keeps the
+/// compiler from dropping it as a store of what is already there.
+fn written(n: usize) -> Vec<f32> {
+    let mut v = vec![0.0f32; n];
+    for x in v.iter_mut().step_by(1024) {
+        *x = std::hint::black_box(0.0);
+    }
+    v
 }
 
 #[inline]
@@ -215,8 +242,8 @@ impl Delay {
     pub fn new(rate: f64) -> Self {
         let mut d = Self(Box::new(Inner {
             rate,
-            l: vec![0.0; LEN],
-            r: vec![0.0; LEN],
+            l: written(LEN),
+            r: written(LEN),
             pos: 0,
             floor: 0,
             segs: vec![Seg::default(); SEGS].into_boxed_slice(),
@@ -381,8 +408,11 @@ impl Inner {
             let i0 = i0 as i64;
             let (yl, yr) = (Self::read(&self.l, self.floor, i0, frac), Self::read(&self.r, self.floor, i0, frac));
             let (xl, xr) = (l[i], r[i]);
+            // A NaN or an infinity enters the line as silence (the dry
+            // signal is left as it is).
+            let (sl, sr) = (finite(xl), finite(xr));
             let fb = b.value(FEEDBACK, i) * (FEEDBACK_MAX / 100.0);
-            let (inl, inr) = if ping { (0.5 * (xl + xr) + fb * yr, fb * yl) } else { (xl + fb * yl, xr + fb * yr) };
+            let (inl, inr) = if ping { (0.5 * (sl + sr) + fb * yr, fb * yl) } else { (sl + fb * yl, sr + fb * yr) };
             let [ll, lr] = &mut self.low_s;
             let [hl, hr] = &mut self.high_s;
             let wl = self.high.run(hl, self.low.run(ll, inl as f64)) as f32;
