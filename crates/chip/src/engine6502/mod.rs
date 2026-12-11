@@ -5,6 +5,8 @@
 //! - [`engine`]: the engine, written by us from the NESdev APU pages and
 //!   Cartwave's own driver; no other engine's source was read.
 //! - [`compile`]: the song compiler (driver song + frame ticks -> data).
+//! - [`notes`]: the names and comments the player's ca65 source carries
+//!   (the export prints it in `ui`'s `game_code`).
 //! - [`Machine`]: runs the engine on our 6502 core ([`crate::cpu6502`])
 //!   with a bus that logs every write to the APU and the VRC6 with its
 //!   cycle, as an NSF player would call it (INIT once, PLAY once per frame,
@@ -27,6 +29,7 @@ pub mod asm;
 pub mod compile;
 pub mod console;
 pub mod engine;
+pub mod notes;
 
 #[cfg(test)]
 mod tests;
