@@ -60,6 +60,9 @@ use chip::tables::CPU_HZ_NTSC;
 pub const LIMIT_CEIL: f32 = 0.891_250_9;
 /// Its release time constant (seconds).
 const LIMIT_RELEASE_S: f64 = 0.150;
+/// A gain within this of unity snaps to exactly 1.0, so an idle limiter
+/// multiplies by nothing.
+const LIMIT_SNAP: f64 = 0.999_99;
 
 /// Tracks whose effects were taken off can drain at once (their buffers
 /// still hold the voices' last steps and their filters' tails).
@@ -82,9 +85,11 @@ pub struct Bus {
     side_l: Box<[f32; MAX_FRAMES]>,
     side_r: Box<[f32; MAX_FRAMES]>,
     /// The limiter's gain now (exactly 1.0 when it isn't working) and its
-    /// per-sample release step.
-    limit: f32,
-    release: f32,
+    /// per-sample release step, in f64: near unity an f32 can't take the
+    /// release's last small steps (they round away and the gain stalled at
+    /// 0.99979 at 48 kHz, never snapping back; review G6).
+    limit: f64,
+    release: f64,
     /// The bus follows the console's buffer timing (set on first use).
     synced: bool,
     /// Batch 4: the tracks with effects, summed for the chunk (left,
@@ -106,7 +111,7 @@ impl Bus {
             side_l: Box::new([0.0; MAX_FRAMES]),
             side_r: Box::new([0.0; MAX_FRAMES]),
             limit: 1.0,
-            release: (1.0 - (-1.0 / (LIMIT_RELEASE_S * sample_rate)).exp()) as f32,
+            release: 1.0 - chip::math::exp(-1.0 / (LIMIT_RELEASE_S * sample_rate)),
             synced: false,
             fx_l: Box::new([0.0; MAX_FRAMES]),
             fx_r: Box::new([0.0; MAX_FRAMES]),
@@ -122,12 +127,14 @@ impl Bus {
 
     /// The limiter's gain for a sample whose louder channel is `peak`: drops
     /// at once to keep it at the ceiling, recovers over the release; snaps
-    /// back to exactly 1.0.
-    fn limiter(limit: &mut f32, release: f32, peak: f32) -> f32 {
+    /// back to exactly 1.0 (d-2026-12-10-30 b). The state is f64, so the
+    /// release reaches the snap at every rate; the gain applied is f32.
+    fn limiter(limit: &mut f64, release: f64, peak: f32) -> f32 {
         let want = if peak > LIMIT_CEIL { LIMIT_CEIL / peak } else { 1.0 };
-        let g = if want < *limit { want } else { *limit + (1.0 - *limit) * release };
-        *limit = if g > 0.999_99 { 1.0 } else { g };
-        limit.min(want)
+        let w = want as f64;
+        let g = if w < *limit { w } else { *limit + (1.0 - *limit) * release };
+        *limit = if g > LIMIT_SNAP { 1.0 } else { g };
+        (*limit as f32).min(want)
     }
 }
 
@@ -272,8 +279,8 @@ pub struct Mixdown {
     main_side: bool,
     main_r: Box<[f32; MAX_FRAMES]>,
     /// The last safety limiter's gain (after Main's effects and the master
-    /// gain; exactly 1.0 while it isn't working).
-    out_limit: f32,
+    /// gain; exactly 1.0 while it isn't working), f64 as the bus's.
+    out_limit: f64,
     drain: [Option<Box<TrackFx>>; DRAINS],
     /// Effects for tracks that aren't in the rack yet, one per track, linked
     /// through the boxes themselves (`TrackFx::waiting_next`): attached when
@@ -363,12 +370,17 @@ impl TickHook for Hook<'_> {
             // Mono (no track panned yet): the centre only, as before.
             if fx {
                 // The tracks with effects are mono too: into the centre,
-                // before the limiter.
+                // before the limiter. Added as the stereo formula adds them
+                // (centre × gain, then effects × gain), so the chunk where
+                // the effects first go stereo, whose start depends on the
+                // host's buffer, mixes the same at any gain (review G7).
                 for ((o, v), f) in out.iter_mut().zip(buf.iter()).zip(fl.iter()) {
-                    let c = bus.filter.process(*v) + *f;
-                    let g = if c.abs() > LIMIT_CEIL || bus.limit != 1.0 { Bus::limiter(&mut bus.limit, bus.release, c.abs()) } else { 1.0 };
+                    let c = bus.filter.process(*v);
+                    let peak = (c + *f).abs();
+                    let g = if peak > LIMIT_CEIL || bus.limit != 1.0 { Bus::limiter(&mut bus.limit, bus.release, peak) } else { 1.0 };
                     self.min_gain = self.min_gain.min(g);
-                    *o += if g == 1.0 { c } else { c * g };
+                    *o += c * g;
+                    *o += *f * g;
                 }
                 return;
             }
@@ -909,6 +921,10 @@ impl Mixdown {
         self.master_now = g1;
     }
 }
+
+#[cfg(test)]
+#[path = "mixdown_release_tests.rs"]
+mod release_tests;
 
 #[cfg(test)]
 mod tests {
