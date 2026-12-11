@@ -62,6 +62,9 @@ pub mod state_out;
 pub mod tracks;
 pub mod track_ui;
 mod fix_ui;
+mod dialogs;
+#[cfg(test)]
+mod dialogs_tests;
 pub mod warn;
 pub mod tap;
 pub mod help_words;
@@ -1560,7 +1563,7 @@ impl Model for AppState {
                 }
             }
             AppEvent::ImportAudio => {
-                if let Some(path) = rfd::FileDialog::new().add_filter("WAV audio", &["wav"]).pick_file() {
+                if let Some(path) = self.pick_wav() {
                     self.import_sample(&path);
                 }
             }
@@ -4434,9 +4437,6 @@ impl AppState {
         self.last_audio_stats = None;
     }
 
-    /// Native file dialog (rfd), filtered to projects, starting in the
-    /// current project's folder. Modal: it blocks the UI thread while open
-    /// (the audio thread keeps running).
     /// Converts a WAV file into a DPCM sample in the first free user slot.
     fn import_sample(&mut self, path: &std::path::Path) {
         let (slot, free) = self.s.arrangement.with_untracked(|a| (dpcm::free_slot(&a.samples), dpcm::free_bytes(&a.samples)));
@@ -4520,18 +4520,7 @@ impl AppState {
         let msg = match Self::midi_bytes(&self.project(), dlg.midi_notes()) {
             Err(why) => why,
             Ok(bytes) => {
-                let mut fd = rfd::FileDialog::new().add_filter("MIDI file", &["mid"]).set_file_name(format!("{stem}.mid"));
-                if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
-                    fd = fd.set_directory(dir);
-                }
-                // `CARTWAVE_EXPORT_TO=path` (scripted UI tests): no native dialog.
-                let path = match crate::dev::var_os("CARTWAVE_EXPORT_TO") {
-                    Some(p) => std::path::PathBuf::from(p),
-                    None => match fd.save_file() {
-                        Some(p) => p,
-                        None => return,
-                    },
-                };
+                let Some(path) = self.export_path("MIDI file", "mid", stem, cur) else { return };
                 match std::fs::write(&path, &bytes) {
                     Ok(()) => format!("Exported {}.", shown::file_name(&path)),
                     Err(e) => format!("Couldn't write {}: {e}", shown::file_name(&path)),
@@ -4558,18 +4547,7 @@ impl AppState {
         }
         let Some(target) = dlg.target() else { return };
         let (ext, filter) = target.file();
-        let mut fd = rfd::FileDialog::new().add_filter(filter, &[ext]).set_file_name(format!("{stem}.{ext}"));
-        if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
-            fd = fd.set_directory(dir);
-        }
-        // `CARTWAVE_EXPORT_TO=path` (scripted UI tests): no native dialog.
-        let path = match crate::dev::var_os("CARTWAVE_EXPORT_TO") {
-            Some(p) => std::path::PathBuf::from(p),
-            None => match fd.save_file() {
-                Some(p) => p,
-                None => return,
-            },
-        };
+        let Some(path) = self.export_path(filter, ext, stem, cur) else { return };
         let title = path.file_stem().and_then(|n| n.to_str()).unwrap_or(stem).to_string();
         let msg = match hw_export::export(&self.project(), target, dlg.strict(), &hw_export::meta_for(&title)) {
             Ok(x) => match std::fs::write(&path, &x.bytes) {
@@ -4607,18 +4585,7 @@ impl AppState {
             self.export_hardware(&dlg, &cur, &stem);
             return;
         }
-        let mut d = rfd::FileDialog::new().add_filter("WAV audio", &["wav"]).set_file_name(format!("{stem}.wav"));
-        if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
-            d = d.set_directory(dir);
-        }
-        // `CARTWAVE_EXPORT_TO=path.wav` (scripted UI tests): no native dialog.
-        let path = match crate::dev::var_os("CARTWAVE_EXPORT_TO") {
-            Some(p) => std::path::PathBuf::from(p),
-            None => match d.save_file() {
-                Some(p) => p,
-                None => return,
-            },
-        };
+        let Some(path) = self.export_path("WAV audio", "wav", stem, &cur) else { return };
         let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         let base = path.file_stem().and_then(|n| n.to_str()).unwrap_or("song").to_string();
         // The audio file sounds like the side the dialog says (SN1, spec Q7:
@@ -4688,40 +4655,6 @@ impl AppState {
                 d.result = shown::without_home(&msg); // PV1: never the home folder in full
             }
         });
-    }
-
-    /// The native Open (`save` false) or Save / Save As dialog. Open lists
-    /// both extensions; Save offers `.cartwave` (a `.chipdaw` project's name
-    /// comes back as `.cartwave`) and still lists the old one.
-    /// The project's native Open or Save dialog (the state file names it
-    /// while it blocks).
-    fn native_file(&mut self, save: bool) -> Option<std::path::PathBuf> {
-        let d = self.file_dialog(save);
-        self.state_blocking(if save { "save-file" } else { "open-file" }, &[if save { "Save" } else { "Open" }, "Cancel"], if save { "Save" } else { "Open" });
-        let r = if save { d.save_file() } else { d.pick_file() };
-        self.state_blocking("", &[], "");
-        r
-    }
-
-    fn file_dialog(&self, save: bool) -> rfd::FileDialog {
-        let mut d = if save {
-            rfd::FileDialog::new()
-                .add_filter("Cartwave project", &[file::EXTENSION])
-                .add_filter("Cartwave project, old extension", &[file::LEGACY_EXTENSION])
-        } else {
-            rfd::FileDialog::new().add_filter("Cartwave project", &file::EXTENSIONS)
-        };
-        let mut cur = file::with_extension(&self.s.file_path.get_untracked());
-        if save {
-            cur.set_extension(file::EXTENSION);
-        }
-        if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
-            d = d.set_directory(dir);
-        }
-        if let Some(name) = cur.file_name().and_then(|n| n.to_str()).filter(|n| !n.is_empty()) {
-            d = d.set_file_name(name);
-        }
-        d
     }
 
     /// Saves to the current path (asks for one if there is none). Returns
@@ -5505,41 +5438,6 @@ impl AppState {
             .filter(|n| !n.is_empty())
             .unwrap_or("Untitled")
             .to_string()
-    }
-
-    /// A native question with two or three buttons (rfd; Windows task
-    /// dialog). `Some(true)`: the first button; `Some(false)`: the second
-    /// (only when `second` is given); `None`: Cancel or closed.
-    fn ask(&mut self, cx: &mut EventContext, text: &str, first: &str, second: Option<&str>) -> Option<bool> {
-        use rfd::{MessageButtons, MessageDialogResult as R};
-        let buttons = match second {
-            Some(s) => MessageButtons::YesNoCancelCustom(first.into(), s.into(), "Cancel".into()),
-            None => MessageButtons::OkCancelCustom(first.into(), "Cancel".into()),
-        };
-        let mut d = rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title("Cartwave")
-            .set_description(text)
-            .set_buttons(buttons);
-        if let Some(w) = cx.window() {
-            d = d.set_parent(&*w);
-        }
-        // The dialog's own loop runs on this thread; the audio keeps going.
-        let mut names = vec![first, "Cancel"];
-        if let Some(sec) = second {
-            names.insert(1, sec);
-        }
-        self.state_blocking("question", &names, first);
-        let r = d.show();
-        self.state_blocking("", &[], "");
-        self.last_activity = Instant::now();
-        match r {
-            R::Yes | R::Ok => Some(true),
-            R::No => second.map(|_| false),
-            R::Custom(c) if c == first => Some(true),
-            R::Custom(c) if second == Some(c.as_str()) => Some(false),
-            _ => None,
-        }
     }
 
     /// F-01: before something replaces or closes the document, ask "Save /
