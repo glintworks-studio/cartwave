@@ -415,7 +415,7 @@ fn stems_sum_to_the_pre_main_mix() {
     let all = gx::heard_for_mask(&p, 0);
     let (mix, lm) = gx::render_shaped(&p, RATE, &all, range, 2, None, Shape { channels: ch, main: true, warm: None, total: None }).unwrap();
     let warm = Some((lm.warm, lm.wrapped));
-    let pre = Shape { channels: ch, main: false, warm, total: Some(lm.total) };
+    let pre = Shape { channels: ch, main: false, warm, total: Some((lm.total, lm.faded)) };
     let (pre_main, lp) = gx::render_shaped(&p, RATE, &all, range, 2, None, pre).unwrap();
     assert_eq!(lp, lm, "the stems' layout is the mix's");
     if real(FxKind::Reverb) {
@@ -553,4 +553,48 @@ fn an_nes_part_with_an_effect_plays_dry_on_the_nes_side_everywhere() {
     let m: Vec<_> = k.report.of(Rule::K07).collect();
     assert_eq!(m.len(), 1, "{:?}", k.report);
     assert!(m[0].message.contains("the Reverb is left out on the NES side"), "{}", m[0].message);
+}
+
+/// d-2026-12-10-40: a tail that hits the 10 s cap still ringing (a Delay at
+/// full feedback, 2 s apart) fades out over its last 100 ms, to exactly 0;
+/// the rest of the file is the unfaded render's. A tail that falls under
+/// −90 dBFS first (the 6 s Reverb song) isn't touched.
+#[test]
+fn a_tail_cut_at_the_cap_fades_out_and_only_then() {
+    let mut p = ui::side::project_on(&demo(), Side::Studio);
+    let t0 = track(&p, 0);
+    add(&mut p, t0, AudioEffect::Delay, &[("Sync", 0.0), ("Time", 2000.0), ("Feedback", 100.0), ("Mix", 50.0)]);
+    let ch = gx::export_channels(&p);
+    let heard = ui::side::voiced(&p.arrangement, p.target, &gx::heard_for_mask(&p, 0));
+    let shape = |total| Shape { channels: ch, main: true, warm: None, total };
+    let (x, l) = gx::render_shaped(&p, RATE, &heard, Range::Song, 2, None, shape(None)).unwrap();
+    let body = ui::tempo::samples(&p, 0.0, ui::export::song_end_ticks(&p) as f64, RATE);
+    let (plain, _) = gx::render_shaped(&p, RATE, &heard, Range::Song, 2, None, shape(Some((l.total, false)))).unwrap();
+    let k = ch as usize;
+    let n = (gx::CAP_FADE_SECONDS * RATE as f64) as usize;
+    if real(FxKind::Delay) {
+        assert!(l.faded, "the tail hit the cap");
+        assert_eq!(l.total - body, (gx::MAX_SONG_TAIL_SECONDS * RATE as f64) as usize);
+        let cut = (l.total - n) * k;
+        assert_eq!(first_diff(&x[..cut], &plain[..cut]), None, "untouched before the fade");
+        assert!(peak(&plain[cut..]) > 1e-3, "still ringing at the cap: {}", peak(&plain[cut..]));
+        for i in 0..n {
+            let g = (n - 1 - i) as f32 / (n - 1) as f32;
+            for c in 0..k {
+                let at = cut + i * k + c;
+                assert_eq!(x[at].to_bits(), (plain[at] * g).to_bits(), "frame {i} of the fade");
+            }
+        }
+        assert!(x[x.len() - k..].iter().all(|v| *v == 0.0), "it ends at exactly 0");
+    } else {
+        assert!(!l.faded);
+        assert_eq!(first_diff(&x, &plain), None);
+    }
+    // A tail under −90 dBFS before the cap: not faded, the unfaded render.
+    let q = studio_fx();
+    let (y, lq) = export(&q, 2);
+    assert!(!lq.faded);
+    let heard = ui::side::voiced(&q.arrangement, q.target, &gx::heard_for_mask(&q, 0));
+    let (z, _) = gx::render_shaped(&q, RATE, &heard, Range::Song, 2, None, Shape { channels: 2, main: true, warm: None, total: Some((lq.total, false)) }).unwrap();
+    assert_eq!(first_diff(&y, &z), None);
 }

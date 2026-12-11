@@ -24,7 +24,8 @@
 //! many passes as the longest tail needs (`warm_passes`), and those passes
 //! aren't written. With no device on, the loop is as before (above). A song
 //! or selection rings until the effects are under -90 dBFS, at most 10 s
-//! more (d-39 (1)). Stems are pre-Main: they bypass Main's devices (and the
+//! more (d-39 (1)); a tail cut at that cap fades out over its last 100 ms
+//! (d-40). Stems are pre-Main: they bypass Main's devices (and the
 //! last limiter after them), so they sum to the mix before Main. The mix
 //! and every stem share the mix's layout.
 //!
@@ -57,6 +58,9 @@ const TAIL_FLOOR: f32 = 1.0e-6;
 const SONG_TAIL_FLOOR: f32 = 3.162_278e-5;
 /// …at most this long after the song (seconds; at least `TAIL_SECONDS`).
 pub const MAX_SONG_TAIL_SECONDS: f64 = 10.0;
+/// A tail cut at the cap fades out over its last this long (seconds; owner,
+/// d-2026-12-10-40); a tail that ends under −90 dBFS first isn't touched.
+pub const CAP_FADE_SECONDS: f64 = 0.1;
 /// …for this long (seconds): longer than any echo's gap (a Delay's line
 /// holds 5 s).
 const TAIL_QUIET_SECONDS: f64 = 6.0;
@@ -153,6 +157,9 @@ pub struct Layout {
     /// otherwise the one pass before the loop is in the intro, as before).
     pub warm: usize,
     pub wrapped: bool,
+    /// DC14, a song or selection: its tail reached the 10 s cap still
+    /// ringing, so its last 100 ms fade out (owner, d-2026-12-10-40).
+    pub faded: bool,
 }
 
 /// Progress (0..=1000) and cancel flag, shared with the UI thread.
@@ -208,22 +215,43 @@ pub struct Shape {
     /// device is on); a stem takes the mix's (`Layout::warm`, `wrapped`).
     pub warm: Option<(usize, bool)>,
     /// A song or selection's whole length (frames; `None`: the body and a
-    /// tail as long as the effects ring, `tail_frames`); a stem takes the
-    /// mix's.
-    pub total: Option<usize>,
+    /// tail as long as the effects ring, `tail_frames`), and whether its
+    /// end fades out (the tail hit the cap); a stem takes the mix's.
+    pub total: Option<(usize, bool)>,
 }
 
 /// The tail after a song or selection export (frames): two seconds, or as
 /// long as the effects on `m` ring above −90 dBFS (`Mixdown::fx_tail`, at
 /// most 10 s), whichever is longer (d-2026-12-10-39 (1)); exactly two
-/// seconds with no effect on.
-pub fn tail_frames(m: &engine::Mixdown, rate: u32) -> usize {
+/// seconds with no effect on; and whether the tail hit the cap still
+/// ringing (then the export fades its last 100 ms out, d-2026-12-10-40).
+pub fn tail_frames(m: &engine::Mixdown, rate: u32) -> (usize, bool) {
     let r = rate as f64;
     let base = (TAIL_SECONDS * r) as usize;
     if !m.fx_sounding() {
-        return base;
+        return (base, false);
     }
-    base.max(m.fx_tail((MAX_SONG_TAIL_SECONDS * r) as usize, SONG_TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize))
+    let cap = (MAX_SONG_TAIL_SECONDS * r) as usize;
+    let tail = m.fx_tail(cap, SONG_TAIL_FLOOR, (TAIL_QUIET_SECONDS * r) as usize);
+    (base.max(tail), tail >= cap)
+}
+
+/// Fades the last `CAP_FADE_SECONDS` of `out` (`channels` interleaved) out,
+/// on a straight line to exactly 0 at the last frame.
+fn fade_out(out: &mut [f32], channels: u16, rate: u32) {
+    let ch = channels.max(1) as usize;
+    let frames = out.len() / ch;
+    let n = ((CAP_FADE_SECONDS * rate as f64) as usize).min(frames);
+    if n < 2 {
+        return;
+    }
+    let first = frames - n;
+    for i in 0..n {
+        let g = (n - 1 - i) as f32 / (n - 1) as f32;
+        for v in &mut out[(first + i) * ch..(first + i + 1) * ch] {
+            *v *= g;
+        }
+    }
 }
 
 /// The passes a loop export plays before the latch, so the loop's start
@@ -353,7 +381,7 @@ pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passe
                     engine = Some((e + p.0 - l.0, d + p.1 - l.1, x + p.2 - l.2));
                 }
             }
-            Ok((out, Layout { total, loop_: Some((intro + shown * len, intro + (shown + 1) * len)), musical_loop_start: intro, channels, engine, warm, wrapped }))
+            Ok((out, Layout { total, loop_: Some((intro + shown * len, intro + (shown + 1) * len)), musical_loop_start: intro, channels, engine, warm, wrapped, faded: false }))
         }
         Range::Song | Range::Selection { .. } => {
             let (start, end) = match range {
@@ -362,13 +390,19 @@ pub fn render_shaped(p: &Project, rate: u32, heard: &[bool], range: Range, passe
             };
             let body = crate::tempo::samples(p, start as f64, end as f64, rate);
             // DC14: the effects' tails ring out (a stem: the mix's length).
-            let total = shape.total.unwrap_or_else(|| body + tail_frames(&m, rate));
+            let (total, faded) = shape.total.unwrap_or_else(|| {
+                let (tail, capped) = tail_frames(&m, rate);
+                (body + tail, capped)
+            });
             Start { loop_start: None, loop_end: Some(crate::NO_LOOP_TICKS), seek: Some(start as f64) }.play(&mut m.player);
             offline::console_engine(p, &mut m, &snap, total, Some(body));
             let mut out = Vec::with_capacity(total * channels as usize);
             // Stop so held notes release and their tails ring out.
             run(&mut m, &mut out, total, Stop::At(body), 0, total)?;
-            Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels, engine: engine_frames(&m), warm: 0, wrapped: false }))
+            if faded {
+                fade_out(&mut out, channels, rate);
+            }
+            Ok((out, Layout { total, loop_: None, musical_loop_start: 0, channels, engine: engine_frames(&m), warm: 0, wrapped: false, faded }))
         }
     }
 }
@@ -707,7 +741,7 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
         // warm-up; the stems are pre-Main, on the mix's layout.
         let shape = match rendered.first() {
             None => Shape { channels, main: true, warm: None, total: None },
-            Some((_, _, l)) => Shape { channels, main: false, warm: l.loop_.map(|_| (l.warm, l.wrapped)), total: Some(l.total) },
+            Some((_, _, l)) => Shape { channels, main: false, warm: l.loop_.map(|_| (l.warm, l.wrapped)), total: Some((l.total, l.faded)) },
         };
         let (x, layout) = render_shaped(p, o.rate, heard, o.range, 2, Some((ctl, i as f64 * share, share)), shape)?;
         rendered.push((name.clone(), x, layout));
