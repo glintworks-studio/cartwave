@@ -8,12 +8,14 @@
 //!
 //! The muda part (`native`, feature `menus`) is standalone-only: a plugin
 //! window has no menu bar, and every command also has an in-app home.
-//! - Windows: the in-window menu bar. No accelerators are registered with
-//!   muda (they double-fire, FEASIBILITY.md §1): items show the key as text
-//!   and our own key path handles it.
+//! - Windows: the system's menu bar on the window (d-2026-12-06-17). No
+//!   accelerators are registered with muda (they double-fire, FEASIBILITY.md
+//!   §1): items show the key as text and our own key path handles it.
 //! - macOS: the system menu bar with the App and Window menus. Matching keys
 //!   fire the menu item and never reach the window, so the accelerators are
 //!   registered there (compiled here, tested in the Mac pass).
+//! - Linux: no muda bar is attached; `menubar` draws the same `spec(false)`
+//!   in the window (d-2026-12-06-12).
 
 use crate::shortcuts::{self, Action};
 
