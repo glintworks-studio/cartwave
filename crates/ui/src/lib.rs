@@ -4726,8 +4726,10 @@ impl AppState {
             return;
         }
         let Some((_, h)) = self.export_job.take() else { return };
+        let mut level = None;
         let msg = match h.join() {
             Ok(Ok(r)) => {
+                level = r.level;
                 // Words, no counts (SN7): the first file, how many more, and
                 // the notes that matter (the time it took is left out).
                 let first = r.files.first().map(|f| shown::file_name(f)).unwrap_or_default();
@@ -4747,6 +4749,7 @@ impl AppState {
             if let Some(d) = d {
                 d.running = None;
                 d.result = shown::without_home(&msg); // PV1: never the home folder in full
+                d.finished(level);
             }
         });
     }
@@ -6469,6 +6472,7 @@ impl AppState {
         ids.push(so::BROWSER_SEARCH);
         if self.s.export_dlg.with_untracked(|d| d.is_some()) {
             ids.extend(so::EXPORT_REGIONS);
+            ids.extend(views::export_dialog::LOUD_REGIONS);
         }
         {
             for name in ids {

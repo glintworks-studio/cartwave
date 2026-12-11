@@ -118,8 +118,78 @@ pub enum Pick {
     StemsGroups,
     LoudAuthentic,
     LoudPeak,
+    /// The LUFS target, with the preset chosen last (Game at first).
     LoudLufs,
+    /// A loudness preset (XP2): the LUFS target with its numbers.
+    Loud(Preset),
+    /// Custom's steps: one LU quieter or louder, the peak ceiling half a dB
+    /// lower or higher.
+    Custom(Step),
 }
+
+/// The loudness presets (XP2; VISION "Export": "Game: −16 LUFS / −1 dBTP").
+/// Live's Export has none (its Normalize is a peak gain, Live 12 manual
+/// 5.1.3.2): the targets are the deliveries' own numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preset {
+    #[default]
+    Game,
+    Streaming,
+    Broadcast,
+    Custom,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 4] = [Preset::Game, Preset::Streaming, Preset::Broadcast, Preset::Custom];
+
+    /// Its button's words.
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Game => "Game",
+            Preset::Streaming => "Streaming",
+            Preset::Broadcast => "Broadcast",
+            Preset::Custom => "Custom",
+        }
+    }
+
+    /// The key settings.json keeps, and the button's id (`export-loud-<key>`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Preset::Game => "game",
+            Preset::Streaming => "streaming",
+            Preset::Broadcast => "broadcast",
+            Preset::Custom => "custom",
+        }
+    }
+
+    /// The fixed presets' target (LUFS) and true-peak ceiling (dBTP);
+    /// `None` for Custom (the dialog keeps its own numbers).
+    pub fn numbers(self) -> Option<(f64, f64)> {
+        match self {
+            Preset::Game => Some((-16.0, -1.0)),
+            Preset::Streaming => Some((-14.0, -1.0)),
+            Preset::Broadcast => Some((-23.0, -1.0)),
+            Preset::Custom => None,
+        }
+    }
+}
+
+/// Custom's steps (one LU; half a dB for the ceiling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Quieter,
+    Louder,
+    LowerPeak,
+    HigherPeak,
+}
+
+/// Custom's target range, whole LUFS.
+pub const CUSTOM_LUFS: std::ops::RangeInclusive<i32> = -30..=-9;
+/// Custom's ceiling range, in half dB (−3.0 to −0.5 dBTP): never 0, so no
+/// export reaches full scale (d-2026-12-10-29).
+pub const CUSTOM_PEAK_HALF_DB: std::ops::RangeInclusive<i32> = -6..=-1;
+/// Custom's numbers at first: −18 LUFS, −1.0 dBTP.
+pub const CUSTOM_START: (i32, i32) = (-18, -2);
 
 /// The dialog's state: what to export and how the job is going.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +222,13 @@ pub struct ExportDialog {
     pub title: String,
     /// The checker's result for the NES card (the app fills it).
     pub check: Option<Check>,
+    /// The loudness preset (XP2), kept while another loudness is chosen.
+    pub preset: Preset,
+    /// Custom's target (whole LUFS) and ceiling (half dB).
+    pub custom: (i32, i32),
+    /// The last audio export stopped short of its target (the limiter's
+    /// cap, d-2026-12-10-44): the target's name as the result says it.
+    pub held_back: Option<String>,
 }
 
 pub const GROUP_NAMES: [&str; 4] = ["melody", "bass", "drums", "—"];
@@ -289,7 +366,55 @@ impl ExportDialog {
             rom_strict: false,
             title: String::new(),
             check: None,
+            preset: Preset::Game,
+            custom: CUSTOM_START,
+            held_back: None,
         }
+    }
+
+    /// The LUFS target the preset stands for.
+    pub fn preset_loudness(&self) -> Loudness {
+        let (lufs, ceiling_dbtp) = self.preset.numbers().unwrap_or((self.custom.0 as f64, self.custom.1 as f64 / 2.0));
+        Loudness::Lufs { lufs, ceiling_dbtp }
+    }
+
+    /// The preset's numbers in words: "−16 LUFS, true peak −1 dBTP or under".
+    pub fn preset_numbers(&self) -> String {
+        let Loudness::Lufs { lufs, ceiling_dbtp } = self.preset_loudness() else { unreachable!() };
+        let peak = if self.preset == Preset::Custom { format!("{:.1}", ceiling_dbtp.abs()) } else { format!("{}", ceiling_dbtp.abs()) };
+        format!("{} LUFS, true peak \u{2212}{peak} dBTP or under", minus(lufs))
+    }
+
+    /// The line under the presets while a LUFS target is chosen.
+    pub fn preset_line(&self) -> String {
+        let what = match self.preset {
+            Preset::Game => "for games",
+            Preset::Streaming => "for music streaming sites",
+            Preset::Broadcast => "for TV and radio (EBU R128)",
+            Preset::Custom => "your own target",
+        };
+        format!("{}: {}, {what}.", self.preset.name(), self.preset_numbers())
+    }
+
+    /// A Custom step is possible (not at the end of its range).
+    fn can_step(&self, s: Step) -> bool {
+        let (l, p) = self.custom;
+        match s {
+            Step::Quieter => l > *CUSTOM_LUFS.start(),
+            Step::Louder => l < *CUSTOM_LUFS.end(),
+            Step::LowerPeak => p > *CUSTOM_PEAK_HALF_DB.start(),
+            Step::HigherPeak => p < *CUSTOM_PEAK_HALF_DB.end(),
+        }
+    }
+
+    /// The app calls this when an audio export ends: `level` is its loudness
+    /// stage's outcome (XP1). A target the limiter's cap held back is said
+    /// in the result, in plain words.
+    pub fn finished(&mut self, level: Option<crate::loudness::Outcome>) {
+        self.held_back = level.filter(|o| o.capped).map(|_| match self.preset {
+            Preset::Custom => "your Custom target".to_string(),
+            p => format!("the {} target", p.name()),
+        });
     }
 
     /// The card in effect: an NES card in a "Just music" project is Audio.
@@ -380,6 +505,8 @@ impl ExportDialog {
             Pick::LoudAuthentic => o.loudness == Loudness::Authentic,
             Pick::LoudPeak => matches!(o.loudness, Loudness::Peak { .. }),
             Pick::LoudLufs => matches!(o.loudness, Loudness::Lufs { .. }),
+            Pick::Loud(p) => matches!(o.loudness, Loudness::Lufs { .. }) && self.preset == p,
+            Pick::Custom(_) => false,
         }
     }
 
@@ -417,12 +544,31 @@ impl ExportDialog {
             Pick::StemsGroups => o.stems = Stems::Groups(Vec::new()),
             Pick::LoudAuthentic => o.loudness = Loudness::Authentic,
             Pick::LoudPeak => o.loudness = Loudness::Peak { dbfs: -1.0 },
-            Pick::LoudLufs => o.loudness = Loudness::Lufs { lufs: -16.0, ceiling_dbtp: -1.0 },
+            Pick::LoudLufs => self.opts.loudness = self.preset_loudness(),
+            Pick::Loud(p) => {
+                self.preset = p;
+                self.opts.loudness = self.preset_loudness();
+            }
+            Pick::Custom(s) => {
+                if self.can_step(s) {
+                    let (l, p) = &mut self.custom;
+                    match s {
+                        Step::Quieter => *l -= 1,
+                        Step::Louder => *l += 1,
+                        Step::LowerPeak => *p -= 1,
+                        Step::HigherPeak => *p += 1,
+                    }
+                    if self.preset == Preset::Custom && matches!(self.opts.loudness, Loudness::Lufs { .. }) {
+                        self.opts.loudness = self.preset_loudness();
+                    }
+                }
+            }
         }
         let redo = before != (self.target(), self.strict());
         if redo || matches!(p, Pick::Choice(_)) {
             // Another file: the last result was about the old one.
             self.result.clear();
+            self.held_back = None;
         }
         if redo {
             self.check = None;
@@ -458,6 +604,8 @@ impl ExportDialog {
             format!("json:{}", o.json as u8),
             format!("stems:{stems}"),
             format!("loud:{loud}"),
+            format!("loud-preset:{}", self.preset.key()),
+            format!("loud-custom:{}/{}", self.custom.0, self.custom.1),
             format!("groups:{}", self.group_of.iter().map(|g| char::from(b'0' + g.min(&3))).collect::<String>()),
             format!("choice:{}", self.choice.key()),
             format!("more:{}", self.more as u8),
@@ -530,6 +678,16 @@ impl ExportDialog {
                 ("sound", "nes") => self.sound = Sound::Nes,
                 ("midi", "written") => self.midi = MidiNotes::Written,
                 ("midi", "nes") => self.midi = MidiNotes::NesPlays,
+                ("loud-preset", p) => {
+                    if let Some(p) = Preset::ALL.into_iter().find(|x| x.key() == p) {
+                        self.preset = p;
+                    }
+                }
+                ("loud-custom", c) => {
+                    if let Some((l, p)) = c.split_once('/').and_then(|(l, p)| Some((l.parse::<i32>().ok()?, p.parse::<i32>().ok()?))) {
+                        self.custom = (l.clamp(*CUSTOM_LUFS.start(), *CUSTOM_LUFS.end()), p.clamp(*CUSTOM_PEAK_HALF_DB.start(), *CUSTOM_PEAK_HALF_DB.end()));
+                    }
+                }
                 // Before SN7: one target and one mode.
                 ("target", "wav") => self.choice = Choice::Audio,
                 ("target", "nsf") => (self.choice, self.nsfe) = (Choice::NesMusic, false),
@@ -542,6 +700,11 @@ impl ExportDialog {
         // At least one loop file kind stays on.
         if !self.opts.single && !self.opts.split {
             self.opts.single = true;
+        }
+        // The LUFS target takes the remembered preset's numbers (settings
+        // from before XP2 say only `loud:lufs`: Game, today's −16 / −1).
+        if matches!(self.opts.loudness, Loudness::Lufs { .. }) {
+            self.opts.loudness = self.preset_loudness();
         }
     }
 
@@ -599,6 +762,14 @@ impl ExportDialog {
         let plain = |t: String| Status { tone: Tone::Plain, head: t, rest: String::new(), show_me: false };
         match self.running {
             Some(pm) => plain(format!("Exporting… {}%", pm / 10)),
+            // The limiter's cap held the song back (XP1, d-2026-12-10-44):
+            // said first, in plain words, the export's own numbers after it.
+            None if !self.result.is_empty() && self.held_back.is_some() && self.chosen() == Choice::Audio => Status {
+                tone: Tone::Marks,
+                head: format!("Not as loud as {}: any louder would flatten the drums and other sharp sounds.", self.held_back.as_deref().unwrap_or_default()),
+                rest: self.result.clone(),
+                show_me: false,
+            },
             None if !self.result.is_empty() => plain(self.result.clone()),
             None => self.status_now(),
         }
@@ -704,7 +875,28 @@ impl ExportDialog {
                 let lf = |t: &str, p| (t.to_string(), p, !busy && looping, loop_why);
                 v.push(row("Loop files", vec![lf("One WAV + loop points", Pick::Single), lf("Intro + loop", Pick::Split), lf("JSON", Pick::Json)], ""));
                 v.push(row("Stems", vec![on("Mix only", Pick::StemsNone), on("One file per part (stems)", Pick::StemsChannels), on("Groups", Pick::StemsGroups)], ""));
-                v.push(row("Loudness", vec![on("As it plays", Pick::LoudAuthentic), on("Peak −1 dBFS", Pick::LoudPeak), on("−16 LUFS", Pick::LoudLufs)], ""));
+                // XP2: the LUFS target is one of four presets, on a row of their own.
+                v.push(row("Loudness", vec![on("As it plays", Pick::LoudAuthentic), on("Peak −1 dBFS", Pick::LoudPeak)], ""));
+                let lufs = matches!(self.opts.loudness, Loudness::Lufs { .. });
+                let custom = lufs && self.preset == Preset::Custom;
+                let line = if lufs && !custom { self.preset_line() } else { String::new() };
+                v.push(row("", Preset::ALL.into_iter().map(|p| on(p.name(), Pick::Loud(p))).collect(), &line));
+                if custom {
+                    let step = |t: &str, s: Step, why: &'static str| {
+                        let ok = self.can_step(s);
+                        (t.to_string(), Pick::Custom(s), !busy && ok, (!ok).then_some(why))
+                    };
+                    v.push(row(
+                        "",
+                        vec![
+                            step("Quieter", Step::Quieter, "This is the quietest target here."),
+                            step("Louder", Step::Louder, "This is the loudest target here."),
+                            step("Lower peak", Step::LowerPeak, "This is the lowest peak ceiling here."),
+                            step("Higher peak", Step::HigherPeak, "This is the highest peak ceiling here: the export always stays under full scale."),
+                        ],
+                        &self.preset_line(),
+                    ));
+                }
                 v
             }
         }
@@ -766,6 +958,41 @@ impl ExportDialog {
 /// The dialog's width (spec §6.1).
 pub const WIDTH: f32 = 560.0;
 
+/// The loudness toggles' ids (XP2), so the state file lists where they are.
+pub const LOUD_REGIONS: [&str; 10] = [
+    "export-loud-authentic",
+    "export-loud-peak",
+    "export-loud-game",
+    "export-loud-streaming",
+    "export-loud-broadcast",
+    "export-loud-custom",
+    "export-loud-quieter",
+    "export-loud-louder",
+    "export-loud-lower-peak",
+    "export-loud-higher-peak",
+];
+
+/// A More options toggle's id, for the loudness ones.
+fn pick_id(p: Pick) -> Option<&'static str> {
+    let i = match p {
+        Pick::LoudAuthentic => 0,
+        Pick::LoudPeak => 1,
+        Pick::Loud(pr) => 2 + Preset::ALL.iter().position(|x| *x == pr)?,
+        Pick::Custom(Step::Quieter) => 6,
+        Pick::Custom(Step::Louder) => 7,
+        Pick::Custom(Step::LowerPeak) => 8,
+        Pick::Custom(Step::HigherPeak) => 9,
+        _ => return None,
+    };
+    Some(LOUD_REGIONS[i])
+}
+
+/// A level in words with a true minus sign: −16, −14.5.
+fn minus(v: f64) -> String {
+    let t = if v.fract() == 0.0 { format!("{}", v.abs()) } else { format!("{:.1}", v.abs()) };
+    if v < 0.0 { format!("\u{2212}{t}") } else { t }
+}
+
 /// A More options toggle; a disabled one says why on hover (E3).
 fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bool, why: Option<&'static str>) {
     let on = d.picked(p);
@@ -776,6 +1003,10 @@ fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bo
             .toggle_class("checked", on)
             .disabled(!enabled)
             .on_press(move |cx| cx.emit(AppEvent::ExportPick(p)));
+        let b = match pick_id(p) {
+            Some(id) => b.id(id),
+            None => b,
+        };
         super::dialog::place(b);
     };
     match why.filter(|_| !enabled) {
@@ -996,6 +1227,10 @@ fn more(cx: &mut Context, d: &ExportDialog) {
     })
     .class("export-more");
 }
+
+#[cfg(test)]
+#[path = "export_dialog_loudness_tests.rs"]
+mod loudness_tests;
 
 #[cfg(test)]
 mod tests {
