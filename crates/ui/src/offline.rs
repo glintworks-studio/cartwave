@@ -62,9 +62,17 @@ pub fn mixdown(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mi
 /// [`mixdown`] does. (`mixdown` itself stays without them: the reference
 /// renders, the console's trace for the NES files, and tests that attach
 /// their own chains.)
+///
+/// XP3 (d-2026-12-10-39 4): the NES side (a project with a console target,
+/// `side::project_on`) bypasses the whole of Main, its devices, its gain and
+/// the gain's envelope, as the NSF and ROM do: the authentic WAV is the
+/// console's mix bit for bit, whatever Main's chain and fader are.
 pub fn mixdown_fx(p: &Project, rate: u32, heard: &[bool], samples: bool) -> (Box<Mixdown>, SongSnapshot) {
     let (mut m, snap) = mixdown(p, rate, heard, samples);
     crate::devices::engine_map::attach(&mut m, &p.arrangement, p.target, rate as f64);
+    if p.target != crate::target::Target::None {
+        m.set_main_bypass(true);
+    }
     (m, snap)
 }
 

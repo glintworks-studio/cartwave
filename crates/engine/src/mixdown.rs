@@ -33,6 +33,9 @@
 //! devices can't take playback or an export past full scale (owner,
 //! d-2026-12-10-29). The export's authentic option bypasses Main's effects
 //! (`set_main_fx_bypass`, which the stems use too: they are pre-Main). The
+//! NES side's export (XP3, d-2026-12-10-39 4) bypasses the whole of Main
+//! (`set_main_bypass`): its devices, its gain and the gain's envelope, so
+//! the authentic WAV is the console's mix, bit for bit, whatever Main has. The
 //! last limiter runs while a device is on anywhere, on Main or on a track
 //! (DC14: an export with effects never passes full scale); with none on, it
 //! doesn't. With no effects anywhere nothing of this runs: every path above
@@ -276,6 +279,9 @@ pub struct Mixdown {
     /// draining.
     main_fx: Option<Box<Chain>>,
     main_fx_bypass: bool,
+    /// XP3: the whole of Main bypassed (devices, gain, gain envelope, the
+    /// last limiter): the NES side's export.
+    main_bypass: bool,
     main_side: bool,
     main_r: Box<[f32; MAX_FRAMES]>,
     /// The last safety limiter's gain (after Main's effects and the master
@@ -428,6 +434,7 @@ impl Mixdown {
             main_auto: MainAuto::new(sample_rate),
             main_fx: None,
             main_fx_bypass: false,
+            main_bypass: false,
             main_side: false,
             main_r: Box::new([0.0; MAX_FRAMES]),
             out_limit: 1.0,
@@ -525,7 +532,7 @@ impl Mixdown {
     /// An offline mixdown gets one only where a device may play
     /// (`engine_map::attach`), so this is "the export has effects".
     pub fn has_fx(&self) -> bool {
-        (self.main_fx.is_some() && !self.main_fx_bypass) || self.rack.tracks.iter().any(|t| t.fx.is_some())
+        (self.main_fx.is_some() && !self.main_fx_off()) || self.rack.tracks.iter().any(|t| t.fx.is_some())
     }
 
     /// How long the effects ring after the music stops (frames; UI thread,
@@ -536,7 +543,7 @@ impl Mixdown {
         let tail = |c: &Chain| c.tail(max, floor, quiet, ticks_per_sample);
         let tracks = self.rack.tracks.iter().filter_map(|t| t.fx.as_deref()).map(|f| tail(&f.chain)).max().unwrap_or(0);
         let main = match self.main_fx.as_deref() {
-            Some(c) if !self.main_fx_bypass => tail(c),
+            Some(c) if !self.main_fx_off() => tail(c),
             _ => 0,
         };
         (tracks + main).min(max)
@@ -553,12 +560,27 @@ impl Mixdown {
         self.main_fx_bypass = on;
     }
 
+    /// XP3, the NES side's export (d-2026-12-10-39 4): the whole of Main is
+    /// bypassed, its effects and their envelopes, its gain (the fader and
+    /// the gain's envelope) and the last safety limiter, so the output is
+    /// the console's mix exactly (default off).
+    pub fn set_main_bypass(&mut self, on: bool) {
+        self.main_bypass = on;
+    }
+
+    /// Whether Main's effects are left out (the authentic option or the
+    /// whole of Main bypassed).
+    fn main_fx_off(&self) -> bool {
+        self.main_fx_bypass || self.main_bypass
+    }
+
     /// Runs Main's effects on `l` and `r` (both channels; `r` a copy of `l`
     /// while the mix is mono). Returns whether the output is stereo now.
     fn main_effects(&mut self, l: &mut [f32], r: &mut [f32], stereo: bool) -> bool {
         let start = self.samples;
         let tps = self.player.ticks_per_sample();
-        let Some(chain) = self.main_fx.as_deref_mut().filter(|_| !self.main_fx_bypass) else { return stereo };
+        let off = self.main_fx_off();
+        let Some(chain) = self.main_fx.as_deref_mut().filter(|_| !off) else { return stereo };
         chain.process(l, r, start, tps);
         if !stereo && !self.main_side && l.iter().zip(r.iter()).any(|(a, b)| a.to_bits() != b.to_bits()) {
             self.main_side = true;
@@ -679,7 +701,8 @@ impl Mixdown {
     /// project can be stereo.)
     pub fn render(&mut self, snap: &SongSnapshot, out: &mut [f32]) {
         self.render_parts(snap, out, None);
-        if let Some(chain) = self.main_fx.as_deref_mut().filter(|_| !self.main_fx_bypass) {
+        let off = self.main_fx_off();
+        if let Some(chain) = self.main_fx.as_deref_mut().filter(|_| !off) {
             // Main's effects run in stereo; a mono render takes the middle
             // (exactly the left while both sides are equal).
             let (base, tps) = (self.samples, self.player.ticks_per_sample());
@@ -724,13 +747,14 @@ impl Mixdown {
     /// The last stage: the safety limiter on the whole output, after Main's
     /// effects and the master gain (d-2026-12-10-29). It runs while a device
     /// plays anywhere, on Main or a track (and until it has recovered after
-    /// they stop), never for the stems (`set_main_fx_bypass`), so a song with
+    /// they stop), never for the stems (`set_main_fx_bypass`) or the NES side
+    /// (`set_main_bypass`), so a song with
     /// no device on is unchanged, bit for bit. Linked on both sides.
     fn last_limiter(&mut self, l: &mut [f32], mut r: Option<&mut [f32]>) {
         // DC14: while a device is on anywhere (Main, or a track: the console
         // plus the studio bus could pass full scale), not for the stems
         // (pre-Main: `set_main_fx_bypass`).
-        let active = !self.main_fx_bypass && self.fx_sounding();
+        let active = !self.main_fx_off() && self.fx_sounding();
         if !active && self.out_limit == 1.0 {
             return;
         }
@@ -763,7 +787,10 @@ impl Mixdown {
         }
         // DC14: Main's effects get the tempo at each frame tick, so with
         // effects on Main the console runs with the hook too.
-        let main_fx_ticks = self.main_fx.is_some();
+        // XP3: with the whole of Main bypassed none of Main's ticks are kept
+        // (the console renders as it does with no Main at all).
+        let bypass = self.main_bypass;
+        let main_fx_ticks = self.main_fx.is_some() && !bypass;
         let tempo = TickTempo { song: &song, base: self.player.ticks_per_sample(), rate: self.player.synth.sample_rate() };
         if self.rack.is_empty() {
             // No track to drain into the bus any more.
@@ -771,7 +798,7 @@ impl Mixdown {
                 d.drain_left = 0;
             }
         }
-        if self.rack.is_empty() && (!snap.main_auto.is_empty() || main_fx_ticks) {
+        if self.rack.is_empty() && !bypass && (!snap.main_auto.is_empty() || main_fx_ticks) {
             // Main automation, no studio track: the console with a hook that
             // only records the Main gain's (and Main's effects') frame ticks.
             self.bus.synced = false;
@@ -829,7 +856,7 @@ impl Mixdown {
                 snap,
                 min_gain: 1.0,
                 main: &mut self.main_auto,
-                main_fx: self.main_fx.as_deref_mut(),
+                main_fx: self.main_fx.as_deref_mut().filter(|_| !bypass),
                 drain: &mut self.drain,
                 start: self.samples + at as u64,
                 ticks_per_sample: tps,
@@ -856,6 +883,12 @@ impl Mixdown {
     fn apply_master(&mut self, snap: &SongSnapshot, out: &mut [f32], mut right: Option<&mut [f32]>) {
         let base = self.samples;
         self.samples += out.len() as u64;
+        if self.main_bypass {
+            // XP3: no Main gain; its envelope's events (a studio track's
+            // hook still records them) are dropped.
+            self.main_auto.n = 0;
+            return;
+        }
         // Batch 5: the Main gain's envelope drives it (the fader is ignored
         // while it plays; it takes over again from the envelope's last value).
         if !snap.main_auto.is_empty() || self.main_auto.n > 0 {
