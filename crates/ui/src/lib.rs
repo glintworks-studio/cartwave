@@ -3243,12 +3243,26 @@ impl<V: View> HelpExt for Handle<'_, V> {
     }
 }
 
-/// Whether File > Save asks for Save As first (d-2026-12-07c-13): the open
-/// file is from an older format, or saving `p` over it would raise its format
-/// (`file_version`: the file's; a device added to a format 13 song makes it
-/// format 14, which a build that reads format 13 refuses).
-fn save_asks_save_as(older_format: bool, file_version: Option<u32>, p: &file::Project) -> bool {
-    older_format || file_version.is_some_and(|v| file::save_upgrades(v, p))
+/// What File > Save asks before it saves over the open file
+/// (d-2026-12-07c-13), if anything: the question (its first button is
+/// [`file::SAVE_AS_BUTTON`]) and the status when nothing was saved. A file
+/// from an older format asks with its own words; saving `p` over a file
+/// whose format it would raise (`file_version`: the file's; a device added
+/// to a format 13 song makes it format 14, which a build that reads format
+/// 13 refuses) says that reason: the song isn't old, its device chain is new.
+fn save_question(older_format: bool, file_version: Option<u32>, p: &file::Project, name: &str) -> Option<(String, String)> {
+    if older_format {
+        return Some((file::older_format_question(name), format!("Not saved: \"{name}\" is from an older Cartwave. Use Save As to keep the original.")));
+    }
+    file_version.filter(|&v| file::save_upgrades(v, p)).map(|_| {
+        (
+            format!(
+                "Saving \"{name}\" adds its device chain, which older versions of Cartwave can't open.\n\nSave a copy with Save \
+                 As to keep this file as it is, so it still opens in older versions."
+            ),
+            format!("Not saved: saving \"{name}\" would add its device chain, which older versions of Cartwave can't open. Use Save As to keep this file as it is."),
+        )
+    })
 }
 
 pub fn tip_wrap<'a>(cx: &'a mut Context, content: impl FnOnce(&mut Context)) -> Handle<'a, HStack> {
@@ -4739,16 +4753,18 @@ impl AppState {
     }
 
     /// File > Save (and Save in "Save changes?"): a file from an older
-    /// format asks for Save As first (d-2026-12-07c-13, like Live's manual
-    /// 5.5.1), so the original stays openable in the older Cartwave. Cancel
+    /// format, or one the save would raise to a newer format, asks for Save
+    /// As first (d-2026-12-07c-13, like Live's manual 5.5.1), so the original
+    /// stays openable in the older Cartwave (`save_question`). Cancel
     /// saves nothing (the next Save asks again).
     fn save_cmd(&mut self, cx: &mut EventContext) -> bool {
-        if save_asks_save_as(self.older_format, self.file_version, &self.project()) && !self.s.file_path.get_untracked().trim().is_empty() {
-            let name = self.project_name();
-            return match self.ask(cx, &file::older_format_question(&name), file::SAVE_AS_BUTTON, None) {
+        let name = self.project_name();
+        let question = save_question(self.older_format, self.file_version, &self.project(), &name);
+        if let Some((question, not_saved)) = question.filter(|_| !self.s.file_path.get_untracked().trim().is_empty()) {
+            return match self.ask(cx, &question, file::SAVE_AS_BUTTON, None) {
                 Some(true) => self.save_project_as(),
                 _ => {
-                    self.set_status(format!("Not saved: \"{name}\" is from an older Cartwave. Use Save As to keep the original."));
+                    self.set_status(not_saved);
                     false
                 }
             };

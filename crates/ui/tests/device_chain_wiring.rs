@@ -286,21 +286,38 @@ fn an_audio_effect_added_in_the_ui_reaches_the_engines_chain() {
     assert!(!sync.sync(&p.arrangement, target, 44_100.0).is_empty());
 }
 
-/// A locked track has no engine chain (an audio effect on it is K-07's,
-/// DC9's routing makes it a studio track); a project's offline render gets
-/// the chains of its studio tracks and Main, and none for devices all off.
+/// K-07 (device-chain spec §5, DC9's routing): a console track with an
+/// audio effect that is on plays as a studio track and gets an engine chain;
+/// with the effect off it stays on its channel and has none. A project's
+/// offline render gets the chains of its studio tracks and Main, and none for
+/// devices all off.
 #[test]
-fn locked_tracks_have_no_engine_chain_and_offline_follows_the_switches() {
+fn a_console_track_gets_an_engine_chain_only_while_its_audio_effect_is_on_and_offline_follows_the_switches() {
     let rows = v13();
     let (_, mut p, ..) = rows.into_iter().find(|(n, ..)| n == "v10_locked_automation").unwrap();
     let target = p.target;
-    let ix = p.arrangement.lanes.iter().position(|l| p.arrangement.console(l, target).is_some()).expect("a locked track");
-    let t = AutoOwner::Track(p.arrangement.lanes[ix].id);
-    p.arrangement.add_device(t, Kind::Audio(AudioEffect::Delay), None).unwrap();
+    let ix = p.arrangement.lanes.iter().position(|l| p.arrangement.console(l, target).is_some()).expect("a console track");
+    let id = p.arrangement.lanes[ix].id;
+    let t = AutoOwner::Track(id);
+    let delay = p.arrangement.add_device(t, Kind::Audio(AudioEffect::Delay), None).unwrap();
+
+    // On: a studio track (K-07), with its chain.
+    assert_eq!(p.arrangement.console(&p.arrangement.lanes[ix], target), None, "an effect that is on: a studio track");
     let mut sync = FxSync::new();
     let cmds = sync.sync(&p.arrangement, target, 48_000.0);
-    assert!(cmds.iter().all(|c| matches!(c, engine::Command::TrackFx { fx: None, .. } | engine::Command::MainFx(None))), "no chain for a locked track");
-    assert!(sync.track(p.arrangement.lanes[ix].id).is_none());
+    assert!(cmds.iter().any(|c| matches!(c, engine::Command::TrackFx { id: i, fx: Some(_) } if *i == id)), "the K-07 track's chain is sent");
+    assert_eq!(sync.track(id).map(|d| d.iter().map(|x| x.id).collect::<Vec<_>>()), Some(vec![delay]));
+
+    // Off: back on its channel (a temporary delete, manual 23.2.1), no chain.
+    assert!(p.arrangement.set_device_on(t, delay, false));
+    assert!(p.arrangement.console(&p.arrangement.lanes[ix], target).is_some(), "off: on its channel again");
+    let mut fresh = FxSync::new();
+    let cmds = fresh.sync(&p.arrangement, target, 48_000.0);
+    assert!(cmds.iter().all(|c| matches!(c, engine::Command::TrackFx { fx: None, .. } | engine::Command::MainFx(None))), "no chain for a console track");
+    assert!(fresh.track(id).is_none());
+    let mut m = engine::Mixdown::new(48_000.0);
+    engine_map::attach(&mut m, &p.arrangement, target, 48_000.0);
+    assert!(m.main_fx().is_none());
 
     // Offline: Main's devices all off → no chain (as deleting them).
     let lim = p.arrangement.add_device(AutoOwner::Main, Kind::Audio(AudioEffect::Limiter), None).unwrap();
