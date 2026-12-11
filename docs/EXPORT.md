@@ -15,7 +15,7 @@ Command line, same code: `cargo run --release -p ui --example game_export -- [op
 | Format | 44.1 kHz or 48 kHz · 16 or 24 bit · mono | Rendered natively at either rate (no resampling). The console's output is mono |
 | Loop files | One WAV with loop points (default) · intro + loop WAVs · JSON sidecar | Loop range only; any combination. The intro + loop WAVs and the JSON only when you tick them |
 | Stems | Mix only · 8 channels · groups (default melody / bass / drums; click a lane to move it) | Same length and loop points as the mix |
-| Loudness | **Authentic chip level** (default) · peak −1 dBFS · −16 LUFS integrated with a −1 dBTP true-peak ceiling | One gain, measured on the mix, applied to the mix and every stem. The emulation itself is never changed |
+| Loudness | **Authentic chip level** (default) · peak −1 dBFS · −16 LUFS integrated with a −1 dBTP true-peak ceiling | Measured on the mix (a loop export: on the loop as it repeats). The LUFS target adds a true-peak limiter after the gain. The mix's gain, frame for frame, goes on every stem. The emulation itself is never changed |
 
 ## 2. The files (loop region export of `song`)
 
@@ -96,11 +96,18 @@ the mix file, not the summed stems.
   full mix around 0.6. Choose it when the game mixes its own levels.
 - **Peak −1 dBFS** applies one gain so the loudest sample reaches −1 dBFS.
 - **−16 LUFS** measures integrated loudness (EBU R128, `ebur128` crate) and applies one gain to
-  reach it. If that would push the true peak over −1 dBTP, the gain is lowered so the ceiling holds,
-  and the report says how loud the file ended up.
+  reach it. A mono file is measured as dual mono, so it hits the target on two speakers. A loop
+  export is measured on the loop played over and over, since that is what a game repeats. Then a
+  true-peak limiter keeps every peak, including peaks between samples, at −1 dBTP or under. It
+  oversamples 4× and looks 5 ms ahead, with an 80 ms release. The gain is found so that the file
+  measures −16 LUFS after the limiter. The report says how much the limiter took off the loudest
+  moments.
 
-No compressor or limiter is used, ever: the gain is a plain multiplication. Stems get the mix's
-gain so their balance is kept, and the loop stays sample-exact.
+Authentic and peak are a plain multiplication, with no limiter. For the LUFS target the limiter's
+gain curve is continuous across the loop: the loop's start is turned down as far as whatever comes
+before it needs, whether that is the intro's end or the loop's own end. So the loop in the file is
+the same every time it plays, and it stays sample-exact. Stems get the mix's gain frame for frame,
+the limiter's too, so their balance is kept and they still add up to the mix.
 
 ## 7. Known limits
 

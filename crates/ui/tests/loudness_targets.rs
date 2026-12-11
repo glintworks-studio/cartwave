@@ -15,13 +15,23 @@
 //! Live's Export Audio/Video has no loudness target: its Normalize option is
 //! one gain that brings the highest sample peak to full scale. This is ours.
 //!
-//! A silent song (no integrated loudness) has nothing to normalize and is
-//! counted, not failed. Ignored: it renders every project file six times.
+//! A silent song (no integrated loudness) has nothing to normalize. The
+//! silent song and side pairs of the default set are pinned (`SILENT`): a
+//! render that goes silent fails. The true peak is read by two meters with
+//! different interpolators: ebur128's (`measure_ch`, calibrated against
+//! known signals in `tests/loudness_calibration.rs`) and the limiter's own
+//! 4x detector (`loudness::true_peak_db`); both must read -1.0 dBTP or under.
+//!
+//! Not ignored (owner, d-2026-12-10-31), and kept fast enough for the debug
+//! test run: by default it exports four of the current format's demo songs
+//! (`DEFAULT_SET`) and the loop that sat right at the tolerance before XP1
+//! (`LOOP_EDGE`). The whole corpus (332 files, about 4,000 exports; release
+//! only) is one environment variable away:
+//!   XP4_ALL=1 cargo test --release -p ui --test loudness_targets -- --nocapture
 //! Every line it prints starting `XP4\t` is a table row (song, side, target,
-//! range, LUFS, LU off target, true peak, verdict).
-//!   cargo test --release -p ui --test loudness_targets -- --ignored --nocapture
-//! `XP4_ONLY=<text>` keeps the files whose path contains it; `XP4_THREADS=<n>`
-//! sets the workers (default: half the cores, at most 8).
+//! range, LUFS, LU off target, true peak, verdict). `XP4_ONLY=<text>` keeps
+//! the corpus files whose path contains it; `XP4_THREADS=<n>` sets the
+//! workers (default: half the cores, at most 8).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,6 +42,7 @@ use ui::parts::Side;
 use ui::side;
 use ui::target::Target;
 use ui::game_export::{self as gx, Control, Loudness, Options, Range, Stems};
+use ui::loudness;
 
 const CEILING_DBTP: f64 = -1.0;
 const TARGETS: [(&str, f64); 3] = [("Game", -16.0), ("Streaming", -14.0), ("Broadcast", -23.0)];
@@ -39,6 +50,23 @@ const LU_TOLERANCE: f64 = 0.5;
 /// The loop is measured played over and over for at least this long (and at
 /// least twice), so a short loop still has gated blocks and its seam counts.
 const LOOP_SECONDS: f64 = 10.0;
+/// The default set's songs (the current format's demo songs, `docs/songs/v13/`):
+/// the band (both sides), the song that needs the most limiting (about 10 dB
+/// on the NES side at -14), the VRC6 song whose loop missed before XP1, and
+/// a Studio-only song (silent on the NES side).
+const DEFAULT_SET: [&str; 4] = [
+    "docs/songs/v13/demo_band.cartwave",
+    "docs/songs/v13/v11_tempo_locked.cartwave",
+    "docs/songs/v13/v9_vrc6_presets.cartwave",
+    "docs/songs/v13/v7_studio_demo.cartwave",
+];
+/// XP4's finding 1: a loop whose gain, measured on intro and first pass,
+/// left the loop at +0.50 LU (XP1 measures the loop itself).
+const LOOP_EDGE: &str = "docs/batch4a/suites/b4a/b407w_unlock.chipdaw";
+/// The default set's silent song and side pairs: songs with no console
+/// part, on the NES side, which plays only the parts with a console voice
+/// (d-2026-12-08-21). Any other silent export fails.
+const SILENT: [&str; 2] = ["docs/batch4a/suites/b4a/b407w_unlock.chipdaw nes", "docs/songs/v13/v7_studio_demo.cartwave nes"];
 
 /// Every project file under the repository (`target*` and hidden folders
 /// aside), as a path relative to it with `/` separators.
@@ -62,10 +90,11 @@ fn project_files(root: &Path) -> Vec<String> {
     files
 }
 
-/// The exported WAV as samples in -1..1 and its loop (frames).
+/// The exported WAV as samples in -1..1 and its loop (frames). Scaled as
+/// `game_export::quantize` wrote it (full scale = 2^(bits-1) - 1).
 fn read_back(path: &Path) -> (Vec<f32>, Option<(usize, usize)>) {
     let (x, _, bits, lp) = gx::read_wav(&std::fs::read(path).unwrap()).unwrap();
-    let scale = 1.0 / (1u32 << (bits - 1)) as f32;
+    let scale = 1.0 / ((1u32 << (bits - 1)) - 1) as f32;
     (x.into_iter().map(|v| v as f32 * scale).collect(), lp)
 }
 
@@ -94,7 +123,6 @@ fn export_and_measure(p: &file::Project, range: Range, lufs: f64, dir: &Path) ->
     let ch = layout.channels.max(1);
     let (x, lp) = read_back(&dir.join("x.wav"));
     let k = ch as usize;
-    let (whole_lufs, whole_tp, _) = gx::measure_ch(&x, o.rate, ch)?;
     match range {
         Range::Loop => {
             let (a, b) = lp.ok_or("the loop export has no smpl loop")?;
@@ -102,10 +130,20 @@ fn export_and_measure(p: &file::Project, range: Range, lufs: f64, dir: &Path) ->
             let frames = (b - a).max(1);
             let reps = ((LOOP_SECONDS * o.rate as f64 / frames as f64).ceil() as usize).max(2);
             let played: Vec<f32> = one.iter().copied().cycle().take(one.len() * reps).collect();
-            let (l, tp, _) = gx::measure_ch(&played, o.rate, ch)?;
-            Ok(Row { lufs: l, tp: tp.max(whole_tp) })
+            let l = loudness::integrated(&played, o.rate, ch)?;
+            // The true peak of the file as it plays (intro, loop, loop: the
+            // join and the seam), by both meters.
+            let mut file = x.clone();
+            file.extend_from_slice(one);
+            file.extend_from_slice(one);
+            let (_, tp, _) = gx::measure_ch(&file, o.rate, ch)?;
+            let own = loudness::true_peak_db(&x, ch, Some((a, b)));
+            Ok(Row { lufs: l, tp: tp.max(own) })
         }
-        _ => Ok(Row { lufs: whole_lufs, tp: whole_tp }),
+        _ => {
+            let (l, tp, _) = gx::measure_ch(&x, o.rate, ch)?;
+            Ok(Row { lufs: l, tp: tp.max(loudness::true_peak_db(&x, ch, None)) })
+        }
     }
 }
 
@@ -113,12 +151,19 @@ fn export_and_measure(p: &file::Project, range: Range, lufs: f64, dir: &Path) ->
 type Export = (usize, &'static str, usize, &'static str, Result<Row, String>);
 
 #[test]
-#[ignore = "fails until XP1: the loudness stage is one gain (game_export::loudness_gain_ch), cut short by the -1 dBTP ceiling, so loud-peaked songs miss the LUFS target; XP1's true-peak limiter makes it pass. Run: cargo test --release -p ui --test loudness_targets -- --ignored --nocapture"]
-fn every_corpus_song_meets_each_loudness_target() {
+fn corpus_songs_meet_each_loudness_target() {
     let t0 = std::time::Instant::now();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let only = std::env::var("XP4_ONLY").unwrap_or_default();
-    let songs: Vec<String> = project_files(&root).into_iter().filter(|s| s.contains(&only)).collect();
+    let only = std::env::var("XP4_ONLY").ok();
+    let all = std::env::var("XP4_ALL").is_ok_and(|v| v == "1");
+    let default_set = only.is_none() && !all;
+    let songs: Vec<String> = project_files(&root)
+        .into_iter()
+        .filter(|s| match &only {
+            Some(o) => s.contains(o.as_str()),
+            None => all || DEFAULT_SET.contains(&s.as_str()) || s == LOOP_EDGE,
+        })
+        .collect();
     assert!(!songs.is_empty(), "no project files match {only:?}");
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
     let threads = std::env::var("XP4_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or((cores / 2).clamp(1, 8));
@@ -130,26 +175,32 @@ fn every_corpus_song_meets_each_loudness_target() {
             let (songs, root, tmp, next, rows) = (&songs, &root, &tmp, &next, &rows);
             s.spawn(move || {
                 let dir: PathBuf = tmp.join(w.to_string());
+                // One task per song, side, target and range, so a long song
+                // doesn't hold one worker while the others wait.
                 loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let task = next.fetch_add(1, Ordering::Relaxed);
+                    let per_song = 2 * TARGETS.len() * 2;
+                    let (i, rest) = (task / per_song, task % per_song);
+                    let (k, t, r) = (rest / (TARGETS.len() * 2), rest / 2 % TARGETS.len(), rest % 2);
                     let Some(rel) = songs.get(i) else { break };
                     let p = match file::load(&root.join(rel)) {
                         Ok(p) => p,
                         Err(e) => {
-                            rows.lock().unwrap().push((i, "-", 0, "load", Err(e)));
+                            if rest == 0 {
+                                rows.lock().unwrap().push((i, "-", 0, "load", Err(e)));
+                            }
                             continue;
                         }
                     };
-                    let sides: &[(&str, Side)] = if p.target == Target::None { &[("studio", Side::Studio)] } else { &[("nes", Side::Nes), ("studio", Side::Studio)] };
-                    for &(sname, sd) in sides {
-                        let q = side::project_on(&p, sd);
-                        for (t, &(_, lufs)) in TARGETS.iter().enumerate() {
-                            for (name, range) in [("song", Range::Song), ("loop", Range::Loop)] {
-                                let r = export_and_measure(&q, range, lufs, &dir);
-                                rows.lock().unwrap().push((i, sname, t, name, r));
-                            }
-                        }
+                    // A project with no console is exported from Studio only.
+                    let (sname, sd) = if k == 0 { ("studio", Side::Studio) } else { ("nes", Side::Nes) };
+                    if sd == Side::Nes && p.target == Target::None {
+                        continue;
                     }
+                    let q = side::project_on(&p, sd);
+                    let (name, range) = if r == 0 { ("song", Range::Song) } else { ("loop", Range::Loop) };
+                    let res = export_and_measure(&q, range, TARGETS[t].1, &dir);
+                    rows.lock().unwrap().push((i, sname, t, name, res));
                 }
             });
         }
@@ -158,6 +209,7 @@ fn every_corpus_song_meets_each_loudness_target() {
     let mut rows = rows.into_inner().unwrap();
     rows.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
     let (mut misses, mut silent, mut errors, mut met) = (Vec::new(), 0usize, 0usize, 0usize);
+    let mut silent_pairs = std::collections::BTreeSet::new();
     println!("XP4\tsong\tside\ttarget\trange\tLUFS\tLU off\tdBTP\tverdict");
     for (i, sd, t, range, r) in &rows {
         let (tname, want) = TARGETS[*t];
@@ -171,6 +223,7 @@ fn every_corpus_song_meets_each_loudness_target() {
             }
             Ok(m) if !m.lufs.is_finite() => {
                 silent += 1;
+                silent_pairs.insert(format!("{} {sd}", songs[*i]));
                 println!("XP4\t{song}\t{label}\t{range}\t-inf\t\t{:.2}\tsilent", m.tp);
             }
             Ok(m) => {
@@ -200,4 +253,10 @@ fn every_corpus_song_meets_each_loudness_target() {
         t0.elapsed().as_secs_f64()
     );
     assert!(misses.is_empty(), "{} exports off target:\n{}", misses.len(), misses.join("\n"));
+    assert!(met > 0, "no export measured: every one silent");
+    if default_set {
+        let pinned: std::collections::BTreeSet<String> = SILENT.iter().map(|s| s.to_string()).collect();
+        assert_eq!(silent_pairs, pinned, "the silent song and side pairs changed");
+        assert_eq!(silent, SILENT.len() * TARGETS.len() * 2, "every target and range of a silent pair is silent");
+    }
 }

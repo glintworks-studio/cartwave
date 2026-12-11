@@ -107,8 +107,10 @@ pub enum Loudness {
     Authentic,
     /// One gain so the mix peaks at `dbfs` (sample peak).
     Peak { dbfs: f64 },
-    /// One gain so the mix measures `lufs` (EBU R128 integrated), lowered if
-    /// needed so the true peak stays under `ceiling_dbtp`.
+    /// One gain so the mix measures `lufs` (EBU R128 integrated; mono as
+    /// dual mono; a loop as it repeats), then a 4x oversampled lookahead
+    /// true-peak limiter keeps every peak under `ceiling_dbtp` (XP1,
+    /// `loudness`).
     Lufs { lufs: f64, ceiling_dbtp: f64 },
 }
 
@@ -439,11 +441,16 @@ pub fn measure(x: &[f32], rate: u32) -> Result<(f64, f64, f64), String> {
 }
 
 /// `measure` for `channels` interleaved channels (the true peak is the
-/// louder channel's).
+/// louder channel's). Mono is measured as dual mono (owner,
+/// d-2026-12-10-30 c): played on two speakers, as a game or a streaming
+/// service does, it hits the target.
 pub fn measure_ch(x: &[f32], rate: u32, channels: u16) -> Result<(f64, f64, f64), String> {
-    use ebur128::{EbuR128, Mode};
+    use ebur128::{Channel, EbuR128, Mode};
     let ch = channels.max(1) as u32;
     let mut m = EbuR128::new(ch, rate, Mode::I | Mode::TRUE_PEAK).map_err(|e| format!("{e:?}"))?;
+    if ch == 1 {
+        m.set_channel(0, Channel::DualMono).map_err(|e| format!("{e:?}"))?;
+    }
     m.add_frames_f32(x).map_err(|e| format!("{e:?}"))?;
     let lufs = m.loudness_global().map_err(|e| format!("{e:?}"))?;
     let mut tp = 0f64;
@@ -461,32 +468,73 @@ pub fn loudness_gain(mix: &[f32], rate: u32, l: Loudness) -> Result<(f32, String
     loudness_gain_ch(mix, rate, 1, l)
 }
 
-/// `loudness_gain` for `channels` interleaved channels.
+/// `loudness_gain` for `channels` interleaved channels. For a LUFS target
+/// this is the one gain only; the export also applies the limiter's curve
+/// (`loudness_curve`).
 pub fn loudness_gain_ch(mix: &[f32], rate: u32, channels: u16, l: Loudness) -> Result<(f32, String), String> {
+    let (curve, note) = loudness_curve(mix, rate, channels, None, l)?;
+    Ok((curve.gain(), note))
+}
+
+/// The loudness stage's gain: one number, or one per frame (a LUFS target:
+/// the gain times the limiter's).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Curve {
+    Gain(f32),
+    Frames { gain: f32, frames: Vec<f32> },
+}
+
+impl Curve {
+    /// The one gain (without the limiter).
+    pub fn gain(&self) -> f32 {
+        match self {
+            Curve::Gain(g) | Curve::Frames { gain: g, .. } => *g,
+        }
+    }
+
+    /// Multiplies `x` (interleaved `channels`) by the curve.
+    pub fn apply(&self, x: &mut [f32], channels: u16) {
+        let ch = channels.max(1) as usize;
+        match self {
+            Curve::Gain(g) if *g == 1.0 => {}
+            Curve::Gain(g) => x.iter_mut().for_each(|v| *v *= g),
+            Curve::Frames { frames, .. } => {
+                let last = frames.last().copied().unwrap_or(1.0);
+                for (i, v) in x.iter_mut().enumerate() {
+                    *v *= frames.get(i / ch).copied().unwrap_or(last);
+                }
+            }
+        }
+    }
+}
+
+/// The loudness stage for the mix `mix` (a loop export: `loop_`, frames,
+/// measured as it repeats) and the report's sentence.
+pub fn loudness_curve(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)>, l: Loudness) -> Result<(Curve, String), String> {
     match l {
-        Loudness::Authentic => Ok((1.0, String::new())),
+        Loudness::Authentic => Ok((Curve::Gain(1.0), String::new())),
         Loudness::Peak { dbfs } => {
             let peak = mix.iter().fold(0f32, |a, v| a.max(v.abs())).max(1e-9);
             let g = 10f64.powf(dbfs / 20.0) as f32 / peak;
-            Ok((g, format!("Peak level set to {dbfs:.1} dBFS (gain {:+.2} dB).", 20.0 * (g as f64).log10())))
+            Ok((Curve::Gain(g), format!("Peak level set to {dbfs:.1} dBFS (gain {:+.2} dB).", 20.0 * (g as f64).log10())))
         }
         Loudness::Lufs { lufs, ceiling_dbtp } => {
-            let (l0, tp0, _) = measure_ch(mix, rate, channels)?;
-            if !l0.is_finite() {
-                return Ok((1.0, "The song is silent: its level is unchanged.".into()));
-            }
-            let want = lufs - l0;
-            let room = ceiling_dbtp - tp0;
-            let db = want.min(room);
-            let note = if db < want {
+            let Some(lv) = crate::loudness::level(mix, rate, channels, loop_, lufs, ceiling_dbtp)? else {
+                return Ok((Curve::Gain(1.0), "The song is silent: its level is unchanged.".into()));
+            };
+            let at = if (lv.lufs - lufs).abs() <= 0.05 { format!("{lufs:.1} LUFS") } else { format!("{:.1} LUFS (asked for {lufs:.1})", lv.lufs) };
+            let what = if loop_.is_some() { "the loop" } else { "the song" };
+            let note = if lv.limited_db >= 0.05 {
                 format!(
-                    "Loudness set to {:.1} LUFS (asked for {lufs:.1}): the true-peak ceiling of {ceiling_dbtp:.1} dBTP limits the gain to {db:+.2} dB.",
-                    l0 + db
+                    "Loudness of {what} set to {at} (gain {:+.2} dB); a true-peak limiter takes up to {:.1} dB off the loudest moments, so the true peak stays at {:.1} dBTP or under.",
+                    lv.gain_db,
+                    lv.limited_db,
+                    ceiling_dbtp.min(0.0)
                 )
             } else {
-                format!("Loudness set to {lufs:.1} LUFS (gain {db:+.2} dB), true peak {:.1} dBTP.", tp0 + db)
+                format!("Loudness of {what} set to {at} (gain {:+.2} dB), true peak {:.1} dBTP.", lv.gain_db, lv.true_peak)
             };
-            Ok((10f64.powf(db / 20.0) as f32, note))
+            Ok((Curve::Frames { gain: 10f64.powf(lv.gain_db / 20.0) as f32, frames: lv.curve }, note))
         }
     }
 }
@@ -765,7 +813,10 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     }
     let layout = rendered[0].2;
     let ch = layout.channels.max(1);
-    let (gain, note) = loudness_gain_ch(&rendered[0].1, o.rate, ch, o.loudness)?;
+    // XP1: a loop export is leveled as it repeats (the loop's loudness, the
+    // limiter continuous across the join and the seam).
+    let (curve, note) = loudness_curve(&rendered[0].1, o.rate, ch, layout.loop_, o.loudness)?;
+    let gain = curve.gain();
     let mut report = Report { layout: Some(layout), ..Default::default() };
     if !note.is_empty() {
         report.notes.push(note);
@@ -780,12 +831,10 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     if let Some(n) = no_stem_note(&unvoiced) {
         report.notes.push(n);
     }
-    if gain != 1.0 {
-        for (_, x, _) in rendered.iter_mut() {
-            for v in x.iter_mut() {
-                *v *= gain;
-            }
-        }
+    // The stems keep the mix's gain, frame for frame (the limiter's too),
+    // so they still add up to the mix before Main.
+    for (_, x, _) in rendered.iter_mut() {
+        curve.apply(x, ch);
     }
     // Stems never clip (owner, d-2026-12-10-41): if one would pass −1 dBFS,
     // every stem gets the same cut (the mix doesn't), so they stay under it

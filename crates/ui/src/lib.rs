@@ -19,6 +19,7 @@ pub mod file;
 pub mod dpcm;
 pub mod export;
 pub mod game_export;
+pub mod loudness;
 pub mod hw_export;
 pub mod history;
 pub mod identity;
