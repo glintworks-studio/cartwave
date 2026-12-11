@@ -23,8 +23,9 @@
 //!   in the gain reduction, in dB): more reduction follows Attack, less
 //!   follows Release (a branching one-pole with pole `e^(−1/(τ·rate))`).
 //! - **Makeup** adds its dB after the reduction; **Auto** replaces it with
-//!   the reduction the curve gives a 0 dBFS level (so a full-scale signal
-//!   comes out at full scale), within Makeup's own range (0 to 24 dB).
+//!   half the reduction the curve gives a 0 dBFS level (the owner's choice,
+//!   d-2026-12-10-29: a full-scale signal comes out at half its loss),
+//!   within Makeup's own range (0 to 24 dB).
 //! - **Mix** blends the dry and the compressed signal as a gain
 //!   (`1 + mix·(g − 1)`): the compressor adds no delay, so this equals the
 //!   blend of the two signals; at 0 % the gain is exactly 1.
@@ -66,7 +67,8 @@ pub const AUTO: usize = 7;
 pub const MIX: usize = 8;
 pub const DETECTION: usize = 9;
 
-/// The RMS detector's averaging time (ms; ours: the reference gives none).
+/// The RMS detector's averaging time (ms): fixed, not a setting (the
+/// owner's choice, d-2026-12-10-29; the reference gives none).
 pub const RMS_MS: f64 = 10.0;
 /// The quietest level the detector sees (about −600 dB): silence has a
 /// finite level in dB.
@@ -151,10 +153,14 @@ pub fn curve(x: f32, t: f32, r: f32, k: f32) -> f32 {
     }
 }
 
-/// Auto makeup: what the curve takes from a 0 dBFS level, within 0–24 dB.
+/// The share of a 0 dBFS level's loss that Auto gives back (d-2026-12-10-29).
+pub const AUTO_SHARE: f32 = 0.5;
+
+/// Auto makeup: half of what the curve takes from a 0 dBFS level, within
+/// 0–24 dB.
 #[inline]
 fn auto_makeup(t: f32, r: f32, k: f32) -> f32 {
-    (-curve(0.0, t, r, k)).clamp(0.0, PARAMS[MAKEUP].max)
+    (-curve(0.0, t, r, k) * AUTO_SHARE).clamp(0.0, PARAMS[MAKEUP].max)
 }
 
 /// 1/ratio at `ratio`, or 0 when Infinite is on.

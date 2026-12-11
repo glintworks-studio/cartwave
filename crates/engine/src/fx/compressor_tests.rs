@@ -159,8 +159,8 @@ fn the_static_curve_matches_the_formula() {
     assert!(worst < 0.01, "in fact well inside the 0.1 dB: {worst}");
 }
 
-/// Makeup adds its dB; Auto gives back what the curve takes at 0 dBFS (a
-/// full-scale level comes out at full scale), capped at 24 dB.
+/// Makeup adds its dB; Auto gives back half of what the curve takes at
+/// 0 dBFS (d-2026-12-10-29), capped at 24 dB.
 #[test]
 fn makeup_and_auto_makeup() {
     let settle = |p: &[f32; MAX_PARAMS], a: f32| {
@@ -169,14 +169,14 @@ fn makeup_and_auto_makeup() {
         process(&mut c, p, &mut l, &mut r, 0);
         db(l[23_999] as f64 / a as f64)
     };
-    // −20 dB, 4:1, hard knee: 0 dBFS loses 15 dB; Auto gives back 15.
+    // −20 dB, 4:1, hard knee: 0 dBFS loses 15 dB; Auto gives back 7.5.
     let auto = params(&[(THRESHOLD, -20.0), (RATIO, 4.0), (KNEE, 0.0), (AUTO, 1.0)]);
-    assert!(settle(&auto, 1.0).abs() < 0.01, "0 dBFS in, 0 dBFS out: {}", settle(&auto, 1.0));
-    assert!((settle(&auto, 0.01) - 15.0).abs() < 0.01, "−40 dBFS (below) gains the full 15 dB");
+    assert!((settle(&auto, 1.0) - -7.5).abs() < 0.01, "0 dBFS in, −7.5 dBFS out: {}", settle(&auto, 1.0));
+    assert!((settle(&auto, 0.01) - 7.5).abs() < 0.01, "−40 dBFS (below) gains 7.5 dB");
     // Makeup 6 dB on top of the curve.
     let man = params(&[(THRESHOLD, -20.0), (RATIO, 4.0), (KNEE, 0.0), (MAKEUP, 6.0)]);
     assert!((settle(&man, 1.0) - (-15.0 + 6.0)).abs() < 0.01);
-    // ∞ at −60 dB would need 60 dB: Auto stops at Makeup's 24.
+    // ∞ at −60 dB loses 60 dB at 0 dBFS; half is 30: Auto stops at Makeup's 24.
     let big = params(&[(THRESHOLD, -60.0), (INFINITE, 1.0), (KNEE, 0.0), (AUTO, 1.0)]);
     assert!((settle(&big, 0.0001) - 24.0).abs() < 0.01, "−80 dBFS below the threshold: +24 dB");
 }

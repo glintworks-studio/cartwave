@@ -11,8 +11,9 @@
 //! What they mean in the sound (DC10): Attack and Release are time
 //! constants (63 % of a change in gain reduction); Knee is measured on each
 //! side of the threshold, as in the reference (a 6 dB knee at −20 dB starts
-//! at −26 and is fully on at −14); Auto makeup gives back what the curve
-//! takes from a 0 dBFS level, up to Makeup's 24 dB. The engine's table
+//! at −26 and is fully on at −14); Auto makeup gives back half of what the
+//! curve takes from a 0 dBFS level, up to Makeup's 24 dB; RMS averages over
+//! a fixed 10 ms, not a setting (both the owner's, d-2026-12-10-29). The engine's table
 //! (`engine::fx::compressor::PARAMS`) is this one, index for index: the
 //! values go over as they are (`devices::engine_map`).
 
