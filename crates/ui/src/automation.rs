@@ -34,6 +34,8 @@ use crate::state::Lane;
 
 mod edges;
 mod moves;
+#[cfg(test)]
+mod device_tests;
 pub use moves::{Span, TimeEdit};
 
 /// Who an envelope belongs to.
@@ -389,7 +391,11 @@ impl Automation {
     }
 
     /// The engine's envelopes for one track (by id), and their points: only
-    /// parameters the track has now, never an overridden one.
+    /// parameters the track has now, never an overridden one. Its audio
+    /// effects' envelopes (`AutoTarget::FxParam` / `FxActive`, for the
+    /// track's engine chain: `engine::fx`) only where it plays as a studio
+    /// track, which it does whenever an audio effect is on (K-07, `console`);
+    /// its MIDI effects' never: the note rewrite reads them (`midi_value`).
     pub fn engine_track(&self, lane: &Lane, t: crate::state::Target) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
         let owner = AutoOwner::Track(lane.id);
         // The lanes the track shows; on the console its studio features
@@ -402,25 +408,122 @@ impl Automation {
             if *o != owner || e.is_empty() || self.overridden.contains(&(*o, id.clone())) {
                 continue;
             }
-            let Some(p) = reg.iter().find(|p| p.id == id) else { continue };
-            if on_console && studio_only(p.id) {
-                continue;
-            }
-            let Some(target) = target_of(p.id, lane.voice) else { continue };
+            let target = match reg.iter().find(|p| p.id == id) {
+                Some(p) if on_console && studio_only(p.id) => continue,
+                Some(p) => target_of(p.id, lane.voice),
+                // The console has no audio path (K-07).
+                None if on_console => continue,
+                None => fx_target(&lane.devices, id),
+            };
+            let Some(target) = target else { continue };
             envs.push(AutoEnv { target, start: pts.len() as u32, len: e.points.len() as u32 });
             pts.extend(to_auto(&e.points));
         }
         (envs, pts)
     }
 
+    /// The envelopes of Main's audio effects (`chain`: Main's devices), for
+    /// `SongSnapshot::with_main_fx_auto`: never an overridden one.
+    pub fn engine_main_fx(&self, chain: &crate::devices::Chain) -> (Vec<AutoEnv>, Vec<AutoPoint>) {
+        let mut envs = Vec::new();
+        let mut pts = Vec::new();
+        for ((o, id), e) in self.envs.range((AutoOwner::Main, String::new())..) {
+            if *o != AutoOwner::Main || e.is_empty() || self.overridden.contains(&(*o, id.clone())) {
+                continue;
+            }
+            let Some(target) = fx_target(chain, id) else { continue };
+            envs.push(AutoEnv { target, start: pts.len() as u32, len: e.points.len() as u32 });
+            pts.extend(to_auto(&e.points));
+        }
+        (envs, pts)
+    }
+
+    /// The value a MIDI effect's parameter has at tick `tick` (device-chain
+    /// spec §3, §6: read at a note's start, or an arp step's, and held): its
+    /// envelope's, unless it has none or it is overridden, else the device's
+    /// own. `param`: an index into the kind's table; `None`: Device On (1 on,
+    /// 0 off). Made a value the parameter can hold (its range and steps). No
+    /// allocation unless the song has automation.
+    pub fn midi_value(&self, owner: AutoOwner, d: &crate::devices::Device, param: Option<usize>, tick: f64) -> f32 {
+        let own = match param {
+            Some(i) => d.values.get(i).copied().unwrap_or(0.0),
+            None => f32::from(u8::from(d.on)),
+        };
+        if self.envs.is_empty() {
+            return own;
+        }
+        let key = (owner, params::DeviceParamId { kind: d.kind, device: d.id, param }.id().to_string());
+        let Some(v) = self.get(&key).filter(|_| !self.overridden.contains(&key)).and_then(|e| e.value_at(tick)) else { return own };
+        match param.and_then(|i| d.kind.params().get(i)) {
+            Some(p) => p.clamp(v),
+            None => f32::from(u8::from(chip::auto::quantise(v, 0, 1) != 0)),
+        }
+    }
+
+    /// Device `id` left `owner`'s chain: its envelopes and lanes go with it
+    /// (device-chain spec §6: in the same undo step as the removal, so the
+    /// caller makes both one edit). Whether anything went.
+    pub fn device_gone(&mut self, owner: AutoOwner, id: u32) -> bool {
+        let mine = |o: &AutoOwner, k: &str| *o == owner && params::DeviceParamId::parse(k).is_some_and(|p| p.device == id);
+        let n = (self.envs.len(), self.overridden.len());
+        self.envs.retain(|(o, k), _| !mine(o, k));
+        self.overridden.retain(|(o, k)| !mine(o, k));
+        let mut lanes = false;
+        if let Some(shown) = self.shown.get_mut(&owner) {
+            let before = shown.len();
+            shown.retain(|k| !mine(&owner, k));
+            lanes = shown.len() != before;
+        }
+        if self.by_default.get(&owner).is_some_and(|k| mine(&owner, k)) {
+            self.by_default.remove(&owner);
+        }
+        lanes || n != (self.envs.len(), self.overridden.len())
+    }
+
+    /// Device `id` moved from `from`'s chain to `to`'s, where it is `new_id`
+    /// (`Arrangement::move_device`'s answer): its envelopes, overrides and
+    /// shown lanes follow it (a reorder in one chain keeps its id: nothing
+    /// to do).
+    pub fn device_moved(&mut self, from: AutoOwner, id: u32, to: AutoOwner, new_id: u32) {
+        if from == to && id == new_id {
+            return;
+        }
+        let re = |k: &str| params::DeviceParamId::parse(k).filter(|p| p.device == id).map(|p| params::DeviceParamId { device: new_id, ..p }.id().to_string());
+        let keys: Vec<AutoKey> = self.envs.keys().filter(|(o, k)| *o == from && re(k).is_some()).cloned().collect();
+        for k in keys {
+            if let (Some(e), Some(nk)) = (self.envs.remove(&k), re(&k.1)) {
+                if self.overridden.remove(&k) {
+                    self.overridden.insert((to, nk.clone()));
+                }
+                self.envs.insert((to, nk), e);
+            }
+        }
+        let moved: Vec<String> = self.shown.get(&from).map(|s| s.iter().filter_map(|k| re(k)).collect()).unwrap_or_default();
+        if let Some(s) = self.shown.get_mut(&from) {
+            s.retain(|k| re(k).is_none());
+        }
+        if !moved.is_empty() {
+            self.shown.entry(to).or_default().extend(moved);
+        }
+        if self.by_default.get(&from).is_some_and(|k| re(k).is_some()) {
+            self.by_default.remove(&from);
+        }
+    }
+
     /// Where track `lane` plays under target `t`: its console channel, unless
-    /// its own fields or its automation make it a studio track. Phase A spec
-    /// K-08 and K-06: a pan envelope that leaves the centre, or Unison above
-    /// 1 or Drift above 0, is a studio feature, as the same pan knob or dial
-    /// is (`Lane::console_by_fields`); the track plays as a studio track,
-    /// where the envelope is heard, and the checker marks it.
+    /// its own fields, its devices or its automation make it a studio track.
+    /// Phase A spec K-08 and K-06: a pan envelope that leaves the centre, or
+    /// Unison above 1 or Drift above 0, is a studio feature, as the same pan
+    /// knob or dial is (`Lane::console_by_fields`); the track plays as a
+    /// studio track, where the envelope is heard, and the checker marks it.
+    /// K-07 (device-chain spec §5): an audio effect that is on, too: the
+    /// console has no audio path, so the track plays as a studio track (its
+    /// own chip voices, its chain, the mixer), which is how the editor can
+    /// play it at all; the checker marks the effect. A device that is off is
+    /// like a temporary delete (manual 23.2.1): the track stays on its
+    /// channel.
     pub fn console(&self, lane: &Lane, t: crate::state::Target) -> Option<usize> {
-        lane.console_by_fields(t).filter(|_| self.studio_feature(lane.id, lane.voice).is_none())
+        lane.console_by_fields(t).filter(|_| !has_audio_effect(lane) && self.studio_feature(lane.id, lane.voice).is_none())
     }
 
     /// The studio feature track `id`'s automation plays, if any (the engine's
@@ -475,18 +578,23 @@ impl Automation {
     }
 
     /// The lanes track `l` shows in Automation Mode, in order: the project's,
-    /// or else its default lane; only parameters it has now. No allocation.
-    pub fn lanes_of<'a>(&'a self, l: &Lane) -> impl Iterator<Item = &'a String> + use<'a> {
+    /// or else its default lane; only parameters it has now (its devices'
+    /// among them). No allocation.
+    pub fn lanes_of<'a>(&'a self, l: &'a Lane) -> impl Iterator<Item = &'a String> + use<'a> {
         let (owner, kind, channel) = (AutoOwner::Track(l.id), l.voice, l.channel.is_some());
-        let valid = move |id: &&String| valid_for(id, kind, channel);
+        let valid = move |id: &&String| valid_for(id, kind, channel) || params::device_param(&l.devices, id).is_some();
         let shown = self.shown.get(&owner).map_or(&[][..], Vec::as_slice);
         let list = if shown.iter().any(|id| valid(&id)) { shown } else { self.by_default.get(&owner).map_or(&[][..], std::slice::from_ref) };
         list.iter().filter(valid)
     }
 
-    /// The lanes Main shows in Automation Mode (as `lanes_of`).
+    /// The lanes Main shows in Automation Mode (as `lanes_of`). Its devices'
+    /// lanes by their ids' form (an audio effect's): Main's chain isn't
+    /// reachable from here, and a removed device takes its lanes with it
+    /// (`device_gone`); the views skip a lane whose device is gone
+    /// (`views::autolanes::main_lanes`).
     pub fn main_lanes(&self) -> impl Iterator<Item = &String> {
-        let valid = |id: &&String| id.as_str() == "main.gain" || id.as_str() == crate::tempo::ID;
+        let valid = |id: &&String| id.as_str() == "main.gain" || id.as_str() == crate::tempo::ID || params::DeviceParamId::parse(id).is_some_and(|p| !p.kind.is_midi());
         let shown = self.shown.get(&AutoOwner::Main).map_or(&[][..], Vec::as_slice);
         let list = if shown.iter().any(|id| valid(&id)) { shown } else { self.by_default.get(&AutoOwner::Main).map_or(&[][..], std::slice::from_ref) };
         list.iter().filter(valid)
@@ -571,7 +679,7 @@ impl crate::state::Arrangement {
     /// them, they are the project's from here on.
     fn edit_auto_lanes(&mut self, i: usize, f: impl FnOnce(&[Param], &mut Vec<String>)) {
         let Some(owner) = row_owner(&self.lanes, i) else { return };
-        let reg = registry_for(&self.lanes, owner).unwrap_or_default();
+        let reg = registry_in(self, owner).unwrap_or_default();
         let before: Vec<String> = match self.lanes.get(i) {
             Some(l) => self.automation.lanes_of(l).cloned().collect(),
             None => self.automation.main_lanes().cloned().collect(),
@@ -658,19 +766,60 @@ pub fn studio_only(id: &str) -> bool {
     matches!(id, "track.pan" | "voice.unison" | "voice.detune" | "voice.drift")
 }
 
-/// An owner's registry (`None`: a track that doesn't exist).
+/// An owner's registry (`None`: a track that doesn't exist): a track's own
+/// parameters, then its devices' in signal order (DC9). Main's devices
+/// aren't in `lanes`: [`registry_in`] has them.
 pub fn registry_for(lanes: &[Lane], owner: AutoOwner) -> Option<Vec<Param>> {
     match owner {
         AutoOwner::Main => Some(params::registry(Owner::Main)),
         AutoOwner::Track(id) => {
             let l = lanes.iter().find(|l| l.id == id)?;
-            Some(params::registry(Owner::Track { kind: l.voice, channel: l.channel.is_some() }))
+            let mut v = params::registry(Owner::Track { kind: l.voice, channel: l.channel.is_some() });
+            v.extend(params::chain_params(&l.devices));
+            Some(v)
         }
     }
 }
 
-/// The engine target of a registry id on a track of `kind`.
+/// An owner's whole registry: [`registry_for`], and Main's devices after
+/// Main's own parameters (the lane chooser and its commands read this).
+pub fn registry_in(a: &crate::state::Arrangement, owner: AutoOwner) -> Option<Vec<Param>> {
+    let mut v = registry_for(&a.lanes, owner)?;
+    if owner == AutoOwner::Main {
+        v.extend(params::chain_params(&a.main_devices));
+    }
+    Some(v)
+}
+
+/// Whether an audio effect of track `l` is on (K-07: it plays as a studio
+/// track).
+pub fn has_audio_effect(l: &Lane) -> bool {
+    l.devices.audio.iter().any(|d| d.on)
+}
+
+/// The engine target of an audio effect's parameter `id` in `chain`: `None`
+/// for any other id, a device the chain doesn't have, or a MIDI effect's.
+fn fx_target(chain: &crate::devices::Chain, id: &str) -> Option<AutoTarget> {
+    let (_, d) = params::device_param(chain, id)?;
+    if d.kind.is_midi() {
+        return None;
+    }
+    target_of(id, chip::voice::VoiceKind::Pulse)
+}
+
+/// The engine target of a registry id on a track of `kind`. A device's
+/// parameter (DC9) names its device: `FxParam { device, param }` with the
+/// index into the kind's table (the engine's `FxKind::params()` follows it,
+/// index for index: DC2), and `FxActive` for Device On, whatever the track;
+/// a MIDI effect's names its device the same way, though the engine never
+/// gets one (`Automation::engine_track`).
 pub fn target_of(id: &str, kind: chip::voice::VoiceKind) -> Option<AutoTarget> {
+    if let Some(p) = params::DeviceParamId::parse(id) {
+        return Some(match p.param {
+            Some(i) => AutoTarget::FxParam { device: p.device, param: i as u8 },
+            None => AutoTarget::FxActive { device: p.device },
+        });
+    }
     let chip_param = |p: ParamId| ParamId::for_lane(kind.lane()).contains(&p).then_some(AutoTarget::Chip(p));
     Some(match id {
         "track.gain" => AutoTarget::Gain,

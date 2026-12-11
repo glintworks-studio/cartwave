@@ -82,9 +82,13 @@ pub fn lanes(a: &Arrangement) -> Vec<LaneGeo> {
         let top = a.lane_top(i);
         for (k, id) in a.auto_lanes(i).into_iter().enumerate() {
             let Some(param) = reg.iter().find(|p| p.id == id).cloned() else { continue };
+            // A device's discrete parameters draw as steps (manual 26.6.1:
+            // no diagonals); its continuous ones as the line, wherever the
+            // track plays (an audio effect takes it off the console: K-07).
+            let stepped = if crate::params::DeviceParamId::parse(param.id).is_some() { param.stepped } else { l.channel.is_some() };
             let key = (owner, id);
             let overridden = a.automation.overridden.contains(&key);
-            out.push(LaneGeo { track: i, k, key, param, top: top + l.pitch() * (k + 1) as f32, h: l.pitch() - state::ROW_HAIRLINE, stepped: l.channel.is_some(), overridden });
+            out.push(LaneGeo { track: i, k, key, param, top: top + l.pitch() * (k + 1) as f32, h: l.pitch() - state::ROW_HAIRLINE, stepped, overridden });
         }
     }
     out
@@ -93,9 +97,10 @@ pub fn lanes(a: &Arrangement) -> Vec<LaneGeo> {
 /// Main's lanes, below its row (manual 26.5.2, 26.9.1), one row height each:
 /// tops from the Main row's top. Song Tempo's lane shows its range.
 pub fn main_lanes(a: &Arrangement) -> Vec<LaneGeo> {
-    let reg = crate::params::registry(crate::params::Owner::Main);
+    let reg = au::registry_in(a, AutoOwner::Main).unwrap_or_default();
     let mut out = Vec::new();
     for (k, id) in a.auto_lanes(usize::MAX).into_iter().enumerate() {
+        // A lane of a device Main no longer has is skipped.
         let Some(mut param) = reg.iter().find(|p| p.id == id).cloned() else { continue };
         if param.id == crate::tempo::ID {
             (param.min, param.max) = crate::tempo::range(a);
@@ -103,25 +108,39 @@ pub fn main_lanes(a: &Arrangement) -> Vec<LaneGeo> {
         let key = (AutoOwner::Main, id);
         let overridden = a.automation.overridden.contains(&key);
         let top = super::main_track::MAIN_TOTAL_H + super::main_track::MAIN_LANE_PITCH * k as f32;
-        out.push(LaneGeo { track: usize::MAX, k, key, param, top, h: super::main_track::MAIN_ROW_H, stepped: false, overridden });
+        let stepped = crate::params::DeviceParamId::parse(param.id).is_some() && param.stepped;
+        out.push(LaneGeo { track: usize::MAX, k, key, param, top, h: super::main_track::MAIN_ROW_H, stepped, overridden });
     }
     out
 }
 
 /// The menu of lane `k` of `row` (`usize::MAX`: Main): what it can show, then
 /// "Show Automated Parameters Only" (the reference has it at the list's
-/// bottom: manual 26.5.2).
+/// bottom: manual 26.5.2). The reference picks a lane's parameter with two
+/// choosers, Device then Control (26.5.2); ours is one list of "Device ›
+/// Control" items, grouped by device: the track's (Mixer, Chip Synth), then
+/// each device of its chain in signal order, a separator before each.
 pub fn chooser_menu(a: &Arrangement, row: usize, k: usize) -> Vec<state::MenuItem> {
     use state::{MenuAction, MenuItem};
     let owner = au::row_owner(&a.lanes, row);
-    let reg = owner.and_then(|o| au::registry_for(&a.lanes, o)).unwrap_or_default();
+    let reg = owner.and_then(|o| au::registry_in(a, o)).unwrap_or_default();
     let cur = a.auto_lanes(row).get(k).cloned();
-    let item = |(i, p): (usize, &Param)| {
+    let item = |i: usize, p: &Param| {
         // An automated parameter is marked (the dot, as on its control).
         let label = format!("{}{}", lane_label(p), if owner.is_some_and(|o| a.automation.has(o, p.id)) { " (automated)" } else { "" });
         MenuItem::new(MenuAction::AutoParam(row, k, i), label).checked(cur.as_deref() == Some(p.id))
     };
-    let mut v: Vec<MenuItem> = reg.iter().enumerate().map(item).collect();
+    let mut v: Vec<MenuItem> = Vec::with_capacity(reg.len() + 2);
+    let mut device = None;
+    for (i, p) in reg.iter().enumerate() {
+        // The action keeps the registry's index (`auto_lane_choose`).
+        let d = crate::params::DeviceParamId::parse(p.id).map(|d| d.device);
+        if d.is_some() && d != device {
+            v.push(MenuItem::sep());
+        }
+        device = d;
+        v.push(item(i, p));
+    }
     v.push(MenuItem::sep());
     v.push(MenuItem::new(MenuAction::AutoShowAutomated(row), "Show Automated Parameters Only"));
     v
@@ -131,6 +150,15 @@ pub fn chooser_menu(a: &Arrangement, row: usize, k: usize) -> Vec<state::MenuIte
 pub fn static_value(a: &Arrangement, (master_db, bpm): (f32, f32), g: &LaneGeo) -> f32 {
     if g.param.id == crate::tempo::ID {
         return bpm;
+    }
+    // A device's parameter: its own value (Device On: 1 on, 0 off).
+    if let Some(p) = crate::params::DeviceParamId::parse(g.param.id) {
+        let d = a.chain(g.key.0).and_then(|c| p.device_in(c));
+        return match (d, p.param) {
+            (Some(d), Some(i)) => d.values[i],
+            (Some(d), None) => f32::from(u8::from(d.on)),
+            (None, _) => g.param.default,
+        };
     }
     let Some(l) = a.lanes.get(g.track) else { return if master_db.is_finite() { master_db } else { au::DB_FLOOR } };
     let pid = |id: &str| crate::automation::target_of(id, l.voice).and_then(|t| if let chip::auto::AutoTarget::Chip(p) = t { Some(p) } else { None });
@@ -166,6 +194,9 @@ fn value_at(a: &Arrangement, (master_db, bpm): (f32, f32), g: &LaneGeo, tick: f6
 
 /// A value as the lane header shows it.
 pub fn value_text(p: &Param, v: f32) -> String {
+    if let Some(d) = crate::params::DeviceParamId::parse(p.id) {
+        return device_value_text(d, v);
+    }
     match p.id {
         "track.gain" | "main.gain" => crate::state::format_db(if v <= au::DB_FLOOR { f32::NEG_INFINITY } else { v }),
         "track.pan" => crate::state::format_pan(v.round() as i8),
@@ -176,9 +207,36 @@ pub fn value_text(p: &Param, v: f32) -> String {
     }
 }
 
-/// The lane's label: "Device ▸ Parameter" (Live's two choosers, as one).
+/// A device parameter's value as its lane header shows it, in its unit.
+fn device_value_text(d: crate::params::DeviceParamId, v: f32) -> String {
+    use crate::devices::Unit;
+    let Some(p) = crate::params::device_table_param(d) else { return if v >= 0.5 { "On" } else { "Off" }.into() };
+    let v = p.clamp(v);
+    match p.unit {
+        Unit::Switch => if v >= 0.5 { "On" } else { "Off" }.into(),
+        Unit::Choice(o) => o.get(v.round() as usize).map_or_else(String::new, |c| c.name.to_string()),
+        Unit::Db => format!("{v:.1} dB"),
+        Unit::Ms if v < 10.0 => format!("{v:.1} ms"),
+        Unit::Ms => format!("{v:.0} ms"),
+        Unit::Seconds => format!("{v:.2} s"),
+        Unit::Hz => format!("{v:.0} Hz"),
+        Unit::Percent => format!("{v:.0} %"),
+        Unit::Semitones => format!("{:+} st", v.round() as i32),
+        Unit::Frames => format!("{} fr", v.round() as i32),
+        Unit::Beats => format!("{v:.2}"),
+        Unit::Ratio => format!("{v:.1} : 1"),
+        Unit::Count => format!("{}", v.round() as i32),
+    }
+}
+
+/// The lane's label: "Device ▸ Parameter" (Live's two choosers, as one). A
+/// device's parameter names its device ("Delay ▸ Mix").
 pub fn lane_label(p: &Param) -> String {
-    let device = if p.id.starts_with("track.") || p.id.starts_with("main.") || p.id == crate::tempo::ID { "Mixer" } else { "Chip Synth" };
+    let device = match crate::params::DeviceParamId::parse(p.id) {
+        Some(d) => d.kind.name(),
+        None if p.id.starts_with("track.") || p.id.starts_with("main.") || p.id == crate::tempo::ID => "Mixer",
+        None => "Chip Synth",
+    };
     format!("{device} \u{203A} {}", p.name)
 }
 
