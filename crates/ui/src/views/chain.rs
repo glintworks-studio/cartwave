@@ -160,6 +160,34 @@ pub fn owner_shown(s: &Signals) -> Option<AutoOwner> {
     s.arrangement.with_untracked(|a| a.lanes.get(lane).map(|l| AutoOwner::Track(l.id)))
 }
 
+/// Track `t`'s lane and device `id`'s place in its chain (signal order, as
+/// the checker counts: DC8's `Place::Device`).
+fn device_place(s: &Signals, owner: AutoOwner, id: u32) -> Option<(usize, usize)> {
+    let AutoOwner::Track(t) = owner else { return None };
+    s.arrangement.with_untracked(|a| {
+        let lane = a.lanes.iter().position(|l| l.id == t)?;
+        Some((lane, a.lanes[lane].devices.iter().position(|d| d.id == id)?))
+    })
+}
+
+/// Whether device `id` of `owner`'s chain carries a checker mark, drawn on
+/// its title bar (device-chain spec §5; DC8's `device_at_marked`). Never on
+/// the Studio side, which shows no marks (as the track headers), nor on
+/// Main, whose devices are Info, not marks (K-10).
+pub fn device_marked(s: &Signals, owner: AutoOwner, id: u32) -> bool {
+    super::chrome::marks_shown(s) && device_place(s, owner, id).is_some_and(|(l, p)| s.checked.with_untracked(|c| c.device_at_marked(l, p)))
+}
+
+/// What the mark on device `id` says (DC8's `device_marks`, in report
+/// order); empty without a mark.
+pub fn device_mark_words(s: &Signals, owner: AutoOwner, id: u32) -> Vec<String> {
+    if !device_marked(s, owner, id) {
+        return Vec::new();
+    }
+    let Some((l, p)) = device_place(s, owner, id) else { return Vec::new() };
+    s.checked.with_untracked(|c| c.device_marks(l, p).map(|f| f.message.clone()).collect())
+}
+
 /// The status line for a MIDI effect that can't go on Main.
 pub fn midi_on_main_words(k: Kind) -> String {
     format!("Main takes audio effects only: put {} on a track (a MIDI effect plays before the track's instrument)", k.name())
@@ -456,6 +484,9 @@ impl ChainView {
             .needs_redraw();
         })
         .bind(s.drag_preset, |mut h| h.needs_redraw())
+        // The checker's device marks (review F7).
+        .bind(s.checked, |mut h| h.needs_redraw())
+        .bind(s.side, |mut h| h.needs_redraw())
     }
 
     fn row(&self) -> Option<Row> {
@@ -572,7 +603,11 @@ impl ChainView {
             Hit::Activator(id) => dev(id).map_or(String::new(), |d| self.help_of(&d)),
             Hit::Title(id) | Hit::Body(id) => dev(id).map_or(String::new(), |d| {
                 let what = if d.kind.is_midi() { "a MIDI effect: it changes the notes before the instrument plays them" } else { "an audio effect: it changes the sound after the instrument" };
-                format!("{}: {what} · click to select it, Delete removes it · drag its title bar to move it", d.kind.name())
+                let line = format!("{}: {what} · click to select it, Delete removes it · drag its title bar to move it", d.kind.name());
+                // The mark first, in the checker's words (as a track
+                // header's mark, AR-90).
+                let words = device_mark_words(&self.s, owner, id);
+                if words.is_empty() { line } else { format!("{} · {line}", crate::help_words::track_warning(&words)) }
             }),
             Hit::Param(id, i) => dev(id).and_then(|d| d.kind.params().get(i).map(|p| fx::help(d.kind, p, d.values[i]))).unwrap_or_default(),
             Hit::Bar => "Drag to scroll the device chain (or use the wheel over the chain)".into(),
@@ -963,9 +998,10 @@ impl View for ChainView {
             };
             let act_hover = self.hover == Hit::Activator(sl.id);
             let selected = self.selected == Some((row.owner, sl.id));
+            let marked = device_marked(&self.s, row.owner, sl.id);
             let key = {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
-                (d.kind.key(), d.on, hover, act_hover, selected, (sl.w as i32), (s * 100.0) as i32).hash(&mut h);
+                (d.kind.key(), d.on, hover, act_hover, selected, marked, (sl.w as i32), (s * 100.0) as i32).hash(&mut h);
                 for v in &d.values {
                     v.to_bits().hash(&mut h);
                 }
@@ -973,7 +1009,7 @@ impl View for ChainView {
             };
             let k = (row.owner, sl.id);
             if cache.get(&k).map(|c| c.0) != Some(key) {
-                if let Some(img) = render_card(canvas, d, sl.w, hover, act_hover, selected, s) {
+                if let Some(img) = render_card(canvas, d, sl.w, Card { hover, act_hover, selected, marked }, s) {
                     cache.insert(k, (key, img));
                 }
             }
@@ -1025,9 +1061,27 @@ impl View for ChainBar {
     }
 }
 
+/// How a card shows: the control hovered, the Activator hovered, selected,
+/// and whether the checker marks it (its title bar shows the mark).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Card {
+    pub hover: Option<usize>,
+    pub act_hover: bool,
+    pub selected: bool,
+    pub marked: bool,
+}
+
+/// The checker's mark on a card's title bar (logical px, the card's
+/// origin): the track header's amber mark (AR-90), 4 px after the name's
+/// drawn width `name_w`, centred in the title bar.
+pub(crate) fn mark_at(name_w: f32) -> (f32, f32) {
+    (NAME_X + name_w + super::header_layout::row::C_WARN_GAP, ((fx::HEADER_H - super::chrome::WARN_H) * 0.5).round())
+}
+
 /// One effect card as an image (`w` × `DEVICE_H` logical px, with room for
 /// its shadow): the instrument's box, its title bar, the body.
-fn render_card(canvas: &Canvas, d: &Device, w: f32, hover: Option<usize>, act_hover: bool, selected: bool, s: f32) -> Option<vg::Image> {
+pub(crate) fn render_card(canvas: &Canvas, d: &Device, w: f32, card: Card, s: f32) -> Option<vg::Image> {
+    let Card { hover, act_hover, selected, marked } = card;
     let pad = (SHADOW_PAD * s).ceil();
     let size = ((w * s + 0.5) as i32 + 2 * pad as i32, (DEVICE_H * s + 0.5) as i32 + 2 * pad as i32);
     let mut surface = canvas.new_surface(&vg::ImageInfo::new_n32_premul(size, None), None)?;
@@ -1058,8 +1112,14 @@ fn render_card(canvas: &Canvas, d: &Device, w: f32, hover: Option<usize>, act_ho
     let base = gfx::baseline_for_center(&fname, fx::HEADER_H * 0.5 * s);
     let fb = gfx::font(Face::SemiBold, 10.0 * s);
     let off_w = if d.on { 0.0 } else { gfx::tracked_width("OFF", &fb, 0.6 * s) };
-    let room = (w - NAME_X - SP_3) * s - if d.on { 0.0 } else { off_w + SP_2 * s };
+    // A mark takes its width and gap from the name's room.
+    let mark_room = if marked { super::chrome::WARN_W + super::header_layout::row::C_WARN_GAP } else { 0.0 };
+    let room = (w - NAME_X - SP_3 - mark_room) * s - if d.on { 0.0 } else { off_w + SP_2 * s };
     gfx::draw_text_clipped(c, d.kind.name(), (NAME_X * s).round(), base.round(), room, &fname, if d.on { TEXT_HI } else { TEXT_MID });
+    if marked {
+        let (mx, my) = mark_at(gfx::fitted_width(d.kind.name(), room, &fname) / s);
+        super::chrome::draw_warn_mark(c, ((mx * s).round(), (my * s).round()), s);
+    }
     if !d.on {
         let bb = gfx::baseline_for_center(&fb, fx::HEADER_H * 0.5 * s);
         gfx::draw_text_tracked(c, "OFF", ((w - SP_3) * s - off_w).round(), bb.round(), &fb, 0.6 * s, DEVICE_INK_LO);

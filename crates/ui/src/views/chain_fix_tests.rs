@@ -245,3 +245,124 @@ fn main_in_its_own_process() {
     app.send(AppEvent::SelectTrack(1, crate::edit::TrackPick::Only));
     assert!(!chain::main_shown());
 }
+
+// ───────────────────────── F7: the device marks ─────────────────────────
+
+use crate::devices::Device;
+use crate::views::chain::{mark_at, render_card, Card};
+use crate::views::chrome::{WARN_H, WARN_INK, WARN_W};
+
+/// A card drawn as an image, and its pixels (RGBA, unpremultiplied-enough
+/// for an opaque test: the card is opaque where the mark is).
+fn card_pixels(d: &Device, card: Card, s: f32) -> (i32, i32, Vec<u8>) {
+    let mut host = vg::surfaces::raster_n32_premul((8, 8)).unwrap();
+    let w = super::fx::layout(d.kind).width();
+    let img = render_card(host.canvas(), d, w, card, s).expect("the card draws");
+    let (iw, ih) = (img.width(), img.height());
+    let info = vg::ImageInfo::new(
+        (iw, ih),
+        vg::ColorType::RGBA8888,
+        vg::AlphaType::Unpremul,
+        None,
+    );
+    let mut px = vec![0u8; (iw * ih * 4) as usize];
+    assert!(img.read_pixels(&info, &mut px, (iw * 4) as usize, (0, 0), vg::image::CachingHint::Allow));
+    (iw, ih, px)
+}
+
+/// The mark's amber pixels' box (image px), if any.
+fn amber_box(iw: i32, ih: i32, px: &[u8]) -> Option<(i32, i32, i32, i32)> {
+    let ink = WARN_INK;
+    let c = |v: f32| (v * 255.0).round() as i32;
+    let near = |p: &[u8]| (p[0] as i32 - c(ink.r)).abs() < 8 && (p[1] as i32 - c(ink.g)).abs() < 8 && (p[2] as i32 - c(ink.b)).abs() < 8 && p[3] > 200;
+    let mut b: Option<(i32, i32, i32, i32)> = None;
+    for y in 0..ih {
+        for x in 0..iw {
+            let i = ((y * iw + x) * 4) as usize;
+            if near(&px[i..i + 4]) {
+                b = Some(b.map_or((x, y, x, y), |(l, t, r, bt)| (l.min(x), t.min(y), r.max(x), bt.max(y))));
+            }
+        }
+    }
+    b
+}
+
+/// A marked card shows the amber mark in its title bar, right after the
+/// name, at 100 % and 150 %; an unmarked one has no amber; the mark moves
+/// nothing else in the title bar's left part (the Activator, the name's
+/// start).
+#[test]
+fn a_marked_device_shows_the_mark_on_its_title_bar() {
+    for kind in [Kind::Audio(AudioEffect::Delay), Kind::Audio(AudioEffect::Reverb), Kind::Midi(crate::devices::MidiKind::Chord)] {
+        let d = Device::new(1, kind);
+        for s in [1.0f32, 1.5] {
+            let pad = (16.0 * s).ceil() as i32; // the card image's shadow room
+            let (iw, ih, plain) = card_pixels(&d, Card::default(), s);
+            assert_eq!(amber_box(iw, ih, &plain), None, "{kind:?} at {s}: no mark, no amber");
+            let (_, _, marked) = card_pixels(&d, Card { marked: true, ..Card::default() }, s);
+            let (l, t, r, b) = amber_box(iw, ih, &marked).unwrap_or_else(|| panic!("{kind:?} at {s}: the mark shows"));
+            // In the title bar (40 px), after the name's start, inside the card.
+            let (l, t, r, b) = ((l - pad) as f32 / s, (t - pad) as f32 / s, (r - pad + 1) as f32 / s, (b - pad + 1) as f32 / s);
+            assert!(t >= 0.0 && b <= super::fx::HEADER_H, "{kind:?} at {s}: in the title bar ({t}..{b})");
+            assert!(l > chain::NAME_X && r < super::fx::layout(kind).width(), "{kind:?} at {s}: after the name, in the card ({l}..{r})");
+            assert!(r - l <= WARN_W + 1.0 && b - t <= WARN_H + 1.0, "{kind:?} at {s}: the mark's size ({l}..{r} × {t}..{b})");
+            // Where `mark_at` says, for the name's drawn width (the
+            // triangle's anti-aliased tip and sides fall outside the amber test).
+            let f = super::gfx::font(super::gfx::Face::SemiBold, 13.0);
+            let (mx, my) = mark_at(super::gfx::text_width(&f, kind.name()));
+            assert!((l - mx).abs() <= 3.0 && (t - my).abs() <= 4.0, "{kind:?} at {s}: at ({mx}, {my}), drawn at ({l}, {t})");
+            // Left of the name nothing changed (the Activator, the name's start).
+            let x_end = ((chain::NAME_X + 8.0) * s) as i32 + pad;
+            for y in 0..ih {
+                for x in 0..x_end {
+                    let i = ((y * iw + x) * 4) as usize;
+                    assert_eq!(plain[i..i + 4], marked[i..i + 4], "{kind:?} at {s}: pixel ({x}, {y}) left of the name changed");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_checkers_marks_reach_the_device() {
+    in_child("views::chain::fix_tests::marks_in_its_own_process");
+}
+
+/// An audio effect on a console part is the checker's K-07 mark on that
+/// device (DC8): the chain view marks that device only, its title's hover
+/// line says the checker's words, and the Studio side marks nothing.
+#[test]
+fn marks_in_its_own_process() {
+    if std::env::var_os(CHILD).is_none() {
+        return;
+    }
+    let mut app = App::open();
+    let s = app.signals();
+    app.send(AppEvent::SelectTrack(0, crate::edit::TrackPick::Only));
+    let t = AutoOwner::Track(app.state(|s| s.s.arrangement.with_untracked(|a| a.lanes[0].id)));
+    use crate::devices::events::DeviceEvent;
+    app.send(AppEvent::Device(DeviceEvent::Add { owner: t, kind: Kind::Midi(crate::devices::MidiKind::Scale), at: None }));
+    app.send(AppEvent::Device(DeviceEvent::Add { owner: t, kind: DELAY, at: None }));
+    let (chain_now, _) = app.chains();
+    let (scale, delay) = (chain_now.midi[0].id, chain_now.audio[0].id);
+    // The checker as the app runs it (it may not have run yet in a test).
+    let checked = app.state(|st| st.s.arrangement.with_untracked(|a| crate::checker::adapter::check_project(a, crate::state::Target::FamicomVrc6, 0.0, false)));
+    s.checked.set(std::sync::Arc::new(checked));
+    assert!(s.checked.with_untracked(|c| c.device_at_marked(0, 1)), "setup: K-07 on the Delay (place 1: Scale, Delay)");
+    assert!(chain::device_marked(&s, t, delay), "the Delay is marked");
+    assert!(!chain::device_marked(&s, t, scale), "the Scale is not");
+    let words = chain::device_mark_words(&s, t, delay);
+    assert!(words.iter().any(|w| w.contains("Delay is an audio effect")), "the checker's words: {words:?}");
+    assert!(!chain::device_marked(&s, AutoOwner::Main, delay), "Main's devices are never marked");
+    // The title bar's hover line leads with the mark's words.
+    let ch = app.bounds::<ChainView>();
+    let row = app.state(|st| st.s.arrangement.with_untracked(|a| chain::Row::of(a, t).unwrap()));
+    let inst = app.bounds::<crate::views::device::DeviceView>();
+    let dx = inst.x - row.inst.unwrap().0 + row.slot(delay).unwrap().x;
+    app.window(WindowEvent::MouseMove(dx + 100.0, ch.y + 20.0));
+    let help = app.state(|st| st.s.hover_help.get_untracked());
+    assert!(help.starts_with('\u{26A0}') && help.contains("Delay is an audio effect"), "the hover line: {help}");
+    // The Studio side shows no marks.
+    s.side.set(crate::parts::Side::Studio);
+    assert!(!chain::device_marked(&s, t, delay), "no mark on the Studio side");
+}
