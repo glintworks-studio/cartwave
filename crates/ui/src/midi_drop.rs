@@ -16,8 +16,12 @@
 //! the drop and "it left". The preview still follows the cursor: between the
 //! hover and the drop the app polls the OS cursor every frame
 //! (`GetCursorPos` → client px). Verified on this machine with a scripted
-//! OLE drag (docs/batch4b/tools/drag_midi.ps1, removed in RT1, in git history; RUNLOG B4B-D16). Elsewhere
-//! (macOS, untested here) there is no poll: the preview shows where an
+//! OLE drag (docs/batch4b/tools/drag_midi.ps1, removed in RT1, in git history; RUNLOG B4B-D16). On
+//! Wayland the drag itself reports the pointer: the vizia fork reads the drop
+//! beside winit (which has none there) and sends the pointer's place over the
+//! window as `MouseMove` during the hover (LX5); the preview takes it
+//! (`DragView::pointer_moved`). Elsewhere (macOS and X11, where the dragging
+//! program holds the pointer) there is neither: the preview shows where an
 //! import lands without a position (after the last track) until the drop.
 
 use std::path::{Path, PathBuf};
@@ -64,6 +68,26 @@ pub struct DragView {
     /// The cursor (window client px, physical), when the platform lets us
     /// track it.
     pub pos: Option<(f32, f32)>,
+}
+
+impl DragView {
+    /// The pointer moved over the window during the drag (window client px,
+    /// physical). Whether the place changed.
+    pub fn pointer_moved(&mut self, x: f32, y: f32) -> bool {
+        let changed = self.pos != Some((x, y));
+        self.pos = Some((x, y));
+        changed
+    }
+
+    /// Each frame: the OS cursor, where there's a poll (Windows), is the
+    /// place; with none, the last place the drag reported stays. Whether the
+    /// place changed.
+    pub fn frame(&mut self, os_cursor: Option<(f32, f32)>) -> bool {
+        match os_cursor {
+            Some((x, y)) => self.pointer_moved(x, y),
+            None => false,
+        }
+    }
 }
 
 pub fn is_midi(p: &Path) -> bool {
@@ -162,16 +186,36 @@ impl AppState {
         if self.s.midi_drag.with_untracked(|d| d.is_none()) {
             return;
         }
-        let pos = cursor_client(self.hwnd);
+        let os_cursor = cursor_client(self.hwnd);
+        if os_cursor.is_some() && self.s.midi_drag.with_untracked(|d| d.as_ref().is_some_and(|d| d.pos != os_cursor)) {
+            self.s.midi_drag.update(|d| {
+                if let Some(d) = d {
+                    d.frame(os_cursor);
+                }
+            });
+        }
+        self.log_drag_place();
+    }
+
+    /// The pointer moved over the window (`MouseMove`): during an OS file
+    /// drag on Wayland that's the drag's own place (LX5), and the preview
+    /// follows it. No drag: nothing.
+    pub(crate) fn midi_drag_moved(&mut self, x: f32, y: f32) {
+        if self.s.midi_drag.with_untracked(|d| d.as_ref().is_none_or(|d| d.pos == Some((x, y)))) {
+            return;
+        }
         self.s.midi_drag.update(|d| {
             if let Some(d) = d {
-                if d.pos != pos {
-                    d.pos = pos;
-                }
+                d.pointer_moved(x, y);
             }
         });
+        self.log_drag_place();
+    }
+
+    /// Dev builds: where a drop would land now, when that changes.
+    fn log_drag_place(&mut self) {
         if crate::dev::enabled() {
-            if let Some((x, y)) = pos {
+            if let Some((x, y)) = self.s.midi_drag.with_untracked(|d| d.as_ref().and_then(|d| d.pos)) {
                 let t = self.s.arrangement.with_untracked(|a| target_at(a, Some((x, y))));
                 if self.last_drag_log != Some(t) {
                     self.last_drag_log = Some(t);
@@ -394,3 +438,7 @@ impl AppState {
         self.picked(r)
     }
 }
+
+#[cfg(test)]
+#[path = "midi_drop_follow_tests.rs"]
+mod follow_tests;

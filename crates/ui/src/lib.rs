@@ -1778,6 +1778,10 @@ impl Model for AppState {
             if let WindowEvent::FileHoverCancelled = we {
                 self.midi_hover_end();
             }
+            // Wayland: the pointer's place during the drag (LX5).
+            if let WindowEvent::MouseMove(x, y) = we {
+                self.midi_drag_moved(*x, *y);
+            }
             if let WindowEvent::Drop(DropData::File(path)) = we {
                 if midi_drop::is_midi(path) {
                     let path = path.clone();
