@@ -32,7 +32,11 @@ pub fn where_text(a: &Arrangement, c: &Checked, place: Place) -> String {
         Place::Sample(i) => format!("Sample {}", i + 1),
         Place::Track(i) => format!("Track {}", name(i)),
         Place::Strip(i) => format!("Mixer strip of {}", name(i)),
-        Place::Device { track, device } => format!("Device {} of {}", device + 1, name(track)),
+        // DC8: `device` is the position in the track's chain (adapter).
+        Place::Device { track, device } => match a.lanes.get(track).and_then(|l| l.devices.iter().nth(device)) {
+            Some(d) => format!("{} on {}", d.kind.name(), name(track)),
+            None => format!("Device {} of {}", device + 1, name(track)),
+        },
         Place::Note { track, note } => match c.notes.get(track).and_then(|v| v.get(note)).and_then(|(clip, nid)| a.clip(*clip).map(|cl| (cl, *nid))) {
             Some((cl, nid)) => {
                 let n = cl.notes.iter().find(|n| n.id == nid);
@@ -76,6 +80,9 @@ pub struct Jump {
     pub note: Option<(u32, u32)>,
     /// Show the device panel (a device or a studio control) rather than a clip.
     pub device: bool,
+    /// The marked device's position in the track's chain (DC8), when the
+    /// finding is on one: the chain view shows that device.
+    pub at: Option<usize>,
     /// The mixer strip.
     pub strip: bool,
 }
@@ -88,7 +95,11 @@ pub fn jump_of(c: &Checked, index: usize) -> Option<Jump> {
         Place::Note { track, note } => c.notes.get(track).and_then(|v| v.get(note)).copied(),
         _ => None,
     };
-    Some(Jump { lane, note, device: matches!(f.place, Place::Device { .. }) || f.rule == super::Rule::K06, strip: matches!(f.place, Place::Strip(_)) })
+    let at = match f.place {
+        Place::Device { device, .. } => Some(device),
+        _ => None,
+    };
+    Some(Jump { lane, note, device: matches!(f.place, Place::Device { .. }) || f.rule == super::Rule::K06, at, strip: matches!(f.place, Place::Strip(_)) })
 }
 
 /// The notes a Fit would change: (fit, clip id, note id) of finding `index`,

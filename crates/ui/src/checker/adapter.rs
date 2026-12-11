@@ -8,10 +8,26 @@
 //! (`Arrangement::resolved_clips`), fader, pan, unison, the channel controls
 //! the hardware rules look at and which parameters are automated, the DPCM
 //! samples at the editor's addresses (the built-ins and the imported ones),
-//! Main's gain and the output filter. Not here, because the model has none
-//! yet: MIDI and audio effects (the device chain), and the instrument macros'
-//! reach (N-04: "not in use", so only Info). The exporters add the size and
-//! the CPU measure (`nsf::export`, `rom::export`).
+//! Main's gain and the output filter, and the device chain (DC8). Not here,
+//! because the model has none yet: the instrument macros' reach (N-04: "not
+//! in use", so only Info). The exporters add the size and the CPU measure
+//! (`nsf::export`, `rom::export`).
+//!
+//! **The device chain (DC8; device-chain spec §5).** A track's notes reach the
+//! checker *after* its MIDI effects: [`MidiChain`] turns the written notes
+//! into the notes the track plays, each with the written note it comes from
+//! and the device that made it ([`ChainNote`]). The rules judge that output:
+//! N-01 marks overlapping notes, on the device that made them (a Chord's
+//! chords, on the Chord) or on the written note; a Chip Arp's one note at a
+//! time is never marked; the range rules see the moved notes. The checker's
+//! own `Track::midi_effects` stays empty, because the notes already are the
+//! chain's output. Audio effects that are on become `Track::audio_effects`
+//! (K-07, a studio feature, said with what removing them does), and Main's
+//! devices that are on its device count (K-10, Info). A device switched off
+//! is like a temporary delete (Live 12 manual 23.2.1) and is never counted.
+//! `Place::Device { device }` is the device's position in its track's chain
+//! in signal order (`Chain::iter`, devices switched off included), so the
+//! view that draws the chain can put the mark on the device's header.
 //!
 //! [`Checked::notes`] maps a finding's `Place::Note` back to its clip and
 //! note ids; [`Checked`] also holds the marks the views draw, worked out once
@@ -21,7 +37,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use super::{check, Automated, Main, Note, Place, Report, Sample, Song, Target, Track};
+use super::{check, Automated, Finding, Main, Note, Place, Report, Rule, Sample, Severity, Song, Target, Track};
 use crate::automation::AutoOwner;
 use crate::file::Project;
 use crate::state::Arrangement;
@@ -48,6 +64,8 @@ struct Marks {
     notes: Vec<(u32, Vec<u32>)>,
     /// Per track: [`HEADER`], [`DEVICE`], [`STRIP`].
     tracks: Vec<u8>,
+    /// The marked devices: (track, position in its chain), sorted (DC8).
+    devices: Vec<(usize, usize)>,
 }
 
 const HEADER: u8 = 1;
@@ -70,7 +88,10 @@ impl Checked {
                         pairs.push(p);
                     }
                 }
-                Place::Device { track, .. } => m.tracks[track] |= DEVICE,
+                Place::Device { track, device } => {
+                    m.tracks[track] |= DEVICE;
+                    m.devices.push((track, device));
+                }
                 Place::Track(t) if f.rule == super::Rule::K06 => m.tracks[t] |= DEVICE,
                 Place::Strip(t) => m.tracks[t] |= STRIP,
                 _ => {}
@@ -78,6 +99,8 @@ impl Checked {
         }
         pairs.sort_unstable();
         pairs.dedup();
+        m.devices.sort_unstable();
+        m.devices.dedup();
         for (clip, note) in pairs {
             match m.notes.last_mut() {
                 Some((c, v)) if *c == clip => v.push(note),
@@ -128,6 +151,19 @@ impl Checked {
         self.flags(i) & DEVICE != 0
     }
 
+    /// Whether the device at `position` in track `i`'s chain (signal order,
+    /// `Chain::iter`) carries a mark: its header shows it (DC8: K-07 on an
+    /// audio effect, N-01 on the MIDI effect that makes chords).
+    pub fn device_at_marked(&self, i: usize, position: usize) -> bool {
+        self.marks.devices.binary_search(&(i, position)).is_ok()
+    }
+
+    /// The marks on the device at `position` in track `i`'s chain, in report
+    /// order (what its header says when it is pointed at).
+    pub fn device_marks(&self, i: usize, position: usize) -> impl Iterator<Item = &super::Finding> {
+        self.report.marks().filter(move |f| f.place == Place::Device { track: i, device: position })
+    }
+
     /// Whether track `i`'s mixer strip (fader, pan) carries a mark.
     pub fn strip_marked(&self, i: usize) -> bool {
         self.flags(i) & STRIP != 0
@@ -155,10 +191,63 @@ fn builtin_refs() -> &'static [SampleRef; SAMPLE_COUNT] {
     })
 }
 
+/// One note after a track's MIDI effects: what the track plays (DC8; the
+/// device-chain spec §5: the rules run on the chain's output).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChainNote {
+    /// The note as played, in arrangement ticks. Its `sample` is left to the
+    /// adapter (worked out from the played pitch, N-08).
+    pub note: Note,
+    /// The written note it comes from: its index in the notes the chain was
+    /// given. A note the chain makes (a Chord's added note, an arp step)
+    /// names the written note it was made from.
+    pub source: usize,
+    /// The MIDI effect (its device id in the track's chain) that made this
+    /// note, when it isn't the written note one for one: a Chord's added
+    /// notes, a Chip Arp's steps. `None`: the written note, untouched or
+    /// moved one for one (Scale).
+    pub made_by: Option<u32>,
+}
+
+/// A track's MIDI chain as the checker reads it: given the arrangement, the
+/// track's index and its written notes (in arrangement ticks, in the order of
+/// [`Checked::notes`]), the notes it plays after its MIDI effects that are on.
+/// A pure function: the same input gives the same notes. The note rewrite
+/// (DC3, `devices/midi.rs`) plugs in here through [`MIDI_CHAIN`], so the app,
+/// the export and the checker read one note list.
+pub type MidiChain = fn(&Arrangement, usize, &[Note]) -> Vec<ChainNote>;
+
+/// The chain that changes nothing: every written note as it is.
+pub fn written(_: &Arrangement, _: usize, notes: &[Note]) -> Vec<ChainNote> {
+    notes.iter().enumerate().map(|(source, &note)| ChainNote { note, source, made_by: None }).collect()
+}
+
+/// The MIDI chain the app's checker and the export's song use. Until the
+/// note rewrite exists (DC3) the editor plays the written notes, so the
+/// checker reads them: a MIDI effect changes nothing yet, and there is
+/// nothing to mark for it. DC3 points this at its rewrite.
+pub const MIDI_CHAIN: MidiChain = written;
+
 /// The checker's song for `a` under `target` (`main_db`: the Main gain;
 /// `filter`: the output filter is on), and each track's notes as (clip id,
 /// note id), indexed like the song's.
 pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (Song, Vec<Vec<(u32, u32)>>) {
+    let b = build(a, target, main_db, filter, MIDI_CHAIN);
+    (b.song, b.notes)
+}
+
+/// What [`build`] knows beyond the song: where each note and effect came from.
+struct Built {
+    song: Song,
+    /// Per track, per played note: the written note's (clip id, note id).
+    notes: Vec<Vec<(u32, u32)>>,
+    /// Per track, per played note: the MIDI effect that made it.
+    made_by: Vec<Vec<Option<u32>>>,
+    /// Per track, per entry of `Track::audio_effects`: its chain position.
+    audio: Vec<Vec<usize>>,
+}
+
+fn build(a: &Arrangement, target: Target, main_db: f32, filter: bool, chain: MidiChain) -> Built {
     let mut song = Song::new(target);
     // Where each sample is: the built-ins (always there) and the imported
     // ones, placed as the export places them.
@@ -170,8 +259,11 @@ pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (
     }
     let clips = a.resolved_clips();
     let mut ids = Vec::with_capacity(a.lanes.len());
+    let mut made = Vec::with_capacity(a.lanes.len());
+    let mut audio = Vec::with_capacity(a.lanes.len());
     for (ix, l) in a.lanes.iter().enumerate() {
         let mut t = Track::new(&l.name, l.voice, l.channel);
+        let mut written = Vec::new();
         let mut refs_of = Vec::new();
         let fixed = l.params[ParamId::Sample as usize];
         let mut on: Vec<_> = clips.iter().filter(|c| c.lane == ix).collect();
@@ -181,14 +273,38 @@ pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (
                 let len = n.len.min(c.len_ticks - n.start);
                 let mut note = Note::new(c.start_ticks as u64 + n.start as u64, len as u64, n.pitch);
                 note.volume = n.volume;
-                if l.voice == VoiceKind::Dpcm || l.channel == Some(LANE_DMC) {
-                    // The track's fixed sample, else the row's; none when
-                    // that slot is empty (N-08).
-                    let s = if fixed >= 0 { fixed as usize } else { chip::samples::sample_for_pitch(n.pitch) };
-                    note.sample = (s < SAMPLE_COUNT && refs[s].present).then_some(s);
-                }
-                t.notes.push(note);
+                written.push(note);
                 refs_of.push((c.id, n.id));
+            }
+        }
+        // The notes the track plays: after its MIDI effects (DC8).
+        let dpcm = l.voice == VoiceKind::Dpcm || l.channel == Some(LANE_DMC);
+        let mut played_refs = Vec::with_capacity(written.len());
+        let mut by = Vec::with_capacity(written.len());
+        for cn in chain(a, ix, &written) {
+            let Some(&r) = refs_of.get(cn.source) else {
+                debug_assert!(false, "a chain note names written note {} of {}", cn.source, refs_of.len());
+                continue;
+            };
+            let mut note = cn.note;
+            note.sample = None;
+            if dpcm {
+                // The track's fixed sample, else the row's; none when
+                // that slot is empty (N-08).
+                let s = if fixed >= 0 { fixed as usize } else { chip::samples::sample_for_pitch(note.pitch) };
+                note.sample = (s < SAMPLE_COUNT && refs[s].present).then_some(s);
+            }
+            t.notes.push(note);
+            played_refs.push(r);
+            by.push(cn.made_by);
+        }
+        // The audio effects that are on (K-07), and where each sits.
+        let first = l.devices.midi.len();
+        let mut at = Vec::new();
+        for (k, d) in l.devices.audio.iter().enumerate().filter(|(_, d)| d.on) {
+            if let Some(fx) = d.audio_effect() {
+                t.audio_effects.push(fx);
+                at.push(first + k);
             }
         }
         t.fader_db = l.vol_db;
@@ -239,10 +355,14 @@ pub fn song_of(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> (
             _ => {}
         }
         song.tracks.push(t);
-        ids.push(refs_of);
+        ids.push(played_refs);
+        made.push(by);
+        audio.push(at);
     }
-    song.main = Main { gain_db: main_db, devices: 0, output_filter: filter };
-    (song, ids)
+    // Main's devices that are on (K-10: after the chip mix; Info).
+    let devices = a.main_devices.iter().filter(|d| d.on).count();
+    song.main = Main { gain_db: main_db, devices, output_filter: filter };
+    Built { song, notes: ids, made_by: made, audio }
 }
 
 /// The export's song: [`song_of`] under the project's own target, Main and
@@ -253,8 +373,16 @@ pub fn project_song(p: &Project) -> Song {
 
 /// Checks `a` under `target`: the report, the note map and the marks.
 pub fn check_project(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> Checked {
-    let (song, notes) = song_of(a, target, main_db, filter);
-    let mut report = check(&song);
+    check_project_with(a, target, main_db, filter, MIDI_CHAIN)
+}
+
+/// [`check_project`] with the MIDI chain `chain` (DC8: tests hand it the
+/// notes a chain would play; DC3 its rewrite).
+pub fn check_project_with(a: &Arrangement, target: Target, main_db: f32, filter: bool, chain: MidiChain) -> Checked {
+    let b = build(a, target, main_db, filter, chain);
+    let mut report = check(&b.song);
+    on_devices(a, &b, &mut report);
+    let notes = b.notes;
     // A part with no voice type is Studio only: never marked (SN5,
     // d-2026-12-07c-12).
     if a.lanes.iter().any(|l| l.voiceless) {
@@ -263,9 +391,96 @@ pub fn check_project(a: &Arrangement, target: Target, main_db: f32, filter: bool
     Checked::new(report, notes)
 }
 
+/// Puts the device marks where the chain view draws them (DC8): K-07 on its
+/// audio effect's chain position, in words that say what removing it does;
+/// N-01 on overlapping notes that a MIDI effect made, once, on that effect
+/// (a written note that only overlaps notes the effect made counts as the
+/// effect's too). Other findings keep their place and order.
+fn on_devices(a: &Arrangement, b: &Built, report: &mut Report) {
+    let notes_of = |t: usize| b.song.tracks.get(t).map_or(&[][..], |t| &t.notes[..]);
+    let maker = |t: usize, n: usize| -> Option<u32> {
+        let by = b.made_by.get(t)?;
+        if let Some(id) = by.get(n).copied().flatten() {
+            return Some(id);
+        }
+        let ns = notes_of(t);
+        let me = ns.get(n)?;
+        let over = |m: &Note| m.start < me.start.saturating_add(me.len) && me.start < m.start.saturating_add(m.len);
+        let mut others = (0..ns.len()).filter(|&m| m != n && over(&ns[m])).peekable();
+        others.peek()?;
+        let mut first = None;
+        for m in others {
+            let id = by.get(m).copied().flatten()?;
+            first.get_or_insert(id);
+        }
+        first
+    };
+    let position = |t: usize, id: u32| a.lanes.get(t).and_then(|l| l.devices.iter().position(|d| d.id == id));
+    // Whether a track has a studio mark other than its audio effects (the
+    // K-07 words then don't promise the NES sound back on their own).
+    let other_studio = |t: usize| report.findings.iter().any(|f| f.studio && f.rule != Rule::K07 && track_of(f.place) == Some(t));
+    let others: Vec<bool> = (0..b.song.tracks.len()).map(other_studio).collect();
+    let mut seen: Vec<(usize, u32)> = Vec::new();
+    let mut out = Vec::with_capacity(report.findings.len());
+    for mut f in report.findings.drain(..) {
+        match (f.rule, f.place) {
+            (Rule::K07, Place::Device { track, device }) => {
+                if let Some(&pos) = b.audio.get(track).and_then(|v| v.get(device)) {
+                    f.place = Place::Device { track, device: pos };
+                    if let Some(d) = a.lanes[track].devices.iter().nth(pos) {
+                        let count = b.song.tracks[track].audio_effects.len();
+                        f.message = k07_words(&a.lanes[track].name, d.kind.name(), count, others[track]);
+                    }
+                }
+            }
+            (Rule::N01, Place::Note { track, note }) => {
+                if let Some(id) = maker(track, note) {
+                    if seen.contains(&(track, id)) {
+                        continue;
+                    }
+                    seen.push((track, id));
+                    let (Some(pos), Some(d)) = (position(track, id), a.lanes.get(track).and_then(|l| l.devices.get(id))) else {
+                        out.push(f);
+                        continue;
+                    };
+                    let what = match d.kind {
+                        crate::devices::Kind::Midi(crate::devices::MidiKind::Chord) => "the Chord makes chords".to_string(),
+                        k => format!("the {} plays notes over each other", k.name()),
+                    };
+                    f = Finding {
+                        rule: Rule::N01,
+                        severity: Severity::Mark,
+                        studio: true,
+                        place: Place::Device { track, device: pos },
+                        message: format!("\"{}\": {what}, and the NES plays one note at a time on a part.", a.lanes[track].name),
+                        fit: f.fit,
+                    };
+                }
+            }
+            _ => {}
+        }
+        out.push(f);
+    }
+    report.findings = out;
+}
+
+/// K-07 in plain words (the fix list shows them without the part's name):
+/// what the effect does to the part, and that removing it brings back the
+/// NES sound; with more than one audio effect, all of them; with other
+/// studio marks on the part, those too.
+fn k07_words(part: &str, effect: &str, count: usize, others: bool) -> String {
+    let remove = match count {
+        0 | 1 => format!("the {effect}"),
+        n => format!("its {n} audio effects"),
+    };
+    let rest = if others { ", and fixing the rest listed for this part," } else { "" };
+    format!("\"{part}\": the {effect} is an audio effect, and the NES has none, so this part plays on the Studio side. Removing {remove}{rest} brings back its NES sound.")
+}
+
 /// Changes whenever anything the checker reads changes: the notes, the
 /// tracks' names, channels, faders, pans, unison and controls, automation,
-/// which sample slots are filled, the target, Main.
+/// which sample slots are filled, the target, Main, and every device chain
+/// (`Arrangement::content_key` hashes them, DC1).
 pub fn key(a: &Arrangement, target: Target, main_db: f32, filter: bool) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
