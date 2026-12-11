@@ -441,14 +441,25 @@ pub fn measure(x: &[f32], rate: u32) -> Result<(f64, f64, f64), String> {
 }
 
 /// `measure` for `channels` interleaved channels (the true peak is the
-/// louder channel's). Mono is measured as dual mono (owner,
-/// d-2026-12-10-30 c): played on two speakers, as a game or a streaming
-/// service does, it hits the target.
+/// louder channel's). Mono counts as one channel, as BS.1770 maps it by
+/// default: the preset bank's level report and its targets are on this
+/// scale (`presets/levels.json`).
 pub fn measure_ch(x: &[f32], rate: u32, channels: u16) -> Result<(f64, f64, f64), String> {
+    measure_with(x, rate, channels, false)
+}
+
+/// `measure_ch` as an exported file plays: mono measured as dual mono
+/// (owner, d-2026-12-10-30 c), since a game or a streaming service plays a
+/// mono file on two speakers. The export's LUFS target is on this scale.
+pub fn measure_played(x: &[f32], rate: u32, channels: u16) -> Result<(f64, f64, f64), String> {
+    measure_with(x, rate, channels, true)
+}
+
+fn measure_with(x: &[f32], rate: u32, channels: u16, dual_mono: bool) -> Result<(f64, f64, f64), String> {
     use ebur128::{Channel, EbuR128, Mode};
     let ch = channels.max(1) as u32;
     let mut m = EbuR128::new(ch, rate, Mode::I | Mode::TRUE_PEAK).map_err(|e| format!("{e:?}"))?;
-    if ch == 1 {
+    if ch == 1 && dual_mono {
         m.set_channel(0, Channel::DualMono).map_err(|e| format!("{e:?}"))?;
     }
     m.add_frames_f32(x).map_err(|e| format!("{e:?}"))?;

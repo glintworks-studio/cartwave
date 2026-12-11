@@ -1,7 +1,7 @@
 //! XP4 (batch 7, export polish): every project file of the repository (the
 //! corpus) exported at each loudness target of the export dialog, read back
 //! from the WAV it wrote and measured (EBU R128 integrated loudness and true
-//! peak, `game_export::measure_ch`):
+//! peak, `game_export::measure_played`):
 //!   Game −16 LUFS, Streaming −14 LUFS, Broadcast −23 LUFS, each with a
 //!   −1 dBTP ceiling.
 //! Each must land within 0.5 LU of its target with a true peak at or under
@@ -22,7 +22,7 @@
 //! A silent song (no integrated loudness) has nothing to normalize. The
 //! silent song and side pairs of the default set are pinned (`SILENT`): a
 //! render that goes silent fails. The true peak is read by two meters with
-//! different interpolators: ebur128's (`measure_ch`, calibrated against
+//! different interpolators: ebur128's (`measure_played`, calibrated against
 //! known signals in `tests/loudness_calibration.rs`) and the limiter's own
 //! 4x detector (`loudness::true_peak_db`); both must read -1.0 dBTP or under.
 //!
@@ -55,9 +55,9 @@ const LU_TOLERANCE: f64 = 0.5;
 /// least twice), so a short loop still has gated blocks and its seam counts.
 const LOOP_SECONDS: f64 = 10.0;
 /// The default set's songs (the current format's demo songs, `docs/songs/v13/`):
-/// the band (both sides), the song that needs the most limiting (about 10 dB
-/// on the NES side at -14), the VRC6 song whose loop missed before XP1, and
-/// a Studio-only song (silent on the NES side).
+/// the band (both sides), the song that needs the most limiting (its Studio
+/// side: 6.0 to 6.5 dB at -14 without the cap), the VRC6 song whose loop
+/// missed before XP1, and a Studio-only song (silent on the NES side).
 const DEFAULT_SET: [&str; 4] = [
     "docs/songs/v13/demo_band.cartwave",
     "docs/songs/v13/v11_tempo_locked.cartwave",
@@ -72,13 +72,13 @@ const LOOP_EDGE: &str = "docs/batch4a/suites/b4a/b407w_unlock.chipdaw";
 /// (d-2026-12-08-21). Any other silent export fails.
 /// The default set's exports the limiter's cap holds short of the target
 /// (`loudness::MAX_LIMIT_DB`, owner d-2026-12-10-44): the song that needs
-/// the most limiting, at Game and Streaming, on both sides. Any other
-/// capped export fails, and so does one of these reaching its target.
-const CAPPED: [&str; 8] = [
-    "docs/songs/v13/v11_tempo_locked.cartwave nes Game loop",
-    "docs/songs/v13/v11_tempo_locked.cartwave nes Game song",
-    "docs/songs/v13/v11_tempo_locked.cartwave nes Streaming loop",
-    "docs/songs/v13/v11_tempo_locked.cartwave nes Streaming song",
+/// the most limiting, at Game and Streaming, on the Studio side only. Its
+/// spikes come from Main's fader envelope (a `main.gain` automation), which
+/// the Studio side plays; the NES side bypasses the whole of Main
+/// (d-2026-12-10-39 (4), XP3), so there it reaches the target with no
+/// limiting at all. Any other capped export fails, and so does one of these
+/// reaching its target.
+const CAPPED: [&str; 4] = [
     "docs/songs/v13/v11_tempo_locked.cartwave studio Game loop",
     "docs/songs/v13/v11_tempo_locked.cartwave studio Game song",
     "docs/songs/v13/v11_tempo_locked.cartwave studio Streaming loop",
@@ -160,12 +160,12 @@ fn export_and_measure(p: &file::Project, range: Range, lufs: f64, dir: &Path) ->
             let mut file = x.clone();
             file.extend_from_slice(one);
             file.extend_from_slice(one);
-            let (_, tp, _) = gx::measure_ch(&file, o.rate, ch)?;
+            let (_, tp, _) = gx::measure_played(&file, o.rate, ch)?;
             let own = loudness::true_peak_db(&x, ch, Some((a, b)));
             Ok(Row { lufs: l, tp: tp.max(own), level, says_short })
         }
         _ => {
-            let (l, tp, _) = gx::measure_ch(&x, o.rate, ch)?;
+            let (l, tp, _) = gx::measure_played(&x, o.rate, ch)?;
             Ok(Row { lufs: l, tp: tp.max(loudness::true_peak_db(&x, ch, None)), level, says_short })
         }
     }

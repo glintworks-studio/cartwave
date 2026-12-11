@@ -51,8 +51,9 @@ pub const MARGIN_DB: f64 = 0.1;
 /// that needs more to reach its target is exported as loud as this allows,
 /// and the report says so. From the corpus (every project file, both sides,
 /// Game, Streaming and Broadcast): every song needs 1.75 dB or less, except
-/// the two locked-automation demo songs (3.75 to 7.68 dB); 3 dB lets the
-/// first through untouched and holds the second back.
+/// the Studio side of the two locked-automation demo songs (3.75 to 7.68 dB:
+/// Main's fader envelope makes them spiky); 3 dB lets the first through
+/// untouched and holds the second back.
 pub const MAX_LIMIT_DB: f64 = 3.0;
 /// A loop is measured repeated for at least this long (and twice), so a
 /// short loop still has gated blocks and its seam counts.
@@ -385,6 +386,12 @@ pub fn gated(power: &[f64], rate: u32, gain: impl Fn(usize) -> f64) -> f64 {
 /// (fast: no filtering per try), then the result is measured with ebur128
 /// and the search corrected by the difference.
 pub fn level(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)>, lufs: f64, ceiling_dbtp: f64) -> Result<Option<Leveled>, String> {
+    level_capped(mix, rate, channels, loop_, lufs, ceiling_dbtp, MAX_LIMIT_DB)
+}
+
+/// `level` with the limiter's cap `max_limit_db` (the export uses
+/// `MAX_LIMIT_DB`; a listening pack compares other caps).
+pub fn level_capped(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)>, lufs: f64, ceiling_dbtp: f64, max_limit_db: f64) -> Result<Option<Leveled>, String> {
     let ch = channels.max(1) as usize;
     let played = as_played(mix, rate, channels, loop_);
     let l0 = integrated(&played, rate, channels)?;
@@ -409,7 +416,7 @@ pub fn level(mix: &[f32], rate: u32, channels: u16, loop_: Option<(usize, usize)
         let mut bias = 0.0;
         // The limiter's deepest cut is the gain over the ceiling at the
         // loudest peak: the cap is a most for the gain.
-        let g_max = aim - pmax_db + MAX_LIMIT_DB;
+        let g_max = aim - pmax_db + max_limit_db;
         let mut g = (lufs - l0).min(g_max);
         let mut capped = false;
         let mut result = None;

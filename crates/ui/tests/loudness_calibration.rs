@@ -1,6 +1,6 @@
 //! XP1: the meters and the limiter checked on signals whose answer is known
 //! from the standards, not from the code (review X1: the export sets its
-//! gain with `game_export::measure_ch`, so a test that only measures with it
+//! gain with the same meter the tests measure with, so a test that only measures with it
 //! can't see an error in it).
 //!   - EBU Tech 3341 case 1: a 1 kHz sine at -23 dBFS in both channels of a
 //!     stereo stream reads -23.0 LUFS (within 0.1).
@@ -30,7 +30,7 @@ fn stereo(x: &[f32]) -> Vec<f32> {
 
 #[test]
 fn a_minus_23_dbfs_sine_in_stereo_reads_minus_23_lufs() {
-    let (lufs, _, peak) = gx::measure_ch(&stereo(&sine(1000.0, -23.0, 0.0, 20.0)), RATE, 2).unwrap();
+    let (lufs, _, peak) = gx::measure_played(&stereo(&sine(1000.0, -23.0, 0.0, 20.0)), RATE, 2).unwrap();
     assert!((lufs + 23.0).abs() <= 0.1, "Tech 3341 case 1: {lufs:.2} LUFS");
     assert!((peak + 23.0).abs() <= 0.01, "sample peak {peak:.3}");
     let own = loudness::integrated(&stereo(&sine(1000.0, -23.0, 0.0, 20.0)), RATE, 2).unwrap();
@@ -43,8 +43,11 @@ fn a_minus_23_dbfs_sine_in_stereo_reads_minus_23_lufs() {
 #[test]
 fn a_mono_file_is_measured_as_dual_mono() {
     let x = sine(1000.0, -23.0, 0.0, 20.0);
-    let (lufs, _, _) = gx::measure_ch(&x, RATE, 1).unwrap();
+    let (lufs, _, _) = gx::measure_played(&x, RATE, 1).unwrap();
     assert!((lufs + 23.0).abs() <= 0.1, "mono as dual mono: {lufs:.2} LUFS (one channel would read -26)");
+    // The preset bank's scale (`measure_ch`) stays one channel: -26.
+    let (one, _, _) = gx::measure_ch(&x, RATE, 1).unwrap();
+    assert!((one + 26.01).abs() <= 0.1, "measure_ch, one channel: {one:.2} LUFS");
     let own = loudness::integrated(&x, RATE, 1).unwrap();
     assert!((own + 23.0).abs() <= 0.1, "loudness::integrated: {own:.2} LUFS");
     let k = loudness::gated(&loudness::k_power(&x, RATE, 1), RATE, |_| 1.0);
@@ -59,7 +62,7 @@ fn a_mono_file_is_measured_as_dual_mono() {
 fn a_peak_between_samples_reads_plus_3_dbtp() {
     // Samples at +-sin(45 deg) of the wave: they peak at 0 dBFS, the wave at +3.01.
     let x = sine(RATE as f64 / 4.0, 20.0 * std::f64::consts::SQRT_2.log10(), std::f64::consts::FRAC_PI_4, 2.0);
-    let (_, tp, peak) = gx::measure_ch(&x, RATE, 1).unwrap();
+    let (_, tp, peak) = gx::measure_played(&x, RATE, 1).unwrap();
     assert!(peak.abs() <= 0.01, "sample peak {peak:.3} dBFS");
     // Tech 3341's true-peak tolerance: +0.2 / -0.4 dB. The limiter's detector
     // reads +3.12 here: a little over is safe (it limits a little early).
@@ -100,14 +103,14 @@ fn the_limiter_reaches_the_target_under_the_ceiling_across_the_loop() {
     curve.apply(&mut y, 1);
     // The loop as it repeats, measured by ebur128 (calibrated above).
     let played = loudness::as_played(&y, RATE, 1, Some(lp));
-    let (lufs, _, _) = gx::measure_ch(&played, RATE, 1).unwrap();
+    let (lufs, _, _) = gx::measure_played(&played, RATE, 1).unwrap();
     assert!((lufs + 14.0).abs() <= 0.1, "the loop reads {lufs:.2} LUFS");
     // Intro, loop, loop: the join and the seam, by both meters.
     let (a, b) = lp;
     let mut file = y.clone();
     file.extend_from_slice(&y[a..b]);
     file.extend_from_slice(&y[a..b]);
-    let (_, tp, _) = gx::measure_ch(&file, RATE, 1).unwrap();
+    let (_, tp, _) = gx::measure_played(&file, RATE, 1).unwrap();
     assert!(tp <= -1.0, "ebur128 reads {tp:.3} dBTP");
     let own = loudness::true_peak_db(&y, 1, Some(lp));
     assert!(own <= -1.0, "the limiter's detector reads {own:.3} dBTP");
@@ -169,7 +172,7 @@ fn a_song_that_needs_more_than_the_cap_stops_at_it_and_says_so() {
     assert!(note.contains(&format!("reached {:.1} LUFS, not -14.0: more would squash the drums", outcome.lufs)), "{note}");
     let mut y = x.clone();
     curve.apply(&mut y, 1);
-    let (lufs, _, _) = gx::measure_ch(&loudness::as_played(&y, RATE, 1, Some(lp)), RATE, 1).unwrap();
+    let (lufs, _, _) = gx::measure_played(&loudness::as_played(&y, RATE, 1, Some(lp)), RATE, 1).unwrap();
     assert!((lufs - outcome.lufs).abs() <= 0.1, "it measures what it says: {lufs:.2} vs {:.2}", outcome.lufs);
     assert!(loudness::true_peak_db(&y, 1, Some(lp)) <= -1.0);
 }
