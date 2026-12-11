@@ -50,6 +50,8 @@ pub mod reverb;
 mod chain_tests;
 #[cfg(test)]
 mod mix_tests;
+#[cfg(test)]
+mod neutral_tests;
 
 /// The highest sample rate buffers are sized for (Hz). A device running
 /// faster clamps its time ranges to what the buffers hold.
@@ -192,6 +194,35 @@ impl FxKind {
             *d = p.default;
         }
         v
+    }
+
+    /// Tests only: the defaults with the parameters that make the effect
+    /// change nothing (the Compressor at 1:1, the Limiter's ceiling at full
+    /// scale and no gain, Delay and Reverb at Mix 0 %), so the engine's
+    /// plumbing tests (the null against the shared path, swaps without
+    /// allocation) hold whatever the effects sound like. A stub without the
+    /// parameter keeps its defaults; `neutral_tests` checks that a kind with
+    /// parameters names every one listed here.
+    #[cfg(test)]
+    pub(crate) fn neutral_params(self) -> [f32; MAX_PARAMS] {
+        let mut v = self.defaults();
+        for &(name, value) in self.neutral_settings() {
+            if let Some(i) = self.params().iter().position(|p| p.name == name) {
+                v[i] = value;
+            }
+        }
+        v
+    }
+
+    /// Tests only: which parameters `neutral_params` sets, by name.
+    #[cfg(test)]
+    pub(crate) fn neutral_settings(self) -> &'static [(&'static str, f32)] {
+        match self {
+            Self::Compressor => &[("Ratio", 1.0)],
+            Self::Limiter => &[("Ceiling", 0.0), ("Gain", 0.0)],
+            Self::Delay | Self::Reverb => &[("Mix", 0.0)],
+            Self::Probe => &[],
+        }
     }
 }
 

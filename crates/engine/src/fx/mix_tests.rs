@@ -40,7 +40,7 @@ fn mix(ctl: &Arc<TrackCtl>) -> Mixdown {
 }
 
 fn devices(kinds: &[(u32, FxKind)]) -> Vec<Device> {
-    kinds.iter().map(|&(id, k)| Device::new(id, k, Arc::new(DeviceCtl::new(k)), RATE)).collect()
+    kinds.iter().map(|&(id, k)| Device::new(id, k, Arc::new(DeviceCtl::with(true, k.neutral_params())), RATE)).collect()
 }
 
 fn stubs() -> Vec<Device> {

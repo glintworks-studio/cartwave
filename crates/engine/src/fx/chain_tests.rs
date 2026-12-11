@@ -43,7 +43,7 @@ impl Fx for Probe {
 const RATE: f64 = 48_000.0;
 
 fn device(id: u32, kind: FxKind) -> (Device, Arc<DeviceCtl>) {
-    let ctl = Arc::new(DeviceCtl::new(kind));
+    let ctl = Arc::new(DeviceCtl::with(true, kind.neutral_params()));
     (Device::new(id, kind, ctl.clone(), RATE), ctl)
 }
 

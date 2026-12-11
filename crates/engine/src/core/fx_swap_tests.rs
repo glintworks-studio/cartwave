@@ -26,7 +26,7 @@ fn chain(order: usize) -> Chain {
     let mut kinds: Vec<(u32, FxKind)> = FxKind::ALL.iter().enumerate().map(|(i, &k)| (i as u32 + 1, k)).collect();
     let n = kinds.len();
     kinds.rotate_left(order % n);
-    Chain::new(kinds.into_iter().map(|(id, k)| Device::new(id, k, Arc::new(DeviceCtl::new(k)), RATE as f64)).collect(), RATE as f64)
+    Chain::new(kinds.into_iter().map(|(id, k)| Device::new(id, k, Arc::new(DeviceCtl::with(true, k.neutral_params())), RATE as f64)).collect(), RATE as f64)
 }
 
 fn track_fx(order: usize) -> Option<Box<TrackFx>> {
