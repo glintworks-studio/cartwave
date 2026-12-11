@@ -82,14 +82,14 @@ pub fn rewrite(a: &Arrangement, ix: usize, notes: &[Note]) -> Vec<ChainNote> {
 /// One MIDI effect on the notes before it (`a`, `ix`: the arrangement and
 /// the track, for what a device needs to know, such as the tempo map for a
 /// frame-locked arp). Every device is the identity until its ticket.
-fn run(d: &Device, _a: &Arrangement, _ix: usize, notes: Vec<ChainNote>) -> Vec<ChainNote> {
+fn run(d: &Device, a: &Arrangement, ix: usize, notes: Vec<ChainNote>) -> Vec<ChainNote> {
     match d.kind {
         // DC5: `chip_arp`.
         Kind::Midi(MidiKind::ChipArp) => notes,
         // DC6: `chord`.
         Kind::Midi(MidiKind::Chord) => notes,
         // DC7: `scale`.
-        Kind::Midi(MidiKind::Scale) => notes,
+        Kind::Midi(MidiKind::Scale) => super::scale::run(d, a.lanes.get(ix), notes),
         // Never in a MIDI chain (the model refuses it); passes through.
         Kind::Audio(_) => notes,
     }

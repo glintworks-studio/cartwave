@@ -39,7 +39,8 @@ fn v13() -> Vec<(String, Project, u64, u64, u16)> {
 }
 
 /// `p` with every MIDI effect on every track (Chip Arp, Chord, Scale, and a
-/// Chord switched off), each at its defaults.
+/// Chord switched off), each at its defaults, except Scale on Chromatic (its
+/// settings that move no note; DC7).
 fn with_midi_effects(p: &Project) -> Project {
     let mut q = p.clone();
     let a = &mut q.arrangement;
@@ -50,6 +51,10 @@ fn with_midi_effects(p: &Project) -> Project {
         }
         let off = a.lanes.iter().find(|l| l.id == id).unwrap().devices.midi[3].id;
         assert!(apply(a, &DeviceEvent::SetOn { owner: t, id: off, on: false }));
+        // DC7: Scale's do-nothing setting is Chromatic (every note is in it).
+        let scale = a.lanes.iter().find(|l| l.id == id).unwrap().devices.midi[2].id;
+        let (param, value) = (Kind::Midi(MidiKind::Scale).param_index("scale").unwrap(), ui::scales::CHROMATIC as f32);
+        assert!(apply(a, &DeviceEvent::SetParam { owner: t, id: scale, param, value }));
     }
     q
 }

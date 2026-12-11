@@ -1,5 +1,8 @@
-//! Scale's card in the device chain (DC4 stub: the generic card, its
-//! parameters in table order; DC7 owns this file and lays out its own).
+//! Scale's card in the device chain (DC7): the generic card, Root, Scale and
+//! Mode in one column, in table order. Its three controls are choices, as
+//! the generic card draws them. A wider Scale field, so names like "Minor
+//! Pentatonic" don't need "…", needs a field width in `Layout` (DC4's file);
+//! until then the full name shows on hover.
 
 use crate::devices::{MidiKind, Kind};
 

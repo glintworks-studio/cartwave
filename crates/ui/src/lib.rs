@@ -51,6 +51,7 @@ pub mod reenable;
 pub mod reopen;
 pub mod render;
 mod saved;
+pub mod scales;
 pub mod scrub_cursor;
 pub mod snap;
 pub mod shortcuts;
