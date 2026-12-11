@@ -59,11 +59,16 @@ fn the_metadata_names_the_app_and_its_author() {
 fn the_build_script_installs_what_the_entry_names() {
     let s = read("packaging/linux/build-appimage.sh");
     assert!(s.contains(&format!("ID={APP_ID}\n")), "build-appimage.sh's ID is the app id");
-    for icon in ["assets/icons/cartwave.svg", "assets/icons/cartwave-small.svg"] {
-        let svg = read(icon);
-        assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"512\" height=\"512\""), "{icon}");
-        assert!(s.contains(&format!("$ROOT/{icon}")), "build-appimage.sh uses {icon}");
+    assert!(s.contains("assets/icons/hicolor/*/apps/cartwave."), "build-appimage.sh installs the hicolor set");
+    // The app icon's Linux set (ASSETS.md): every size, and the scalable drawing.
+    let hicolor = root().join("assets/icons/hicolor");
+    for px in [16, 22, 24, 32, 48, 64, 128, 256, 512] {
+        let png = std::fs::read(hicolor.join(format!("{px}x{px}/apps/cartwave.png"))).unwrap();
+        assert_eq!(&png[1..4], b"PNG", "{px} px");
+        let (w, h) = (u32::from_be_bytes(png[16..20].try_into().unwrap()), u32::from_be_bytes(png[20..24].try_into().unwrap()));
+        assert_eq!((w, h), (px, px), "{px} px icon's size");
     }
+    assert!(read("assets/icons/hicolor/scalable/apps/cartwave.svg").starts_with("<svg "));
     let run = read("packaging/linux/AppRun");
     assert!(run.starts_with("#!/bin/sh\n"));
     assert!(run.contains("exec \"$HERE/usr/bin/cartwave\" \"$@\""));

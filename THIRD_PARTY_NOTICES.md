@@ -1,7 +1,7 @@
 # Third-party notices
 
 Cartwave is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`). This file lists third-party code that ships inside
-Cartwave's release files, with its licence.
+Cartwave's release files, with its license.
 
 ## The Linux AppImage
 
@@ -11,7 +11,7 @@ time and is not part of this repository. Source and build instructions: https://
 
 The runtime is one statically linked program containing code from:
 
-| Component | Licence | Licence text |
+| Component | License | License text |
 |---|---|---|
 | AppImage type2 runtime | MIT | https://github.com/AppImage/type2-runtime/blob/main/LICENSE |
 | libfuse (libfuse3) | LGPL-2.1 | https://github.com/libfuse/libfuse/blob/master/LGPL2.txt |
