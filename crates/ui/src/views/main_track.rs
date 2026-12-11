@@ -138,6 +138,13 @@ impl MainHeader {
     }
 }
 
+/// It goes (the mixer view): its place is no drop target any more (DCF2).
+impl Drop for MainHeader {
+    fn drop(&mut self) {
+        super::browser::forget_main_row(0);
+    }
+}
+
 impl View for MainHeader {
     fn element(&self) -> Option<&'static str> {
         Some("main-header")
@@ -369,6 +376,13 @@ impl MainLane {
                     h.needs_redraw();
                 }
             })
+    }
+}
+
+/// It goes (the mixer view): its place is no drop target any more (DCF2).
+impl Drop for MainLane {
+    fn drop(&mut self) {
+        super::browser::forget_main_row(1);
     }
 }
 

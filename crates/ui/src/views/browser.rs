@@ -212,8 +212,24 @@ pub fn register_main_row(part: usize, b: BoundingBox) {
     });
 }
 
+/// The Main track's header (0) or lane (1) went: its place is no drop
+/// target any more (DCF2, review F1).
+pub fn forget_main_row(part: usize) {
+    MAIN_ROWS.with(|c| {
+        let mut v = c.get();
+        if let Some(slot) = v.get_mut(part) {
+            *slot = None;
+        }
+        c.set(v);
+    });
+}
+
 /// Whether a window position is over the Main track (its header or lane).
-pub fn over_main(x: f32, y: f32) -> bool {
+/// Never in the mixer view, which has no Main row (review F1).
+pub fn over_main(s: &Signals, x: f32, y: f32) -> bool {
+    if s.view_mixer.get_untracked() {
+        return false;
+    }
     MAIN_ROWS.with(|c| c.get().iter().flatten().any(|&(bx, by, bw, bh)| x >= bx && x < bx + bw && y >= by && y < by + bh))
 }
 
@@ -1161,8 +1177,8 @@ impl View for LibraryView {
                             let clip = target
                                 .filter(|_| is_preset)
                                 .and_then(|_| self.s.arrangement.with_untracked(|a| super::arrangement::clip_at(a, *x, *y)));
-                            let main = out && device.is_some() && over_main(*x, *y);
-                            let chain = device.filter(|_| out).and_then(|k| super::chain::drop_at(*x, *y, k));
+                            let main = out && device.is_some() && over_main(&self.s, *x, *y);
+                            let chain = device.filter(|_| out).and_then(|k| super::chain::drop_at(&self.s, *x, *y, k));
                             self.s.drag_preset.set(Some(PresetDrag { item: *item, x: *x, y: *y, target, clip, empty, main, chain }));
                         }
                     }

@@ -52,6 +52,9 @@ mod tests;
 #[cfg(test)]
 #[path = "chain_app_tests.rs"]
 mod app_tests;
+#[cfg(test)]
+#[path = "chain_fix_tests.rs"]
+mod fix_tests;
 
 /// Between two boxes in the row (the panel's own gap).
 pub const GAP: f32 = SP_3;
@@ -90,8 +93,18 @@ thread_local! {
     /// The selection when Main was clicked: a new selection (a track, a
     /// clip) shows that track again.
     static MAIN_KEY: Cell<u64> = const { Cell::new(0) };
-    /// The chain as last drawn, for the browser's drops.
+    /// The chain as last drawn, for the browser's drops (cleared when the
+    /// view that drew it goes: DCF2, review F1).
     static GEOM: RefCell<Option<Geom>> = const { RefCell::new(None) };
+    /// Numbers each chain view, so a view going clears only its own `GEOM`.
+    static SERIAL: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Whether the device panel is on screen: the inspector open, the piano
+/// roll not, and not the mixer view without its Detail View (`lib.rs`'s
+/// bottom pane). A drop tests this as well as the place drawn last.
+pub fn panel_showing(s: &Signals) -> bool {
+    s.inspector.get_untracked() && !s.piano_open.get_untracked() && !(s.view_mixer.get_untracked() && !s.mixer_detail.get_untracked())
 }
 
 /// Whether the device panel shows Main (a signal views can bind).
@@ -300,6 +313,8 @@ impl Row {
 /// The chain as last drawn, for drops (physical px).
 #[derive(Clone, Debug)]
 struct Geom {
+    /// The view that drew it (`ChainView::serial`).
+    view: u64,
     bounds: BoundingBox,
     scale: f32,
     scroll: f32,
@@ -308,7 +323,12 @@ struct Geom {
 
 /// The browser asks: a device of kind `k` dropped at window (`x`, `y`)
 /// (physical px) lands in which chain, at which place of its list?
-pub fn drop_at(x: f32, y: f32, k: Kind) -> Option<(AutoOwner, usize)> {
+/// Only while the panel shows: the place it was last drawn at is no drop
+/// target once it has closed (review F1).
+pub fn drop_at(s: &Signals, x: f32, y: f32, k: Kind) -> Option<(AutoOwner, usize)> {
+    if !panel_showing(s) {
+        return None;
+    }
     GEOM.with(|g| {
         let g = g.borrow();
         let g = g.as_ref()?;
@@ -342,6 +362,7 @@ enum Drag {
 
 pub struct ChainView {
     s: Signals,
+    serial: u64,
     scroll: f32,
     /// The instrument's x in the view (logical px).
     inst_left: Signal<f32>,
@@ -368,12 +389,20 @@ pub struct ChainView {
 impl ChainView {
     pub fn new(cx: &mut Context, s: Signals) -> Handle<'_, Self> {
         let main = main_signal();
-        main.set_if_changed(false);
+        // Main stays shown while the selection is the one it was clicked
+        // with: a click on Main's header that closes the piano roll builds
+        // this view anew and must still show Main (review F2).
+        follow_selection(&s);
+        let serial = SERIAL.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        });
         let inst_left = Signal::new(0.0f32);
         let clip = Signal::new(false);
         let bar = Signal::new(None);
         Self {
             s,
+            serial,
             scroll: 0.0,
             inst_left,
             clip,
@@ -612,6 +641,19 @@ impl ChainView {
             self.scroll = v;
             self.sync();
         }
+    }
+}
+
+/// The view goes (the panel closed, the piano roll opened): the place it
+/// drew is no drop target any more (review F1).
+impl Drop for ChainView {
+    fn drop(&mut self) {
+        GEOM.with(|g| {
+            let mut g = g.borrow_mut();
+            if g.as_ref().is_some_and(|g| g.view == self.serial) {
+                *g = None;
+            }
+        });
     }
 }
 
@@ -877,7 +919,7 @@ impl View for ChainView {
             GEOM.with(|g| *g.borrow_mut() = None);
             return;
         };
-        GEOM.with(|g| *g.borrow_mut() = Some(Geom { bounds: b, scale: s, scroll: self.scroll, row: row.clone() }));
+        GEOM.with(|g| *g.borrow_mut() = Some(Geom { view: self.serial, bounds: b, scale: s, scroll: self.scroll, row: row.clone() }));
         let dev = crate::dev::enabled();
         let chain = self.s.arrangement.with_untracked(|a| a.chain(row.owner).cloned()).unwrap_or_default();
         if dev {
