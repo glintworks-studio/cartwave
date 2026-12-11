@@ -10,6 +10,7 @@
 use crate::core::Core;
 use crate::shared::{device_error, Shared};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::cell::Cell;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -186,13 +187,112 @@ const WAKE_CHECK: Duration = Duration::from_millis(100);
 #[path = "host_wake_tests.rs"]
 mod wake_tests;
 
-/// The names of the output devices on the default host.
+/// The names of the output devices on the default host (Settings > Audio).
 pub(crate) fn output_devices() -> Vec<String> {
-    let host = cpal::default_host();
-    host.output_devices()
-        .map(|it| it.filter_map(|d| d.description().ok().map(|x| x.name().to_string())).collect())
-        .unwrap_or_default()
+    choices(&cpal::default_host()).into_iter().map(|(name, _)| name).collect()
 }
+
+/// The outputs a person can pick, with the name shown and saved for each.
+/// On Linux (ALSA) the list is filtered (`alsa_outputs`); elsewhere it is
+/// every output device, as the host lists them.
+fn choices(host: &cpal::Host) -> Vec<(String, cpal::Device)> {
+    let all: Vec<(String, String, cpal::Device)> = host
+        .output_devices()
+        .map(|it| {
+            it.filter_map(|d| {
+                let x = d.description().ok()?;
+                Some((x.name().to_string(), x.driver().unwrap_or("").to_string(), d))
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    if host.id() == cpal::HostId::Alsa {
+        let ids: Vec<(&str, &str)> = all.iter().map(|(name, id, _)| (id.as_str(), name.as_str())).collect();
+        let keep = alsa_outputs(&ids);
+        return keep.into_iter().map(|(i, name)| (name, all[i].2.clone())).collect();
+    }
+    all.into_iter().map(|(name, _, d)| (name, d)).collect()
+}
+
+/// Which ALSA PCMs (`(id, name)`, as cpal lists them) Settings > Audio
+/// offers, in order, with the name to show: an index into `pcms` each.
+///
+/// ALSA lists every PCM it knows: about fifty on an ordinary desktop, most of
+/// them plug-ins that are no place to send music (`null`, the rate
+/// converters, up/down-mixers, `dmix`), surround layouts of the same jack,
+/// and each card twice more as `hw:`/`plughw:`, under the same name as its
+/// `sysdefault:` entry, so picking it by name chose whichever came first.
+/// Kept: the sound server (PipeWire, else PulseAudio), each card's own
+/// output (`sysdefault:`, else `front:`), each HDMI/DisplayPort and S/PDIF
+/// output, and any PCM this list doesn't know (one the person set up);
+/// `plughw:` only for a card with none of those. `default` is the "System
+/// default" entry above the list. Same names on different cards get the
+/// card's id in brackets.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn alsa_outputs(pcms: &[(&str, &str)]) -> Vec<(usize, String)> {
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Kind {
+        Server,
+        Card,
+        Port,
+        Plug,
+        Other,
+    }
+    const HIDDEN: &[&str] = &[
+        "default", "null", "hw", "lavrate", "samplerate", "speexrate", "speex", "jack", "oss", "upmix", "vdownmix", "a52", "dmix", "dsnoop",
+        "usbstream", "surround21", "surround40", "surround41", "surround50", "surround51", "surround71", "rear", "center_lfe", "side",
+    ];
+    let base = |id: &str| id.split(':').next().unwrap_or("").to_string();
+    let card = |id: &str| {
+        let args = id.split_once(':').map_or("", |(_, a)| a);
+        args.split(',').map(|a| a.strip_prefix("CARD=").unwrap_or(a)).next().unwrap_or("").to_string()
+    };
+    let has_pipewire = pcms.iter().any(|(id, _)| base(id) == "pipewire");
+    let kind = |id: &str| match base(id).as_str() {
+        "pipewire" => Some(Kind::Server),
+        "pulse" if !has_pipewire => Some(Kind::Server),
+        "pulse" => None,
+        "sysdefault" | "front" => Some(Kind::Card),
+        "hdmi" | "iec958" | "dp" => Some(Kind::Port),
+        "plughw" => Some(Kind::Plug),
+        b if HIDDEN.contains(&b) => None,
+        _ => Some(Kind::Other),
+    };
+    // Cards that have their own entries don't need a plughw: one.
+    let named: Vec<String> = pcms.iter().filter(|(id, _)| matches!(kind(id), Some(Kind::Card | Kind::Port))).map(|(id, _)| card(id)).collect();
+    let mut out: Vec<(Kind, usize, String, String)> = Vec::new();
+    for (i, &(id, name)) in pcms.iter().enumerate() {
+        let Some(k) = kind(id) else { continue };
+        let c = card(id);
+        // plughw: names its card by number, the hints by id: any named card
+        // at all means the system's ALSA set-up lists cards itself.
+        if k == Kind::Plug && !named.is_empty() {
+            continue;
+        }
+        // One entry per name on a card: sysdefault: before front:, both
+        // before the same name again.
+        if let Some(prev) = out.iter_mut().find(|(_, _, n, pc)| n == name && *pc == c) {
+            if k == Kind::Card && base(id) == "sysdefault" && base(pcms[prev.1].0) == "front" {
+                prev.1 = i;
+            }
+            continue;
+        }
+        out.push((k, i, name.to_string(), c));
+    }
+    out.sort_by_key(|e| (e.0, e.1));
+    let mut shown: Vec<(usize, String)> = Vec::with_capacity(out.len());
+    for (_, i, name, c) in &out {
+        let taken = shown.iter().any(|(_, n)| n == name);
+        let label = if taken && !c.is_empty() { format!("{name} ({c})") } else { name.clone() };
+        shown.push((*i, label));
+    }
+    shown
+}
+
+#[cfg(test)]
+#[path = "host_devices_tests.rs"]
+mod devices_tests;
 
 fn build(
     cell: &Arc<CoreCell>,
@@ -203,27 +303,32 @@ fn build(
 ) -> Result<(cpal::Stream, String, u32), String> {
     let host = cpal::default_host();
     let dev = match cfg.device_name.as_deref() {
-        Some(name) => host
-            .output_devices()
-            .map_err(|e| e.to_string())?
-            .find(|d| d.description().map(|x| x.name() == name).unwrap_or(false))
-            .ok_or_else(|| format!("no output device named {name}"))?,
+        // The list Settings shows first (on Linux it is filtered, so a name
+        // finds the entry that was shown), then any device by that name (one
+        // saved before the list was filtered).
+        Some(name) => match choices(&host).into_iter().find(|(n, _)| n == name) {
+            Some((_, d)) => d,
+            None => host
+                .output_devices()
+                .map_err(|e| e.to_string())?
+                .find(|d| d.description().map(|x| x.name() == name).unwrap_or(false))
+                .ok_or_else(|| format!("no output device named {name}"))?,
+        },
         None => host
             .default_output_device()
             .ok_or_else(|| "no output device".to_string())?,
     };
-    let name = dev
-        .description()
-        .map(|d| d.name().to_string())
-        .unwrap_or_else(|_| "?".into());
+    let name = match cfg.device_name.as_deref() {
+        Some(n) => n.to_string(),
+        None => dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "?".into()),
+    };
     let def = dev.default_output_config().map_err(|e| e.to_string())?;
     let channels = def.channels();
-    let out = DeviceOutput { dev: &dev, channels, current: def.sample_rate(), cell, shared, cfg, err, host_thread };
+    let out = DeviceOutput { dev: &dev, channels, current: def.sample_rate(), cell, shared, cfg, err, host_thread, used: Cell::new(None) };
     let (stream, rate) = crate::rate::open(&out, cfg.sample_rate, |r| {
         cell.with(|c| c.set_sample_rate(r));
     })?;
-    stream.play().map_err(|e| e.to_string())?;
-    let desc = format!(
+    let mut desc = format!(
         "{name} · {rate} Hz · {} ch · requested {}",
         channels,
         match cfg.buffer_frames {
@@ -231,6 +336,13 @@ fn build(
             None => "default".into(),
         }
     );
+    // The buffer size fell back (`rate::buffers`): say what it plays with.
+    if out.used.get() != cfg.buffer_frames {
+        match stream.buffer_size() {
+            Ok(n) => desc.push_str(&format!(" · using {n} frames")),
+            Err(_) => desc.push_str(" · using the device's default"),
+        }
+    }
     Ok((stream, desc, rate))
 }
 
@@ -245,6 +357,8 @@ struct DeviceOutput<'a> {
     cfg: &'a EngineConfig,
     err: &'a Arc<AtomicU32>,
     host_thread: &'a Thread,
+    /// The buffer size the last stream that opened has (`None`: the default).
+    used: Cell<Option<u32>>,
 }
 
 impl crate::rate::Output for DeviceOutput<'_> {
@@ -261,17 +375,68 @@ impl crate::rate::Output for DeviceOutput<'_> {
         self.current
     }
 
+    /// Opens and starts a stream at `rate`, with the buffer size asked for or,
+    /// if the output won't run that, the nearest it takes or its default.
     fn open(&self, rate: u32) -> Result<cpal::Stream, String> {
-        open_stream(self, rate)
+        let takes = self.cfg.buffer_frames.and_then(|_| self.periods(rate));
+        let sizes = crate::rate::buffers(self.cfg.buffer_frames, takes);
+        let (stream, used) = crate::rate::open_buffered(&sizes, |b| start_stream(self, rate, b))?;
+        self.used.set(used);
+        Ok(stream)
     }
 }
 
-fn open_stream(out: &DeviceOutput, rate: u32) -> Result<cpal::Stream, String> {
-    let DeviceOutput { dev, channels, cell, shared, cfg, err, host_thread, .. } = *out;
+impl DeviceOutput<'_> {
+    /// The buffer sizes (frames) it takes at `rate`, if it says.
+    fn periods(&self, rate: u32) -> Option<(u32, u32)> {
+        let configs = self.dev.supported_output_configs().ok()?;
+        configs
+            .filter(|c| c.channels() == self.channels && (c.min_sample_rate()..=c.max_sample_rate()).contains(&rate))
+            .find_map(|c| match *c.buffer_size() {
+                cpal::SupportedBufferSize::Range { min, max } => Some((min, max)),
+                cpal::SupportedBufferSize::Unknown => None,
+            })
+    }
+}
+
+/// Builds and plays a stream. On Linux it must then call back: the PipeWire
+/// ALSA plug-in accepts sizes its graph never runs (16 frames), and the
+/// stream then sits silent for good with no error.
+fn start_stream(out: &DeviceOutput, rate: u32, buffer: Option<u32>) -> Result<cpal::Stream, String> {
+    #[cfg(target_os = "linux")]
+    let calls = || out.shared.callbacks.load(Ordering::Relaxed) + out.shared.silent_callbacks.load(Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    let before = calls();
+    let stream = open_stream(out, rate, buffer)?;
+    stream.play().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    {
+        let period = Duration::from_secs_f64(buffer.unwrap_or(2048) as f64 / rate.max(1) as f64);
+        let t = std::time::Instant::now();
+        while calls() == before {
+            if t.elapsed() > FIRST_CALLBACK_WAIT + 2 * period {
+                return Err(match buffer {
+                    Some(n) => format!("it opened at {n} frames but never asked for sound"),
+                    None => "it opened but never asked for sound".into(),
+                });
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+    Ok(stream)
+}
+
+/// How long a new stream may take to call back for the first time (on top of
+/// two periods). PipeWire starts one in 30-60 ms (T74).
+#[cfg(target_os = "linux")]
+const FIRST_CALLBACK_WAIT: Duration = Duration::from_millis(750);
+
+fn open_stream(out: &DeviceOutput, rate: u32, buffer: Option<u32>) -> Result<cpal::Stream, String> {
+    let DeviceOutput { dev, channels, cell, shared, err, host_thread, .. } = *out;
     let config = cpal::StreamConfig {
         channels,
         sample_rate: rate,
-        buffer_size: match cfg.buffer_frames {
+        buffer_size: match buffer {
             Some(n) => cpal::BufferSize::Fixed(n),
             None => cpal::BufferSize::Default,
         },
@@ -319,8 +484,15 @@ fn open_stream(out: &DeviceOutput, rate: u32) -> Result<cpal::Stream, String> {
                     // one late cycle, already over. The stream is fine; count it.
                     // Rebuilding here turned every overload into a ~100 ms+
                     // gap (ENGINE-macos.md, bug 1).
+                    // On Linux it is ALSA's xrun: the device ran dry (the
+                    // PipeWire plug-in reports one when a callback came too
+                    // late). A real dropout, so it counts as one (`starved`,
+                    // which the status bar and the dropout gate read); the
+                    // stream recovers by itself (cpal prepares it again).
                     cpal::ErrorKind::Xrun => {
                         err_shared.overloads.fetch_add(1, Ordering::Relaxed);
+                        #[cfg(target_os = "linux")]
+                        err_shared.xrun_starved.fetch_add(1, Ordering::Relaxed);
                         return;
                     }
                     _ => ERR_INVALIDATED,

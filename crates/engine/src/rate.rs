@@ -54,6 +54,44 @@ pub fn khz(hz: u32) -> String {
     format!("{} kHz", hz as f64 / 1000.0)
 }
 
+/// The buffer sizes to open with, in order (`None` = the output's own
+/// default): the wanted one; when the output says which sizes it takes and
+/// that isn't one of them, the nearest that is; then its default. ALSA
+/// refuses a size outside the device's period range, and the PipeWire plug-in
+/// can accept one its graph never runs (16 frames: no callback, ever).
+pub(crate) fn buffers(wanted: Option<u32>, takes: Option<(u32, u32)>) -> Vec<Option<u32>> {
+    let mut v = vec![wanted];
+    if let Some(n) = wanted {
+        if let Some((a, b)) = takes {
+            let near = n.clamp(a, b.max(a));
+            if near != n {
+                v.push(Some(near));
+            }
+        }
+        v.push(None);
+    }
+    v
+}
+
+/// Opens with the first of `sizes` that works: the stream and its size. If
+/// none does, the first size's reason (the one the person asked for).
+pub(crate) fn open_buffered<S>(sizes: &[Option<u32>], mut open: impl FnMut(Option<u32>) -> Result<S, String>) -> Result<(S, Option<u32>), String> {
+    let mut first = None;
+    for &b in sizes {
+        match open(b) {
+            Ok(s) => return Ok((s, b)),
+            Err(e) => {
+                first.get_or_insert(e);
+            }
+        }
+    }
+    Err(first.unwrap_or_else(|| "no buffer size to open with".into()))
+}
+
+#[cfg(test)]
+#[path = "rate_buffer_tests.rs"]
+mod buffer_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

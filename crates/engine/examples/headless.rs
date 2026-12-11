@@ -12,6 +12,12 @@
 //!     --inject MS,MS,...  inject audio-thread stalls (every 3 s; fractional ms
 //!                         allowed), to calibrate detectors
 //!     --every S           seconds between injected stalls (default 3)
+//!     --plant MS          the gate's planted fault: a stall of MS ms on the
+//!                         audio thread every UI frame from 1 s on; unlike
+//!                         --inject, the run is still judged (Linux), so a
+//!                         check of the dropout gate needs no code edit (LX2)
+//!     --device NAME       play on this output (a name from --list-devices)
+//!     --list-devices      print the outputs Settings > Audio offers and exit
 //!     --loopback          ground truth: capture the output via WASAPI loopback
 //!                         (macOS: cpal's process tap) and detect dropouts of a
 //!                         23 kHz pilot tone (CARTWAVE_PILOT_HZ)
@@ -200,8 +206,16 @@ fn main() {
 
     let gain: Option<f32> = get("--gain").and_then(|s| s.parse().ok());
     let block: usize = get("--block").and_then(|s| s.parse().ok()).unwrap_or(128);
+    let plant: Option<f64> = get("--plant").and_then(|s| s.parse().ok());
+    if has("--list-devices") {
+        for d in Engine::output_devices() {
+            println!("{d}");
+        }
+        return;
+    }
     let mut e = Engine::start(EngineConfig {
         buffer_frames: buffer,
+        device_name: get("--device"),
         ..Default::default()
     });
     let epoch = Instant::now();
@@ -318,6 +332,9 @@ fn main() {
             snap(&e, &mut per_stall);
             injected.push((epoch.elapsed().as_secs_f64(), ms));
             injected_host.push(host_ns());
+            e.send(Command::TestStall((ms * 1000.0) as u32));
+        }
+        if let Some(ms) = plant.filter(|_| now >= 1.0) {
             e.send(Command::TestStall((ms * 1000.0) as u32));
         }
         wait_max = wait_max.max(e.pending() as f64);
