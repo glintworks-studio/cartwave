@@ -10,9 +10,17 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+/// The meter map: the song's time signature and its changes (MT1, batch 5
+/// spec §1). Declared here, not in `lib.rs`, so the map lives with the model
+/// it counts.
+#[path = "meter.rs"]
+pub mod meter;
+pub use meter::{MeterMap, Sig};
+
 /// Ticks per quarter note. All timing and snapping is done in ticks.
 pub const PPQ: u32 = 960;
-/// 4/4 time.
+/// 4/4 time: a bar of a song with no time signature changes (format 15 and
+/// the meter map count every other song: [`meter`]).
 pub const BEATS_PER_BAR: u32 = 4;
 pub const TICKS_PER_BAR: u32 = PPQ * BEATS_PER_BAR;
 /// The longest song: 9999 bars. Files and imports are checked against it, so
@@ -69,13 +77,16 @@ pub struct Clip {
     pub instrument: Option<crate::instruments::InstId>,
     /// The clip's own colour (A18 Colour ▸); `None`: its track's.
     pub color: Option<Rgba>,
+    /// The clip's own scale (batch 5 spec §3.1, format 15); `None`: it
+    /// follows the song's ([`Arrangement::scale_of`]). Never changes a note.
+    pub scale: Option<crate::scales::Key>,
     pub rev: Rev,
 }
 
 impl Clip {
     pub fn new(id: u32, lane: usize, start_ticks: u32, len_ticks: u32, name: String, notes: Vec<Note>) -> Self {
         let next_note_id = notes.iter().map(|n| n.id.saturating_add(1)).max().unwrap_or(1);
-        Self { id, lane, start_ticks, len_ticks, name, notes, next_note_id, instrument: None, color: None, rev: Rev::next() }
+        Self { id, lane, start_ticks, len_ticks, name, notes, next_note_id, instrument: None, color: None, scale: None, rev: Rev::next() }
     }
 
     pub fn end_ticks(&self) -> u32 {
@@ -545,6 +556,17 @@ impl Snap {
         let g = self.ticks() as i64;
         (ticks + g / 2).div_euclid(g) * g
     }
+
+    /// Snap a tick position to the nearest grid line of a song counted by
+    /// `meter`: [`Snap::Bar`] goes to the map's nearest bar line (batch 5
+    /// spec §2.3); the note values are the same ticks in every meter. A 4/4
+    /// map with no changes gives exactly [`Snap::round`].
+    pub fn round_in(self, ticks: i64, meter: &MeterMap) -> i64 {
+        match self {
+            Snap::Bar => meter.round_to_bar(ticks),
+            _ => self.round(ticks),
+        }
+    }
 }
 
 /// The arrangement grid's switches (R57–R59): triplet spacing, snapping on,
@@ -572,6 +594,10 @@ pub const ADAPTIVE_MIN_PX: f64 = 16.0;
 pub struct Step {
     pub ticks: u32,
     pub on: bool,
+    /// The grid is whole bars (Snap to Bar, not triplet): its lines are the
+    /// meter map's bar lines, so [`Step::round_in`] asks the map; `ticks` is
+    /// the bar in force at the insert marker.
+    pub bar: bool,
 }
 
 impl Step {
@@ -591,6 +617,23 @@ impl Step {
         }
         let g = self.ticks.max(1) as i64;
         t.div_euclid(g) * g
+    }
+
+    /// [`Step::round`] in a song counted by `meter`: a bar grid rounds to the
+    /// map's bar lines. The same as `round` for a 4/4 song with no changes.
+    pub fn round_in(self, t: i64, meter: &MeterMap) -> i64 {
+        match (self.on, self.bar) {
+            (true, true) => meter.round_to_bar(t),
+            _ => self.round(t),
+        }
+    }
+
+    /// [`Step::floor`] in a song counted by `meter`.
+    pub fn floor_in(self, t: i64, meter: &MeterMap) -> i64 {
+        match (self.on, self.bar) {
+            (true, true) => meter.floor_to_bar(t),
+            _ => self.floor(t),
+        }
     }
 }
 
@@ -859,6 +902,12 @@ pub struct Arrangement {
     /// runtime copy, never saved (the project file keeps its own `bpm`); set
     /// on load, on every tempo change and by [`Arrangement::at_bpm`].
     pub bpm: f32,
+    /// The song's time signature and its changes (MT1; format 15 when not
+    /// plain 4/4). Part of the document; never changes a tick.
+    pub meter: MeterMap,
+    /// The song's scale (MT1; format 15); `None`: no scale (the default). A
+    /// clip may have its own ([`Clip::scale`]).
+    pub scale: Option<crate::scales::Key>,
 }
 
 impl Arrangement {
@@ -897,6 +946,8 @@ impl Arrangement {
             auto_mode: false,
             main_devices: crate::devices::Chain::default(),
             bpm: Transport::DEFAULT_BPM,
+            meter: MeterMap::default(),
+            scale: None,
         }
     }
 
@@ -1230,12 +1281,13 @@ impl Clip {
                 ..*n
             })
             .collect();
-        // The parts keep the clip's own instrument and colour (before Batch 3
+        // The parts keep the clip's own instrument, colour and scale (before Batch 3
         // an overlap split dropped the instrument override).
         Clip {
             next_note_id: self.next_note_id,
             instrument: self.instrument,
             color: self.color,
+            scale: self.scale,
             ..Clip::new(self.id, self.lane, from, len, self.name.clone(), notes)
         }
     }
@@ -1269,33 +1321,49 @@ pub struct ClipBoard {
 pub const CONSOLIDATE_MIXED: &str = "Consolidate needs the clips on a track to share one instrument: use Use Track Instrument or Make Instrument Unique first.";
 
 impl Arrangement {
-    /// The grid in effect (fixed or zoom-adaptive, straight or triplet).
+    /// The grid size in effect: the fixed one, or the zoom-adaptive pick.
+    fn grid_size(&self) -> Snap {
+        let o = self.grid_opts;
+        if o.adaptive {
+            // The finest fixed size whose lines are at least the adaptive
+            // spacing apart at this zoom (a bar counted as 4/4 here: the
+            // zoom is in time, spec §2.3).
+            let min_px = ADAPTIVE_MIN_PX * 2f64.powi(o.density as i32);
+            Snap::ALL.into_iter().find(|g| g.ticks() as f64 * self.view.px_per_tick >= min_px).unwrap_or(Snap::Bar)
+        } else {
+            self.snap
+        }
+    }
+
+    /// The grid in effect (fixed or zoom-adaptive, straight or triplet). A
+    /// bar is the meter map's bar in force at the insert marker (MT1; 3840
+    /// ticks in 4/4); [`Step::round_in`] snaps to the map's bar lines.
     pub fn grid(&self) -> Step {
         let o = self.grid_opts;
-        let base = if o.adaptive {
-            // The finest fixed size whose lines are at least the adaptive
-            // spacing apart at this zoom.
-            let min_px = ADAPTIVE_MIN_PX * 2f64.powi(o.density as i32);
-            Snap::ALL
-                .into_iter()
-                .find(|g| g.ticks() as f64 * self.view.px_per_tick >= min_px)
-                .unwrap_or(Snap::Bar)
-                .ticks()
-        } else {
-            self.snap.ticks()
+        let size = self.grid_size();
+        let base = match size {
+            Snap::Bar => self.meter.sig_at(self.insert.0 as i64).bar_ticks(),
+            s => s.ticks(),
         };
         let ticks = if o.triplet { base * 2 / 3 } else { base };
-        Step { ticks: ticks.max(1), on: o.snap }
+        Step { ticks: ticks.max(1), on: o.snap, bar: size == Snap::Bar && !o.triplet }
+    }
+
+    /// A tick snapped to `step` in this song's meter ([`Step::round_in`]).
+    pub fn snap_round(&self, step: Step, t: i64) -> i64 {
+        step.round_in(t, &self.meter)
+    }
+
+    /// The scale clip `c` is in: its own, else the song's (spec §3.1).
+    pub fn scale_of(&self, c: &Clip) -> Option<crate::scales::Key> {
+        c.scale.or(self.scale)
     }
 
     /// The grid as the context menu and the hint show it ("1/16", "1/8T",
     /// "Adaptive 1/8", "1/16 · snap off").
     pub fn grid_label(&self) -> String {
         let g = self.grid();
-        let name = Snap::ALL
-            .into_iter()
-            .find(|s| s.ticks() == if self.grid_opts.triplet { g.ticks * 3 / 2 } else { g.ticks })
-            .map_or("?", |s| s.label());
+        let name = self.grid_size().label();
         let t = if self.grid_opts.triplet { "T" } else { "" };
         let a = if self.grid_opts.adaptive { "Adaptive " } else { "" };
         let off = if g.on { "" } else { " · snap off" };
@@ -1510,6 +1578,7 @@ impl Arrangement {
             let mut c = Clip::new(first.id, lane, start, (end - start).max(1), first.name.clone(), notes);
             c.instrument = first.instrument;
             c.color = first.color;
+            c.scale = first.scale;
             let gone: Vec<u32> = group.iter().map(|g| g.id).collect();
             let i = self.clips.iter().position(|x| x.id == first.id).unwrap_or(self.clips.len());
             self.clips.retain(|x| !gone.contains(&x.id));

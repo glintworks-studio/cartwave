@@ -42,7 +42,14 @@
 //! and every parameter by name. Only a project with at least one device
 //! is written as version 14; every other is still written as version 13,
 //! byte for byte as before, so it opens in a build that reads format 13. A
-//! version 13 file is a version 14 file with no devices).
+//! version 13 file is a version 14 file with no devices), 15 (MT1, the batch 5
+//! spec §1, §3.1: **time signatures and scales**. The project may have
+//! `time_signature` (the song's, "3/4"; missing: 4/4), `meter_changes` (each
+//! a `tick` after 0 and its `sig`, in time order) and `scale` (the song's: a
+//! `root` and a `scale` by their keys in `scales.rs`); a clip may have its
+//! own `scale`. Only a project that uses one of these is written as version
+//! 15; every other is written as version 14 or 13, byte for byte as before. A
+//! version 13 or 14 file is a version 15 file in 4/4 with no scale).
 //!
 //! JSON via serde: human-readable, diffable, and easy to migrate. The
 //! in-memory model is converted to and from the file structs below, so the
@@ -80,8 +87,11 @@ pub const VERSION_ORIGINALS: u32 = 13;
 /// Version 14: the device chains (DC1), written only for a project that has
 /// a device.
 pub const VERSION_DEVICES: u32 = 14;
+/// Version 15: time signatures and scales (MT1), written only for a project
+/// that has a time signature other than plain 4/4 or a scale.
+pub const VERSION_METER: u32 = 15;
 /// The newest format version this build reads.
-pub const NEWEST: u32 = VERSION_DEVICES;
+pub const NEWEST: u32 = VERSION_METER;
 /// A new project's format (the display's indicators, the export default).
 pub const DEFAULT_PROJECT_RATE: u32 = 48_000;
 pub const DEFAULT_BIT_DEPTH: u16 = 24;
@@ -139,15 +149,25 @@ pub fn asks_save_as(format_version: u32) -> bool {
     format_version < VERSION
 }
 
-/// The format version `p` saves as: [`VERSION_DEVICES`] when a track or Main
-/// has a device, else [`VERSION`] (so the file still opens in a build that
-/// reads only format 13).
+/// The format version `p` saves as: [`VERSION_METER`] when the song has a
+/// time signature other than plain 4/4 or a scale (its own or a clip's),
+/// else [`VERSION_DEVICES`] when a track or Main has a device, else
+/// [`VERSION`]: each file still opens in the oldest build that reads all it
+/// uses.
 pub fn version_for(p: &Project) -> u32 {
-    if p.arrangement.has_devices() {
+    if uses_meter_or_scale(&p.arrangement) {
+        VERSION_METER
+    } else if p.arrangement.has_devices() {
         VERSION_DEVICES
     } else {
         VERSION
     }
+}
+
+/// Whether `a` needs format 15: a time signature other than plain 4/4, a
+/// song scale, or a clip with its own scale.
+fn uses_meter_or_scale(a: &Arrangement) -> bool {
+    !a.meter.is_four_four() || a.scale.is_some() || a.clips.iter().any(|c| c.scale.is_some())
 }
 
 /// Whether saving `p` over a file of format `loaded` would make that file
@@ -277,6 +297,73 @@ struct FileV7 {
     /// Version 14: Main's devices (audio effects), in signal order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     main_devices: Vec<DeviceV14>,
+    /// Version 15: the song's time signature, "3/4" (missing: 4/4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    time_signature: Option<String>,
+    /// Version 15: the time signature changes, in time order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    meter_changes: Vec<MeterChangeV15>,
+    /// Version 15: the song's scale (missing: none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scale: Option<ScaleV15>,
+}
+
+/// Version 15: a time signature change.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeterChangeV15 {
+    /// Where it starts (after tick 0; the song's own is `time_signature`).
+    tick: u32,
+    /// "7/8".
+    sig: String,
+}
+
+/// Version 15: a scale, the song's or a clip's.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScaleV15 {
+    /// The root's key (`scales::ROOTS`: "c", "c#" … "b").
+    root: String,
+    /// The scale's key (`scales::ALL`: "major", "minor" …).
+    scale: String,
+}
+
+fn scale_to_file(k: crate::scales::Key) -> ScaleV15 {
+    ScaleV15 { root: crate::scales::ROOTS[k.root as usize].key.into(), scale: k.scale.key.into() }
+}
+
+fn scale_from_file(f: &ScaleV15, place: &str) -> Result<crate::scales::Key, String> {
+    let root = crate::scales::ROOTS.iter().position(|r| r.key == f.root).ok_or_else(|| format!("{place} has an unknown root \"{}\".", f.root))?;
+    let scale = crate::scales::by_key(&f.scale).ok_or_else(|| format!("{place} has an unknown scale \"{}\".", f.scale))?;
+    Ok(crate::scales::Key::new(root as u8, scale))
+}
+
+fn sig_from_file(text: &str, place: &str) -> Result<crate::state::Sig, String> {
+    crate::state::Sig::parse(text)
+        .filter(|s| s.text() == text)
+        .ok_or_else(|| format!("{place} has the time signature \"{text}\": Cartwave reads 1-99 over 1, 2, 4, 8 or 16, written like \"3/4\"."))
+}
+
+/// The meter map a version 15 file saves (`time_signature`, `meter_changes`).
+fn meter_from_file(f: &FileV7) -> Result<crate::state::MeterMap, String> {
+    use crate::state::meter::Change;
+    let song = match &f.time_signature {
+        Some(t) => sig_from_file(t, "The song")?,
+        None => crate::state::Sig::FOUR_FOUR,
+    };
+    let mut changes = Vec::with_capacity(f.meter_changes.len());
+    let mut last = 0u32;
+    for c in &f.meter_changes {
+        let place = format!("The time signature change at tick {}", c.tick);
+        if c.tick <= last || c.tick > crate::state::MAX_SONG_TICKS {
+            return Err(format!(
+                "The project file is damaged: {place} is out of order or out of the song (changes come after tick 0, in time order, one per tick)."
+            ));
+        }
+        last = c.tick;
+        changes.push(Change { tick: c.tick, sig: sig_from_file(&c.sig, &place)? });
+    }
+    Ok(crate::state::MeterMap::new(song, changes))
 }
 
 /// Version 14: one device of a chain.
@@ -708,6 +795,9 @@ struct ClipV1 {
     /// Version 4: the clip's own colour, "#RRGGBB"; missing: the track's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<String>,
+    /// Version 15: the clip's own scale; missing: the song's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scale: Option<ScaleV15>,
     notes: Vec<Note>,
 }
 
@@ -798,6 +888,7 @@ pub fn to_string(p: &Project) -> String {
             name: c.name.clone(),
             instrument: c.instrument,
             color: c.color.map(|c| hex_text(crate::state::rgb_hex(c))),
+            scale: c.scale.map(scale_to_file),
             notes: c.notes.clone(),
         })
         .collect();
@@ -835,6 +926,9 @@ pub fn to_string(p: &Project) -> String {
         auto_lanes: a.automation.shown.iter().filter(|(_, v)| !v.is_empty()).map(|(o, v)| AutoLanesV10 { track: track_of(*o), params: v.clone() }).collect(),
         side: (p.side != crate::parts::Side::default()).then(|| p.side.key().into()),
         main_devices: a.main_devices.audio.iter().map(device_to_file).collect(),
+        time_signature: (a.meter.song() != crate::state::Sig::FOUR_FOUR).then(|| a.meter.song().text()),
+        meter_changes: a.meter.changes().iter().map(|c| MeterChangeV15 { tick: c.tick, sig: c.sig.text() }).collect(),
+        scale: a.scale.map(scale_to_file),
     };
     compact_notes(&serde_json::to_string_pretty(&f).expect("project serialises"))
 }
@@ -1132,9 +1226,17 @@ fn load_clips(clips: Vec<ClipV1>, arrangement: &Arrangement, version: u32) -> Re
             Some(t) if version >= 4 => Some(parse_hex(t)?),
             _ => None,
         };
+        let scale = match &c.scale {
+            Some(_) if version < VERSION_METER => {
+                return Err(format!("The project file is damaged: clip {} has a version 15 field (`scale`) in an older file.", c.id))
+            }
+            Some(k) => Some(scale_from_file(k, &format!("Clip {}", c.id))?),
+            None => None,
+        };
         let mut clip = Clip::new(c.id, c.lane, c.start, c.len.max(1), c.name, c.notes);
         clip.instrument = c.instrument;
         clip.color = color;
+        clip.scale = scale;
         clip.next_note_id = clean_notes(&mut clip.notes);
         out.push(Arc::new(clip));
     }
@@ -1456,7 +1558,15 @@ fn from_v7(text: &str) -> Result<Project, String> {
     }
     let next_id = entries.iter().map(|e| e.id).max().unwrap_or(0) + 1;
     arrangement.instruments = InstrumentTable { entries, lanes: lanes_inst, next_id };
-    arrangement.clips = load_clips(f.clips, &arrangement, 7)?;
+    // Version 15: time signatures and the song's scale.
+    if f.version < VERSION_METER && (f.time_signature.is_some() || !f.meter_changes.is_empty() || f.scale.is_some()) {
+        return Err(damaged("`time_signature`, `meter_changes` and `scale` are version 15 fields."));
+    }
+    arrangement.meter = meter_from_file(&f)?;
+    arrangement.scale = f.scale.as_ref().map(|k| scale_from_file(k, "The song")).transpose()?;
+    // The clips' version 15 field is checked by the file's own version (every
+    // version 7+ field before it is read the same in each).
+    arrangement.clips = load_clips(f.clips, &arrangement, f.version)?;
     arrangement.next_id = arrangement.clips.iter().map(|c| c.id + 1).max().unwrap_or(1);
     arrangement.samples = load_samples(&f.samples)?;
     arrangement.insert = (0, 0);

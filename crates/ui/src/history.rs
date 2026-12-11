@@ -2,7 +2,9 @@
 //!
 //! **Snapshot-based.** The undoable document ([`Doc`]) is the clips (with
 //! their notes), the next clip id, the tempo and the lane parameters, and
-//! the device chains (each track's with its lane, Main's on its own: DC1). Clips
+//! the device chains (each track's with its lane, Main's on its own: DC1),
+//! the meter map and the song's scale (MT1; a clip's own scale is in the
+//! clip). Clips
 //! are `Arc`s and every edit copies only the clip it changes
 //! (`Arrangement::clip_mut`), so a snapshot costs one pointer per clip plus
 //! the clips that really changed. Undo replaces the document with the
@@ -64,6 +66,10 @@ pub struct Doc {
     pub auto: std::collections::BTreeMap<crate::automation::AutoKey, std::sync::Arc<crate::automation::Envelope>>,
     /// DC1: Main's devices (the tracks' are in `lanes`).
     pub main_devices: crate::devices::Chain,
+    /// MT1: the song's time signature and its changes.
+    pub meter: crate::state::MeterMap,
+    /// MT1: the song's scale (each clip's own is in its clip).
+    pub scale: Option<crate::scales::Key>,
 }
 
 /// Equal envelopes (shared ones by pointer, else by value).
@@ -85,6 +91,8 @@ impl Doc {
             song: SongState::default(),
             auto: a.automation.envs.clone(),
             main_devices: a.main_devices.clone(),
+            meter: a.meter.clone(),
+            scale: a.scale,
         }
     }
 
@@ -104,6 +112,8 @@ impl Doc {
         a.lanes = self.lanes.clone();
         a.automation.envs = self.auto.clone();
         a.main_devices = self.main_devices.clone();
+        a.meter = self.meter.clone();
+        a.scale = self.scale;
         a.automation.prune();
         a.automation.drop_gone(&a.lanes);
         a.editing.clear();
@@ -132,6 +142,8 @@ impl Doc {
             && self.song == song
             && same_auto(&self.auto, &a.automation.envs)
             && self.main_devices == a.main_devices
+            && self.meter == a.meter
+            && self.scale == a.scale
             && self.clips.len() == a.clips.len()
             && (self.clips.iter().zip(&a.clips).all(|(x, y)| same(x, y)) || {
                 let by_id = |v: &[Arc<Clip>]| {
@@ -154,6 +166,8 @@ impl Doc {
             && self.song == o.song
             && same_auto(&self.auto, &o.auto)
             && self.main_devices == o.main_devices
+            && self.meter == o.meter
+            && self.scale == o.scale
             && self.clips.len() == o.clips.len()
             && (self.clips.iter().zip(&o.clips).all(|(a, b)| same(a, b)) || {
                 let by_id = |v: &[Arc<Clip>]| {

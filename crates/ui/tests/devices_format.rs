@@ -191,8 +191,9 @@ fn damaged_device_lists_are_refused_with_what_is_wrong() {
 }
 
 #[test]
-fn a_newer_format_than_14_is_refused_with_the_update_message() {
-    let text = file::to_string(&demo()).replacen("\"version\": 13", "\"version\": 15", 1);
+fn a_newer_format_than_15_is_refused_with_the_update_message() {
+    // MT1 (d-2026-12-10-22): format 15 is read now, so the first newer one is 16.
+    let text = file::to_string(&demo()).replacen("\"version\": 13", "\"version\": 16", 1);
     let e = file::from_str(&text).err().unwrap();
-    assert!(e.contains("newer Cartwave (file format version 15)") && e.contains("reads format 14"), "{e}");
+    assert!(e.contains("newer Cartwave (file format version 16)") && e.contains("reads format 15"), "{e}");
 }
