@@ -232,7 +232,12 @@ pub fn help(kind: Kind, p: &Param, v: f32) -> String {
         Unit::Choice(_) => "click for the next one (Shift: the one before), drag or wheel to step",
         _ => "drag up or down (Shift: finer), wheel or ↑ ↓ to step, double-click or Delete for the default",
     };
-    format!("{} · {}: {} · {how}", kind.name(), p.name, value_text(p, v))
+    // A device's own words for a value (DC7: Scale's Degrees).
+    let note = match kind {
+        Kind::Midi(MidiKind::Scale) => scale::note(p, v).map(|n| format!(" · {n}")),
+        _ => None,
+    };
+    format!("{} · {}: {}{} · {how}", kind.name(), p.name, value_text(p, v), note.unwrap_or_default())
 }
 
 // ───────────────────────────── drawing ─────────────────────────────
