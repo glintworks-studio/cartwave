@@ -23,6 +23,9 @@ fn in_child(test: &str) {
         .args(["--exact", test, "--nocapture"])
         .env("CARTWAVE_DATA_DIR", &dir)
         .env("CARTWAVE_AUDIO", "0")
+        // The state file is a dev-mode hook: on in a debug build, and in a
+        // release build (the gates' test-release) only through CARTWAVE_DEV.
+        .env("CARTWAVE_DEV", "1")
         .env("CARTWAVE_STATE_OUT", dir.join("state.json"))
         .env_remove("CARTWAVE_NO_AUTO_KEYS")
         .env(CHILD, "1")
