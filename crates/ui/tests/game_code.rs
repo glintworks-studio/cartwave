@@ -129,6 +129,9 @@ fn source_names_every_address() {
     for vrc6 in [false, true] {
         let src = player_source(vrc6);
         assert!(src.contains("SPDX-License-Identifier: Zlib"));
+        // The copyright holder (the owner, d-2026-12-10-30 (i)).
+        assert!(src.contains("\n; Copyright (c) 2026 Jeffrey Scott Frederick\n"), "the zlib header's copyright line");
+        assert!(!src.contains("Glintworks"));
         assert!(src.contains(".export cw_init, cw_play"));
         assert!(src.contains(".segment \"ZEROPAGE\"") && src.contains(".segment \"BSS\"") && src.contains(".segment \"CARTWAVE\""));
         // Operands are names: no bare zero-page or RAM address, no $8xxx address.
