@@ -3,7 +3,9 @@
 //! bytes; this module never touches the disk.
 //!
 //! **The file.** Type 1 at 960 PPQ (the song's own resolution). Track 0 holds
-//! the tempo map and the time signature (4/4: the song's only meter); then
+//! the tempo map and the meter map (batch 5 spec §2.6: the song's time
+//! signature at tick 0 and one event per change at its tick; a 4/4 song with
+//! no changes writes the one 4/4 event it always did); then
 //! **one track per part**, in the order of the parts, named as the part. Each
 //! part has its own MIDI channel, in part order (1, 2, …, skipping 10, and
 //! round again after 16); the Drums part is on channel 10, its kit rows
@@ -28,7 +30,8 @@
 
 use crate::file::Project;
 use crate::parts::Role;
-use crate::state::{Arrangement, Lane, BEATS_PER_BAR, PPQ};
+use crate::state::meter::Sig;
+use crate::state::{Arrangement, Lane, PPQ};
 
 /// Which notes the file holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,16 +152,27 @@ fn written(a: &Arrangement, i: usize) -> Vec<Span> {
         .collect()
 }
 
-/// Track 0: the tempo map and the time signature.
+/// Track 0: the tempo map and the meter map. At one tick a time signature
+/// comes before a tempo.
 fn conductor(p: &Project) -> Vec<u8> {
     let mut ev = Events::default();
-    ev.at(0, 0, vec![0xFF, 0x58, 0x04, BEATS_PER_BAR as u8, 0x02, 24, 8]);
+    let meter = &p.arrangement.meter;
+    ev.at(0, 0, time_signature(meter.song()));
+    for c in meter.changes() {
+        ev.at(c.tick, 0, time_signature(c.sig));
+    }
     for (tick, bpm) in tempos(p) {
         let us = (60_000_000.0 / bpm.max(1.0)).round().clamp(1.0, 0xFF_FFFF as f64) as u32;
         let b = us.to_be_bytes();
         ev.at(tick, 1, vec![0xFF, 0x51, 0x03, b[1], b[2], b[3]]);
     }
     ev.finish()
+}
+
+/// A time signature event: numerator, the denominator's power of two, 24
+/// MIDI clocks a click, 8 32nds a quarter (the bytes 4/4 always had).
+fn time_signature(sig: Sig) -> Vec<u8> {
+    vec![0xFF, 0x58, 0x04, sig.num(), sig.den().trailing_zeros() as u8, 24, 8]
 }
 
 /// The tempo at each change: the engine's tempo map (its cells of one

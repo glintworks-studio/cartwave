@@ -2,7 +2,10 @@
 //! preview, the drop, File ▸ Import ▸ MIDI File…, File ▸ New from MIDI
 //! File… (a new song of the file's parts: `new_from_midi`), and the voice
 //! table.
-//! The parts are `midi_tracks::plan`; each part's role and voice is
+//! The parts are `midi_tracks::plan_in`, counted in the song's meter map for
+//! an import or a drop (the song keeps its meter, and the status line says
+//! what of the file's wasn't used: batch 5 spec §2.6, Q7 a) and in the
+//! file's for a new song from it (the song takes the file's meter); each part's role and voice is
 //! `voices` (Studio | NES spec §3, SN3): every note comes in as written, and
 //! the only question is the voice table (screen 6), asked only when a part
 //! gets no voice. The conflict dialog (Import as studio tracks · Fit to
@@ -29,7 +32,7 @@ use std::path::{Path, PathBuf};
 use vizia::prelude::*;
 
 use crate::midi_tracks::{self, PlannedPart, Target};
-use crate::state::{MenuAction, MenuItem, TICKS_PER_BAR};
+use crate::state::{MenuAction, MenuItem, MeterMap};
 use crate::views::voice_table::VoiceTable;
 use crate::voices::{Assignment, Choice};
 use crate::AppState;
@@ -43,8 +46,9 @@ pub struct Pending {
     pub target: Target,
     pub at: u32,
     /// File ▸ New from MIDI File…: the file becomes a new song at its tempo
-    /// (`Some(bpm)`); `None`: its parts join the song.
-    pub new_song: Option<Option<f32>>,
+    /// and in its meter map (`Some((bpm, meter))`); `None`: its parts join
+    /// the song.
+    pub new_song: Option<(Option<f32>, MeterMap)>,
     /// What the import leaves out, for the status line (`midi_tracks::left_out`).
     pub left_out: String,
 }
@@ -115,14 +119,14 @@ pub fn cursor_client(hwnd: Option<isize>) -> Option<(f32, f32)> {
 }
 
 /// Where a drop at `pos` (client px) lands: the track under it (onto) or
-/// the end, and the bar under it (ticks, snapped down to the bar).
+/// the end, and the bar under it (ticks, snapped down to the song's bar line).
 pub fn target_at(a: &crate::state::Arrangement, pos: Option<(f32, f32)>) -> (Target, u32) {
     let Some((x, y)) = pos else { return (Target::End, 0) };
     let lane = crate::views::browser::lane_at(x, y);
     let tick = match crate::views::arrangement::arrangement_at() {
         Some((left, right, s)) if x >= left && x < right => {
-            let t = a.view.x_to_tick(((x - left) / s) as f64).max(0.0) as u32;
-            t / TICKS_PER_BAR * TICKS_PER_BAR
+            let t = a.view.x_to_tick(((x - left) / s) as f64).max(0.0) as i64;
+            a.meter.floor_to_bar(t).max(0) as u32
         }
         _ => 0,
     };
@@ -130,8 +134,8 @@ pub fn target_at(a: &crate::state::Arrangement, pos: Option<(f32, f32)>) -> (Tar
 }
 
 impl AppState {
-    /// `path`'s parts and what an import into the song leaves out
-    /// (`midi_tracks::left_out`).
+    /// `path`'s parts, in the song's bars, and what an import into the song
+    /// leaves out (`midi_tracks::left_out_in` with the song's meter map).
     fn midi_plan_for(&mut self, path: &Path) -> Result<(Vec<PlannedPart>, String), String> {
         if let Some((p, plan, left)) = &self.midi_plan {
             if p == path {
@@ -140,11 +144,12 @@ impl AppState {
         }
         let bytes = std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", crate::shown::file_name(path)))?;
         let song = crate::midi::parse(&bytes)?;
-        let plan = midi_tracks::plan(&song);
+        let meter = self.s.arrangement.with_untracked(|a| a.meter.clone());
+        let plan = midi_tracks::plan_in(&song, &meter);
         if plan.is_empty() {
             return Err(format!("{} has no notes.", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
         }
-        let left = midi_tracks::left_out(&song, false);
+        let left = midi_tracks::left_out_in(&song, Some(&meter));
         self.midi_plan = Some((path.to_path_buf(), plan.clone(), left.clone()));
         Ok((plan, left))
     }
@@ -219,7 +224,8 @@ impl AppState {
                 let t = self.s.arrangement.with_untracked(|a| target_at(a, Some((x, y))));
                 if self.last_drag_log != Some(t) {
                     self.last_drag_log = Some(t);
-                    eprintln!("dev: midi drag at {x:.0},{y:.0} -> {:?} bar {}", t.0, t.1 / TICKS_PER_BAR + 1);
+                    let bar = self.s.arrangement.with_untracked(|a| a.meter.bar_at(t.1 as i64).number);
+                    eprintln!("dev: midi drag at {x:.0},{y:.0} -> {:?} bar {bar}", t.0);
                 }
             }
         }
@@ -247,9 +253,10 @@ impl AppState {
     }
 
     /// File ▸ Import ▸ MIDI File… once `path` is picked
-    /// (`AppEvent::ImportMidiFile`).
+    /// (`AppEvent::ImportMidiFile`): at the bar line at or before the insert
+    /// marker, in the song's meter.
     pub(crate) fn import_midi_file(&mut self, path: &Path) {
-        let at = self.s.arrangement.with_untracked(|a| a.insert.0 / TICKS_PER_BAR * TICKS_PER_BAR);
+        let at = self.s.arrangement.with_untracked(|a| a.meter.floor_to_bar(a.insert.0 as i64).max(0) as u32);
         self.import_midi_parts(path, Target::End, at);
     }
 
@@ -282,7 +289,8 @@ impl AppState {
     /// File ▸ New from MIDI File…, a `.mid` opened from the command line, and
     /// the new-project screen's "Start from a MIDI file": `path` becomes a
     /// new song of its parts alone, each with its role and voice (`voices`)
-    /// under the project's console, at the file's tempo. The voice table
+    /// under the project's console, at the file's tempo and in its meter map
+    /// (batch 5 spec §2.6: the parts' whole bars are the file's). The voice table
     /// asks first only when a part gets no voice; its Cancel keeps the song.
     /// The caller has asked to save the current song.
     pub(crate) fn new_from_midi(&mut self, path: &Path) {
@@ -294,26 +302,27 @@ impl AppState {
             Ok(s) => s,
             Err(e) => return self.set_status(e),
         };
-        let plan = midi_tracks::plan(&song);
+        let meter = song.meter();
+        let plan = midi_tracks::plan_in(&song, &meter);
         if plan.is_empty() {
             return self.set_status(format!("{name} has no notes."));
         }
-        let left_out = midi_tracks::left_out(&song, true);
+        let left_out = midi_tracks::left_out_in(&song, None);
         let assign = Assignment::new(&plan, self.s.target.get_untracked(), &[]);
         if assign.asks() {
             if crate::dev::enabled() {
                 eprintln!("dev: new from midi {name}: the voice table asks ({} parts, {} voices)", assign.rows.len(), assign.voice_count());
             }
             self.s.voice_table.set(Some(VoiceTable { name: name.clone(), assign }));
-            self.midi_pending = Some(Pending { name, plan, target: Target::End, at: 0, new_song: Some(song.bpm), left_out });
+            self.midi_pending = Some(Pending { name, plan, target: Target::End, at: 0, new_song: Some((song.bpm, meter)), left_out });
             return;
         }
-        self.finish_new_from_midi(&name, &plan, song.bpm, &assign, &left_out);
+        self.finish_new_from_midi(&name, &plan, song.bpm, meter, &assign, &left_out);
     }
 
-    fn finish_new_from_midi(&mut self, name: &str, plan: &[PlannedPart], bpm: Option<f32>, assign: &Assignment, left_out: &str) {
+    fn finish_new_from_midi(&mut self, name: &str, plan: &[PlannedPart], bpm: Option<f32>, meter: MeterMap, assign: &Assignment, left_out: &str) {
         let mut pick = self.colour_picker(Vec::new());
-        let (p, report) = crate::voices::new_project(plan, assign, bpm, &mut pick);
+        let (p, report) = crate::voices::new_project_in(plan, assign, bpm, meter, &mut pick);
         let report = midi_tracks::with_left_out(report, left_out);
         let tracks = p.arrangement.lanes.len();
         self.load_project(p);
@@ -332,7 +341,7 @@ impl AppState {
         self.s.voice_table.set(None);
         let Some(p) = self.midi_pending.take() else { return };
         match p.new_song {
-            Some(bpm) => self.finish_new_from_midi(&p.name, &p.plan, bpm, &t.assign, &p.left_out),
+            Some((bpm, meter)) => self.finish_new_from_midi(&p.name, &p.plan, bpm, meter, &t.assign, &p.left_out),
             None => self.finish_midi_import(&p.name, &p.plan, p.target, p.at, &t.assign, &p.left_out),
         }
     }
@@ -418,7 +427,8 @@ impl AppState {
         self.sync_tracks();
         self.commit();
         if crate::dev::enabled() {
-            eprintln!("dev: midi import {name}: {:?} at bar {}: {}", target, at / TICKS_PER_BAR + 1, out.0);
+            let bar = self.s.arrangement.with_untracked(|a| a.meter.bar_at(at as i64).number);
+            eprintln!("dev: midi import {name}: {:?} at bar {bar}: {}", target, out.0);
         }
         let report = midi_tracks::with_left_out(out.0, left_out);
         self.set_status_for(format!("Imported {name} as {} tracks: {report}", out.1.len()), crate::REPORT_SECS);

@@ -1,10 +1,12 @@
 //! Standard MIDI File parsing (format 0 and 1), written from the SMF spec:
 //! the file's parts (track, channel, notes at 960 PPQ), its first tempo, its
-//! track names and programs. The import that makes tracks of them is
+//! track names and programs, and its time signatures (0x58: the meter map,
+//! batch 5 spec §2.6). The import that makes tracks of them is
 //! `midi_tracks` and `voices` (File ▸ New from MIDI File…, a drop, Import).
 //! `drum_pitch` maps GM drum keys onto all 16 of the noise kit's rows.
 
-use crate::state::PPQ;
+use crate::state::meter::{Change, MeterMap, Sig};
+use crate::state::{MAX_SONG_TICKS, PPQ};
 
 /// A note in song ticks: (start, end, pitch, velocity).
 pub type Span = (u32, u32, u8, u8);
@@ -31,6 +33,30 @@ pub struct MidiSong {
     /// Each (track index, channel)'s first program change (0..128): the
     /// voice rule reads a percussion program as a drum part (`voices.rs`).
     pub programs: Vec<(usize, u8, u8)>,
+    /// Time signature events (0x58) as read, every track's, track by track
+    /// and in time order within one: (tick at 960 PPQ, numerator, the
+    /// denominator's power of two). [`MidiSong::meter`] makes the map.
+    pub time_signatures: Vec<(u32, u8, u8)>,
+}
+
+/// A time signature event Cartwave can't use (batch 5 spec §2.6, §7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unused {
+    /// Its signature isn't one a song can have (1-99 over 1, 2, 4, 8, 16):
+    /// numerator, the denominator's power of two.
+    Signature(u8, u8),
+    /// It comes after the end of a song (`MAX_SONG_TICKS`).
+    PastEnd,
+}
+
+impl Unused {
+    /// The signature as the file has it ("7/32"), for the status line.
+    pub fn text(num: u8, pow: u8) -> String {
+        match 1u64.checked_shl(pow as u32) {
+            Some(d) => format!("{num}/{d}"),
+            _ => format!("{num}/2^{pow}"),
+        }
+    }
 }
 
 impl MidiSong {
@@ -38,6 +64,44 @@ impl MidiSong {
     pub fn program(&self, t: usize, ch: u8) -> Option<u8> {
         self.programs.iter().find(|p| p.0 == t && p.1 == ch).map(|p| p.2)
     }
+
+    /// The file's meter map: the time signature at tick 0 is the song's
+    /// (none: 4/4, MIDI's default), later ones are changes, short bars
+    /// included. Of two at one tick the later wins (a later track's, or the
+    /// later in one track). Events it can't use ([`MidiSong::unused`]) are
+    /// left out.
+    pub fn meter(&self) -> MeterMap {
+        let mut changes: Vec<Change> = self
+            .time_signatures
+            .iter()
+            .filter(|e| e.0 <= MAX_SONG_TICKS)
+            .filter_map(|&(tick, num, pow)| Some(Change { tick, sig: sig_of(num, pow)? }))
+            .collect();
+        // Stable: of two at one tick, the later in the file stays later.
+        changes.sort_by_key(|c| c.tick);
+        MeterMap::new(Sig::FOUR_FOUR, changes)
+    }
+
+    /// The time signature events [`MidiSong::meter`] leaves out, in file
+    /// order.
+    pub fn unused(&self) -> Vec<Unused> {
+        self.time_signatures
+            .iter()
+            .filter_map(|&(tick, num, pow)| match sig_of(num, pow) {
+                None => Some(Unused::Signature(num, pow)),
+                Some(_) if tick > MAX_SONG_TICKS => Some(Unused::PastEnd),
+                Some(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// `num` over 2^`pow`, if a song can have it.
+fn sig_of(num: u8, pow: u8) -> Option<Sig> {
+    if pow > 4 {
+        return None;
+    }
+    Sig::new(num, 1 << pow)
 }
 
 impl MidiSong {
@@ -118,6 +182,7 @@ pub fn parse(bytes: &[u8]) -> Result<MidiSong, String> {
         let mut open: std::collections::HashMap<(u8, u8), (u64, u8)> = Default::default();
         let mut by_ch: [Vec<RawNote>; 16] = Default::default();
         let mut name = String::new();
+        let scale = |t: u64| (t.saturating_mul(PPQ as u64) / ppq).min(u32::MAX as u64) as u32;
         while r.i < end {
             tick += r.var()? as u64;
             let mut b = r.u8()?;
@@ -143,6 +208,9 @@ pub fn parse(bytes: &[u8]) -> Result<MidiSong, String> {
                             }
                         }
                         0x03 if name.is_empty() => name = String::from_utf8_lossy(data).trim().to_string(),
+                        // nn dd cc bb: numerator, the denominator's power of
+                        // two; the clocks and 32nds bytes don't change the bars.
+                        0x58 if len >= 2 => song.time_signatures.push((scale(tick), data[0], data[1])),
                         _ => {}
                     }
                 }
@@ -191,7 +259,6 @@ pub fn parse(bytes: &[u8]) -> Result<MidiSong, String> {
         }
         r.i = end;
         song.track_names.push(name);
-        let scale = |t: u64| (t.saturating_mul(PPQ as u64) / ppq).min(u32::MAX as u64) as u32;
         for (ch, notes) in by_ch.into_iter().enumerate() {
             if !notes.is_empty() {
                 let mut v: Vec<_> = notes.iter().map(|n| (scale(n.start), scale(n.end), n.pitch, n.vel)).collect();

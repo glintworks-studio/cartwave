@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use chip::voice::VoiceKind;
 
-use crate::midi::MidiSong;
+use crate::midi::{MidiSong, Unused};
 use crate::notes::{Note, NoteFx, RowKind};
 use crate::state::{Arrangement, Clip, MeterMap, Target as HwTarget, MAX_SONG_TICKS, PPQ};
 
@@ -164,19 +164,72 @@ pub fn plan_in(song: &MidiSong, meter: &MeterMap) -> Vec<PlannedPart> {
 /// end of a song (`part` drops them). `new_song`: File ▸ New from MIDI File…,
 /// where the song takes the file's first tempo; else an import or a drop into
 /// a song, which keeps its own tempo. The old arranger said both (RT2).
+/// The time signatures are as [`left_out_in`] says them, an import into a
+/// 4/4 song with no changes.
 pub fn left_out(song: &MidiSong, new_song: bool) -> String {
+    let four_four = MeterMap::default();
+    left_out_in(song, (!new_song).then_some(&four_four))
+}
+
+/// [`left_out`], with the meter (batch 5 spec §2.6, Q7 a, d-2026-12-10-22):
+/// `into` is the open song's map for an import or a drop (`None`: a new song
+/// from the file, which takes the file's map). An import keeps the song's
+/// map, so when the file's time signatures differ from it the words say
+/// they weren't used. Either way, events no song can hold are named: a
+/// denominator other than 1, 2, 4, 8 or 16 (or a numerator out of 1-99) and
+/// a change past the end of a song.
+pub fn left_out_in(song: &MidiSong, into: Option<&MeterMap>) -> String {
     let s = |n: usize| if n == 1 { "" } else { "s" };
+    let was = |n: usize| if n == 1 { "wasn't" } else { "weren't" };
     let mut out = Vec::new();
     let changes = song.tempo_events.saturating_sub(1);
     if changes > 0 {
-        let keeps = if new_song { "the first tempo" } else { "its own tempo" };
+        let keeps = if into.is_none() { "the first tempo" } else { "its own tempo" };
         out.push(format!("{changes} tempo change{} ignored (the song keeps {keeps})", s(changes)));
+    }
+    if let Some(m) = into {
+        if let Some(w) = meter_not_used(&song.meter(), m, !song.time_signatures.is_empty()) {
+            out.push(w);
+        }
+    }
+    let unused = song.unused();
+    let odd: Vec<String> = unused.iter().filter_map(|u| match *u {
+        Unused::Signature(n, p) => Some(Unused::text(n, p)),
+        Unused::PastEnd => None,
+    }).collect();
+    if !odd.is_empty() {
+        out.push(format!("{} time signature{} ({}) {} used", odd.len(), s(odd.len()), odd.join(", "), was(odd.len())));
+    }
+    let past = unused.len() - odd.len();
+    if past > 0 {
+        out.push(format!("{past} time signature change{} past bar {}, the end of a song, dropped", s(past), crate::state::MAX_SONG_BARS));
     }
     let dropped = song.parts().iter().flat_map(|p| p.2.iter()).filter(|n| n.1 > MAX_SONG_TICKS).count();
     if dropped > 0 {
         out.push(format!("{dropped} note{} past bar {}, the end of a song, dropped", s(dropped), crate::state::MAX_SONG_BARS));
     }
     out.join("; ")
+}
+
+/// What an import into a song counted by `song` leaves out of the file's
+/// map `file`: nothing when they match or the file states no time
+/// signature (`stated`); else its signature (when it differs from the
+/// song's) and its changes, "weren't used: the song keeps its time
+/// signature".
+fn meter_not_used(file: &MeterMap, song: &MeterMap, stated: bool) -> Option<String> {
+    if !stated || file == song {
+        return None;
+    }
+    let n = file.changes().len();
+    let changes = |n: usize| if n == 1 { "1 change".to_string() } else { format!("{n} changes") };
+    let what = match (file.song() != song.song(), n) {
+        (true, 0) => format!("the file's {} wasn't used", file.song().text()),
+        (true, _) => format!("the file's {} and {} weren't used", file.song().text(), changes(n)),
+        (false, 0) => return None,
+        (false, 1) => "the file's time signature change wasn't used".to_string(),
+        (false, _) => format!("the file's {n} time signature changes weren't used"),
+    };
+    Some(format!("{what}: the song keeps its time signature"))
 }
 
 /// `report` with `left_out`'s words after it.

@@ -398,9 +398,18 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], assign: &Assignment, a
 /// written) and its role's colour, under `assign`'s console, at the file's
 /// tempo (`bpm`), its loop the whole song. `assign` is made for an empty song:
 /// `Assignment::new(parts, console, &[])`. Returns the project and the
-/// status line's report.
+/// status line's report. The song is 4/4 ([`new_project_in`] takes the
+/// file's meter).
 pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (crate::file::Project, String) {
-    use crate::state::{Transport, TICKS_PER_BAR};
+    new_project_in(parts, assign, bpm, crate::state::MeterMap::default(), pick_colour)
+}
+
+/// [`new_project`] counted by `meter`, the file's meter map (batch 5 spec
+/// §2.6): the song takes it, and its loop ends on the map's bar line at or
+/// after the last clip's end (at least one bar). `parts` are planned in the
+/// same map (`midi_tracks::plan_in`).
+pub fn new_project_in(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>, meter: crate::state::MeterMap, pick_colour: &mut dyn FnMut(VoiceKind) -> crate::theme::tokens::Rgba) -> (crate::file::Project, String) {
+    use crate::state::Transport;
     let mut p = crate::file::Project::new_empty();
     p.target = assign.console;
     p.filter = crate::tracks::default_filter(assign.console);
@@ -416,8 +425,12 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
     if let Some(b) = bpm {
         p.bpm = b.clamp(Transport::MIN_BPM, Transport::MAX_BPM);
     }
-    let end = p.arrangement.clips.iter().map(|c| c.start_ticks + c.len_ticks).max().unwrap_or(0);
-    p.loop_end_ticks = end.div_ceil(TICKS_PER_BAR).max(1) * TICKS_PER_BAR;
+    let end = p.arrangement.clips.iter().map(|c| c.start_ticks + c.len_ticks).max().unwrap_or(0) as i64;
+    // The bar line at or after the end (4/4: `end.div_ceil(3840) * 3840`).
+    let bar = meter.bar_at(end);
+    let line = if bar.start == end { end } else { bar.end() };
+    p.loop_end_ticks = line.max(meter.bar(1).end()) as u32;
+    p.arrangement.meter = meter;
     (p, report)
 }
 
@@ -429,7 +442,8 @@ pub fn new_project(parts: &[PlannedPart], assign: &Assignment, bpm: Option<f32>,
 /// left out (`midi_tracks::left_out`); `None` for a file with no notes (the
 /// app says so and makes no song).
 pub fn project_from_midi(song: &crate::midi::MidiSong, console: Console) -> Option<(crate::file::Project, String)> {
-    let parts = crate::midi_tracks::plan(song);
+    let meter = song.meter();
+    let parts = crate::midi_tracks::plan_in(song, &meter);
     if parts.is_empty() {
         return None;
     }
@@ -441,6 +455,6 @@ pub fn project_from_midi(song: &crate::midi::MidiSong, console: Console) -> Opti
         all.push(c);
         c
     };
-    let (p, report) = new_project(&parts, &assign, song.bpm, &mut pick);
-    Some((p, crate::midi_tracks::with_left_out(report, &crate::midi_tracks::left_out(song, true))))
+    let (p, report) = new_project_in(&parts, &assign, song.bpm, meter, &mut pick);
+    Some((p, crate::midi_tracks::with_left_out(report, &crate::midi_tracks::left_out_in(song, None))))
 }

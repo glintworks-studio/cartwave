@@ -98,13 +98,15 @@ fn seven() -> Vec<Tr> {
 }
 
 /// Start from a MIDI file, as the app does it (`AppState::new_from_midi`
-/// without the table): the plan, the voice rule, the new song.
+/// without the table): the plan in the file's meter map, the voice rule,
+/// the new song in that map (MT6).
 fn start_from(bytes: &[u8], console: Target) -> Project {
     let song = midi::parse(bytes).expect("the file parses");
-    let parts: Vec<PlannedPart> = midi_tracks::plan(&song);
+    let meter = song.meter();
+    let parts: Vec<PlannedPart> = midi_tracks::plan_in(&song, &meter);
     let assign = Assignment::new(&parts, console, &[]);
     let mut col = |_| Rgba::hex(0x4FA8E0);
-    voices::new_project(&parts, &assign, song.bpm, &mut col).0
+    voices::new_project_in(&parts, &assign, song.bpm, meter, &mut col).0
 }
 
 fn song() -> Project {
@@ -488,6 +490,7 @@ fn round_trip_start_from_the_exported_file_gives_the_same_parts_names_roles_and_
         assert_eq!(parts_of(&q), parts_of(&p), "{console:?}");
         assert!((q.bpm - p.bpm).abs() < 0.01, "{} {}", q.bpm, p.bpm);
         assert_eq!(q.loop_end_ticks, p.loop_end_ticks);
+        assert_eq!(q.arrangement.meter, p.arrangement.meter);
     }
     // The crowded song too (chords on a voiced part, overlaps, Studio only parts).
     let p = crowded_song();
