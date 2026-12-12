@@ -95,23 +95,23 @@ fn an_old_settings_1_16_moves_to_adaptive_once() {
 }
 
 /// F2: a double-click anywhere in a bar makes the clip on that bar's line
-/// (the song run got 1.1.3 and 1.1.4); a fixed grid floors to its own line;
-/// the bypass key puts it at the pointer.
+/// (the song run got 1.1.3 and 1.1.4); since d-2026-12-10-60 (owner) a fixed
+/// grid and the bypass key do too: the whole bar clicked in, always.
 #[test]
 fn a_new_clip_lands_on_the_bar() {
     for ppb in [18.0, 60.0, 92.0, 200.0, 640.0] {
         let a = at_zoom(ppb);
         for tick in [0, 480, 720, BAR - 1, 2 * BAR + 300] {
             let x = a.view.tick_to_x(tick as f64) as f32;
-            assert_eq!(new_clip_start(&a, x, false), tick / BAR * BAR, "{ppb} px a bar, click at {tick}");
+            assert_eq!(new_clip_start(&a, x), tick / BAR * BAR, "{ppb} px a bar, click at {tick}");
         }
     }
     let mut a = at_zoom(92.0);
     a.snap = Snap::Eighth;
     a.grid_opts.adaptive = false;
     let x = a.view.tick_to_x(1000.0) as f32;
-    assert_eq!(new_clip_start(&a, x, false), 960, "a chosen 1/8 grid");
-    assert_eq!(new_clip_start(&a, x, true), 1000, "the bypass key");
+    // Before d-2026-12-10-60: 960 (the 1/8 line) and, with the bypass key, 1000.
+    assert_eq!(new_clip_start(&a, x), 0, "a chosen 1/8 grid: still the bar's line");
 }
 
 /// F2: an edge dragged at 60 px a bar ends on the grid (half bars there),

@@ -207,10 +207,11 @@ fn one_bar_is_the_bar_in_force() {
     assert_eq!(new_clip_len(&a, 18240), 2880);
     assert_eq!(new_clip_len(&a, 30240), 3360);
     let x = a.view.tick_to_x(30240.0 + 2000.0) as f32;
-    assert_eq!(new_clip_start(&a, x, false), 30240, "adaptive: the 7/8 bar's line");
+    assert_eq!(new_clip_start(&a, x), 30240, "adaptive: the 7/8 bar's line");
     a.grid_opts.adaptive = false;
-    assert_eq!(new_clip_start(&a, x, false), 30240, "Bar grid: the 7/8 bar's line");
-    assert_eq!(new_clip_start(&a, x, true), 32240, "the key: at the pointer");
+    assert_eq!(new_clip_start(&a, x), 30240, "Bar grid: the 7/8 bar's line");
+    // Before d-2026-12-10-60 the bypass key put it at the pointer (32240);
+    // now no key or grid moves it off the bar's line, so there is no key case.
 }
 
 /// Review G7: what is drawn is what snaps. Over the exit map at every fixed

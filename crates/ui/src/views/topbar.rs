@@ -515,31 +515,45 @@ pub fn position_text(meter: &MeterMap, ticks: f64) -> String {
 }
 
 /// bars.beats.sixteenths of the span `start..end`, 0-based ("2.0.0"), from
-/// the meter map (batch 5 spec §2.4; owner, d-2026-12-10-49):
+/// the meter map (batch 5 spec §2.4; owner, d-2026-12-10-49 and -60):
 /// - whole bars as the ruler shows them, a short bar as one (a 4/4 bar and a
 ///   3/4 bar read 2.0.0, not 1.3.0);
 /// - the leftover before the first whole bar and after the last counts in
-///   the beats of the bar it is in, and the two together make one more bar
-///   when they fill a bar of the signature they end in; the beats and
-///   sixteenths shown are that signature's (the first bar's when the span
-///   ends on a bar line).
+///   the beats of the bar it is in. In one meter the two make one more bar
+///   when they fill one, as they always did; across a change they never do,
+///   the beats just add up (two 4/4 beats and one 3/4 beat read 0.3.0).
+///   Beats and sixteenths are the end's signature's (the first bar's when the
+///   span ends on a bar line).
 ///
-/// In 4/4 this is the plain division it always was. It runs every frame, so
-/// it only looks up the two ends' bars.
+/// In 4/4, or any one meter, this is the plain division it always was. It
+/// runs every frame, so it only looks up the two ends' bars.
 pub fn length_text(meter: &MeterMap, start: u32, end: u32) -> String {
     let (start, end) = (start as i64, end.max(start) as i64);
     let (first, last) = (meter.bar_at(start), meter.bar_at(end));
-    let (mut bars, head, tail, sig) = if first.number == last.number {
-        (0, end - start, 0, first.sig)
-    } else {
-        // Whole bars run from the first bar line at or after `start` to the
-        // last one at or before `end`.
-        let whole_from = if first.start == start { first.number } else { first.number + 1 };
-        let head = if first.start == start { 0 } else { first.end() - start };
-        let tail = end - last.start;
-        (last.number - whole_from, head, tail, if tail > 0 || head == 0 { last.sig } else { first.sig })
-    };
-    let mut rest = head + tail;
+    if first.number == last.number {
+        return beats_text(0, end - start, first.sig);
+    }
+    // Whole bars run from the first bar line at or after `start` to the last
+    // one at or before `end`.
+    let (whole_from, head) = if first.start == start { (first.number, 0) } else { (first.number + 1, first.end() - start) };
+    let (bars, tail) = (last.number - whole_from, end - last.start);
+    if head == 0 || tail == 0 || first.sig == last.sig {
+        // One meter: one sum, carried into a bar when it fills one.
+        return beats_text(bars, head + tail, if tail > 0 { last.sig } else { first.sig });
+    }
+    // Across a change: each side's beats in its own bar, added up; sixteenths
+    // left over add up and carry into the end's beat, never into a bar.
+    let (hb, tb) = (first.sig.beat_ticks() as i64, last.sig.beat_ticks() as i64);
+    let (mut beats, mut sub) = (head / hb + tail / tb, head % hb + tail % tb);
+    if sub >= tb {
+        beats += 1;
+        sub -= tb;
+    }
+    format!("{bars}.{beats}.{}", sub / SIXTEENTH as i64)
+}
+
+/// `bars` plus `rest` ticks in `sig`, carried into a bar when `rest` fills one.
+fn beats_text(mut bars: i64, mut rest: i64, sig: Sig) -> String {
     if rest >= sig.bar_ticks() as i64 {
         bars += 1;
         rest -= sig.bar_ticks() as i64;

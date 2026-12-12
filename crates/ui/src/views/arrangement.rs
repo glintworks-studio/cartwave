@@ -39,27 +39,19 @@ pub fn arrangement_at() -> Option<(f32, f32, f32)> {
 
 /// The clip under a window position (physical px), on a lane the browser
 /// knows the row of; the newest (topmost) clip wins.
-/// Where a double-click at `x` (logical px) makes its one-bar clip (F2): on
-/// the bar under the pointer while the grid follows the zoom, so a new clip
-/// starts on the bar line, as Live's do; on the grid line at or before the
-/// pointer when the person chose a fixed grid; at the pointer with the
-/// grid off (or the bypass key held).
-pub fn new_clip_start(a: &state::Arrangement, x: f32, no_snap: bool) -> u32 {
-    let t = a.view.x_to_tick(x as f64).max(0.0) as i64;
-    let grid = a.grid_held(no_snap);
-    if !grid.step.on {
-        return t as u32;
-    }
-    // The bar in force (MT2): the meter map's bar line.
-    if a.grid_opts.adaptive { a.meter.floor_to_bar(t) } else { grid.floor(t) }.max(0) as u32
+/// Where a double-click at `x` (logical px) makes its clip (F2; owner,
+/// d-2026-12-10-60): on the line of the bar under the pointer, whatever the
+/// grid, the grid's state or the bypass key.
+pub fn new_clip_start(a: &state::Arrangement, x: f32) -> u32 {
+    a.meter.floor_to_bar(a.view.x_to_tick(x as f64).max(0.0) as i64).max(0) as u32
 }
 
-/// A new clip's length (A8): one bar of the meter in force where it starts
-/// (MT2; 3840 ticks in 4/4); in a short bar, to its end (owner,
-/// d-2026-12-10-49: the bar clicked in, ending on the next bar line).
+/// A new clip's length: to the end of the bar it starts in (owner,
+/// d-2026-12-10-49 and -60: the whole bar clicked in, bar line to bar line,
+/// a short bar as much as any; 3840 ticks in 4/4).
 pub fn new_clip_len(a: &state::Arrangement, start: u32) -> u32 {
     let bar = a.meter.bar_at(start as i64);
-    if bar.is_short() { ((bar.end() - start as i64) as u32).max(MIN_CLIP_TICKS) } else { bar.sig.bar_ticks() }
+    ((bar.end() - start as i64) as u32).max(MIN_CLIP_TICKS)
 }
 
 pub fn clip_at(a: &state::Arrangement, x: f32, y: f32) -> Option<u32> {
@@ -1265,11 +1257,10 @@ impl View for Arrangement {
                     Some((id, _)) => cx.emit(crate::AppEvent::OpenPiano(id)),
                     None => {
                         let lane = self.s.arrangement.with_untracked(|a| a.lane_at(my));
-                        let no_snap = crate::input::bypass_snap(cx.modifiers());
                         if let Some(lane) = lane {
                             let random = self.s.settings.with_untracked(|st| st.new_clip_colour == "random");
                             self.s.arrangement.update(|a| {
-                                let start = new_clip_start(a, mx, no_snap);
+                                let start = new_clip_start(a, mx);
                                 let id = a.add_clip(lane, start, new_clip_len(a, start));
                                 a.colour_new_clips(&[id], random);
                                 a.selection = vec![id];
