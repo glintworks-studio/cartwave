@@ -33,12 +33,15 @@ with its reason); a 1×28 divider `#323232`; transport keys 40×40, gap 8: Play,
 (disabled, reason), Loop. Transport icons are neutral `#D6D6D6`: the display shows the state.
 Icons are the mockup's SVG paths at the mockup's pixel positions.
 
-**Centre** (gap 12): the display well 560×56, then TAP 56×56 (Inter 700 11, tracking .08em,
+**Centre** (gap 12): the display well 624×56 (560 before the METER cell, MT5), then TAP 56×56 (Inter 700 11, tracking .08em,
 `#C8C8C8`).
 
-Display cells, centred as a group at `floor((560 − 525) / 2)` = 17 px (the mockup's group starts at
-17.5; its dividers land on the pixel below) **(file)**. Cell widths 72 / 96 / 80 / 64 / 64 / 64,
-dividers 1×32 `#2A2A2A` with 8 px margins.
+Display cells, centred as a group at `floor((624 − 600) / 2)` = 12 px; dividers land on the pixel
+below **(file)**. Cell widths 72 / 82 / 68 / 68 / 68 / 76 / 64, dividers 1×32 `#2A2A2A` with 8 px
+margins. Every value has the same room to its dividers, about 9.5 px, measured on the longest value
+each cell is sized for: TIME `0:00.00`, POSITION / START / LENGTH `99.4.4` (bar 100+ shrinks to
+fit), BPM `300.00`, METER `99/16` (the widest allowed meter, so the bar never shifts; the owner,
+d-2026-12-10-53, -55).
 
 | Cell | Value | Label |
 |---|---|---|
@@ -47,6 +50,7 @@ dividers 1×32 `#2A2A2A` with 8 px margins.
 | POSITION | `bar.beat.16th` (1-based, unpadded), JetBrains Mono 600 18 | POSITION |
 | START / LENGTH | the time selection, else the selected clips' span, else "–"; LENGTH is 0-based (`2.0.0`) | START, LENGTH |
 | BPM | `150.00`, Inter 600 20 | BPM |
+| METER | the time signature at the playhead, `4/4`, Inter 600 20; drag, scroll or click to type (batch 5 §2.4) | METER |
 
 - Every value sits on one baseline (27 px below the well's top), every label on another (43 px):
   Inter 600 10, line 12, tracking .1em, `#808080` (the 10 px exception, UX.md). Each cell's ink
@@ -201,7 +205,8 @@ search field and the list stay where they were.
 
 ## 8. Window
 
-Start size 1440 × 920; minimum **1144 × 720** (the top bar's keys, display and TAP need 1142 px: UX.md TB8; the lanes
+Start size 1440 × 920; minimum **1208 × 720** (the top bar's keys, display and TAP need 1206 px: UX.md TB8; never over
+1280 px wide, the owner's ceiling, d-2026-12-10-53; the lanes
 scroll when they don't fit, above the inspector too). A 1080p laptop at 125% (1536 × 816) fits.
 
 ## 9. Default track colours (file)

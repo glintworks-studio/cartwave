@@ -8,7 +8,7 @@
 use std::sync::Once;
 
 use ui::state::meter::Change;
-use ui::state::{Arrangement, Sig};
+use ui::state::{Arrangement, Sig, TimeSel};
 use ui::views::topbar::{DisplayText, DisplayWell, CELL_W};
 use ui::{AppEvent, AppState, Signals};
 use vizia::backend::{BackendContext, WindowDescription};
@@ -200,4 +200,17 @@ fn a_meter_out_of_range_is_refused_in_words() {
     assert_eq!(app.song_sig(), sig(4, 4));
     let status = app.s.status.get_untracked();
     assert!(status.contains("isn't a time signature"), "{status:?}");
+}
+
+/// d-2026-12-10-55: START and LENGTH fit their widest value, "99.4.4" (the
+/// cell sizes are checked against it in `topbar_meter_cell_tests`; the
+/// stills are `mt5_topbar_shots`'s `-99-4-4`).
+#[test]
+fn start_and_length_can_both_read_99_4_4() {
+    let (start, len) = (98 * 9600 + 3 * 1920 + 3 * 240, 99 * 9600 + 4 * 1920 + 4 * 240);
+    let mut app = App::new(|a| a.meter.set_song(sig(5, 2)));
+    app.s.time_sel.set(Some(TimeSel { start, end: start + len, lane0: 0, lane1: 0 }));
+    app.send(AppEvent::Tick);
+    let t = DisplayText::of(&app.s);
+    assert_eq!((t.start.as_str(), t.length.as_str()), ("99.4.4", "99.4.4"));
 }

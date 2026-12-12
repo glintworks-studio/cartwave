@@ -1,6 +1,7 @@
 //! MT5: stills of the top bar at 100 % and 150 % (1440 px wide), drawn by the
 //! app without a window, in a new song (4/4) and with the widest allowed
-//! meter, 99/16 (d-2026-12-10-53: the bar never shifts). Written only when
+//! meter, 99/16 (d-2026-12-10-53: the bar never shifts), and with "99.4.4"
+//! in both START and LENGTH (d-2026-12-10-55: their widest value fits). Written only when
 //! `MT5_SHOTS` names a folder; the file builds on main too, so the same code
 //! takes the before and after.
 
@@ -21,7 +22,7 @@ fn top_bar_stills() {
     let out = std::path::PathBuf::from(out);
     std::fs::create_dir_all(&out).unwrap();
     let tag = std::env::var("MT5_TAG").unwrap_or_else(|_| "shot".into());
-    for (scene, scale) in [("", 1.0f32), ("", 1.5), ("-99-16", 1.0), ("-99-16", 1.5)] {
+    for (scene, scale) in [("", 1.0f32), ("", 1.5), ("-99-16", 1.0), ("-99-16", 1.5), ("-99-4-4", 1.0), ("-99-4-4", 1.5)] {
         // A fresh data folder per still: an earlier still's edited song
         // would leave a recovery offer for the next one.
         let dir = std::env::temp_dir().join(format!("cartwave-mt5-shots-{}-{}{scene}", std::process::id(), (scale * 100.0) as u32));
@@ -43,7 +44,16 @@ fn top_bar_stills() {
         };
         cx.context().with_current(Entity::root(), |c| c.emit(AppEvent::Tick));
         frame(&mut cx);
-        if !scene.is_empty() {
+        if scene == "-99-4-4" {
+            // 5/2: a half-note beat, so both START (bar.beat.16th, 1-based)
+            // and LENGTH (0-based) can read "99.4.4".
+            let (start, len) = start_and_length_99_4_4();
+            s.arrangement.update(|a| a.meter.set_song(ui::state::Sig::new(5, 2).unwrap()));
+            s.time_sel.set(Some(ui::state::TimeSel { start, end: start + len, lane0: 0, lane1: 0 }));
+            cx.context().with_current(Entity::root(), |c| c.emit(AppEvent::Commit));
+            cx.context().with_current(Entity::root(), |c| c.emit(AppEvent::Tick));
+            frame(&mut cx);
+        } else if !scene.is_empty() {
             s.arrangement.update(|a| a.meter.set_song(ui::state::Sig::new(99, 16).unwrap()));
             cx.context().with_current(Entity::root(), |c| c.emit(AppEvent::Commit));
             cx.context().with_current(Entity::root(), |c| c.emit(AppEvent::Tick));
@@ -60,4 +70,10 @@ fn top_bar_stills() {
         let name = format!("top-bar-{tag}{scene}-{}.png", (scale * 100.0) as u32);
         std::fs::write(out.join(name), png.as_bytes()).unwrap();
     }
+}
+
+/// In 5/2 (a bar 9600 ticks, a beat 1920, a sixteenth 240): START at bar 99,
+/// beat 4, sixteenth 4, and a LENGTH of 99 bars, 4 beats, 4 sixteenths.
+pub fn start_and_length_99_4_4() -> (u32, u32) {
+    (98 * 9600 + 3 * 1920 + 3 * 240, 99 * 9600 + 4 * 1920 + 4 * 240)
 }
