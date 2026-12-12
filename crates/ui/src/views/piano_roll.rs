@@ -22,6 +22,7 @@ use super::ruler::{RULER_HELP, SCRUB_HELP};
 use crate::ids::{Chan, TrackIx};
 use crate::input;
 use crate::notes::{self, Note, RowKind, MIN_NOTE_TICKS};
+use crate::scales::{self, Key as ScaleKey};
 use crate::shortcuts::{self, Action, Ctx};
 use crate::state::{Clip, MeterMap, PianoState, PPQ, TICKS_PER_BAR};
 use crate::theme::tokens::*;
@@ -406,6 +407,9 @@ pub struct PianoRoll {
     handle: RefCell<Option<(f32, vg::Image)>>,
     /// Ticks while a note drag is held at the grid's top or bottom edge (F16).
     edge_timer: Timer,
+    /// The hover line shown for a note outside the scale (MT9), so leaving
+    /// it ends that line.
+    scale_help: Option<String>,
 }
 
 #[derive(Default)]
@@ -436,6 +440,7 @@ impl PianoRoll {
             layer: RefCell::new(Layer::default()),
             handle: RefCell::new(None),
             edge_timer,
+            scale_help: None,
         }
             .build(cx, |_| {})
             .navigable(true)
@@ -1029,12 +1034,19 @@ impl PianoRoll {
             let text = row.map(|r| hover_text(m.kind, r, self.chan(TrackIx(lane)), self.s)).unwrap_or_default();
             self.s.piano.update(|p| p.hover = text);
         }
-        let zone = if in_rows && x >= m.geo.grid_x0 {
-            self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| Self::hit_note(c, &m, x, y))).map(|h| h.1)
-        } else {
-            None
-        };
+        let hit = if in_rows && x >= m.geo.grid_x0 { self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| Self::hit_note(c, &m, x, y))) } else { None };
+        let zone = hit.map(|h| h.1);
         self.hover_zone = zone;
+        // A note outside the scale says so on hover (MT9, spec §3.2).
+        let help = hit.and_then(|(id, _)| self.s.arrangement.with_untracked(|a| a.clip(cid).and_then(|c| outside_words(a, c, id))));
+        if help != self.scale_help {
+            match (&help, self.scale_help.take()) {
+                (Some(h), _) => cx.emit(AppEvent::HoverHelp(h.clone())),
+                (None, Some(old)) => cx.emit(AppEvent::HoverHelpEnd(old)),
+                (None, None) => {}
+            }
+            self.scale_help = help;
+        }
         // The ruler (BA2): the zoom cursor and its hover help, as the
         // arrangement's ruler.
         // PH1: over the scrub area, its own cursor (CU1: the speaker) and help.
@@ -1504,6 +1516,15 @@ fn volume_at(y: f32, v0: f32, v1: f32) -> u8 {
     (t * notes::MAX_VOLUME as f32).round() as u8
 }
 
+/// The hover line for note `id` of clip `c` when it is outside the scale
+/// the clip is drawn in (MT9, spec §3.2): "G#4 is outside A Minor."
+fn outside_words(a: &crate::state::Arrangement, c: &Clip, id: u32) -> Option<String> {
+    let kind = RowKind::for_lane(a.lanes.get(c.lane)?.layout_chan().0);
+    let k = a.scale_of(c).filter(|_| piano_rows(kind))?;
+    let n = c.notes.iter().find(|n| n.id == id)?;
+    (!scales::contains(k, n.pitch)).then(|| format!("{} is outside {}.", notes::note_name(n.pitch), k.name()))
+}
+
 /// The hover read-out for a row: note name, period, tuning error.
 fn hover_text(kind: RowKind, row: u32, chan: Chan, s: Signals) -> String {
     match kind {
@@ -1642,6 +1663,9 @@ impl View for PianoRoll {
                     self.ruler_hot = None;
                     cx.emit(AppEvent::HoverHelp(String::new()));
                 }
+                if let Some(old) = self.scale_help.take() {
+                    cx.emit(AppEvent::HoverHelpEnd(old));
+                }
                 self.s.piano.update(|p| p.hover.clear());
                 self.set_cursor(cx, CursorIcon::Default);
                 cx.needs_redraw();
@@ -1721,6 +1745,9 @@ impl View for PianoRoll {
             let kind = RowKind::for_lane(chan.0);
             let m = Map::new(&p, Geo::new(b.w / s, b.h / s, chan), kind, note_rows(c, kind), c.len_ticks);
             let px = |v: f32| v * s;
+            // The scale the rows and notes show (MT9; spec §3.2): the clip's
+            // own, else the song's; never on drum and sample rows (§3.6).
+            let scale_key = if matches!(kind, RowKind::Piano { .. }) { a.scale_of(c) } else { None };
 
             let checked = self.s.checked.get_untracked();
             // The Studio side shows no marks (spec §2, SN4 job 2).
@@ -1755,6 +1782,8 @@ impl View for PianoRoll {
                 marked.hash(&mut h);
                 // The ruler's bars and the bar lines are the meter map's (MT2).
                 (c.start_ticks, crate::snap::meter_key(&a.meter)).hash(&mut h);
+                // The scale lights rows and outlines notes (MT9).
+                scale_key.map(|k| (k.root, k.scale.key)).hash(&mut h);
                 h.finish()
             };
             let mut layer = self.layer.borrow_mut();
@@ -1767,7 +1796,7 @@ impl View for PianoRoll {
                 if let Some(surface) = layer.surface.as_mut() {
                     let lc = surface.canvas();
                     lc.clear(vg::Color::TRANSPARENT);
-                    draw_static(lc, s, &m, (c, &a.meter), color, &p, &row_names, dragged, marked);
+                    draw_static(lc, s, &m, (c, &a.meter, scale_key), color, &p, &row_names, dragged, marked);
                     layer.image = Some(surface.image_snapshot());
                     layer.key = key;
                 }
@@ -1779,7 +1808,7 @@ impl View for PianoRoll {
             if !dragged.is_empty() {
                 canvas.save();
                 canvas.translate((rect.left, rect.top));
-                draw_notes(canvas, s, &m, c, color, &p, marked, &|id| dragged.contains(&id));
+                draw_notes(canvas, s, &m, (c, scale_key), color, &p, marked, &|id| dragged.contains(&id));
                 canvas.restore();
             }
 
@@ -1872,7 +1901,7 @@ impl View for PianoRoll {
 /// `skip`: notes left out (being dragged: drawn live on top, so the layer
 /// isn't re-rendered for every pointer move).
 #[allow(clippy::too_many_arguments)]
-fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter): (&Clip, &MeterMap), color: Rgba, p: &PianoState, row_names: &[String], skip: &[u32], marked: &[u32]) {
+fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter, key): (&Clip, &MeterMap, Option<ScaleKey>), color: Rgba, p: &PianoState, row_names: &[String], skip: &[u32], marked: &[u32]) {
     let g = m.geo;
     let px = |v: f32| v * s;
     let w = px(g.w);
@@ -1893,10 +1922,16 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter): (&Clip, &MeterM
         let rh = px(m.row_h);
         let black = matches!(kind, RowKind::Piano { .. }) && is_black_key(kind.pitch_of(row));
         let playable = kind.playable_row(row);
-        let base = match (playable, black) {
-            (false, _) => Rgba::hex(0x0C0C0C),
-            (true, true) => Rgba::hex(0x171717),
-            (true, false) => Rgba::hex(0x1E1E1E),
+        // With a scale (MT9, spec §3.2): in the scale lighter, the root
+        // warm, outside dimmed; the black/white shading is the keys' alone.
+        let in_key = key.filter(|_| piano_rows(kind) && playable).map(|k| (scales::contains(k, kind.pitch_of(row)), kind.pitch_of(row) % 12 == k.root));
+        let base = match (playable, black, in_key) {
+            (false, _, _) => Rgba::hex(0x0C0C0C),
+            (true, _, Some((_, true))) => ROW_ROOT,
+            (true, _, Some((true, false))) => ROW_IN_SCALE,
+            (true, _, Some((false, false))) => ROW_OUT_OF_SCALE,
+            (true, true, None) => Rgba::hex(0x171717),
+            (true, false, None) => Rgba::hex(0x1E1E1E),
         };
         canvas.draw_rect(vg::Rect::from_xywh(gx0, y, w - gx0, rh), &gfx::fill(base));
         // Row separators; stronger between octaves (B|C) on piano rows.
@@ -1917,10 +1952,18 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter): (&Clip, &MeterM
             (true, false) if !piano => Rgba::hex(0x252525),
             (true, false) => Rgba::hex(0xCCCCCC),
         };
+        // A key outside the scale at 30 % (spec §3.2), over the column's
+        // background.
+        let key_col = if matches!(in_key, Some((false, _))) { BG_INSET.lighten(0.02).mix(key_col, KEY_OUT_OF_SCALE) } else { key_col };
         let kx1 = if black { gx0 * 0.62 } else { gx0 - s };
         canvas.draw_rect(vg::Rect::from_ltrb(0.0, y, kx1, y + rh - s), &gfx::fill(key_col));
+        // The keys name their Cs; with a scale, the root's keys (A3, A4).
+        let named = match key.filter(|_| piano) {
+            Some(k) => kind.pitch_of(row) % 12 == k.root,
+            None => kind.pitch_of(row).is_multiple_of(12),
+        };
         let label = match kind {
-            RowKind::Piano { .. } if kind.pitch_of(row).is_multiple_of(12) => Some(kind.row_label(row)),
+            RowKind::Piano { .. } if named => Some(kind.row_label(row)),
             RowKind::Piano { .. } => None,
             RowKind::Dpcm => row_names.get(row as usize).cloned(),
             // A drum's name, shortened to the column (F4).
@@ -2007,7 +2050,7 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter): (&Clip, &MeterM
         }
     }
 
-    draw_notes(canvas, s, m, c, color, p, marked, &|id| !skip.contains(&id));
+    draw_notes(canvas, s, m, (c, key), color, p, marked, &|id| !skip.contains(&id));
 
     // Keys column divider.
     canvas.draw_rect(vg::Rect::from_ltrb(gx0 - s, 0.0, gx0, px(g.h)), &gfx::fill(LINE));
@@ -2044,7 +2087,7 @@ pub(crate) fn ruler_bars_in(meter: &MeterMap, clip_start: u32, t0: f64, t1: f64)
 /// The notes and their volume-lane bars, for the notes `keep` accepts
 /// (layer-local coordinates).
 #[allow(clippy::too_many_arguments)]
-fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, marked: &[u32], keep: &dyn Fn(u32) -> bool) {
+fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, (c, key): (&Clip, Option<ScaleKey>), color: Rgba, p: &PianoState, marked: &[u32], keep: &dyn Fn(u32) -> bool) {
     let g = m.geo;
     let px = |v: f32| v * s;
     let w = px(g.w);
@@ -2079,8 +2122,15 @@ fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &P
         }
         canvas.draw_rrect(rr, &gfx::vgrad(r, body.lighten(0.08), body.darken(0.12)));
         let hl = gfx::hairline(s);
+        let outside = key.is_some_and(|k| piano_rows(kind) && !scales::contains(k, n.pitch));
         if selected {
             gfx::ring(canvas, &rr, hl, &gfx::fill(crate::theme::palette::SELECT_OUTLINE));
+        } else if outside {
+            // A note outside the scale keeps its colour and gets a 1 px
+            // dashed white outline (MT9; spec §3.2): flagged, never moved.
+            let mut st = gfx::stroke(Rgba::white(0.9), hl);
+            st.set_path_effect(vg::PathEffect::dash(&[2.0 * s, 2.0 * s], 0.0));
+            canvas.draw_rrect(rr.with_inset((hl * 0.5, hl * 0.5)), &st);
         } else {
             gfx::ring_vgrad(canvas, &rr, hl, body.lighten(0.35), Rgba::black(0.45));
         }
@@ -2125,6 +2175,20 @@ fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &P
 
 }
 
+/// Rows in a scale (MT9, spec §3.2): `#1D1D1D` in the scale, the root's
+/// `#2A2720` (the display's warm white at low strength), `#0B0B0B` outside.
+/// No lime, amber or purple (VISION principle 1).
+const ROW_IN_SCALE: Rgba = Rgba::hex(0x1D1D1D);
+const ROW_ROOT: Rgba = Rgba::hex(0x2A2720);
+const ROW_OUT_OF_SCALE: Rgba = Rgba::hex(0x0B0B0B);
+/// A key outside the scale: 30 % of its colour (spec §3.2).
+const KEY_OUT_OF_SCALE: f32 = 0.3;
+
+/// Whether rows are notes a scale applies to (not drums or samples, §3.6).
+fn piano_rows(kind: RowKind) -> bool {
+    matches!(kind, RowKind::Piano { .. })
+}
+
 fn is_black_key(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
 }
@@ -2149,7 +2213,7 @@ mod mark_tests {
         let kind = RowKind::for_lane(0);
         let p = PianoState { top: (kind.row_of(64) as f32 - 8.0).max(0.0), sel: sel.to_vec(), ..Default::default() };
         let m = Map::new(&p, Geo::new(w as f32, h as f32, Chan(0)), kind, note_rows(clip, kind), clip.len_ticks);
-        draw_notes(c, 1.0, &m, clip, Rgba::hex(0x4FB8C9), &p, marked, &|_| true);
+        draw_notes(c, 1.0, &m, (clip, None), Rgba::hex(0x4FB8C9), &p, marked, &|_| true);
         let info = vg::ImageInfo::new((w, h), vg::ColorType::RGBA8888, vg::AlphaType::Premul, None);
         let mut px = vec![0u8; (w * h * 4) as usize];
         assert!(c.read_pixels(&info, &mut px, (w * 4) as usize, (0, 0)));
@@ -2227,3 +2291,7 @@ mod visible_tests {
         assert_eq!(b3, lo_pitch);
     }
 }
+
+#[cfg(test)]
+#[path = "piano_roll_scale_tests.rs"]
+mod scale_tests;

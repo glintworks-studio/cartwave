@@ -4289,6 +4289,7 @@ fn piano_panel(cx: &mut Context, s: Signals) {
                 .toggle_class("checked", looping)
                 .on_press(|cx| cx.emit(AppEvent::ToggleLoopClip))
                 .help(help_words::PIANO_LOOP);
+            views::scale_menu::header(cx, s);
             // The row read-out and the key hint share what the buttons leave
             // and give way, never the buttons (R13): the read-out shows up to
             // 280 px of its text, and the hint takes the rest, truncated with

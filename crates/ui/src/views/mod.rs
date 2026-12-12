@@ -36,5 +36,6 @@ pub mod restore;
 pub mod voice_table;
 pub mod statusbar;
 pub mod ruler;
+pub mod scale_menu;
 pub mod topbar;
 pub mod menubar;
