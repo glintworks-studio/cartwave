@@ -133,24 +133,34 @@ pub fn target_at(a: &crate::state::Arrangement, pos: Option<(f32, f32)>) -> (Tar
     (lane.map_or(Target::End, Target::Onto), tick)
 }
 
+/// A kept plan (`AppState::midi_plan`): path, the song's map it was planned
+/// in, the parts, what the import leaves out.
+pub type CachedPlan = (PathBuf, MeterMap, Vec<PlannedPart>, String);
+
+/// The kept plan, if it is `path`'s planned in `meter` (a plan made before
+/// the song's meter changed is made again: MT6).
+pub fn cached<'a>(kept: &'a Option<CachedPlan>, path: &Path, meter: &MeterMap) -> Option<&'a CachedPlan> {
+    kept.as_ref().filter(|k| k.0 == path && k.1 == *meter)
+}
+
 impl AppState {
     /// `path`'s parts, in the song's bars, and what an import into the song
     /// leaves out (`midi_tracks::left_out_in` with the song's meter map).
+    /// The parts are kept for the path and the song's map they were planned
+    /// in: the same file in a song whose meter changed since is planned again.
     fn midi_plan_for(&mut self, path: &Path) -> Result<(Vec<PlannedPart>, String), String> {
-        if let Some((p, plan, left)) = &self.midi_plan {
-            if p == path {
-                return Ok((plan.clone(), left.clone()));
-            }
+        let meter = self.s.arrangement.with_untracked(|a| a.meter.clone());
+        if let Some((_, _, plan, left)) = cached(&self.midi_plan, path, &meter) {
+            return Ok((plan.clone(), left.clone()));
         }
         let bytes = std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", crate::shown::file_name(path)))?;
         let song = crate::midi::parse(&bytes)?;
-        let meter = self.s.arrangement.with_untracked(|a| a.meter.clone());
         let plan = midi_tracks::plan_in(&song, &meter);
         if plan.is_empty() {
             return Err(format!("{} has no notes.", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
         }
         let left = midi_tracks::left_out_in(&song, Some(&meter));
-        self.midi_plan = Some((path.to_path_buf(), plan.clone(), left.clone()));
+        self.midi_plan = Some((path.to_path_buf(), meter, plan.clone(), left.clone()));
         Ok((plan, left))
     }
 
@@ -452,3 +462,7 @@ impl AppState {
 #[cfg(test)]
 #[path = "midi_drop_follow_tests.rs"]
 mod follow_tests;
+
+#[cfg(test)]
+#[path = "midi_drop_cache_tests.rs"]
+mod cache_tests;

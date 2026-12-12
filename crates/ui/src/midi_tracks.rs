@@ -171,13 +171,16 @@ pub fn left_out(song: &MidiSong, new_song: bool) -> String {
     left_out_in(song, (!new_song).then_some(&four_four))
 }
 
-/// [`left_out`], with the meter (batch 5 spec §2.6, Q7 a, d-2026-12-10-22):
-/// `into` is the open song's map for an import or a drop (`None`: a new song
-/// from the file, which takes the file's map). An import keeps the song's
-/// map, so when the file's time signatures differ from it the words say
-/// they weren't used. Either way, events no song can hold are named: a
-/// denominator other than 1, 2, 4, 8 or 16 (or a numerator out of 1-99) and
-/// a change past the end of a song.
+/// [`left_out`], with the meter (batch 5 spec §2.6, Q7 a, d-2026-12-10-22
+/// and -54): `into` is the open song's map for an import or a drop (`None`:
+/// a new song from the file, which takes the file's map). Either way,
+/// events no song can hold are named: a denominator other than 1, 2, 4, 8
+/// or 16 (or a numerator out of 1-99) and a change past the end of a song.
+/// An import keeps the song's map, so when the file states a meter that
+/// differs from it, one plain sentence ends the words ([`meter_words`]),
+/// after a period: "…; 2 tempo changes ignored (the song keeps its own
+/// tempo). This file is in 6/8. Its notes were placed in your song's 4/4
+/// bars." The rest are lowercase phrases, "; "-separated.
 pub fn left_out_in(song: &MidiSong, into: Option<&MeterMap>) -> String {
     let s = |n: usize| if n == 1 { "" } else { "s" };
     let was = |n: usize| if n == 1 { "wasn't" } else { "weren't" };
@@ -187,16 +190,14 @@ pub fn left_out_in(song: &MidiSong, into: Option<&MeterMap>) -> String {
         let keeps = if into.is_none() { "the first tempo" } else { "its own tempo" };
         out.push(format!("{changes} tempo change{} ignored (the song keeps {keeps})", s(changes)));
     }
-    if let Some(m) = into {
-        if let Some(w) = meter_not_used(&song.meter(), m, !song.time_signatures.is_empty()) {
-            out.push(w);
-        }
-    }
     let unused = song.unused();
-    let odd: Vec<String> = unused.iter().filter_map(|u| match *u {
-        Unused::Signature(n, p) => Some(Unused::text(n, p)),
-        Unused::PastEnd => None,
-    }).collect();
+    let odd: Vec<String> = unused
+        .iter()
+        .filter_map(|u| match *u {
+            Unused::Signature(n, p) => Some(Unused::text(n, p)),
+            Unused::PastEnd => None,
+        })
+        .collect();
     if !odd.is_empty() {
         out.push(format!("{} time signature{} ({}) {} used", odd.len(), s(odd.len()), odd.join(", "), was(odd.len())));
     }
@@ -208,35 +209,43 @@ pub fn left_out_in(song: &MidiSong, into: Option<&MeterMap>) -> String {
     if dropped > 0 {
         out.push(format!("{dropped} note{} past bar {}, the end of a song, dropped", s(dropped), crate::state::MAX_SONG_BARS));
     }
-    out.join("; ")
+    let phrases = out.join("; ");
+    match into.and_then(|m| meter_words(&song.meter(), m, !song.time_signatures.is_empty())) {
+        Some(w) => with_left_out(phrases, &w),
+        None => phrases,
+    }
 }
 
-/// What an import into a song counted by `song` leaves out of the file's
-/// map `file`: nothing when they match or the file states no time
-/// signature (`stated`); else its signature (when it differs from the
-/// song's) and its changes, "weren't used: the song keeps its time
-/// signature".
-fn meter_not_used(file: &MeterMap, song: &MeterMap, stated: bool) -> Option<String> {
-    if !stated || file == song {
+/// The sentence an import says when the file's map `file` isn't the song's
+/// `song`: "This file is in 6/8. Its notes were placed in your song's 4/4
+/// bars." The file's changes are counted ("in 3/4 with 2 time signature
+/// changes"); a song with changes of its own has "your song's bars". None
+/// when the file states no time signature (`stated`), when the maps match,
+/// or when the file's only signature is the song's own (the owner's
+/// readings, d-2026-12-10-54).
+pub fn meter_words(file: &MeterMap, song: &MeterMap, stated: bool) -> Option<String> {
+    let n = file.changes().len();
+    if !stated || file == song || (n == 0 && file.song() == song.song()) {
         return None;
     }
-    let n = file.changes().len();
-    let changes = |n: usize| if n == 1 { "1 change".to_string() } else { format!("{n} changes") };
-    let what = match (file.song() != song.song(), n) {
-        (true, 0) => format!("the file's {} wasn't used", file.song().text()),
-        (true, _) => format!("the file's {} and {} weren't used", file.song().text(), changes(n)),
-        (false, 0) => return None,
-        (false, 1) => "the file's time signature change wasn't used".to_string(),
-        (false, _) => format!("the file's {n} time signature changes weren't used"),
+    let with = match n {
+        0 => String::new(),
+        1 => " with 1 time signature change".into(),
+        _ => format!(" with {n} time signature changes"),
     };
-    Some(format!("{what}: the song keeps its time signature"))
+    let bars = if song.changes().is_empty() { format!("{} bars", song.song().text()) } else { "bars".into() };
+    Some(format!("This file is in {}{with}. Its notes were placed in your song's {bars}.", file.song().text()))
 }
 
-/// `report` with `left_out`'s words after it.
+/// `report` with `left_out`'s words after it: a lowercase phrase after
+/// "; ", a sentence (it starts with a capital: [`meter_words`]) after ". ",
+/// so a drop's whole report stays one line.
 pub fn with_left_out(report: String, left_out: &str) -> String {
+    let sentence = left_out.starts_with(|c: char| c.is_uppercase());
     match (report.is_empty(), left_out.is_empty()) {
         (_, true) => report,
         (true, false) => left_out.to_string(),
+        (false, false) if sentence => format!("{report}. {left_out}"),
         (false, false) => format!("{report}; {left_out}"),
     }
 }

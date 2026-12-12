@@ -462,8 +462,9 @@ pub struct AppState {
     rack_ctls: Vec<(u32, std::sync::Arc<engine::TrackCtl>)>,
     /// The audio-effect chains the engine has (DC3): sent after the rack.
     fx_sync: devices::engine_map::FxSync,
-    /// The parsed parts of the `.mid` being dragged or imported.
-    midi_plan: Option<(std::path::PathBuf, Vec<midi_tracks::PlannedPart>, String)>,
+    /// The parsed parts of the `.mid` being dragged or imported, and the
+    /// song's meter map they were planned in (MT6: a changed map plans again).
+    midi_plan: Option<midi_drop::CachedPlan>,
     /// The last drop target logged (dev).
     last_drag_log: Option<(midi_tracks::Target, u32)>,
     /// A MIDI import waiting on the voice table (screen 6).

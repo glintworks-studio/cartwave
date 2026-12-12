@@ -147,25 +147,28 @@ fn parsed(meter: &[(u32, Vec<u8>)]) -> midi::MidiSong {
 }
 
 #[test]
-fn an_import_into_a_song_names_the_files_meter_it_did_not_use() {
+fn an_import_into_a_song_says_the_files_meter_in_one_plain_sentence() {
     let four = MeterMap::default();
     let three = MeterMap::new(sig(3, 4), vec![]);
-    let cases: [(midi::MidiSong, &MeterMap, &str); 8] = [
-        (parsed(&[(0, ts(3, 2))]), &four, "the file's 3/4 wasn't used: the song keeps its time signature"),
-        (parsed(&[(0, ts(3, 2)), (4 * 96, ts(7, 3))]), &four, "the file's 3/4 and 1 change weren't used: the song keeps its time signature"),
-        (parsed(&[(0, ts(3, 2)), (4 * 96, ts(7, 3)), (96, ts(4, 2))]), &four, "the file's 3/4 and 2 changes weren't used: the song keeps its time signature"),
-        (parsed(&[(4 * 96, ts(7, 3))]), &four, "the file's time signature change wasn't used: the song keeps its time signature"),
-        (parsed(&[(4 * 96, ts(7, 3)), (96, ts(3, 2))]), &four, "the file's 2 time signature changes weren't used: the song keeps its time signature"),
-        // The same meter, or none stated: nothing to say.
+    let changing = MeterMap::new(Sig::FOUR_FOUR, vec![change(3840, 3, 4)]);
+    let cases: [(midi::MidiSong, &MeterMap, &str); 9] = [
+        (parsed(&[(0, ts(6, 3))]), &four, "This file is in 6/8. Its notes were placed in your song's 4/4 bars."),
+        (parsed(&[(0, ts(3, 2)), (4 * 96, ts(7, 3))]), &four, "This file is in 3/4 with 1 time signature change. Its notes were placed in your song's 4/4 bars."),
+        (parsed(&[(0, ts(3, 2)), (4 * 96, ts(7, 3)), (96, ts(4, 2))]), &four, "This file is in 3/4 with 2 time signature changes. Its notes were placed in your song's 4/4 bars."),
+        (parsed(&[(4 * 96, ts(7, 3))]), &three, "This file is in 4/4 with 1 time signature change. Its notes were placed in your song's 3/4 bars."),
+        // A song with changes of its own: "your song's bars".
+        (parsed(&[(0, ts(6, 3))]), &changing, "This file is in 6/8. Its notes were placed in your song's bars."),
+        // The same meter, none stated, or only the song's own signature: nothing to say (d-2026-12-10-54).
         (parsed(&[(0, ts(3, 2))]), &three, ""),
         (parsed(&[(0, ts(4, 2))]), &four, ""),
         (parsed(&[]), &three, ""),
+        (parsed(&[(0, ts(4, 2))]), &changing, ""),
     ];
     for (song, into, want) in cases {
         assert_eq!(left_out_in(&song, Some(into)), want, "{:?} into {into:?}", song.time_signatures);
     }
     // The old call is an import into a 4/4 song.
-    assert_eq!(left_out(&parsed(&[(0, ts(6, 3))]), false), "the file's 6/8 wasn't used: the song keeps its time signature");
+    assert_eq!(left_out(&parsed(&[(0, ts(6, 3))]), false), "This file is in 6/8. Its notes were placed in your song's 4/4 bars.");
 }
 
 #[test]
@@ -179,15 +182,28 @@ fn a_new_song_says_only_what_no_song_can_hold() {
 }
 
 #[test]
-fn the_import_words_come_after_the_tempo_words_and_before_the_notes() {
-    // 2 tempo changes, a 3/4 into a 4/4 song, a 7/32.
+fn a_drops_whole_report_is_one_line_with_the_meter_sentence_last() {
+    // 2 tempo changes, a 7/32, and a 3/4 into a 4/4 song: the phrases, then the sentence.
     let t0 = trk(&[(0, tempo(100.0)), (0, ts(3, 2)), (96, tempo(140.0)), (96, tempo(90.0)), (0, ts(7, 5))]);
     let song = midi::parse(&smf(1, 96, &[t0, trk(&quarters(4))])).unwrap();
+    let left = left_out_in(&song, Some(&MeterMap::default()));
     assert_eq!(
-        left_out_in(&song, Some(&MeterMap::default())),
-        "2 tempo changes ignored (the song keeps its own tempo); the file's 3/4 wasn't used: the song keeps its time signature; 1 time signature (7/32) wasn't used"
+        left,
+        "2 tempo changes ignored (the song keeps its own tempo); 1 time signature (7/32) wasn't used. This file is in 3/4. Its notes were placed in your song's 4/4 bars."
     );
-    assert_eq!(with_left_out("Tune (4 notes)".into(), "the file's 3/4 wasn't used: the song keeps its time signature"), "Tune (4 notes); the file's 3/4 wasn't used: the song keeps its time signature");
+    // As the status line puts it after the parts' report (`finish_midi_import`).
+    let line = format!("Imported a.mid as 1 tracks: {}", with_left_out("Tune (4 notes)".into(), &left));
+    assert_eq!(
+        line,
+        "Imported a.mid as 1 tracks: Tune (4 notes); 2 tempo changes ignored (the song keeps its own tempo); 1 time signature (7/32) wasn't used. This file is in 3/4. Its notes were placed in your song's 4/4 bars."
+    );
+    assert!(!line.contains('\n'));
+    // Only the sentence: after a period.
+    let only = left_out_in(&parsed(&[(0, ts(6, 3))]), Some(&MeterMap::default()));
+    assert_eq!(with_left_out("Tune (8 notes)".into(), &only), "Tune (8 notes). This file is in 6/8. Its notes were placed in your song's 4/4 bars.");
+    assert_eq!(with_left_out(String::new(), &only), only);
+    // Phrases alone keep "; ".
+    assert_eq!(with_left_out("Tune (8 notes)".into(), "1 time signature (7/32) wasn't used"), "Tune (8 notes); 1 time signature (7/32) wasn't used");
 }
 
 #[test]
