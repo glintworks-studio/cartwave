@@ -6,8 +6,8 @@
 //! style's scale; a saved style song loads back the same.
 //!
 //! The owner's listening WAVs (two passes of each style, and again with a
-//! scripted melody) are written by the ignored test at the end:
-//!   NP2_WAV_DIR=<dir> cargo test --release -p ui --test templates -- --ignored
+//! scripted melody) are written by the last test when NP2_WAV_DIR is set:
+//!   NP2_WAV_DIR=<dir> cargo test --release -p ui --test templates listening_wavs
 
 use chip::engine6502::frame_cycle;
 use chip::synth::Synth;
@@ -271,10 +271,11 @@ fn the_editor_plays_what_the_nsf_plays_for_each_style() {
 /// The owner's listening pack: each style twice through (as it opens),
 /// and again with the scripted melody (the lead's sound only, not music).
 /// Prints each file's length, peak and RMS.
+/// Without NP2_WAV_DIR it writes nothing and passes.
 #[test]
-#[ignore = "writes WAVs: NP2_WAV_DIR=<dir> cargo test --release -p ui --test templates -- --ignored"]
 fn listening_wavs() {
-    let dir = std::path::PathBuf::from(std::env::var("NP2_WAV_DIR").expect("NP2_WAV_DIR"));
+    let Ok(dir) = std::env::var("NP2_WAV_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
     for s in Style::WRITTEN {
         for melody in [false, true] {
