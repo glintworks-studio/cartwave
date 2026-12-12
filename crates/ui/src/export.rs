@@ -266,7 +266,7 @@ pub fn game_music(songs: &[GameInput], strict: bool) -> Result<GameMusic, String
         ones.push(prepare(&g.project));
     }
     let vrc6 = ones.iter().any(|o| o.c.engine.vrc6);
-    let mut music = GameMusic { vrc6, songs: Vec::new(), samples: Vec::new() };
+    let mut music = GameMusic { vrc6, songs: Vec::new(), samples: Vec::new(), unmeasured: None };
     // Compiled at $4000 (any address: every pointer is listed and the
     // songs file writes each as a label).
     const BASE: u16 = 0x4000;
@@ -298,15 +298,18 @@ pub fn game_music(songs: &[GameInput], strict: bool) -> Result<GameMusic, String
     }
     // The CPU per frame, measured by playing each song as a game would
     // (today's layout; when the songs don't fit 32 KB together, unmeasured).
-    if let Ok(l) = game_songs::link(&music, game_songs::GAME_TODAY) {
-        for k in 0..music.songs.len() {
-            let frames = music.songs[k].facts.frames;
-            if let Ok((_, cycles)) = game_songs::play(&l, k as u8, frames) {
-                let f = &mut music.songs[k].facts;
-                f.peak_cycles = cycles.iter().copied().max().unwrap_or(0);
-                f.avg_cycles = (cycles.iter().map(|&c| c as u64).sum::<u64>() / cycles.len().max(1) as u64) as u32;
+    match game_songs::link(&music, game_songs::GAME_TODAY) {
+        Ok(l) => {
+            for k in 0..music.songs.len() {
+                let frames = music.songs[k].facts.frames;
+                if let Ok((_, cycles)) = game_songs::play(&l, k as u8, frames) {
+                    let f = &mut music.songs[k].facts;
+                    f.peak_cycles = cycles.iter().copied().max().unwrap_or(0);
+                    f.avg_cycles = (cycles.iter().map(|&c| c as u64).sum::<u64>() / cycles.len().max(1) as u64) as u32;
+                }
             }
         }
+        Err(why) => music.unmeasured = Some(why),
     }
     Ok(music)
 }
@@ -320,7 +323,7 @@ pub fn game_files(m: &GameMusic) -> Vec<(&'static str, String)> {
         ("cartwave_player.s", player),
         ("cartwave_songs.s", game_songs::songs_source(m)),
         ("cartwave_samples.s", game_songs::samples_source(m)),
-        ("example.cfg", game_songs::example_cfg(m)),
+        ("example.cfg", game_songs::example_cfg()),
         ("README.txt", game_songs::readme(m, player_bytes)),
     ]
 }
@@ -341,7 +344,8 @@ pub fn write_game(m: &GameMusic, dir: &Path) -> Result<Vec<std::path::PathBuf>, 
 pub fn game_result(m: &GameMusic, dir: &Path) -> String {
     let n = m.songs.len();
     let songs = if n == 1 { "one song".to_string() } else { format!("{} songs", crate::views::export_dialog::words(n)) };
-    format!("Exported {songs} and the player to the folder {}. Its README says how to use them.", crate::shown::file_name(dir))
+    let fit = if m.unmeasured.is_some() { " They don't fit one 32 KB layout together: the README says more." } else { "" };
+    format!("Exported {songs} and the player to the folder {}. Its README says how to use them.{fit}", crate::shown::file_name(dir))
 }
 
 /// Export… on the For a game card: the songs (this one first, then the
@@ -365,7 +369,7 @@ pub(crate) fn game_go(app: &mut crate::AppState, dlg: &crate::views::export_dial
         Ok(m) => m,
         Err(why) => return say(app, why),
     };
-    let Some(dir) = game_folder(app, stem, cur) else { return };
+    let Some(dir) = game_folder(stem, cur) else { return };
     let msg = match write_game(&m, &dir) {
         Ok(_) => game_result(&m, &dir),
         Err(e) => e,
@@ -375,7 +379,7 @@ pub(crate) fn game_go(app: &mut crate::AppState, dlg: &crate::views::export_dial
 
 /// Where the folder goes: `CARTWAVE_EXPORT_TO` (scripted tests), else the
 /// save chooser, for a folder named after the song, in the project's folder.
-fn game_folder(app: &mut crate::AppState, stem: &str, cur: &Path) -> Option<std::path::PathBuf> {
+fn game_folder(stem: &str, cur: &Path) -> Option<std::path::PathBuf> {
     if let Some(p) = crate::dev::var_os("CARTWAVE_EXPORT_TO") {
         return Some(std::path::PathBuf::from(p));
     }
@@ -383,6 +387,5 @@ fn game_folder(app: &mut crate::AppState, stem: &str, cur: &Path) -> Option<std:
     if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
         d = d.set_directory(dir);
     }
-    let _ = app;
     d.save_file()
 }

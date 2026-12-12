@@ -434,12 +434,13 @@ fn header_comment(vrc6: bool, bytes: usize, ram: usize) -> String {
 ;    misrepresented as being the original software.
 ; 3. This notice may not be removed or altered from any source distribution.
 ;
-; How a game uses it: call cw_start once (cartwave_songs.s; A = the song,
-; X = the region, NTSC for now), which picks the song and calls cw_init (it
-; plays the song whose header is at cw_song), then cw_play once per frame,
-; from the NMI. Each cw_play first writes the registers the last frame worked out, all
-; at once, then works out the next frame. To stop, stop calling cw_play and
-; write $00 to $4015. The player uses no IRQ and touches nothing but the
+; How a game uses it: through cartwave_songs.s. cw_start (A = the song,
+; X = the region, NTSC for now) silences the last song, picks the new one
+; and calls cw_init here (it plays the song whose header is at cw_song);
+; cw_update, once per frame from the NMI, calls cw_play here unless cw_start
+; is working; cw_stop silences every voice, the extra chip's too. Each
+; cw_play first writes the registers the last frame worked out, all at once,
+; then works out the next frame. The player uses no IRQ and touches nothing but the
 ; registers listed below, its zero page and its RAM.
 ;
 ; Assemble with ca65 and link with ld65. The segments: CARTWAVE (code and
@@ -454,4 +455,3 @@ fn header_comment(vrc6: bool, bytes: usize, ram: usize) -> String {
 "
     )
 }
-
