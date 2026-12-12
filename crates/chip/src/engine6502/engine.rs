@@ -187,6 +187,12 @@ impl Ly {
 /// The song header (written by `super::compile`): offsets from the song's
 /// address. The per-lane rows have one byte per lane; a period table is
 /// its low bytes' address, its high bytes' address and its first note.
+///
+/// Three parts (EE2, the owner's d-2026-12-10-52): what INIT alone reads
+/// (the streams, the pulse and triangle tables' addresses); what PLAY reads
+/// every frame (from `pf`, `pf_len` bytes: the player reads it at `cw_hdr`,
+/// which a game with several songs copies to RAM); the DPCM sample table,
+/// read at a DMC note-on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Header {
     pub lanes: u16,
@@ -202,8 +208,15 @@ pub struct Header {
     /// the mode bit. DMC: the loop flag.
     pub duty: u16,
     pub sweep: u16,
+    /// The pulse and triangle tables' addresses (low bytes', high bytes'),
+    /// read by INIT; their first notes, read every frame.
     pub pt_pulse: u16,
     pub pt_tri: u16,
+    pub pt_pulse_first: u16,
+    pub pt_tri_first: u16,
+    /// What PLAY reads every frame: from here, this many bytes.
+    pub pf: u16,
+    pub pf_len: u16,
     /// VRC6 pulse and saw period tables (VRC6 build only).
     pub pt_v6: u16,
     pub pt_saw: u16,
@@ -218,24 +231,32 @@ pub struct Header {
 impl Header {
     pub const fn new(vrc6: bool) -> Self {
         let n = if vrc6 { LANES_VRC6 } else { LANES_2A03 };
-        let pt = 6 * n;
-        let samp = pt + if vrc6 { 20 } else { 10 };
-        let sawt = samp + 3 * crate::samples::SAMPLE_COUNT as u16;
-        let len = sawt + if vrc6 { 2 } else { 0 };
+        // INIT's part: the streams, the two tables' addresses.
+        let pf = 2 * n + 8;
+        // PLAY's part: the channel rows, the two first notes, then (VRC6)
+        // the extra pulse and saw tables and the saw's rate rows.
+        let pt_v6 = pf + 4 * n + 2;
+        let pf_len = 4 * n + 2 + if vrc6 { 12 } else { 0 };
+        let samp = pf + pf_len;
+        let len = samp + 3 * crate::samples::SAMPLE_COUNT as u16;
         Header {
             lanes: n,
             spl: 0,
             sph: n,
-            level: 2 * n,
-            mode: 3 * n,
-            duty: 4 * n,
-            sweep: 5 * n,
-            pt_pulse: pt,
-            pt_tri: pt + 5,
-            pt_v6: pt + 10,
-            pt_saw: pt + 15,
+            pt_pulse: 2 * n,
+            pt_tri: 2 * n + 4,
+            level: pf,
+            mode: pf + n,
+            duty: pf + 2 * n,
+            sweep: pf + 3 * n,
+            pt_pulse_first: pf + 4 * n,
+            pt_tri_first: pf + 4 * n + 1,
+            pt_v6,
+            pt_saw: pt_v6 + 5,
+            sawt: pt_v6 + 10,
+            pf,
+            pf_len,
             samp,
-            sawt,
             len: len as usize,
         }
     }
@@ -422,6 +443,9 @@ pub struct Program {
     /// The song data's label: the first address after the code (in the
     /// source, a symbol the song's file defines).
     pub song: Label,
+    /// What PLAY reads every frame (`cw_hdr` in the source): at `song` in
+    /// the engine's own build.
+    pub hdr: Label,
     pub engine: Engine,
 }
 
@@ -460,9 +484,13 @@ pub fn program(vrc6: bool) -> Program {
     let mut asm_owned = Asm::new(ORG);
     let a = &mut asm_owned;
     let song = a.label();
+    // What PLAY reads every frame: the header's own bytes (`song`) in an NSF
+    // or ROM; in a game with several songs, the copy in RAM (EE2).
+    let hdr = a.label();
     let stab = a.label();
     let sx = |off: u16| AbsX(Addr::L(song, off));
-    let sa = |off: u16| Abs(Addr::L(song, off));
+    let hx = |off: u16| AbsX(Addr::L(hdr, off));
+    let ha = |off: u16| Abs(Addr::L(hdr, off));
     let l = |a: &mut Asm| a.label();
 
     // Shared routines, bound below.
@@ -538,7 +566,7 @@ pub fn program(vrc6: bool) -> Program {
     // this frame into the shadows, every lane in the driver's order.
     let play = a.here();
     let play_l = a.here_label();
-    flush(a, ly, &h, vrc6, wrote, [song, times4, v6hi, compute]);
+    flush(a, ly, &h, vrc6, wrote, [song, hdr, times4, v6hi, compute]);
     a.bind(compute);
     for x in 0..lanes - 1 {
         a.i(LDX, Imm(x));
@@ -550,7 +578,7 @@ pub fn program(vrc6: bool) -> Program {
     // ---- One lane (X). Events first.
     a.bind(lane);
     let go = l(a);
-    a.i(LDA, sx(h.sph));
+    a.i(LDA, ly.x(F_SPH)); // (its stream's high byte: 0, no stream; the header's, from INIT)
     a.i(BNE, Rel(go));
     a.i(RTS, Imp); // a lane with no events
     a.bind(go);
@@ -975,7 +1003,7 @@ pub fn program(vrc6: bool) -> Program {
     // Pulse 1 and 2.
     a.bind(ap_pulse);
     let (pp_have, pp_wc, pp_sw, pp_per, pp_end) = (l(a), l(a), l(a), l(a), l(a));
-    lookup(a, ly, Tab { lo: PPL, hi: PPH, base: sa(h.pt_pulse + 4), copy: None }, speriod, pp_have);
+    lookup(a, ly, Tab { lo: PPL, hi: PPH, base: ha(h.pt_pulse_first), copy: None }, speriod, pp_have);
     a.bind(pp_have);
     // The control byte and sweep, unless nothing they depend on moved.
     a.i(LDA, ly.x(F_VALID));
@@ -987,7 +1015,7 @@ pub fn program(vrc6: bool) -> Program {
     a.far(BEQ, pp_per);
     a.bind(pp_wc);
     frame_value(a, ly, 2, F_PV, FVOL, Imm(15));
-    frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
+    frame_value(a, ly, 4, F_PD, FDUTY, hx(h.duty));
     a.i(JSR, Abs(volbits.into()));
     a.i(ORA, ab(FDUTY));
     a.i(STA, Zp(T0));
@@ -1025,7 +1053,7 @@ pub fn program(vrc6: bool) -> Program {
     // Triangle.
     a.bind(ap_tri);
     let (t1, t_mute, t_c, t_w, t_per) = (l(a), l(a), l(a), l(a), l(a));
-    lookup(a, ly, Tab { lo: PTL, hi: PTH, base: sa(h.pt_tri + 4), copy: None }, speriod, t1);
+    lookup(a, ly, Tab { lo: PTL, hi: PTH, base: ha(h.pt_tri_first), copy: None }, speriod, t1);
     a.bind(t1);
     vol_value(a, ly, vrc6, fvol);
     a.i(LDA, ab(FVOL));
@@ -1071,7 +1099,7 @@ pub fn program(vrc6: bool) -> Program {
     a.i(STA, Zp(T2));
     vol_value(a, ly, vrc6, fvol);
     frame_value(a, ly, 3, F_PA, FARP, Imm(0));
-    frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
+    frame_value(a, ly, 4, F_PD, FDUTY, hx(h.duty));
     let (n_wc, n_per, n_p1, n_p2, n_ws, n_len, n_end) = (l(a), l(a), l(a), l(a), l(a), l(a), l(a));
     a.i(JSR, Abs(volbits.into()));
     a.i(STA, Zp(T0));
@@ -1142,10 +1170,10 @@ pub fn program(vrc6: bool) -> Program {
         a.i(CPX, Imm(7));
         a.far(BNE, pv_tab);
         let t = h.pt_saw;
-        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, speriod, v_have);
+        lookup(a, ly, Tab { lo: PTR, hi: T0, base: ha(t + 4), copy: Some([ha(t), ha(t + 1), ha(t + 2), ha(t + 3)]) }, speriod, v_have);
         a.bind(pv_tab);
         let t = h.pt_v6;
-        lookup(a, ly, Tab { lo: PTR, hi: T0, base: sa(t + 4), copy: Some([sa(t), sa(t + 1), sa(t + 2), sa(t + 3)]) }, speriod, v_have);
+        lookup(a, ly, Tab { lo: PTR, hi: T0, base: ha(t + 4), copy: Some([ha(t), ha(t + 1), ha(t + 2), ha(t + 3)]) }, speriod, v_have);
         a.bind(v_have);
         // The control byte, unless nothing it depends on moved.
         a.i(LDA, ly.x(F_VALID));
@@ -1161,7 +1189,7 @@ pub fn program(vrc6: bool) -> Program {
         a.i(BEQ, Rel(v_saw));
         // Pulse: duty | V (note × macro × channel: volbits in its
         // constant-volume mode, the header's mode byte being $80).
-        frame_value(a, ly, 4, F_PD, FDUTY, sx(h.duty));
+        frame_value(a, ly, 4, F_PD, FDUTY, hx(h.duty));
         a.i(JSR, Abs(volbits.into()));
         a.i(AND, Imm(0x0F));
         a.i(ORA, ab(FDUTY));
@@ -1169,9 +1197,9 @@ pub fn program(vrc6: bool) -> Program {
         // Saw: the rate, from the note's row at the volume macro's value
         // (15 without one: the row's last byte is the note's own rate).
         a.bind(v_saw);
-        a.i(LDA, sa(h.sawt));
+        a.i(LDA, ha(h.sawt));
         a.i(STA, Zp(PTR));
-        a.i(LDA, sa(h.sawt + 1));
+        a.i(LDA, ha(h.sawt + 1));
         a.i(STA, Zp(PTR + 1));
         a.i(LDA, ly.x(F_VOL));
         a.i(CLC, Imp);
@@ -1255,11 +1283,11 @@ pub fn program(vrc6: bool) -> Program {
     }
     a.i(JMP, Abs(vb_lvl.into()));
     a.bind(vb_nm);
-    a.i(LDA, sx(h.mode));
+    a.i(LDA, hx(h.mode));
     a.i(BPL, Rel(vb_raw));
     a.i(LDA, ly.x(F_VOL));
     a.bind(vb_lvl);
-    a.i(ORA, sx(h.level));
+    a.i(ORA, hx(h.level));
     a.i(TAY, Imp);
     a.i(LDA, AbsY(stab.into()));
     a.i(ORA, Imm(0x30));
@@ -1470,7 +1498,7 @@ pub fn program(vrc6: bool) -> Program {
     }
     // DMC: a one-shot sample finishes on its own; a looping one is stopped
     // ($4015 = $0F).
-    a.i(LDA, sx(h.duty));
+    a.i(LDA, hx(h.duty));
     a.i(BEQ, Rel(no_mark));
     a.i(LDA, Imm(W_SWP));
     a.i(BNE, Rel(no_mark));
@@ -1511,6 +1539,7 @@ pub fn program(vrc6: bool) -> Program {
     }
 
     a.bind(song);
+    a.bind(hdr);
     let song_addr = a.addr_of(song);
     let play_addr = play;
     // The routines by name, for a profile and the listing.
@@ -1568,7 +1597,7 @@ pub fn program(vrc6: bool) -> Program {
     let mut bytes = [0u8; super::asm::MAX_BYTES];
     bytes[..code.len()].copy_from_slice(code);
     let engine = Engine { bytes, len: code.len(), init, play: play_addr, song: song_addr, vrc6, head: h, marks, n_marks };
-    Program { asm: asm_owned, song, engine }
+    Program { asm: asm_owned, song, hdr, engine }
 }
 
 /// One instruction's text (no allocation).
@@ -1607,11 +1636,11 @@ fn mark(a: &mut Asm, ly: Ly, w: u8, wrote: u16) {
 
 /// PLAY's flush: the registers the last frame marked (`W_*` in
 /// `F_VALID`), each lane in order, its marks cleared; nothing if none
-/// (`wrote`). Then on to `compute`. `at`: the song, the flush's two tables
+/// (`wrote`). Then on to `compute`. `at`: the song, its PLAY part (`hdr`), the flush's two tables
 /// (`times4`, `v6hi`) and `compute`.
-fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 4]) {
-    let [song, times4, v6hi, compute] = at;
-    let sx = |off: u16| AbsX(Addr::L(song, off));
+fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 5]) {
+    let [song, hdr, times4, v6hi, compute] = at;
+    let hx = |off: u16| AbsX(Addr::L(hdr, off));
     let sy = |off: u16| AbsY(Addr::L(song, off));
     a.i(LDA, ab(wrote));
     a.far(BEQ, compute);
@@ -1641,7 +1670,7 @@ fn flush(a: &mut Asm, ly: Ly, h: &Header, vrc6: bool, wrote: u16, at: [Label; 4]
     a.bind(a1);
     a.i(ASL, Zp(T0));
     a.i(BCC, Rel(a2));
-    a.i(LDA, sx(h.sweep));
+    a.i(LDA, hx(h.sweep));
     a.i(STA, aby(0x4001));
     a.bind(a2);
     a.i(ASL, Zp(T0));

@@ -19,8 +19,9 @@ use game_code::{player_bytes_at, player_source, Layout, LAYOUT_TODAY};
 /// Moved everywhere: code at $C000, zero page at $80, RAM at $0600.
 const LAYOUT_MOVED: Layout = Layout { org: 0xC000, zp: 0x80, ram: 0x0600 };
 
-/// A one-byte song "header" the linker puts right after the player.
-const SONG_STUB: &str = ".export cw_song\n.segment \"CW_SONG\"\ncw_song: .byte $A5\n";
+/// A one-byte song "header" the linker puts right after the player; PLAY
+/// reads its part of the header there too (`cw_hdr`, EE2), as in an NSF.
+const SONG_STUB: &str = ".export cw_song, cw_hdr\n.segment \"CW_SONG\"\ncw_song: .byte $A5\ncw_hdr = cw_song\n";
 
 fn have_cc65() -> bool {
     let ok = |t: &str| Command::new(t).arg("--version").output().is_ok_and(|o| o.status.success());

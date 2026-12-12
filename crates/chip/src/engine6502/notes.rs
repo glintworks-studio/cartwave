@@ -42,18 +42,20 @@ pub fn header_fields(vrc6: bool) -> impl Iterator<Item = (u16, &'static str, &'s
     let h = Header::new(vrc6);
     // (offset, name, comment, VRC6 build only)
     let all = [
-        (h.spl, "H_STREAM_LO", "per lane: the event stream's address, low bytes", false),
-        (h.sph, "H_STREAM_HI", "per lane: high bytes (0: the lane is silent)", false),
-        (h.level, "H_LEVEL", "per lane: the channel volume", false),
+        (h.spl, "H_STREAM_LO", "per lane: the event stream's address, low bytes (INIT)", false),
+        (h.sph, "H_STREAM_HI", "per lane: high bytes, 0: the lane is silent (INIT)", false),
+        (h.pt_pulse, "H_PULSE_PERIODS", "the pulse period table: its low and high bytes' addresses (INIT)", false),
+        (h.pt_tri, "H_TRIANGLE_PERIODS", "the triangle period table, the same way (INIT)", false),
+        (h.level, "H_LEVEL", "per lane: the channel volume (from here on, read every frame at cw_hdr)", false),
         (h.mode, "H_MODE", "per lane: the envelope mode bits", false),
         (h.duty, "H_DUTY", "per lane: the duty bits (noise: the mode bit; DMC: loop)", false),
         (h.sweep, "H_SWEEP", "per lane: the sweep byte", false),
-        (h.pt_pulse, "H_PULSE_PERIODS", "the pulse period table: low, high addresses, first note", false),
-        (h.pt_tri, "H_TRIANGLE_PERIODS", "the triangle period table, the same way", false),
-        (h.pt_v6, "H_VRC6_PERIODS", "the VRC6 pulse period table", true),
-        (h.pt_saw, "H_SAW_PERIODS", "the saw period table", true),
-        (h.samp, "H_SAMPLES", "per DPCM sample: rate, address, length", false),
+        (h.pt_pulse_first, "H_PULSE_FIRST", "the pulse period table's first note", false),
+        (h.pt_tri_first, "H_TRIANGLE_FIRST", "the triangle period table's first note", false),
+        (h.pt_v6, "H_VRC6_PERIODS", "the VRC6 pulse period table: addresses, first note", true),
+        (h.pt_saw, "H_SAW_PERIODS", "the saw period table, the same way", true),
         (h.sawt, "H_SAW_RATES", "the saw's rate rows", true),
+        (h.samp, "H_SAMPLES", "per DPCM sample: rate, address, length (read at a DMC note-on)", false),
     ];
     all.into_iter().filter(move |f| vrc6 || !f.3).map(|(at, name, what, _)| (at, name, what))
 }

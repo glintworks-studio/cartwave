@@ -254,7 +254,10 @@ fn the_files_say_how_to_use_them() {
         assert!(!t.contains("Glintworks"), "{f}");
     }
     let songs = text("cartwave_songs.s");
-    assert!(songs.contains("\ncw_song: .res ") && songs.contains("cw_start_1:") && songs.contains("\ncw_busy: .res 1"), "several songs: the header's copy in RAM, the flag");
+    assert!(songs.contains("\ncw_hdr_ram: .res ") && songs.contains("cw_start_1:") && songs.contains("\ncw_busy: .res 1"), "several songs: PLAY's part of the header in RAM, the flag");
+    assert!(songs.contains("cw_dmc_table:") && songs.contains("cw_song = cw_dmc_table - "), "several songs share one DMC table");
+    assert!(inc.contains(".import cw_start, cw_update\n") && !inc.contains("cw_init\n") && !inc.contains("import cw_init"), "the game imports only cw_start and cw_update: {inc}");
+    assert!(readme.contains("never the player's cw_init"), "games never call cw_init");
     assert!(songs.contains("<((cw_dpcm_0 - $C000) >> 6)"), "the samples' addresses are labels");
     assert!(!songs.lines().any(|l| l.contains(".word $")), "no pointer as a number");
     assert!(readme.contains("jsr cw_start") && readme.contains("zlib") && readme.contains("nesdev.org/wiki/DMA"), "{readme}");
@@ -262,7 +265,7 @@ fn the_files_say_how_to_use_them() {
     // One song: no RAM copy, cw_start goes straight to the player.
     let one = game_music(&[input(SONGS_2A03[3])], false).unwrap();
     let s1 = game_songs::songs_source(&one);
-    assert!(s1.contains("cw_song:\ncw_song_0:") && s1.contains("        jsr cw_init\n") && !s1.contains("cw_song: .res"));
+    assert!(s1.contains("cw_song:\ncw_hdr:\ncw_song_0:") && s1.contains("        jsr cw_init\n") && !s1.contains("cw_song: .res"));
     assert_eq!(game_songs::samples_source(&one).contains("nothing to link"), one.samples.is_empty());
     // Written to a folder.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game_export_ee2").join("written");
@@ -376,7 +379,10 @@ fn a_planted_fault_in_the_songs_file_is_caught() {
 
 /// The whole corpus (every project file in the repository the NSF export
 /// takes): each song exported alone, placed at the moved layout, plays the
-/// NSF's writes frame for frame. Ignored: it compiles them all.
+/// NSF's writes frame for frame; and again as one of several songs (up to
+/// three corpus songs of one build in an export, as many as fit), each
+/// started on the machine the song before it played on. Ignored: it
+/// compiles them all.
 ///   cargo test --release -p ui --test game_export_ee2 -- --ignored --nocapture
 #[test]
 #[ignore]
@@ -395,6 +401,7 @@ fn whole_corpus_plays_the_nsfs_writes() {
     }
     files.sort();
     let (mut songs, mut skipped, mut frames, mut writes) = (0, 0, 0usize, 0usize);
+    let mut kept: Vec<(String, Project, bool)> = Vec::new();
     let (mut sum_avg, mut max_peak) = (0u64, 0u32);
     for f in &files {
         let rel = f.strip_prefix(root()).unwrap().display().to_string();
@@ -422,7 +429,49 @@ fn whole_corpus_plays_the_nsfs_writes() {
         songs += 1;
         sum_avg += m.songs[0].facts.avg_cycles as u64;
         max_peak = max_peak.max(m.songs[0].facts.peak_cycles);
+        kept.push((rel, p, m.vrc6));
     }
+    // Several songs: consecutive ones of one build, three at a time (or two).
+    let (mut together, mut exports, mut tframes) = (0usize, 0usize, 0usize);
+    let mut i = 0;
+    while i < kept.len() {
+        let mut done = false;
+        for len in [3, 2] {
+            let group: Vec<&(String, Project, bool)> = kept[i..].iter().take(len).collect();
+            if group.len() < 2 || group.iter().any(|g| g.2 != group[0].2) {
+                continue;
+            }
+            let ins: Vec<GameInput> = group.iter().map(|g| GameInput { name: Path::new(&g.0).file_stem().unwrap().to_str().unwrap().to_string(), project: g.1.clone() }).collect();
+            let Ok(m) = game_music(&ins, false) else { continue };
+            let Ok(l) = game_songs::link(&m, GAME_MOVED) else { continue };
+            // One machine: each song started after the one before has played.
+            let mut g = Game::new(&l, 0xFF);
+            for (k, gi) in group.iter().enumerate() {
+                let n = frames_of(&m, k);
+                let want = nsf_frames(&gi.0, &gi.1, n);
+                let map = dpcm_map(&m, &l, k);
+                let (mut first, _) = g.start(k as u8, None).unwrap();
+                for (f, w) in want.iter().enumerate() {
+                    let (mut got, _) = g.frame().unwrap();
+                    if f == 0 {
+                        first.append(&mut got);
+                        got = std::mem::take(&mut first);
+                    }
+                    assert_eq!(got, expected(&m, &map, f, w, &[]), "{} as song {k} of {}: frame {f}", gi.0, group.len());
+                }
+                together += 1;
+                tframes += n;
+            }
+            exports += 1;
+            i += group.len();
+            done = true;
+            break;
+        }
+        if !done {
+            i += 1;
+        }
+    }
+    println!("several songs: {together} songs in {exports} exports identical to their NSF frame for frame ({tframes} frames), each started after the one before");
     println!("whole corpus: {songs} songs identical to their NSF frame for frame ({frames} frames, {writes} writes); {skipped} files skipped (no NES export); mean of averages {} cycles, highest peak {max_peak}", sum_avg / songs.max(1) as u64);
     assert!(songs > 0);
 }
@@ -493,8 +542,8 @@ fn cw_stop_silences_every_voice_and_cw_update_then_plays_nothing() {
     for f in 0..60 {
         assert_eq!(g.frame().unwrap().0, [], "frame {f} after cw_stop");
     }
-    // A song number past the last does nothing: no write, still stopped.
-    assert_eq!(g.start(2, None).unwrap().0, []);
+    // Any number past the last song stops too (CW_STOP is $FF); stopped, nothing plays.
+    assert_eq!(g.start(2, None).unwrap().0, [(0x4015, 0), (0x9002, 0), (0xA002, 0), (0xB002, 0)]);
     assert_eq!(g.frame().unwrap().0, []);
 }
 
@@ -523,12 +572,16 @@ fn an_nmi_in_the_middle_of_cw_start_cant_break_the_song() {
         let clean = run(None).unwrap();
         let cycles = {
             let mut g = Game::new(&l, 0xFF);
+            g.start(0, None).unwrap();
+            for _ in 0..50 {
+                g.frame().unwrap();
+            }
             g.start(k, None).unwrap().1 as u64
         };
         let (mut tried, mut broken) = (0, 0);
-        // From 30 cycles in: by then cw_start has set its flag (an NMI before
-        // that plays the last song's frame, as it should).
-        for at in (30..cycles).step_by(37) {
+        // From 30 cycles in to 15 before its end: cw_start has set its flag
+        // and not yet cleared it (an NMI outside that plays a frame, as it should).
+        for at in (30..cycles - 15).step_by(37) {
             assert_eq!(run(Some((at, l.update))).unwrap(), clean, "{what}: an NMI {at} cycles into cw_start changed the song");
             if run(Some((at, l.play))).map_or(true, |r| r != clean) {
                 broken += 1;
@@ -539,3 +592,158 @@ fn an_nmi_in_the_middle_of_cw_start_cant_break_the_song() {
         assert!(broken > 0, "{what}: the planted fault (cw_play in the NMI) went unseen");
     }
 }
+
+/// The RAM budgets (the owner, d-2026-12-10-52): one song, 2A03 at most
+/// 160 bytes and VRC6 at most 200; several songs, 2A03 at most 160 and
+/// VRC6 at most 250 (the player's RAM, PLAY's part of the header copied,
+/// `cw_busy`).
+#[test]
+fn the_exports_fit_their_ram_budgets() {
+    let one_2a03 = game_music(&[input(SONGS_2A03[3])], false).unwrap();
+    let two_2a03 = game_music(&[input(SONGS_2A03[3]), input(SONGS_2A03[6])], false).unwrap();
+    let one_vrc6 = game_music(&[input(SONGS_VRC6[4])], false).unwrap();
+    let two_vrc6 = game_music(&[input(SONGS_VRC6[3]), input(SONGS_VRC6[4])], false).unwrap();
+    for (what, m, budget) in [("one 2A03", &one_2a03, 160), ("several 2A03", &two_2a03, 160), ("one VRC6", &one_vrc6, 200), ("several VRC6", &two_vrc6, 250)] {
+        println!("{what}: {} bytes of RAM (budget {budget})", m.ram_bytes());
+        assert!(m.ram_bytes() <= budget, "{what}: {} bytes of RAM, over {budget}", m.ram_bytes());
+    }
+    // And the songs files reserve exactly that.
+    for m in [&two_2a03, &two_vrc6] {
+        let (_, pf_len) = m.pf();
+        assert!(game_songs::songs_source(m).contains(&format!("cw_hdr_ram: .res {pf_len}\n")));
+    }
+}
+
+/// Song `k` of a placed export rendered as a game plays it (`cw_start`, then
+/// `cw_update` at every NTSC frame tick, each write handed to the console at
+/// its cycle), the way `nsf::render` renders an NSF. With `aligned` (the
+/// NSF's frame 0, $4012 mapped), frame 0 is the NSF's and every later write
+/// is taken 9 cycles earlier: what is left is the player's own difference.
+fn render_game(m: &GameMusic, l: &Linked, k: u8, samples: usize, aligned: Option<&[(u64, u16, u8)]>) -> Vec<f32> {
+    let mut synth = chip::synth::Synth::new(48_000.0);
+    synth.set_vrc6(m.vrc6);
+    for (i, b) in synth.rom.iter_mut().enumerate() {
+        *b = l.rom[0x4000 + i];
+    }
+    let mut g = Game::new(l, 0);
+    // The NMI as late after the frame tick as cw_start's $4017 write (the APU
+    // frame counter's reset) is after the NSF INIT's (its 2nd write, cycle 17):
+    // the frame counter then runs in step with the NSF's.
+    let first = g.start_timed(k).unwrap();
+    let delay = first.iter().find(|w| w.1 == 0x4017).map_or(0, |w| w.0.saturating_sub(17));
+    let mut out = vec![0f32; samples];
+    let mut queue: std::collections::VecDeque<(u64, u16, u8)> = Default::default();
+    let play = |synth: &mut chip::synth::Synth, queue: &mut std::collections::VecDeque<(u64, u16, u8)>, end: u64| {
+        while let Some(&(at, a, v)) = queue.front() {
+            if at >= end {
+                break;
+            }
+            synth.run_until(at);
+            synth.write(a, v);
+            queue.pop_front();
+        }
+    };
+    let mut f = 0;
+    for blk in out.chunks_mut(4096) {
+        for chunk in blk.chunks_mut(chip::blep::MAX_FRAMES) {
+            let end = synth.cycle_for_samples(chunk.len());
+            loop {
+                let t = chip::engine6502::frame_cycle(f);
+                if t >= end {
+                    break;
+                }
+                play(&mut synth, &mut queue, t);
+                synth.run_until(t);
+                let w = g.frame_timed_after(delay).unwrap();
+                match aligned {
+                    Some(frame0) if f == 0 => queue.extend(frame0.iter().copied()),
+                    Some(_) => queue.extend(w.into_iter().map(|(c, a, v)| (c - delay - 9, a, v))),
+                    None => {
+                        if f == 0 {
+                            queue.extend(first.iter().map(|&(c, a, v)| (c.saturating_sub(delay), a, v)));
+                        }
+                        queue.extend(w.into_iter().map(|(c, a, v)| (c - delay, a, v)));
+                    }
+                }
+                f += 1;
+            }
+            play(&mut synth, &mut queue, end);
+            synth.render(chunk);
+        }
+    }
+    out
+}
+
+/// The rendered sound of a game export against its songs' NSFs. The writes
+/// are the NSF's frame for frame (above); within each frame after the first,
+/// each comes 9 cycles later than the NSF's (give or take a DMC fetch's 3-4) (`cw_update`'s check
+/// before the player's flush), whatever the layout; so the game sounds as the
+/// NSF does, 9 cycles (5 µs) later in each frame. Frame 0 differs by
+/// `cw_start` (the silence, the copy) and is left out.
+///
+/// The rendered sound: as a game plays it, it differs from the NSF's by
+/// where the song starts (the oscillators' phases, the frame counter's
+/// reset: the game's own timing) and those 9 cycles; printed. With frame 0
+/// taken from the NSF and the 9 cycles taken off, it is the NSF's sample for
+/// sample, but for a DMC fetch landing on the other side of a write (songs
+/// with DMC samples: at least 60 dB under the song).
+#[test]
+fn a_game_export_plays_each_write_9_cycles_after_the_nsf() {
+    let (mut checked, mut off) = (0usize, 0usize);
+    for (what, songs) in [("one", vec![SONGS_2A03[3]]), ("several", vec![SONGS_2A03[0], SONGS_2A03[3]]), ("several VRC6", vec![SONGS_VRC6[3], SONGS_VRC6[4]])] {
+        let m = game_music(&songs.iter().map(|r| input(r)).collect::<Vec<_>>(), false).unwrap();
+        for at in [GAME_TODAY, GAME_MOVED] {
+            let l = game_songs::link(&m, at).unwrap();
+            for (k, rel) in songs.iter().enumerate() {
+                let p = load(rel);
+                let b = nsf::build(&p).unwrap();
+                let f = nsf::write_nsf(&b.image, &Meta { title: "t".into(), artist: String::new(), copyright: String::new() });
+                let n = (b.frames + 120) * 800;
+                let r = nsf::render(&f, &mut chip::synth::Synth::new(48_000.0), n, 4096).unwrap();
+                let map = dpcm_map(&m, &l, k);
+                let mut g = Game::new(&l, 0);
+                g.start_timed(k as u8).unwrap();
+                for (fr, want) in r.frames.iter().enumerate() {
+                    let t = chip::engine6502::frame_cycle(fr);
+                    let got: Vec<(u32, u16, u8)> = g.frame_timed().unwrap().into_iter().map(|(c, a, v)| ((c - t) as u32, a, v)).collect();
+                    if fr == 0 {
+                        continue;
+                    }
+                    let want: Vec<(u32, u16, u8)> = want.iter().map(|&(c, a, v)| (c + 9, a, if a == 0x4012 { map.iter().find(|x| x.0 == v).map_or(v, |x| x.1) } else { v })).collect();
+                    assert_eq!(got.iter().map(|w| (w.1, w.2)).collect::<Vec<_>>(), want.iter().map(|w| (w.1, w.2)).collect::<Vec<_>>(), "{what}: {rel} frame {fr}");
+                    for (g, w) in got.iter().zip(&want) {
+                        // A DMC fetch halts the CPU 3-4 cycles; shifted 9 cycles, one
+                        // can land on the other side of a write.
+                        let d = g.0 as i64 - w.0 as i64;
+                        assert!(d.abs() <= 4, "{what} at ${:04X}: {rel} frame {fr}: a write {d} cycles off the NSF's + 9", at.org);
+                        off += (d != 0) as usize;
+                    }
+                    checked += got.len();
+                }
+                if at == GAME_TODAY {
+                    let level = |got: &[f32]| {
+                        let (mut diff, mut sig, mut same) = (0f64, 0f64, 0usize);
+                        for (a, b) in got.iter().zip(&r.samples) {
+                            diff += ((a - b) as f64).powi(2);
+                            sig += (*b as f64).powi(2);
+                            same += (a == b) as usize;
+                        }
+                        (if diff == 0.0 { f64::INFINITY } else { 10.0 * (sig / diff).log10() }, same)
+                    };
+                    let played = level(&render_game(&m, &l, k as u8, n, None));
+                    let frame0: Vec<(u64, u16, u8)> = r.frames[0].iter().map(|&(c, a, v)| (c as u64, a, if a == 0x4012 { map.iter().find(|x| x.0 == v).map_or(v, |x| x.1) } else { v })).collect();
+                    let aligned = level(&render_game(&m, &l, k as u8, n, Some(&frame0)));
+                    let dmc = !m.songs[k].samples.iter().all(Option::is_none);
+                    println!("{what}: {rel} as song {k}: {n} samples. As played, the difference is {:.1} dB under the song; aligned, {} samples identical, the difference {:.1} dB under", played.0, aligned.1, aligned.0);
+                    if dmc {
+                        assert!(aligned.0 >= 60.0, "{what}: {rel}: aligned, only {:.1} dB under", aligned.0);
+                    } else {
+                        assert_eq!(aligned.1, n, "{what}: {rel}: aligned, not sample for sample");
+                    }
+                }
+            }
+        }
+    }
+    println!("{checked} writes: {} at the NSF's cycle + 9, {off} within 4 cycles of it (a DMC fetch)", checked - off);
+}
+

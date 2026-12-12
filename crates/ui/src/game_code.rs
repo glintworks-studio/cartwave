@@ -50,20 +50,37 @@ pub fn player_source(vrc6: bool) -> String {
 /// from the same instruction list the source is printed from (the song
 /// right after the code). At [`LAYOUT_TODAY`] it is [`Engine::code`](engine::Engine::code).
 pub fn player_bytes_at(vrc6: bool, at: Layout) -> Vec<u8> {
-    player_placed(vrc6, at, None).0
+    player_placed(vrc6, at, None).bytes
 }
 
-/// [`player_bytes_at`], with the song's header at `song` (`None`: right
-/// after the code; EE2: in RAM when a game export has several songs), and
-/// where `cw_init` and `cw_play` land.
-pub fn player_placed(vrc6: bool, at: Layout, song: Option<u16>) -> (Vec<u8>, u16, u16) {
+/// Where the player's song symbols are (EE2): `cw_song`, the header INIT
+/// reads (and its DPCM sample table at `cw_song+H_SAMPLES`), and `cw_hdr`,
+/// where PLAY reads its part (`cw_hdr+H_LEVEL` …).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SongSyms {
+    pub song: u16,
+    pub hdr: u16,
+}
+
+/// The player placed: its bytes and where `cw_init`, `cw_play` and
+/// `play_compute` land.
+// (EE1's test includes this file for the bytes alone.)
+#[allow(dead_code)]
+pub struct Placed {
+    pub bytes: Vec<u8>,
+    pub init: u16,
+    pub play: u16,
+    pub compute: u16,
+}
+
+/// [`player_bytes_at`], with the song symbols at `syms` (`None`: both right
+/// after the code, as in an NSF).
+pub fn player_placed(vrc6: bool, at: Layout, syms: Option<SongSyms>) -> Placed {
     let src = Source::new(&engine::program(vrc6));
-    let bytes = match song {
-        Some(s) => src.bytes_with(at, s),
-        None => src.bytes_at(at),
-    };
+    let end = at.org.wrapping_add(src.code.len() as u16);
+    let syms = syms.unwrap_or(SongSyms { song: end, hdr: end });
     let entry = |name: &str| at.org + src.labels.iter().find(|l| l.1 == name).expect("an entry point").0 as u16;
-    (bytes, entry("cw_init"), entry("cw_play"))
+    Placed { bytes: src.bytes_with(at, syms), init: entry("cw_init"), play: entry("cw_play"), compute: entry("play_compute") }
 }
 
 /// What one operand means, so it can be printed as a name and moved with
@@ -82,6 +99,8 @@ enum Arg {
     Code(Label, u16),
     /// The song's header, plus an offset.
     Song(u16),
+    /// The header's PLAY part (`cw_hdr`), plus an offset from the header.
+    Hdr(u16),
     /// A branch to the code at this offset from the start.
     Branch(usize),
 }
@@ -116,7 +135,7 @@ impl Source {
         // Each label's offset, then its name: its own, or "<routine>_<n>" after
         // the named label it follows.
         let mut bound: Vec<(Label, usize)> =
-            a.labels().filter(|&(l, _)| l != p.song).filter_map(|(l, at)| at.map(|v| (l, (v - org) as usize))).collect();
+            a.labels().filter(|&(l, _)| l != p.song && l != p.hdr).filter_map(|(l, at)| at.map(|v| (l, (v - org) as usize))).collect();
         bound.sort_by_key(|&(l, at)| (at, a.name_of(l).is_empty(), l.index()));
         let mut names: Vec<Option<String>> = vec![None; a.labels().count()];
         let mut routine = "start";
@@ -155,6 +174,7 @@ impl Source {
                 }
                 Mode::Abs | Mode::AbsX | Mode::AbsY | Mode::Ind => match a.abs_ref(at + 1) {
                     Some((l, off)) if l == p.song => Arg::Song(off),
+                    Some((l, off)) if l == p.hdr => Arg::Hdr(off),
                     Some((l, off)) => {
                         let target = (a.labels().nth(l.index()).and_then(|x| x.1).expect("bound") - org) as usize;
                         let l = canon(target).unwrap_or(l);
@@ -235,11 +255,11 @@ impl Source {
         notes::header_fields(self.vrc6).collect()
     }
 
-    fn song_name(&self, off: u16) -> String {
+    fn song_name(&self, sym: &str, off: u16) -> String {
         let f = self.header_fields();
         let &(at, name, _) = f.iter().rev().find(|x| x.0 <= off).expect("the header starts at 0");
         let field = if off == at { name.to_string() } else { format!("{name}+{}", off - at) };
-        format!("cw_song+{field}")
+        format!("{sym}+{field}")
     }
 
     fn label_name(&self, l: Label) -> &str {
@@ -258,7 +278,8 @@ impl Source {
             Arg::Ram(off) => self.ram_name(off),
             Arg::Reg(r) => REGISTERS.iter().find(|x| x.0 == r).expect("listed").1.to_string(),
             Arg::Code(l, off) => plus_signed(self.label_name(l), off),
-            Arg::Song(off) => self.song_name(off),
+            Arg::Song(off) => self.song_name("cw_song", off),
+            Arg::Hdr(off) => self.song_name("cw_hdr", off),
             Arg::Branch(to) => self.branch_name(to).to_string(),
         };
         match mode {
@@ -299,7 +320,7 @@ impl Source {
         for (at, name, what) in self.header_fields() {
             let _ = writeln!(s, "{name:<20}= {at:<3} ; {what}");
         }
-        s.push_str("\n.export cw_init, cw_play\n.import cw_song ; the song's header: the song's file defines it\n");
+        s.push_str("\n.export cw_init, cw_play\n; For cartwave_songs.s with several songs (its INIT reads the song's header through ptr):\n.export lane_spl, lane_phi, play_compute\n.exportzp ptr, ppl\n.import cw_song ; the song's header, as INIT reads it: the song's file defines it\n.import cw_hdr  ; where PLAY reads the header's part from H_LEVEL on (cw_song itself, or a copy in RAM)\n");
         s.push_str("\n; ---- Zero page: 16 bytes, anywhere in $00-$FF\n.segment \"ZEROPAGE\"\n");
         for (name, _, n) in engine::ZP_NAMES {
             let _ = writeln!(s, "{:<16}.res {n}  ; {}", format!("{name}:"), zp_word(name));
@@ -363,14 +384,8 @@ impl Source {
         s
     }
 
-    fn bytes_at(&self, to: Layout) -> Vec<u8> {
-        let end = self.code.len() as u16;
-        self.bytes_with(to, to.org.wrapping_add(end))
-    }
-
-    /// [`Source::bytes_at`], with the song's header at `song` (EE2: in RAM
-    /// when a game export has several songs).
-    fn bytes_with(&self, to: Layout, song: u16) -> Vec<u8> {
+    /// The player's bytes placed at `to`, with the song symbols at `syms`.
+    fn bytes_with(&self, to: Layout, syms: SongSyms) -> Vec<u8> {
         let mut out = self.code.clone();
         let move_code = |v: u16| v.wrapping_sub(self.org).wrapping_add(to.org);
         for (at, it) in &self.items {
@@ -383,7 +398,8 @@ impl Source {
                 Arg::Zp(b) => out[at + 1] = to.zp.wrapping_add(b),
                 Arg::Ram(off) => word(&mut out, to.ram + off),
                 Arg::Code(..) => word(&mut out, move_code(u16::from_le_bytes([self.code[at + 1], self.code[at + 2]]))),
-                Arg::Song(off) => word(&mut out, song.wrapping_add(off)),
+                Arg::Song(off) => word(&mut out, syms.song.wrapping_add(off)),
+                Arg::Hdr(off) => word(&mut out, syms.hdr.wrapping_add(off)),
                 Arg::None | Arg::Imm(_) | Arg::Reg(_) | Arg::Branch(_) => {}
             }
         }
@@ -445,8 +461,9 @@ fn header_comment(vrc6: bool, bytes: usize, ram: usize) -> String {
 ;
 ; Assemble with ca65 and link with ld65. The segments: CARTWAVE (code and
 ; tables, read-only), ZEROPAGE and BSS. The song data is not in this file:
-; cw_song is the label of the song's header, which the song's file exports;
-; the song must be visible to the CPU while it plays.
+; cw_song is the label of the song's header and cw_hdr where its PLAY part
+; is read from (cw_song itself, or a copy in RAM), which the song's file
+; exports; the song must be visible to the CPU while it plays.
 ;
 ; This file is printed from the engine Cartwave plays its songs with, so the
 ; two can't differ: at $8000, with the zero page at $00 and the RAM at $0300,

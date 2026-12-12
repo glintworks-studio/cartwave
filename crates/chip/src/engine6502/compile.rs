@@ -464,7 +464,7 @@ pub fn compile_around(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>
             m += 1;
         }
     }
-    compile_in(inp, ticks, loop_from, base, &hs[..m], None, out, None).map(|(st, _)| st)
+    compile_in(inp, ticks, loop_from, base, &hs[..m], None, None, out, None).map(|(st, _)| st)
 }
 
 /// EE2 (batch 6 spec §5.2, "GE2"): the song data for a game, which its own
@@ -476,13 +476,16 @@ pub fn compile_around(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>
 /// label in place of `base`, the data plays wherever it is put. Returns
 /// the stats and how many pointers were listed. The bytes are exactly
 /// [`compile_loop`]'s when `vrc6` is the song's own build.
+///
+/// `dmc_map`: each DPCM slot's number in the DMC's note bytes (a game with
+/// several songs reads one sample table they share, EE2); `None`: the slot.
 #[allow(clippy::too_many_arguments)]
-pub fn compile_relocatable(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, vrc6: bool, out: &mut [u8], relocs: &mut [Reloc]) -> Result<(Stats, usize), CompileError> {
-    compile_in(inp, ticks, loop_from, base, &[], Some(vrc6), out, Some(relocs))
+pub fn compile_relocatable(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, vrc6: bool, dmc_map: Option<&[u8; SAMPLE_COUNT]>, out: &mut [u8], relocs: &mut [Reloc]) -> Result<(Stats, usize), CompileError> {
+    compile_in(inp, ticks, loop_from, base, &[], Some(vrc6), dmc_map, out, Some(relocs))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, holes: &[(usize, usize)], build: Option<bool>, out: &mut [u8], rel: Option<&mut [Reloc]>) -> Result<(Stats, usize), CompileError> {
+fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, holes: &[(usize, usize)], build: Option<bool>, dmc_map: Option<&[u8; SAMPLE_COUNT]>, out: &mut [u8], rel: Option<&mut [Reloc]>) -> Result<(Stats, usize), CompileError> {
     if loop_from.is_some_and(|f| f >= ticks.len()) {
         return Err(CompileError::Unsupported("a loop to a frame past the end"));
     }
@@ -637,7 +640,10 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
                             }
                         }
                         Kind::Tri => pitch,
-                        Kind::Dmc => dmc_sample(inp, pitch) as u8,
+                        Kind::Dmc => {
+                            let s = dmc_sample(inp, pitch);
+                            dmc_map.map_or(s as u8, |m| m[s])
+                        }
                     };
                     if let Some(k) = match kind(lane) {
                         Kind::Pulse => Some(0),
@@ -838,8 +844,9 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
     // Period tables (pitch + arpeggio -> period; none: high byte $FF).
     let tables_at = o.len;
     let vib_bytes = stats.table_bytes;
-    let tabs = [(h.pt_pulse, Osc::Pulse), (h.pt_tri, Osc::Triangle), (h.pt_v6, Osc::Vrc6Pulse), (h.pt_saw, Osc::Saw)];
-    for (k, (h, osc)) in tabs.into_iter().enumerate() {
+    // (the tables' addresses, their first note's offset)
+    let tabs = [(h.pt_pulse, h.pt_pulse_first, Osc::Pulse), (h.pt_tri, h.pt_tri_first, Osc::Triangle), (h.pt_v6, h.pt_v6 + 4, Osc::Vrc6Pulse), (h.pt_saw, h.pt_saw + 4, Osc::Saw)];
+    for (k, (h, first, osc)) in tabs.into_iter().enumerate() {
         let Some(r) = ranges[k] else { continue };
         let count = (r.hi - r.lo + 1) as usize;
         if count > 256 {
@@ -859,7 +866,7 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
         o.set16(h as usize + 2, at_addr(base, hi_at)?);
         o.rel(h as usize, h as usize + 1, lo_at as i32)?;
         o.rel(h as usize + 2, h as usize + 3, hi_at as i32)?;
-        o.set(h as usize + 4, r.lo as u8);
+        o.set(first as usize, r.lo as u8);
     }
     // The saw's rate rows: per base rate b, the rate at each volume macro
     // value v (`Driver::apply`: (b × v + 7) / 15; at 15, b itself).

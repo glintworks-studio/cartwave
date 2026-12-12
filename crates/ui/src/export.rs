@@ -220,7 +220,7 @@ fn prepare(p: &Project) -> Prepared {
 /// The song data for the build `vrc6` at `base`, with its pointers
 /// (`relocs`), or (`relocs` false, the song's own build) as `compile_loop`
 /// writes it, for the tests' comparison.
-fn compile_prepared(o: &Prepared, base: u16, vrc6: bool, relocs: bool) -> Result<(Vec<u8>, Vec<chip::engine6502::compile::Reloc>), chip::engine6502::compile::CompileError> {
+fn compile_prepared(o: &Prepared, base: u16, vrc6: bool, relocs: bool, dmc_map: Option<&[u8; chip::samples::SAMPLE_COUNT]>) -> Result<(Vec<u8>, Vec<chip::engine6502::compile::Reloc>), chip::engine6502::compile::CompileError> {
     use chip::engine6502::compile::{compile_loop, compile_relocatable, Input, Reloc};
     let d = &o.mix.player.driver;
     let song = o.snap.view();
@@ -232,7 +232,7 @@ fn compile_prepared(o: &Prepared, base: u16, vrc6: bool, relocs: bool) -> Result
         return Ok((buf, Vec::new()));
     }
     let mut rel = vec![Reloc::default(); buf.len() / 2];
-    let (st, n) = compile_relocatable(&inp, &o.c.ticks, o.c.loop_from, base, vrc6, &mut buf, &mut rel)?;
+    let (st, n) = compile_relocatable(&inp, &o.c.ticks, o.c.loop_from, base, vrc6, dmc_map, &mut buf, &mut rel)?;
     buf.truncate(st.bytes);
     rel.truncate(n);
     Ok((buf, rel))
@@ -244,7 +244,7 @@ fn compile_prepared(o: &Prepared, base: u16, vrc6: bool, relocs: bool) -> Result
 pub fn game_song_data(p: &Project, base: u16, vrc6: Option<bool>, relocs: bool) -> Result<(Vec<u8>, Vec<chip::engine6502::compile::Reloc>), String> {
     let o = prepare(p);
     let v = vrc6.unwrap_or(o.c.engine.vrc6);
-    compile_prepared(&o, base, v, relocs).map_err(|e| format!("{e:?}"))
+    compile_prepared(&o, base, v, relocs, None).map_err(|e| format!("{e:?}"))
 }
 
 /// Compiles the songs into one export: the player's build is the VRC6's if
@@ -266,15 +266,16 @@ pub fn game_music(songs: &[GameInput], strict: bool) -> Result<GameMusic, String
         ones.push(prepare(&g.project));
     }
     let vrc6 = ones.iter().any(|o| o.c.engine.vrc6);
-    let mut music = GameMusic { vrc6, songs: Vec::new(), samples: Vec::new(), unmeasured: None };
+    let mut music = GameMusic { vrc6, songs: Vec::new(), samples: Vec::new(), dmc_table: Vec::new(), unmeasured: None };
     // Compiled at $4000 (any address: every pointer is listed and the
     // songs file writes each as a label).
     const BASE: u16 = 0x4000;
     for (g, o) in songs.iter().zip(&ones) {
-        let (data, relocs) = compile_prepared(o, BASE, vrc6, true).map_err(|e| match e {
+        let words = |e: CompileError| match e {
             CompileError::TooBig => format!("{}: the song's data is over 48 KB.", g.name),
             CompileError::Unsupported(why) => format!("{}: the NES player can't play {why} yet.", g.name),
-        })?;
+        };
+        let (data, relocs) = compile_prepared(o, BASE, vrc6, true, None).map_err(words)?;
         // The samples the DMC plays (as the NSF holds them), each once.
         let mut slots = [None; chip::samples::SAMPLE_COUNT];
         if !o.c.sample_ranges.is_empty() {
@@ -295,6 +296,39 @@ pub fn game_music(songs: &[GameInput], strict: bool) -> Result<GameMusic, String
         }
         let facts = SongFacts { frames: o.c.ticks.len(), loop_from: o.c.loop_from, avg_cycles: 0, peak_cycles: 0 };
         music.songs.push(GameSong { name: g.name.clone(), data, relocs, samples: slots, facts });
+    }
+    // Several songs share one DMC sample table (the player reads it at
+    // cw_song+H_SAMPLES): an entry per control byte, sample and length,
+    // each song's DMC notes compiled again as its entries' numbers.
+    if music.several() {
+        let samp = chip::engine6502::engine::Header::new(vrc6).samp as usize;
+        for (k, (g, o)) in songs.iter().zip(&ones).enumerate() {
+            let mut map = [0u8; chip::samples::SAMPLE_COUNT];
+            let mut any = false;
+            for slot in 0..chip::samples::SAMPLE_COUNT {
+                let Some(smp) = music.songs[k].samples[slot] else { continue };
+                let d = &music.songs[k].data;
+                let key = (d[samp + 3 * slot], smp, d[samp + 3 * slot + 2]);
+                let e = match music.dmc_table.iter().position(|x| *x == key) {
+                    Some(e) => e,
+                    None => {
+                        music.dmc_table.push(key);
+                        music.dmc_table.len() - 1
+                    }
+                };
+                if e > 85 {
+                    return Err(format!("{}: more than 85 sample settings across the songs.", g.name));
+                }
+                map[slot] = e as u8;
+                any = true;
+            }
+            if any {
+                let words = |e: CompileError| format!("{}: {e:?}", g.name);
+                let (data, relocs) = compile_prepared(o, BASE, vrc6, true, Some(&map)).map_err(words)?;
+                let s = &mut music.songs[k];
+                (s.data, s.relocs) = (data, relocs);
+            }
+        }
     }
     // The CPU per frame, measured by playing each song as a game would
     // (today's layout; when the songs don't fit 32 KB together, unmeasured).

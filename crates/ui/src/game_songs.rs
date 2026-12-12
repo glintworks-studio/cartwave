@@ -17,7 +17,7 @@ use chip::engine6502::compile::Reloc;
 use chip::engine6502::engine;
 use chip::samples::SAMPLE_COUNT;
 
-use super::game_code::{player_placed, Layout};
+use super::game_code::{player_placed, Layout, SongSyms};
 
 /// Where the DMC can read samples from: $C000-$FFFF, each on a 64-byte
 /// boundary ([NESdev APU DMC](https://www.nesdev.org/wiki/APU_DMC)).
@@ -59,16 +59,21 @@ pub struct GameMusic {
     pub vrc6: bool,
     pub songs: Vec<GameSong>,
     pub samples: Vec<Vec<u8>>,
+    /// Several songs: the DMC sample table they share (each entry: the
+    /// control byte, the sample in `samples`, the length byte); each song's
+    /// DMC notes are numbers in it. Empty with one song (it reads its own).
+    pub dmc_table: Vec<(u8, usize, u8)>,
     /// Why the songs couldn't be placed in $8000-$FFFF together (then their
     /// cycles aren't measured), if they couldn't.
     pub unmeasured: Option<String>,
 }
 
 impl GameMusic {
-    /// The song header's size for this build: what `cw_start` copies into
-    /// RAM when there are several songs.
-    pub fn header_bytes(&self) -> usize {
-        engine::Header::new(self.vrc6).len
+    /// What `cw_start` copies into RAM with several songs: the header's
+    /// PLAY part (`Header::pf_len`), and where it starts (`Header::pf`).
+    pub fn pf(&self) -> (usize, usize) {
+        let h = engine::Header::new(self.vrc6);
+        (h.pf as usize, h.pf_len as usize)
     }
 
     /// Several songs: the header the player reads is a copy in RAM.
@@ -102,10 +107,16 @@ impl GameMusic {
     /// with several songs, else none.
     pub fn extra_ram(&self) -> usize {
         if self.several() {
-            self.header_bytes()
+            self.pf().1
         } else {
             0
         }
+    }
+
+    /// All the RAM the export uses outside the zero page: the player's,
+    /// the PLAY part's copy (several songs), `cw_busy`.
+    pub fn ram_bytes(&self) -> usize {
+        engine::ram_bytes(engine::Header::new(self.vrc6).lanes) + self.extra_ram() + 1
     }
 }
 
@@ -183,14 +194,21 @@ fn files_license(file: &str, what: &str) -> String {
 }
 
 /// `cartwave_songs.s`: each song's data with labels (no fixed address), and
-/// `cw_start` (A = the song), which picks the song and calls the player's
-/// `cw_init`. With several songs it first copies the song's header into
-/// RAM, where the player reads it (`cw_song`); with one, `cw_song` is the
-/// header itself and `cw_start` goes straight to `cw_init`.
+/// `cw_start` (A = the song; a number past the last stops), `cw_update` and
+/// the internal `cw_stop`. With one song, `cw_song` and `cw_hdr` are its
+/// header and `cw_start` calls the player's `cw_init`. With several, PLAY's
+/// part of the chosen song's header is copied into RAM (`cw_hdr`), INIT reads
+/// the rest from ROM (`cw_init_song`, here, through the player's `ptr`), and the songs share
+/// one DMC sample table (`cw_song+H_SAMPLES`).
 pub fn songs_source(m: &GameMusic) -> String {
-    let mut s = files_license("cartwave_songs.s", "the songs' data, and cw_start, cw_update and cw_stop");
+    let mut s = files_license("cartwave_songs.s", "the songs' data, cw_start and cw_update");
     let n = m.songs.len();
-    s.push_str(".setcpu \"6502\"\n\n.import cw_init, cw_play\n.export cw_song, cw_start, cw_update, cw_stop, cw_busy\n");
+    let (pf, pf_len) = m.pf();
+    let samp = engine::Header::new(m.vrc6).samp as usize;
+    s.push_str(".setcpu \"6502\"\n\n.import cw_init, cw_play\n.export cw_song, cw_hdr, cw_start, cw_update\n");
+    if m.several() {
+        s.push_str(".import lane_spl, lane_phi, play_compute\n.importzp ptr, ppl\n");
+    }
     let used: Vec<usize> = {
         let mut u: Vec<usize> = m.songs.iter().flat_map(|g| g.samples.iter().flatten().copied()).collect();
         u.sort_unstable();
@@ -201,84 +219,111 @@ pub fn songs_source(m: &GameMusic) -> String {
         let names: Vec<String> = used.iter().map(|k| format!("cw_dpcm_{k}")).collect();
         let _ = writeln!(s, ".import {}", names.join(", "));
     }
-    let hb = m.header_bytes();
     s.push_str("\n.segment \"BSS\"\n");
     if m.several() {
-        let _ = writeln!(s, "; The header of the song playing: cw_start copies it here ({hb} bytes).\ncw_song: .res {hb}");
+        let _ = writeln!(s, "; The PLAY part of the song playing's header (from its byte {pf}): cw_start copies it here.\ncw_hdr_ram: .res {pf_len}\ncw_hdr = cw_hdr_ram - {pf}");
     }
-    s.push_str("; Non-zero while cw_start works, and after cw_stop: cw_update then doesn't play.\ncw_busy: .res 1\n");
+    s.push_str("; Non-zero while cw_start works, and after a stop: cw_update then doesn't play.\ncw_busy: .res 1\n");
     s.push_str("\n.segment \"CARTWAVE\"\n");
     for (k, g) in m.songs.iter().enumerate() {
-        let _ = write!(s, "\n; Song {k}: {} ({} bytes)\n", g.name.replace(['\n', '\r'], " "), g.data.len());
+        let _ = write!(s, "\n; Song {k}: {} ({} bytes)\n", one_line(&g.name), g.data.len());
         if !m.several() {
-            s.push_str("cw_song:\n");
+            s.push_str("cw_song:\ncw_hdr:\n");
         }
         let _ = writeln!(s, "cw_song_{k}:");
-        let mut row: Vec<String> = Vec::new();
-        let flush = |s: &mut String, row: &mut Vec<String>| {
-            if !row.is_empty() {
-                let _ = writeln!(s, "        .byte {}", row.join(","));
-                row.clear();
-            }
-        };
-        for b in bytes_of(g, m.vrc6) {
-            match b {
-                Byte::Plain(x) => {
-                    row.push(format!("${x:02X}"));
-                    if row.len() == 16 {
-                        flush(&mut s, &mut row);
-                    }
-                }
-                Byte::Word(t) => {
-                    flush(&mut s, &mut row);
-                    let _ = writeln!(s, "        .word {}", song_expr(k, t));
-                }
-                Byte::WordHi => {}
-                Byte::Lo(t) => {
-                    flush(&mut s, &mut row);
-                    let _ = writeln!(s, "        .byte <({})", song_expr(k, t));
-                }
-                Byte::Hi(t) => {
-                    flush(&mut s, &mut row);
-                    let _ = writeln!(s, "        .byte >({})", song_expr(k, t));
-                }
-                Byte::Dpcm(d) => {
-                    flush(&mut s, &mut row);
-                    let _ = writeln!(s, "        .byte <((cw_dpcm_{d} - ${DMC_BASE:04X}) >> 6)");
-                }
-            }
-        }
-        flush(&mut s, &mut row);
+        print_bytes(&mut s, &bytes_of(g, m.vrc6), |t| song_expr(k, t));
     }
-    // cw_stop, cw_update, cw_start: the same bytes as `link` places.
+    if m.several() {
+        if m.dmc_table.is_empty() {
+            s.push_str("\n; No song plays DMC samples: INIT's own symbol only.\ncw_song = cw_song_0\n");
+        } else {
+            let _ = writeln!(s, "\n; The DMC sample table the songs share (control, address, length per entry); the player\n; reads it at cw_song+{samp} (H_SAMPLES), so cw_song points that far before it.\ncw_dmc_table:");
+            for &(ctrl, smp, len) in &m.dmc_table {
+                let _ = writeln!(s, "        .byte ${ctrl:02X}, <((cw_dpcm_{smp} - ${DMC_BASE:04X}) >> 6), ${len:02X}");
+            }
+            let _ = writeln!(s, "cw_song = cw_dmc_table - {samp}");
+        }
+    }
     let _ = write!(s, "\n; cw_stop: silences every voice and keeps cw_update from playing until the next cw_start.\ncw_stop:\n        lda #1\n        sta cw_busy\n        lda #0\n        sta $4015\n");
     for r in silence_regs(m.vrc6) {
         let _ = writeln!(s, "        sta ${r:04X}");
     }
     s.push_str("        rts\n");
-    s.push_str("\n; cw_update: call it once per frame from your NMI; it plays the frame unless cw_start\n; is working (or after cw_stop), so an NMI in the middle of cw_start can't break the song.\ncw_update:\n        lda cw_busy\n        bne :+\n        jmp cw_play\n:       rts\n");
-    s.push_str("\n; cw_start: A = the song (0");
-    if n > 1 {
-        let _ = write!(s, "-{}", n - 1);
-    }
-    s.push_str("); X = the region (0: NTSC, the only one for now), kept for cw_init.\n; Silences the song before (cw_stop), ");
+    s.push_str("\n; cw_update: call it once per frame from your NMI; it plays the frame unless cw_start\n; is working (or the music is stopped), so an NMI in the middle of cw_start can't break the song.\ncw_update:\n        lda cw_busy\n        bne :+\n        jmp cw_play\n:       rts\n");
+    let _ = write!(s, "\n; cw_start: A = the song (0-{}), or any number past it (CW_STOP) to stop; X = the region\n; (0: NTSC, the only one for now). Silences the song before, starts the new one, then lets\n; cw_update play.\ncw_start:\n        cmp #{n}\n        bcs cw_stop\n", n - 1);
     if m.several() {
-        let _ = write!(s, "copies the song's header to cw_song, calls the player's cw_init,\n; then lets cw_update play. A song number past the last does nothing.\ncw_start:\n        cmp #{n}\n        bcs cw_start_none\n        tay\n        jsr cw_stop\n        tya\n        asl a\n        tay\n        lda cw_start_at+1,y\n        pha\n        lda cw_start_at,y\n        pha\n        tya\n        lsr a\n        rts\ncw_start_none:\n        rts\ncw_start_at:\n");
+        s.push_str("        tay\n        jsr cw_stop\n        tya\n        asl a\n        tay\n        lda cw_start_at+1,y\n        pha\n        lda cw_start_at,y\n        pha\n        rts\ncw_start_at:\n");
         for k in 0..n {
             let _ = writeln!(s, "        .word cw_start_{k}-1");
         }
         for k in 0..n {
-            let _ = write!(s, "cw_start_{k}:\n        pha\n        ldy #{}\n:       lda cw_song_{k},y\n        sta cw_song,y\n        dey\n        bpl :-\n        pla\n        jsr cw_init\n        lda #0\n        sta cw_busy\n        rts\n", hb - 1);
+            let _ = write!(s, "; Song {k}: PLAY's part of its header to RAM, then INIT from its header in ROM.\ncw_start_{k}:\n        ldy #{}\n:       lda cw_song_{k}+{pf},y\n        sta cw_hdr_ram,y\n        dey\n        bpl :-\n        lda #<cw_song_{k}\n        ldy #>cw_song_{k}\n        jsr cw_init_song\n        lda #0\n        sta cw_busy\n        rts\n", pf_len - 1);
         }
+        let h = engine::Header::new(m.vrc6);
+        let lanes = h.lanes as usize;
+        let _ = write!(
+            s,
+            "\n; cw_init_song: the player's cw_init for the song whose header is at A (low), Y (high):\n; the same power-up writes, the lanes' streams and the two period tables read from the\n; header in ROM through the player's ptr; PLAY's part is at cw_hdr already.\ncw_init_song:\n        sta ptr\n        sty ptr+1\n        lda #$0F\n        sta $4015\n        lda #$40\n        sta $4017\n        lda #$08\n        sta $4001\n        sta $4005\n        lda #$80\n        sta $4008\n        lda #0\n"
+        );
+        if m.vrc6 {
+            s.push_str("        sta $9003\n");
+        }
+        let _ = write!(
+            s,
+            "        tax\n:       sta lane_spl,x\n        inx\n        cpx #{}\n        bne :-\n        ldy #{}\n:       lda (ptr),y\n        sta lane_spl,y\n        dey\n        bpl :-\n        ldy #{}\n        ldx #7\n:       lda (ptr),y\n        sta ppl,x\n        dey\n        dex\n        bpl :-\n        lda #$FF\n        ldx #{}\n:       sta lane_phi,x\n        dex\n        bpl :-\n        jmp play_compute\n",
+            lanes * engine::NFIELDS as usize + 1,
+            2 * lanes - 1,
+            h.pt_pulse as usize + 7,
+            lanes - 1
+        );
     } else {
-        s.push_str("calls the player's cw_init (one song: its header is cw_song),\n; then lets cw_update play.\ncw_start:\n        tay\n        jsr cw_stop\n        tya\n        jsr cw_init\n        lda #0\n        sta cw_busy\n        rts\n");
+        s.push_str("        jsr cw_stop\n        jsr cw_init\n        lda #0\n        sta cw_busy\n        rts\n");
     }
-    // The samples the DMC reads must be in its window.
+    // The samples the DMC reads must be in its window, on a 64-byte boundary.
     for k in &used {
         let _ = writeln!(s, ".assert cw_dpcm_{k} >= ${DMC_BASE:04X}, lderror, \"cw_dpcm_{k}: DMC samples must be at $C000-$FFFF\"");
         let _ = writeln!(s, ".assert (cw_dpcm_{k} & 63) = 0, lderror, \"cw_dpcm_{k}: DMC samples must start on a 64-byte boundary (align = 64)\"");
     }
     s
+}
+
+/// A song's bytes as ca65 rows: plain bytes 16 to a row, pointers as `expr`.
+fn print_bytes(s: &mut String, bytes: &[Byte], expr: impl Fn(i32) -> String) {
+    let mut row: Vec<String> = Vec::new();
+    let flush = |s: &mut String, row: &mut Vec<String>| {
+        if !row.is_empty() {
+            let _ = writeln!(s, "        .byte {}", row.join(","));
+            row.clear();
+        }
+    };
+    for &b in bytes {
+        match b {
+            Byte::Plain(x) => {
+                row.push(format!("${x:02X}"));
+                if row.len() == 16 {
+                    flush(s, &mut row);
+                }
+            }
+            Byte::Word(t) => {
+                flush(s, &mut row);
+                let _ = writeln!(s, "        .word {}", expr(t));
+            }
+            Byte::WordHi => {}
+            Byte::Lo(t) => {
+                flush(s, &mut row);
+                let _ = writeln!(s, "        .byte <({})", expr(t));
+            }
+            Byte::Hi(t) => {
+                flush(s, &mut row);
+                let _ = writeln!(s, "        .byte >({})", expr(t));
+            }
+            Byte::Dpcm(d) => {
+                flush(s, &mut row);
+                let _ = writeln!(s, "        .byte <((cw_dpcm_{d} - ${DMC_BASE:04X}) >> 6)");
+            }
+        }
+    }
+    flush(s, &mut row);
 }
 
 /// `cartwave_samples.s`: the DPCM samples, each on a 64-byte boundary in
@@ -310,12 +355,17 @@ pub fn include_source(m: &GameMusic) -> String {
 ;   ldx #0             ; NTSC
 ;   jsr cw_start       ; to start it (again for another song)
 ;   jsr cw_update      ; once per frame, in your NMI
-;   jsr cw_stop        ; to stop: every voice silent
 ;
+;   lda #CW_STOP       ; to stop: every voice silent
+;   jsr cw_start
+;
+; Your game never calls the player's cw_init: cw_start does.
 ; SPDX-License-Identifier: Zlib
 ; Copyright (c) 2026 Jeffrey Scott Frederick
 
-.import cw_start, cw_update, cw_stop
+.import cw_start, cw_update
+
+CW_STOP = $FF ; cw_start with this (or any number past the last song) stops the music
 
 ",
     );
@@ -324,8 +374,7 @@ pub fn include_source(m: &GameMusic) -> String {
         let _ = writeln!(s, "{c} = {k} ; {}", one_line(&g.name));
     }
     let _ = writeln!(s, "\nCW_ZEROPAGE_BYTES = {} ; in segment ZEROPAGE", engine::ZP_BYTES);
-    let ram = engine::ram_bytes(engine::Header::new(m.vrc6).lanes) + m.extra_ram() + 1;
-    let _ = writeln!(s, "CW_RAM_BYTES = {ram} ; in segment BSS");
+    let _ = writeln!(s, "CW_RAM_BYTES = {} ; in segment BSS", m.ram_bytes());
     s
 }
 
@@ -364,32 +413,32 @@ SEGMENTS {
 /// `README.txt`: how to call it, what it uses, the license.
 pub fn readme(m: &GameMusic, player_bytes: usize) -> String {
     let lanes = engine::Header::new(m.vrc6).lanes;
-    let ram = engine::ram_bytes(lanes) + m.extra_ram() + 1;
+    let ram = m.ram_bytes();
     let chip = chip::engine6502::notes::build_line(true).0;
     let mut s = String::from("Cartwave music for your NES game\n================================\n\n");
     let _ = writeln!(s, "This folder holds the music you exported from Cartwave and the player that plays it, as source for ca65 (cc65's assembler) and ld65 (its linker). They play exactly what Cartwave's NES side plays, frame for frame.\n");
     s.push_str("Files\n-----\n");
-    s.push_str("cartwave.inc          include it in your code: cw_start, cw_update, cw_stop and the song numbers\n");
+    s.push_str("cartwave.inc          include it in your code: cw_start, cw_update, CW_STOP and the song numbers\n");
     s.push_str("cartwave_player.s     the player (assemble it as it is)\n");
-    s.push_str("cartwave_songs.s      the songs, with labels (no fixed addresses), and cw_start, cw_update, cw_stop\n");
+    s.push_str("cartwave_songs.s      the songs, with labels (no fixed addresses), and cw_start and cw_update\n");
     s.push_str("cartwave_samples.s    the DMC samples (segment DMC)\n");
     s.push_str("example.cfg           an ld65 layout for an NROM game, to copy from\n\n");
     s.push_str("How to call it\n--------------\n");
-    s.push_str("    lda #CW_SONG_...   ; the song number (cartwave.inc)\n    ldx #0             ; the region: NTSC (the only one for now)\n    jsr cw_start       ; to start the song\n\n    ; in your NMI, once per frame:\n    jsr cw_update\n\n    ; to stop the music:\n    jsr cw_stop\n\n");
+    s.push_str("    lda #CW_SONG_...   ; the song number (cartwave.inc)\n    ldx #0             ; the region: NTSC (the only one for now)\n    jsr cw_start       ; to start the song\n\n    ; in your NMI, once per frame:\n    jsr cw_update\n\n    ; to stop the music:\n    lda #CW_STOP\n    jsr cw_start\n\n");
     s.push_str("To start another song, call cw_start again: it first silences the song that was playing. A song number past the last does nothing.\n");
-    s.push_str("cw_stop silences every voice ($00 to $4015");
+    s.push_str("Your game calls only cw_start and cw_update: never the player's cw_init (cw_start calls it).\nStopping silences every voice ($00 to $4015");
     if m.vrc6 {
         let _ = write!(s, ", and to the {chip}'s $9002, $A002 and $B002");
     }
     s.push_str(") and keeps cw_update from playing until the next cw_start.\n");
-    s.push_str("Call cw_start and cw_stop from your main code or from the NMI itself, as you like: while cw_start works (several thousand cycles) cw_update does nothing, so an NMI that comes in the middle can't play half a song. Don't call the player's cw_play from the NMI yourself: cw_update is cw_play with that guard.\n");
+    s.push_str("Call cw_start from your main code or from the NMI itself, as you like: while cw_start works (several thousand cycles) cw_update does nothing, so an NMI that comes in the middle can't play half a song. Don't call the player's cw_play from the NMI yourself: cw_update is cw_play with that guard.\n");
     s.push_str("cw_update first writes the sound registers the last frame worked out, all at once, then works out the next frame; call it at the same point of every frame. The player uses no IRQ and changes only the sound registers, its zero page and its RAM. It uses A, X and Y; save them in your NMI if you need them.\n\n");
     s.push_str("Segments\n--------\n");
     let code = songs_code_bytes(m);
-    let _ = writeln!(s, "CARTWAVE  the player ({player_bytes} bytes), cw_start, cw_update and cw_stop ({code} bytes) and the songs (below): read-only, anywhere the CPU sees while the music plays.");
+    let _ = writeln!(s, "CARTWAVE  the player ({player_bytes} bytes), cw_start and cw_update ({code} bytes) and the songs (below): read-only, anywhere the CPU sees while the music plays.");
     let _ = writeln!(s, "ZEROPAGE  {} bytes.", engine::ZP_BYTES);
     if m.several() {
-        let _ = writeln!(s, "BSS       {ram} bytes of RAM ({} for the player, {} for the header of the song playing, 1 for cw_busy).", engine::ram_bytes(lanes), m.extra_ram());
+        let _ = writeln!(s, "BSS       {ram} bytes of RAM ({} for the player, {} for the PLAY part of the song playing's header, 1 for cw_busy).", engine::ram_bytes(lanes), m.extra_ram());
     } else {
         let _ = writeln!(s, "BSS       {ram} bytes of RAM ({} for the player, 1 for cw_busy).", engine::ram_bytes(lanes));
     }
@@ -446,12 +495,15 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ";
 
-/// The bytes of `cw_stop`, `cw_update` and `cw_start` (with its table and
-/// copies): what the songs file adds to CARTWAVE besides the songs.
+/// The bytes of the shared DMC table, `cw_stop`, `cw_update` and `cw_start`
+/// (with its table and copies): what the songs file adds to CARTWAVE besides
+/// the songs.
 pub fn songs_code_bytes(m: &GameMusic) -> usize {
     let stop = 11 + 3 * silence_regs(m.vrc6).len();
-    let start = if m.several() { 23 + 24 * m.songs.len() } else { 14 };
-    stop + 9 + start
+    let init_song = 73 + if m.vrc6 { 3 } else { 0 };
+    let start = if m.several() { 20 + 26 * m.songs.len() + init_song } else { 16 };
+    let table = 3 * m.dmc_table.len();
+    table + stop + 9 + start
 }
 
 /// Where a test or the exporter puts everything, as ld65 would with the
@@ -518,13 +570,22 @@ pub fn link(m: &GameMusic, at: GameLayout) -> Result<Linked, String> {
         pc += g.data.len();
     }
     let several = m.several();
-    let player_ram = at.ram + engine::ram_bytes(lanes) as u16;
-    let cw_song = if several { player_ram } else { song_at[0] };
-    let busy = player_ram + m.extra_ram() as u16;
-    let stop = pc;
+    let (pf, pf_len) = m.pf();
+    let samp = engine::Header::new(m.vrc6).samp as usize;
+    let player_ram = at.ram as usize + engine::ram_bytes(lanes);
+    let busy = player_ram + m.extra_ram();
+    // The shared DMC table (several songs), then the code.
+    let table = pc;
+    let stop = table + 3 * m.dmc_table.len();
     let update = stop + 11 + 3 * silence_regs(m.vrc6).len();
     let start = update + 9;
-    let end = stop + songs_code_bytes(m);
+    let end = pc + songs_code_bytes(m);
+    let syms = if several {
+        let song = if m.dmc_table.is_empty() { song_at[0] as usize } else { table - samp };
+        SongSyms { song: song as u16, hdr: (player_ram - pf) as u16 }
+    } else {
+        SongSyms { song: song_at[0], hdr: song_at[0] }
+    };
     // Samples.
     let mut dpcm_at = Vec::new();
     let dmc = (at.dmc.max(DMC_BASE) as usize).max(end).div_ceil(64) * 64;
@@ -535,8 +596,8 @@ pub fn link(m: &GameMusic, at: GameLayout) -> Result<Linked, String> {
         put(&mut rom, d, b)?;
         d += b.len();
     }
-    let (player, init, play) = player_placed(m.vrc6, Layout { org: at.org, zp: at.zp, ram: at.ram }, Some(cw_song));
-    put(&mut rom, at.org as usize, &player)?;
+    let p = player_placed(m.vrc6, Layout { org: at.org, zp: at.zp, ram: at.ram }, Some(syms));
+    put(&mut rom, at.org as usize, &p.bytes)?;
     for (k, g) in m.songs.iter().enumerate() {
         let base = song_at[k];
         let mut data = g.data.clone();
@@ -555,8 +616,11 @@ pub fn link(m: &GameMusic, at: GameLayout) -> Result<Linked, String> {
         }
         put(&mut rom, base as usize, &data)?;
     }
-    // cw_stop, cw_update, cw_start, as the songs file writes them.
+    // The shared table, cw_stop, cw_update, cw_start, as the songs file writes them.
     let mut c: Vec<u8> = Vec::new();
+    for &(ctrl, smp, len) in &m.dmc_table {
+        c.extend_from_slice(&[ctrl, ((dpcm_at[smp] - DMC_BASE) >> 6) as u8, len]);
+    }
     let w = |c: &mut Vec<u8>, v: usize| c.extend_from_slice(&(v as u16).to_le_bytes());
     let sta = |c: &mut Vec<u8>, v: usize| {
         c.push(0x8D);
@@ -564,7 +628,7 @@ pub fn link(m: &GameMusic, at: GameLayout) -> Result<Linked, String> {
     };
     // cw_stop
     c.extend_from_slice(&[0xA9, 1]);
-    sta(&mut c, busy as usize);
+    sta(&mut c, busy);
     c.extend_from_slice(&[0xA9, 0]);
     sta(&mut c, 0x4015);
     for &r in silence_regs(m.vrc6) {
@@ -573,48 +637,82 @@ pub fn link(m: &GameMusic, at: GameLayout) -> Result<Linked, String> {
     c.push(0x60);
     // cw_update
     c.push(0xAD);
-    w(&mut c, busy as usize);
+    w(&mut c, busy);
     c.extend_from_slice(&[0xD0, 0x03, 0x4C]);
-    w(&mut c, play as usize);
+    w(&mut c, p.play as usize);
     c.push(0x60);
-    // cw_start
+    // cw_start: a number past the last goes to cw_stop.
     let n = m.songs.len();
+    let back = (stop as isize - (start as isize + 4)) as i8 as u8;
+    c.extend_from_slice(&[0xC9, n as u8, 0xB0, back]);
     if several {
-        let tab = start + 23;
-        c.extend_from_slice(&[0xC9, n as u8, 0xB0, 0x12, 0xA8, 0x20]);
+        let tab = start + 20;
+        c.extend_from_slice(&[0xA8, 0x20]);
         w(&mut c, stop);
         c.extend_from_slice(&[0x98, 0x0A, 0xA8, 0xB9]);
         w(&mut c, tab + 1);
         c.extend_from_slice(&[0x48, 0xB9]);
         w(&mut c, tab);
-        c.extend_from_slice(&[0x48, 0x98, 0x4A, 0x60, 0x60]);
+        c.extend_from_slice(&[0x48, 0x60]);
         let first = tab + 2 * n;
+        let init_song = first + 24 * n;
         for k in 0..n {
-            w(&mut c, first + 22 * k - 1);
+            w(&mut c, first + 24 * k - 1);
         }
         for &sa in song_at.iter().take(n) {
-            c.extend_from_slice(&[0x48, 0xA0, (m.header_bytes() - 1) as u8, 0xB9]);
-            w(&mut c, sa as usize);
+            c.extend_from_slice(&[0xA0, (pf_len - 1) as u8, 0xB9]);
+            w(&mut c, sa as usize + pf);
             c.push(0x99);
-            w(&mut c, cw_song as usize);
-            c.extend_from_slice(&[0x88, 0x10, 0xF7, 0x68, 0x20]);
-            w(&mut c, init as usize);
+            w(&mut c, player_ram);
+            c.extend_from_slice(&[0x88, 0x10, 0xF7, 0xA9, sa as u8, 0xA0, (sa >> 8) as u8, 0x20]);
+            w(&mut c, init_song);
             c.extend_from_slice(&[0xA9, 0]);
-            sta(&mut c, busy as usize);
+            sta(&mut c, busy);
             c.push(0x60);
         }
-    } else {
-        c.extend_from_slice(&[0xA8, 0x20]);
-        w(&mut c, stop);
-        c.extend_from_slice(&[0x98, 0x20]);
-        w(&mut c, init as usize);
+        // cw_init_song (the player's ptr, ppl, lane_spl, lane_phi, play_compute).
+        let h = engine::Header::new(m.vrc6);
+        let lanes = h.lanes as usize;
+        let (ptr, ppl) = (at.zp, at.zp.wrapping_add(4));
+        let lane_spl = at.ram as usize + (engine::FIELDS_AT - engine::RAM) as usize;
+        let lane_phi = lane_spl + 17 * lanes;
+        assert_eq!(start + 20 + 26 * n, table + c.len(), "cw_init_song's place");
+        c.extend_from_slice(&[0x85, ptr, 0x84, ptr.wrapping_add(1), 0xA9, 0x0F]);
+        sta(&mut c, 0x4015);
+        c.extend_from_slice(&[0xA9, 0x40]);
+        sta(&mut c, 0x4017);
+        c.extend_from_slice(&[0xA9, 0x08]);
+        sta(&mut c, 0x4001);
+        sta(&mut c, 0x4005);
+        c.extend_from_slice(&[0xA9, 0x80]);
+        sta(&mut c, 0x4008);
         c.extend_from_slice(&[0xA9, 0]);
-        sta(&mut c, busy as usize);
+        if m.vrc6 {
+            sta(&mut c, 0x9003);
+        }
+        c.extend_from_slice(&[0xAA, 0x9D]);
+        w(&mut c, lane_spl);
+        c.extend_from_slice(&[0xE8, 0xE0, (lanes * engine::NFIELDS as usize + 1) as u8, 0xD0, 0xF8]);
+        c.extend_from_slice(&[0xA0, (2 * lanes - 1) as u8, 0xB1, ptr, 0x99]);
+        w(&mut c, lane_spl);
+        c.extend_from_slice(&[0x88, 0x10, 0xF8]);
+        c.extend_from_slice(&[0xA0, (h.pt_pulse as usize + 7) as u8, 0xA2, 7, 0xB1, ptr, 0x95, ppl, 0x88, 0xCA, 0x10, 0xF8]);
+        c.extend_from_slice(&[0xA9, 0xFF, 0xA2, (lanes - 1) as u8, 0x9D]);
+        w(&mut c, lane_phi);
+        c.extend_from_slice(&[0xCA, 0x10, 0xFA, 0x4C]);
+        w(&mut c, p.compute as usize);
+    } else {
+        c.push(0x20);
+        w(&mut c, stop);
+        c.push(0x20);
+        w(&mut c, p.init as usize);
+        c.extend_from_slice(&[0xA9, 0]);
+        sta(&mut c, busy);
         c.push(0x60);
     }
-    assert_eq!(stop + c.len(), end, "the songs file's code size");
-    put(&mut rom, stop, &c)?;
-    Ok(Linked { rom, start: start as u16, update: update as u16, stop: stop as u16, init, play, cw_song, busy, song_at, dpcm_at, end: end as u16, dmc: dmc as u16 })
+    assert_eq!(table + c.len(), end, "the songs file's code size");
+    put(&mut rom, table, &c)?;
+    Ok(Linked { rom, start: start as u16, update: update as u16, stop: stop as u16, init: p.init, play: p.play, cw_song: syms.song, busy: busy as u16, song_at, dpcm_at, end: end as u16, dmc: dmc as u16 })
 }
 
 /// A minimal NES for a linked export: 2 KB of RAM, the ROM, the APU and
@@ -624,6 +722,8 @@ struct Nes<'a> {
     rom: &'a [u8],
     shell: [u8; 6],
     log: Vec<(u16, u8)>,
+    /// Each logged write's CPU cycle.
+    at: Vec<u64>,
     stray: Option<(u16, u8)>,
     dmc: chip::engine6502::DmcReader,
 }
@@ -648,6 +748,7 @@ impl chip::cpu6502::Bus for Nes<'_> {
                     self.dmc.write(a, v, cycle);
                 }
                 self.log.push((a, v));
+                self.at.push(cycle);
             }
             _ => {
                 if self.stray.is_none() {
@@ -680,7 +781,7 @@ impl<'a> Game<'a> {
     pub fn new(l: &'a Linked, fill: u8) -> Self {
         let mut cpu = chip::cpu6502::Cpu::new();
         cpu.s = 0xFD;
-        Game { l, bus: Nes { ram: [fill; 0x800], rom: &l.rom, shell: [0; 6], log: Vec::new(), stray: None, dmc: chip::engine6502::DmcReader::new() }, cpu, frame: 0 }
+        Game { l, bus: Nes { ram: [fill; 0x800], rom: &l.rom, shell: [0; 6], log: Vec::new(), at: Vec::new(), stray: None, dmc: chip::engine6502::DmcReader::new() }, cpu, frame: 0 }
     }
 
     /// Runs the routine at `addr` (A = `a`, X = 0) to its return. With
@@ -719,12 +820,14 @@ impl<'a> Game<'a> {
     /// `nmi.1` that many cycles in): its writes, and its cycles.
     pub fn start(&mut self, song: u8, nmi: Option<(u64, u16)>) -> Result<(Vec<(u16, u8)>, u32), String> {
         let c = self.call(self.l.start, song, nmi)?;
+        self.bus.at.clear();
         Ok((std::mem::take(&mut self.bus.log), c))
     }
 
-    /// `cw_stop`: its writes.
+    /// A stop as a game makes it (`cw_start` with A = `CW_STOP`, $FF): its writes.
     pub fn stop(&mut self) -> Result<Vec<(u16, u8)>, String> {
-        self.call(self.l.stop, 0, None)?;
+        self.call(self.l.start, 0xFF, None)?;
+        self.bus.at.clear();
         Ok(std::mem::take(&mut self.bus.log))
     }
 
@@ -737,7 +840,36 @@ impl<'a> Game<'a> {
         }
         self.frame += 1;
         let c = self.call(self.l.update, 0, None)?;
+        self.bus.at.clear();
         Ok((std::mem::take(&mut self.bus.log), c))
+    }
+
+    /// [`Game::frame`] with each write's CPU cycle (for a render).
+    pub fn frame_timed(&mut self) -> Result<Vec<(u64, u16, u8)>, String> {
+        self.frame_timed_after(0)
+    }
+
+    /// [`Game::frame_timed`], the frame's tick `delay` cycles late (a game
+    /// whose NMI comes that long after the NSF's frame tick).
+    pub fn frame_timed_after(&mut self, delay: u64) -> Result<Vec<(u64, u16, u8)>, String> {
+        let at = chip::engine6502::frame_cycle(self.frame) + delay;
+        if at > self.cpu.cycle {
+            self.bus.dmc.idle(self.cpu.cycle, at);
+            self.cpu.cycle = at;
+        }
+        self.frame += 1;
+        self.call(self.l.update, 0, None)?;
+        let w = std::mem::take(&mut self.bus.log);
+        let c = std::mem::take(&mut self.bus.at);
+        Ok(c.into_iter().zip(w).map(|(c, (a, v))| (c, a, v)).collect())
+    }
+
+    /// `cw_start` (power-on: its writes at their cycles, from 0).
+    pub fn start_timed(&mut self, song: u8) -> Result<Vec<(u64, u16, u8)>, String> {
+        self.call(self.l.start, song, None)?;
+        let w = std::mem::take(&mut self.bus.log);
+        let c = std::mem::take(&mut self.bus.at);
+        Ok(c.into_iter().zip(w).map(|(c, (a, v))| (c, a, v)).collect())
     }
 
     /// A byte of RAM.
