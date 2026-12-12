@@ -6,7 +6,7 @@
 use super::adapter::{track_of, Checked};
 use super::{Fit, Place, Severity};
 use crate::ids::{Chan, TrackIx};
-use crate::state::{Arrangement, TICKS_PER_BAR};
+use crate::state::Arrangement;
 
 /// One line of the panel.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +41,8 @@ pub fn where_text(a: &Arrangement, c: &Checked, place: Place) -> String {
             Some((cl, nid)) => {
                 let n = cl.notes.iter().find(|n| n.id == nid);
                 let at = cl.start_ticks + n.map_or(0, |n| n.start);
-                let (bar, beat) = (at / TICKS_PER_BAR + 1, (at % TICKS_PER_BAR) / (TICKS_PER_BAR / crate::state::BEATS_PER_BAR) + 1);
+                // The meter map's bar and beat (batch 5 spec §2.8).
+                let crate::state::meter::Place { bar, beat, .. } = a.meter.place(at as i64);
                 format!("{} · bar {bar} beat {beat} · note {}", name(track), n.map_or(String::new(), |n| crate::notes::note_name(n.pitch)))
             }
             None => format!("A note of {}", name(track)),

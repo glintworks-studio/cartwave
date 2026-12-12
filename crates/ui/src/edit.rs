@@ -11,7 +11,7 @@ use vizia::prelude::*;
 
 use crate::automation::TimeEdit;
 use crate::shortcuts::{self, Action, Ctx};
-use crate::state::{self, ContextMenuSpec, MenuAction, MenuItem, SubMenu, TimeSel, TICKS_PER_BAR};
+use crate::state::{self, ContextMenuSpec, MenuAction, MenuItem, SubMenu, TimeSel};
 use crate::theme::tokens::Rgba;
 use crate::{AppState, PianoCmd};
 
@@ -501,7 +501,8 @@ impl AppState {
                 let v = state::view_for(0, end, w);
                 if v == view && !self.zoom_back.is_empty() {
                     // BA19: the status line says what W did, not what came before.
-                    self.set_status(fit_song_words(None));
+                    let words = self.s.arrangement.with_untracked(|a| fit_song_words(&a.meter, None));
+                    self.set_status(words);
                     return self.zoom(Action::ZoomBack);
                 }
                 self.zoom_back.push(view);
@@ -509,7 +510,8 @@ impl AppState {
                     self.zoom_back.remove(0);
                 }
                 self.s.arrangement.update(|a| a.view = v);
-                self.set_status(fit_song_words(Some(end)));
+                let words = self.s.arrangement.with_untracked(|a| fit_song_words(&a.meter, Some(end)));
+                self.set_status(words);
                 if crate::dev::enabled() {
                     eprintln!("dev: zoom FitSong range {:?} px_per_bar {:.2} scroll {:.0}", (0, end), v.px_per_bar(), v.scroll_ticks);
                 }
@@ -572,10 +574,11 @@ impl AppState {
         self.commit();
     }
 
-    /// The end of "the whole song": the last clip or the loop end, at least four bars.
+    /// The end of "the whole song": the last clip or the loop end, at least
+    /// four bars of the meter map (batch 5 spec §2.8).
     pub(crate) fn song_fit_end(&self) -> u32 {
         let loop_end = self.s.transport.with_untracked(|t| t.loop_end_ticks) as u32;
-        self.s.arrangement.with_untracked(|a| a.song_end()).max(loop_end).max(4 * TICKS_PER_BAR)
+        self.s.arrangement.with_untracked(|a| a.song_end().max(loop_end).max(a.meter.bar_start(5).max(0) as u32))
     }
 
     /// Cmd+1 … Cmd+5 in the arrangement (A17, R56–R59).
@@ -1454,12 +1457,13 @@ pub(crate) fn pick_tracks(sel: &[usize], lane: usize, pick: TrackPick) -> Vec<us
 
 /// What W did, in the status bar (BA19: a W press said "Follow paused: you
 /// scrolled", the line a hand zoom before it had left). `Some(end)`: the
-/// whole song is in view, up to tick `end`; `None`: W again went back.
-pub(crate) fn fit_song_words(end: Option<u32>) -> String {
+/// whole song is in view, up to tick `end`; `None`: W again went back. The
+/// last bar is the meter map's bar `end` falls in (batch 5 spec §2.8).
+pub(crate) fn fit_song_words(meter: &state::MeterMap, end: Option<u32>) -> String {
     let key = crate::shortcuts::label(Action::FitSong);
     match end {
         Some(end) => {
-            let bars = (end as f64 / state::TICKS_PER_BAR as f64).ceil().max(1.0) as u32;
+            let bars = meter.bar_at(end as i64 - 1).number.max(1);
             format!("The whole song in view: bars 1 to {bars} \u{B7} {key} again goes back to your view from before")
         }
         None => format!("Back to your view from before {key}"),
@@ -1472,8 +1476,9 @@ mod fit_song_words_tests {
     #[test]
     fn w_again_says_back_to_your_view() {
         let key = crate::shortcuts::label(crate::shortcuts::Action::FitSong);
-        assert_eq!(super::fit_song_words(None), format!("Back to your view from before {key}"));
-        assert!(super::fit_song_words(Some(4 * crate::state::TICKS_PER_BAR)).ends_with("goes back to your view from before"));
+        let m = crate::state::MeterMap::default();
+        assert_eq!(super::fit_song_words(&m, None), format!("Back to your view from before {key}"));
+        assert!(super::fit_song_words(&m, Some(4 * crate::state::TICKS_PER_BAR)).ends_with("goes back to your view from before"));
     }
 }
 
@@ -1588,7 +1593,7 @@ mod lane_time_menu_tests {
         (a, g, clip)
     }
 
-    const BAR: u32 = TICKS_PER_BAR;
+    const BAR: u32 = crate::state::TICKS_PER_BAR;
 
     /// Right-click in a lane, every combination of a lane selection, a clip
     /// selection and where the click is. The press is the one empty space had
@@ -1788,3 +1793,7 @@ mod colour_preview_tests {
         assert_eq!(back.clips.iter().find(|c| c.id == id).unwrap().color, orig);
     }
 }
+
+#[cfg(test)]
+#[path = "meter_words_tests.rs"]
+mod meter_words_tests;

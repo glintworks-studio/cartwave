@@ -33,7 +33,7 @@ use chip::voice::VoiceKind;
 
 use crate::midi::MidiSong;
 use crate::notes::{Note, NoteFx, RowKind};
-use crate::state::{Arrangement, Clip, Target as HwTarget, MAX_SONG_TICKS, PPQ, TICKS_PER_BAR};
+use crate::state::{Arrangement, Clip, MeterMap, Target as HwTarget, MAX_SONG_TICKS, PPQ};
 
 /// (start, end, pitch, velocity) at 960 PPQ.
 pub type Span = (u32, u32, u8, u8);
@@ -114,6 +114,14 @@ fn max_poly(notes: &[Span]) -> usize {
 /// channel with a percussion program (`voices::is_percussion_program`) is a
 /// drum part with its notes as written.
 pub fn plan(song: &MidiSong) -> Vec<PlannedPart> {
+    plan_in(song, &MeterMap::default())
+}
+
+/// [`plan`] with each part's whole-bar trim in `meter`'s bars (batch 5 spec
+/// §2.6: the file's map for a new song from the file; the song's for an
+/// import into it). [`plan`] is this in 4/4.
+pub fn plan_in(song: &MidiSong, meter: &MeterMap) -> Vec<PlannedPart> {
+    let part = |name, kind, notes| part_in(name, kind, notes, meter);
     let parts = song.parts();
     let name_of = |t: usize, ch: u8| song.track_names.get(t).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Track {} ch {}", t + 1, ch + 1));
     let is_dpcm = |t: usize| song.track_names.get(t).map(|n| n.to_lowercase()).is_some_and(|n| n.contains("dpcm") || n.contains("sample"));
@@ -180,13 +188,25 @@ pub fn with_left_out(report: String, left_out: &str) -> String {
     }
 }
 
-/// One part from its notes (sorted; the clip's first bar and length).
-pub fn part(name: String, kind: VoiceKind, mut notes: Vec<Span>) -> PlannedPart {
+/// One part from its notes (sorted; the clip's first bar and length), in
+/// 4/4 bars.
+pub fn part(name: String, kind: VoiceKind, notes: Vec<Span>) -> PlannedPart {
+    part_in(name, kind, notes, &MeterMap::default())
+}
+
+/// [`part`] in `meter`'s bars: the clip starts on the bar line at or before
+/// the first note and ends on the bar line at or after the last note's end,
+/// at least the first bar long (a short bar is a bar).
+pub fn part_in(name: String, kind: VoiceKind, mut notes: Vec<Span>, meter: &MeterMap) -> PlannedPart {
     notes.retain(|n| n.1 <= MAX_SONG_TICKS);
     notes.sort_by_key(|n| (n.0, n.2));
-    let first = notes.first().map_or(0, |n| n.0 / TICKS_PER_BAR * TICKS_PER_BAR);
+    let first = notes.first().map_or(0, |n| meter.floor_to_bar(n.0 as i64).max(0) as u32);
     let last = notes.iter().map(|n| n.1).max().unwrap_or(first);
-    let len = (last.div_ceil(TICKS_PER_BAR) * TICKS_PER_BAR).saturating_sub(first).max(TICKS_PER_BAR);
+    let end = match meter.bar_at(last as i64) {
+        b if b.start == last as i64 => last,
+        b => b.end() as u32,
+    };
+    let len = end.saturating_sub(first).max(meter.bar_at(first as i64).len);
     PlannedPart { name, kind, poly: max_poly(&notes), notes, first, len, drum: false }
 }
 
@@ -438,6 +458,7 @@ pub fn import(a: &mut Arrangement, parts: &[PlannedPart], at: u32, target: Targe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::TICKS_PER_BAR;
     use crate::theme::tokens::Rgba;
 
     fn p(name: &str, kind: VoiceKind, notes: Vec<Span>) -> PlannedPart {

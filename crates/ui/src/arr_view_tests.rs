@@ -490,11 +490,11 @@ fn ba19_in_its_own_process() {
     let end = app.state(|s| s.song_fit_end());
     app.send(AppEvent::Run(Action::FitSong));
     tick(&mut app);
-    assert_eq!(status(&mut app), crate::edit::fit_song_words(Some(end)));
+    assert_eq!(status(&mut app), crate::edit::fit_song_words(&crate::state::MeterMap::default(), Some(end)));
     assert!(status(&mut app).starts_with("The whole song in view: bars 1 to "));
     app.send(AppEvent::Run(Action::FitSong));
     tick(&mut app);
-    assert_eq!(status(&mut app), crate::edit::fit_song_words(None), "W again: back");
+    assert_eq!(status(&mut app), crate::edit::fit_song_words(&crate::state::MeterMap::default(), None), "W again: back");
     // A plain wheel after Follow came back says "scrolled".
     app.send(AppEvent::TogglePianoFollow);
     tick(&mut app);

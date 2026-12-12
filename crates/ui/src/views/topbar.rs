@@ -12,7 +12,7 @@ use vizia::prelude::*;
 use vizia::vg;
 
 use super::gfx::{self, Face, KeyLook};
-use crate::state::{Transport, PPQ, TICKS_PER_BAR};
+use crate::state::{MeterMap, Transport, PPQ};
 use crate::theme::tokens::*;
 use crate::{AppEvent, Signals};
 
@@ -433,16 +433,51 @@ pub struct DisplayText {
     pub bpm: String,
 }
 
-/// bar.beat.sixteenth of a position, 1-based, unpadded ("17.2.3").
-pub fn position_text(ticks: f64) -> String {
-    let t = ticks.max(0.0) as u32;
-    format!("{}.{}.{}", t / TICKS_PER_BAR + 1, (t % TICKS_PER_BAR) / PPQ + 1, (t % PPQ) / (PPQ / 4) + 1)
+/// bar.beat.sixteenth of a position, 1-based, unpadded ("17.2.3"), from the
+/// meter map (batch 5 spec §2.4): bars count on through changes, the beat is
+/// the denominator's note, and the third field counts sixteenths inside that
+/// beat (1-2 in /8, always 1 in /16, 1-8 in /2).
+pub fn position_text(meter: &MeterMap, ticks: f64) -> String {
+    let p = meter.place(ticks.max(0.0) as i64);
+    format!("{}.{}.{}", p.bar, p.beat, p.ticks / SIXTEENTH + 1)
 }
 
-/// bars.beats.sixteenths of a length, 0-based ("2.0.0").
-pub fn length_text(ticks: u32) -> String {
-    format!("{}.{}.{}", ticks / TICKS_PER_BAR, (ticks % TICKS_PER_BAR) / PPQ, (ticks % PPQ) / (PPQ / 4))
+/// bars.beats.sixteenths of the span `start..end`, 0-based ("2.0.0"),
+/// counted from the start (batch 5 spec §2.4): whole bars of the map first (a
+/// selection from a bar line counts the map's bars, a short bar as one), then
+/// beats and sixteenths of the signature in force where the bars end. From
+/// inside a bar, a bar is the length of the bar in force there. In 4/4 this
+/// is the plain division it always was.
+pub fn length_text(meter: &MeterMap, start: u32, end: u32) -> String {
+    let (mut at, end) = (start as i64, end.max(start) as i64);
+    let mut bars = 0;
+    loop {
+        let b = meter.bar_at(at);
+        if b.start == at {
+            // From a bar line: the map's bars up to the one `end` is in.
+            let e = meter.bar_at(end);
+            bars += e.number - b.number;
+            at = e.start;
+            break;
+        }
+        // From inside a bar: whole bars of the signature in force, up to the
+        // next change (one sum per span, so a long selection stays cheap).
+        let len = b.sig.bar_ticks() as i64;
+        let next = meter.changes().iter().map(|c| c.tick as i64).find(|&t| t > at).unwrap_or(i64::MAX);
+        let fit = (end - at) / len;
+        let take = if next == i64::MAX { fit } else { fit.min((next - at + len - 1) / len) };
+        if take == 0 {
+            break;
+        }
+        at += take * len;
+        bars += take;
+    }
+    let (rest, beat) = (end - at, meter.sig_at(at).beat_ticks() as i64);
+    format!("{bars}.{}.{}", rest / beat, rest % beat / SIXTEENTH as i64)
 }
+
+/// A sixteenth note in ticks: the clock's third field.
+const SIXTEENTH: u32 = PPQ / 4;
 
 /// The sample-rate indicator: "48k", "44.1k".
 pub fn rate_text(hz: u32) -> String {
@@ -466,9 +501,9 @@ impl DisplayText {
             rate: rate_text(rate),
             bits: format!("{bits}-bit"),
             time: crate::views::chrome::clock_string(secs),
-            position: position_text(ticks),
-            start: range.map_or("\u{2013}".into(), |(a, _)| position_text(a as f64)),
-            length: range.map_or("\u{2013}".into(), |(a, b)| length_text(b.saturating_sub(a))),
+            position: s.arrangement.with_untracked(|a| position_text(&a.meter, ticks)),
+            start: range.map_or("\u{2013}".into(), |(a, _)| s.arrangement.with_untracked(|m| position_text(&m.meter, a as f64))),
+            length: range.map_or("\u{2013}".into(), |(a, b)| s.arrangement.with_untracked(|m| length_text(&m.meter, a, b))),
             bpm: format!("{bpm:.2}"),
         }
     }
@@ -986,13 +1021,15 @@ pub fn parse_bpm(text: &str) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::TICKS_PER_BAR;
 
     #[test]
     fn formats() {
-        assert_eq!(position_text(0.0), "1.1.1");
+        let m = MeterMap::default();
+        assert_eq!(position_text(&m, 0.0), "1.1.1");
         let t = (16 * TICKS_PER_BAR + PPQ + 2 * (PPQ / 4)) as f64;
-        assert_eq!(position_text(t), "17.2.3");
-        assert_eq!(length_text(2 * TICKS_PER_BAR), "2.0.0");
+        assert_eq!(position_text(&m, t), "17.2.3");
+        assert_eq!(length_text(&m, 0, 2 * TICKS_PER_BAR), "2.0.0");
         assert_eq!(rate_text(48_000), "48k");
         assert_eq!(rate_text(44_100), "44.1k");
         assert_eq!(parse_bpm(" 128,5 "), Some(128.5));
@@ -1011,3 +1048,7 @@ mod tests {
 #[cfg(test)]
 #[path = "topbar_bpm_tests.rs"]
 mod bpm_tests;
+
+#[cfg(test)]
+#[path = "topbar_meter_tests.rs"]
+mod meter_tests;
