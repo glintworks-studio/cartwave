@@ -46,12 +46,18 @@ pub fn arrangement_at() -> Option<(f32, f32, f32)> {
 /// grid off (or the bypass key held).
 pub fn new_clip_start(a: &state::Arrangement, x: f32, no_snap: bool) -> u32 {
     let t = a.view.x_to_tick(x as f64).max(0.0) as i64;
-    let step = a.step_held(no_snap);
-    if !step.on {
+    let grid = a.grid_held(no_snap);
+    if !grid.step.on {
         return t as u32;
     }
-    let g = if a.grid_opts.adaptive { TICKS_PER_BAR as i64 } else { step.ticks as i64 };
-    (t.div_euclid(g) * g) as u32
+    // The bar in force (MT2): the meter map's bar line.
+    if a.grid_opts.adaptive { a.meter.floor_to_bar(t) } else { grid.floor(t) }.max(0) as u32
+}
+
+/// A new clip's length (A8): one bar of the meter in force where it starts
+/// (MT2; 3840 ticks in 4/4).
+pub fn new_clip_len(a: &state::Arrangement, start: u32) -> u32 {
+    a.meter.sig_at(start as i64).bar_ticks()
 }
 
 pub fn clip_at(a: &state::Arrangement, x: f32, y: f32) -> Option<u32> {
@@ -316,8 +322,10 @@ pub(crate) fn context_at(a: &state::Arrangement, sel: Option<&super::autolanes::
     if time.is_some_and(|ts| ts.contains(tick, row)) {
         return (site, ContextPress::Keep);
     }
-    let start = (tick.max(0.0) as u32) / TICKS_PER_BAR * TICKS_PER_BAR;
-    (site, ContextPress::Bar(TimeSel { start, end: start + TICKS_PER_BAR, lane0: row, lane1: row }))
+    // The bar under the pointer, as the meter map counts it (MT2).
+    let bar = a.meter.bar_at(tick.max(0.0) as i64);
+    let (start, end) = (bar.start as u32, bar.end() as u32);
+    (site, ContextPress::Bar(TimeSel { start, end, lane0: row, lane1: row }))
 }
 
 impl Arrangement {
@@ -664,7 +672,7 @@ impl Arrangement {
     fn tick_lane_at(&self, x: f32, y: f32, snap: bool) -> (u32, usize) {
         self.s.arrangement.with_untracked(|a| {
             let t = a.view.x_to_tick(x as f64).max(0.0) as i64;
-            let t = if snap { a.grid().round(t) } else { t };
+            let t = if snap { a.grid_in().round(t) } else { t };
             let lane = a.lane_at_clamped(y);
             (t.max(0) as u32, lane)
         })
@@ -1178,7 +1186,7 @@ impl Arrangement {
         // only the part in `rect` (64 rows reach far below it).
         let grid_top = lanes_top.round();
         let grid_bottom = row_y(a.lanes.len()).round();
-        lane_grid::draw_lines(canvas, &view, a.grid().ticks, (rect.left, rect.width(), s), (grid_top, grid_bottom, hl), rect, |l| Some(l.color()));
+        lane_grid::draw_lines_in(canvas, &view, &a.grid_in(), (rect.left, rect.width(), s), (grid_top, grid_bottom, hl), rect, |l| Some(l.color()));
         // Row hairlines stay on top of the grid (those in `rect`).
         for i in 1..=a.lanes.len() {
             let y1 = row_y(i).round();
@@ -1260,7 +1268,7 @@ impl View for Arrangement {
                             let random = self.s.settings.with_untracked(|st| st.new_clip_colour == "random");
                             self.s.arrangement.update(|a| {
                                 let start = new_clip_start(a, mx, no_snap);
-                                let id = a.add_clip(lane, start, TICKS_PER_BAR);
+                                let id = a.add_clip(lane, start, new_clip_len(a, start));
                                 a.colour_new_clips(&[id], random);
                                 a.selection = vec![id];
                             });
@@ -1556,6 +1564,7 @@ impl View for Arrangement {
                 view.px_per_tick.to_bits().hash(&mut h);
                 view.scroll_ticks.to_bits().hash(&mut h);
                 a.grid().ticks.hash(&mut h);
+                (a.grid_is_bars(), crate::snap::meter_key(&a.meter)).hash(&mut h);
                 lanes_top.to_bits().hash(&mut h);
                 loop_end.to_bits().hash(&mut h);
                 self.s.transport.with_untracked(|t| t.loop_start_ticks).to_bits().hash(&mut h);

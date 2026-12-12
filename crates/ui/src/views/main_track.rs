@@ -314,7 +314,7 @@ fn local(cx: &EventContext) -> (f32, f32) {
 
 /// What the Main lane's cached image shows: (scroll ticks, px per bar, w,
 /// h, scale), the floats as bits, the lines it shows and the grid's ticks.
-type LaneKey = (u64, u64, i32, i32, u32, MainLines, u32);
+type LaneKey = (u64, u64, i32, i32, u32, MainLines, (crate::state::Step, bool, u64));
 
 /// The Main track's lane: `#0D0D0D`, the grid and the playhead only.
 pub struct MainLane {
@@ -475,7 +475,7 @@ impl View for MainLane {
         // The row; its lanes are below it.
         let row_h = if self.s.arrangement.with_untracked(|a| a.main_lane_count()) == 0 { r.height() } else { (MAIN_TOTAL_H * s).round() };
         let (w, h) = (r.width().round() as i32, row_h.round() as i32);
-        let (lines, grid) = self.s.arrangement.with_untracked(|a| (lane_grid::main_lines(a.auto_mode, a.grid_opts.snap), a.grid().ticks));
+        let (lines, grid) = self.s.arrangement.with_untracked(|a| (lane_grid::main_lines(a.auto_mode, a.grid_opts.snap), (a.grid(), a.grid_is_bars(), crate::snap::meter_key(&a.meter))));
         let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), w, h, s.to_bits(), lines, grid);
         {
             let mut layer = self.layer.borrow_mut();
@@ -491,13 +491,15 @@ impl View for MainLane {
                     // Bar lines only (the board's lane: no beat lines); in
                     // Automation Mode the lanes' lines (`lane_grid`).
                     if lines != MainLines::None {
-                        lane_grid::each_line(&view, grid, lr.left, lr.width(), s, |x, line| {
-                            let col = match line {
-                                Line::Bar => MAIN_GRID,
-                                _ if lines == MainLines::Bars => return,
-                                line => line.color(),
-                            };
-                            c.draw_rect(vg::Rect::from_xywh(x, lb.top, hl, lb.height()), &gfx::fill(col));
+                        self.s.arrangement.with_untracked(|a| {
+                            lane_grid::each_line_in(&view, &a.grid_in(), lr.left, lr.width(), s, |x, line| {
+                                let col = match line {
+                                    Line::Bar => MAIN_GRID,
+                                    _ if lines == MainLines::Bars => return,
+                                    line => line.color(),
+                                };
+                                c.draw_rect(vg::Rect::from_xywh(x, lb.top, hl, lb.height()), &gfx::fill(col));
+                            })
                         });
                     }
                     (key, surface.image_snapshot())

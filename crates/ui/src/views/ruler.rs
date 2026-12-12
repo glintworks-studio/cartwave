@@ -98,24 +98,27 @@ impl Ruler {
         let Some((part, x0, s0, e0)) = self.brace else { return };
         let b = cx.bounds();
         let x = (cx.mouse().cursor_x - b.x) / cx.scale_factor();
-        let (view, snap) = self.s.arrangement.with_untracked(|a| (a.view, a.grid()));
-        let d = view.px_to_ticks((x - x0) as f64);
-        let q = |t: f64| -> f64 {
-            if crate::input::bypass_snap(cx.modifiers()) {
-                t.max(0.0)
-            } else {
-                snap.round(t as i64).max(0) as f64
+        let bypass = crate::input::bypass_snap(cx.modifiers());
+        let (start, end) = self.s.arrangement.with_untracked(|a| {
+            let (view, snap) = (a.view, a.grid_in());
+            let d = view.px_to_ticks((x - x0) as f64);
+            let q = |t: f64| -> f64 {
+                if bypass {
+                    t.max(0.0)
+                } else {
+                    snap.round(t as i64).max(0) as f64
+                }
+            };
+            let g = snap.step.ticks as f64;
+            match part {
+                BracePart::Body => {
+                    let ns = q(s0 + d);
+                    (ns, ns + (e0 - s0))
+                }
+                BracePart::Start => (q(s0 + d).min(e0 - g), e0),
+                BracePart::End => (s0, q(e0 + d).max(s0 + g)),
             }
-        };
-        let g = snap.ticks as f64;
-        let (start, end) = match part {
-            BracePart::Body => {
-                let ns = q(s0 + d);
-                (ns, ns + (e0 - s0))
-            }
-            BracePart::Start => (q(s0 + d).min(e0 - g), e0),
-            BracePart::End => (s0, q(e0 + d).max(s0 + g)),
-        };
+        });
         cx.emit(AppEvent::SetLoop(start, end));
     }
 
@@ -134,11 +137,15 @@ impl Ruler {
         let b = cx.bounds();
         let s = cx.scale_factor();
         let x = ((cx.mouse().cursor_x - b.x) / s) as f64;
-        let (view, snap) = self.s.arrangement.with_untracked(|a| (a.view, a.grid()));
-        let mut t = view.x_to_tick(x).max(0.0);
-        if !crate::input::bypass_snap(cx.modifiers()) {
-            t = snap.round(t as i64).max(0) as f64;
-        }
+        let bypass = crate::input::bypass_snap(cx.modifiers());
+        let t = self.s.arrangement.with_untracked(|a| {
+            let t = a.view.x_to_tick(x).max(0.0);
+            if bypass {
+                t
+            } else {
+                a.grid_in().round(t as i64).max(0) as f64
+            }
+        });
         cx.emit(AppEvent::SetPlayhead(t));
     }
 }
@@ -317,6 +324,7 @@ impl View for Ruler {
             loop_end.to_bits().hash(&mut h);
             loop_start.to_bits().hash(&mut h);
             loop_on.hash(&mut h);
+            self.s.arrangement.with_untracked(|a| crate::snap::meter_key(&a.meter)).hash(&mut h);
             h.finish()
         };
         let mut layer = self.layer.borrow_mut();
@@ -327,7 +335,7 @@ impl View for Ruler {
                 .map(|mut surface| {
                     let lc = surface.canvas();
                     lc.translate((-rect.left, -rect.top));
-                    draw_static(lc, rect, s, &view, (loop_start, loop_end), loop_on);
+                    self.s.arrangement.with_untracked(|a| draw_static(lc, rect, s, &view, &a.meter, (loop_start, loop_end), loop_on));
                     (key, surface.image_snapshot())
                 });
         }
@@ -335,7 +343,7 @@ impl View for Ruler {
             Some((_, img)) => {
                 canvas.draw_image(img, (rect.left, rect.top), None);
             }
-            None => draw_static(canvas, rect, s, &view, (loop_start, loop_end), loop_on),
+            None => self.s.arrangement.with_untracked(|a| draw_static(canvas, rect, s, &view, &a.meter, (loop_start, loop_end), loop_on)),
         }
         drop(layer);
 
@@ -370,46 +378,65 @@ const TICK_SIXTEENTH: f32 = 4.0;
 /// Narrowest sixteenth (logical px) that still gets a tick.
 const SIXTEENTH_MIN_PX: f32 = 5.0;
 
+/// Calls `f` with each bar line the ruler draws over `left .. left + w`
+/// (device px): its x (whole px), the bar, and whether it is labelled. The
+/// bars are the meter map's, numbered on through changes (batch 5 spec §2.3,
+/// MT2). The zoom is a 4/4 bar's width; zoomed out, the lines and labels
+/// thin out by each bar's own width.
+pub fn each_bar(view: &Viewport, meter: &MeterMap, left: f32, w: f32, s: f32, mut f: impl FnMut(f32, &crate::state::meter::Bar, bool)) {
+    let ppb = view.px_per_bar();
+    // From the bar at the left edge, the view's width in 4/4 bars and two
+    // more, as the ruler has always drawn them.
+    let first = meter.bar_at(view.scroll_ticks.max(0.0).floor() as i64);
+    let to = first.start + ((w as f64 / s as f64 / ppb).ceil() as i64 + 2) * TICKS_PER_BAR as i64;
+    for b in meter.bars(first.start, to) {
+        let bar_px = view.px_per_tick * b.sig.bar_ticks() as f64;
+        let (step, thin) = (label_step(bar_px) as i64, super::lane_grid::bar_step(bar_px) as i64);
+        let bar = b.number - 1;
+        if bar.rem_euclid(thin) != 0 {
+            continue;
+        }
+        let x = (left + view.tick_to_x(b.start as f64) as f32 * s).round();
+        f(x, &b, bar.rem_euclid(step) == 0);
+    }
+}
+
 /// Background, loop brace, bar lines, ticks, labels and the bottom hairline.
+/// The bars are the meter map's, numbered on through changes (batch 5 spec
+/// §2.3, MT2); the ticks mark its beats (the signature's note) and the
+/// sixteenths between.
 fn draw_static(
     canvas: &Canvas,
     rect: vg::Rect,
     s: f32,
     view: &Viewport,
+    meter: &MeterMap,
     (loop_start, loop_end): (f64, f64),
     loop_on: bool,
 ) {
     canvas.draw_rect(rect, &gfx::fill(RULER_BG));
     let hl = gfx::hairline(s);
 
-    let ppb = view.px_per_bar();
-    let step = label_step(ppb);
-    let first_bar = (view.scroll_ticks / TICKS_PER_BAR as f64).floor() as i64;
-    let bars_visible = (rect.width() as f64 / s as f64 / ppb).ceil() as i64 + 2;
     let f = gfx::font(Face::Medium, LABEL_PX * s);
     let major_ink = gfx::fill(RULER_TICK);
     let minor_ink = gfx::fill(RULER_TICK_MINOR);
     let ticks_bottom = rect.bottom - hl;
+    let ppb = view.px_per_bar();
     let six_px = ppb as f32 / 16.0;
-    let bar_step = super::lane_grid::bar_step(ppb) as i64;
-    for bar in first_bar.max(0)..first_bar + bars_visible {
-        if bar % bar_step != 0 {
-            continue;
-        }
-        let x = (rect.left + view.tick_to_x((bar as u32 * TICKS_PER_BAR) as f64) as f32 * s).round();
-        let major = (bar as u32).is_multiple_of(step);
+    each_bar(view, meter, rect.left, rect.width(), s, |x, b, major| {
         if major {
             // A labelled bar: a line the ruler's full height, and its number.
             canvas.draw_rect(vg::Rect::from_ltrb(x, rect.top, x + hl, ticks_bottom), &major_ink);
-            let label = format!("{}", bar + 1);
+            let label = format!("{}", b.number);
             gfx::draw_text(canvas, &label, (x + 4.0 * s).round(), label_base(rect.top, rect.height(), s), &f, TEXT_LO);
         } else {
             canvas.draw_rect(vg::Rect::from_ltrb(x, ticks_bottom - TICK_BEAT * s, x + hl, ticks_bottom), &major_ink);
         }
         // Beat ticks (8 px) and sixteenth ticks (4 px) when there is room.
         if ppb >= 60.0 {
-            for k in 1..16u32 {
-                let beat = k % 4 == 0;
+            let (six, beat) = (TICKS_PER_BAR / 16, b.sig.beat_ticks());
+            for k in (1..).take_while(|k| k * six < b.len) {
+                let beat = (k * six).is_multiple_of(beat);
                 if !beat && six_px < SIXTEENTH_MIN_PX {
                     continue;
                 }
@@ -418,7 +445,7 @@ fn draw_static(
                 canvas.draw_rect(vg::Rect::from_ltrb(tx, ticks_bottom - h, tx + hl, ticks_bottom), if beat { &major_ink } else { &minor_ink });
             }
         }
-    }
+    });
 
     // The loop brace over the loop range: lime while looping (with a soft
     // glow), neutral grey while off. Drag the body to move it, the ends to

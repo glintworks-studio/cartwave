@@ -9,7 +9,8 @@ use std::cell::RefCell;
 use vizia::vg;
 
 use super::gfx;
-use crate::state::{Step, Viewport, PPQ, TICKS_PER_BAR};
+use crate::snap::Grid;
+use crate::state::{MeterMap, Step, Viewport, TICKS_PER_BAR};
 use crate::theme::tokens::*;
 
 /// A grid line's kind.
@@ -40,8 +41,13 @@ const MIN_LINE_GAP: f64 = 2.0;
 /// at a zoom too far out for it a power of two of it, so every line drawn is
 /// one the grid has.
 pub fn spacing(view: &Viewport, ticks: u32) -> u32 {
+    spacing_upto(view, ticks, TICKS_PER_BAR)
+}
+
+/// [`spacing`], doubling only while under `bar` ticks (the bar in force).
+fn spacing_upto(view: &Viewport, ticks: u32, bar: u32) -> u32 {
     let mut step = ticks.max(1);
-    while step as f64 * view.px_per_tick < MIN_LINE_GAP && step < TICKS_PER_BAR {
+    while step as f64 * view.px_per_tick < MIN_LINE_GAP && step < bar {
         step *= 2;
     }
     step
@@ -64,31 +70,53 @@ pub fn bar_step(px_per_bar: f64) -> u32 {
 /// Calls `f` with every line's left edge (px, whole) over `left .. left + w`,
 /// in drawing order: a bar's inner lines, then its own. The lines are the
 /// divisions of the grid in effect (`ticks`, `Arrangement::grid`), counted from
-/// the song's start as snapping counts them, and the bars at any grid.
+/// the song's start as snapping counts them, and the bars at any grid: a 4/4
+/// song's ([`each_line_in`] with no meter changes).
 #[inline]
-pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, mut f: impl FnMut(f32, Line)) {
+pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, f: impl FnMut(f32, Line)) {
+    let four = MeterMap::default();
+    let grid = Grid { meter: &four, step: Step { ticks, on: true, bar: false }, bars: false };
+    each_line_in(view, &grid, left, w, s, f);
+}
+
+/// Calls `f` with every line's left edge (px, whole) over `left .. left + w`,
+/// in drawing order: a bar's inner lines, then its own. The bars are the
+/// meter map's (batch 5 spec §2.3, MT2), and the inner lines the grid's
+/// ([`Grid`]: the ticks positions snap to). A line on a beat (the
+/// signature's note: eighths in 7/8) is a beat line. Zoomed far out only
+/// every 2nd, 4th … bar is drawn, by the bar's own width.
+#[inline]
+pub fn each_line_in(view: &Viewport, grid: &Grid, left: f32, w: f32, s: f32, mut f: impl FnMut(f32, Line)) {
+    // The zoom is in time: a 4/4 bar's width (spec §2.3), so a sixteenth is
+    // this sixteenth of it in every meter.
     let ppb = view.px_per_bar() as f32;
-    let first_bar = (view.scroll_ticks / TICKS_PER_BAR as f64).floor() as i64;
-    let nbars = (w / s / ppb).ceil() as i64 + 2;
     let six_px = ppb / 16.0;
-    let step = spacing(view, ticks);
-    let bars = bar_step(ppb as f64) as i64;
-    for bar in first_bar.max(0)..first_bar + nbars {
-        if bar % bars != 0 {
+    // From the bar at the left edge, the view's width in 4/4 bars and two
+    // more, as the lines have always been drawn.
+    let first = grid.meter.bar_at(view.scroll_ticks.max(0.0).floor() as i64);
+    let to = first.start + ((w / s / ppb).ceil() as i64 + 2) * TICKS_PER_BAR as i64;
+    for b in grid.meter.bars(first.start, to) {
+        let full = b.sig.bar_ticks();
+        let bars = bar_step(((view.px_per_tick * full as f64) as f32) as f64) as i64;
+        if (b.number - 1).rem_euclid(bars) != 0 {
             continue;
         }
-        let bar0 = bar as u32 * TICKS_PER_BAR;
-        let bx = left + view.tick_to_x(bar0 as f64) as f32 * s;
+        let bx = left + view.tick_to_x(b.start as f64) as f32 * s;
         // Bars thinned out: no lines inside them either.
-        let mut t = if bars > 1 { bar0 + TICKS_PER_BAR } else { bar0.next_multiple_of(step) };
-        while t < bar0 + TICKS_PER_BAR {
-            if t != bar0 {
-                // In sixteenths from the bar: whole for a straight grid.
-                let k = (t - bar0) as f32 / (TICKS_PER_BAR / 16) as f32;
-                let line = if t.is_multiple_of(PPQ) { Line::Beat } else { Line::Fine };
-                f((bx + k * six_px * s).round(), line);
+        if bars == 1 {
+            let (s0, sig, _) = grid.span(b.start);
+            let step = spacing_upto(view, grid.ticks_in(sig), full) as i64;
+            let beat = b.sig.beat_ticks() as i64;
+            let mut t = s0 + (b.start - s0 + step - 1).div_euclid(step) * step;
+            while t < b.end() {
+                if t != b.start {
+                    // In sixteenths from the bar: whole for a straight grid.
+                    let k = (t - b.start) as f32 / (TICKS_PER_BAR / 16) as f32;
+                    let line = if (t - b.start) % beat == 0 { Line::Beat } else { Line::Fine };
+                    f((bx + k * six_px * s).round(), line);
+                }
+                t += step;
             }
-            t += step;
         }
         f(bx.round(), Line::Bar);
     }
@@ -99,9 +127,9 @@ pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, mut f: 
 /// drawn), as one triangle mesh: two triangles per line, its corners'
 /// positions and colours. Only the lines in `clip` are added, cut to it, so a
 /// tall view (64 rows) or a wide one costs what its visible part does.
-pub fn mesh(
+pub fn mesh_in(
     view: &Viewport,
-    ticks: u32,
+    grid: &Grid,
     (left, w, s): (f32, f32, f32),
     (top, bottom, hl): (f32, f32, f32),
     clip: vg::Rect,
@@ -110,7 +138,7 @@ pub fn mesh(
     let (top, bottom) = (top.max(clip.top).round(), bottom.min(clip.bottom).round());
     let (mut pos, mut col) = (vec![], vec![]);
     if bottom > top {
-        each_line(view, ticks, left, w, s, |x, line| {
+        each_line_in(view, grid, left, w, s, |x, line| {
             let Some(c) = ink(line) else { return };
             if x + hl <= clip.left || x >= clip.right {
                 return;
@@ -128,16 +156,16 @@ pub fn mesh(
 /// tessellate, and the pixels are those of a rect per line on a GPU canvas
 /// and a CPU one (the colours per corner are 8-bit, as a rect's are drawn).
 /// A path of many rects measured slower than the rects on a GPU canvas (T33).
-pub fn draw_lines(
+pub fn draw_lines_in(
     canvas: &vg::Canvas,
     view: &Viewport,
-    ticks: u32,
+    grid: &Grid,
     across: (f32, f32, f32),
     down: (f32, f32, f32),
     clip: vg::Rect,
     ink: impl Fn(Line) -> Option<Rgba>,
 ) {
-    let (pos, col) = mesh(view, ticks, across, down, clip, ink);
+    let (pos, col) = mesh_in(view, grid, across, down, clip, ink);
     if pos.is_empty() {
         return;
     }
@@ -148,6 +176,20 @@ pub fn draw_lines(
     }
     // No shader: the corners' own colours, blended over what is there.
     canvas.draw_vertices(&b.detach(), vg::BlendMode::Dst, &vg::Paint::default());
+}
+
+/// [`mesh_in`] for a 4/4 song with no meter changes and a grid of `ticks`.
+#[cfg(test)]
+pub fn mesh(view: &Viewport, ticks: u32, across: (f32, f32, f32), down: (f32, f32, f32), clip: vg::Rect, ink: impl Fn(Line) -> Option<Rgba>) -> (Vec<vg::Point>, Vec<vg::Color>) {
+    let four = MeterMap::default();
+    mesh_in(view, &Grid { meter: &four, step: Step { ticks, on: true, bar: false }, bars: false }, across, down, clip, ink)
+}
+
+/// [`draw_lines_in`] for a 4/4 song with no meter changes and a grid of `ticks`.
+#[cfg(test)]
+pub fn draw_lines(canvas: &vg::Canvas, view: &Viewport, ticks: u32, across: (f32, f32, f32), down: (f32, f32, f32), clip: vg::Rect, ink: impl Fn(Line) -> Option<Rgba>) {
+    let four = MeterMap::default();
+    draw_lines_in(canvas, view, &Grid { meter: &four, step: Step { ticks, on: true, bar: false }, bars: false }, across, down, clip, ink)
 }
 
 /// The lines Main's row shows: its bars only (the board), and as a lane in
@@ -167,9 +209,9 @@ pub fn main_lines(auto_mode: bool, snap: bool) -> MainLines {
     }
 }
 
-/// The strip's key: (scroll, px per bar, left, width, scale) as bits, and the
-/// grid.
-type Key = (u64, u64, u32, i32, u32, Step);
+/// The strip's key: (scroll, px per bar, left, width, scale) as bits, the
+/// grid and the meter map's key.
+type Key = (u64, u64, u32, i32, u32, Step, u64);
 
 /// A lane band with its lines, kept as an image one pixel tall and stretched
 /// over each lane: the lanes redraw every frame while playing, and one image
@@ -180,17 +222,18 @@ pub struct Strip(RefCell<Option<(Key, vg::Image)>>);
 impl Strip {
     /// Fills `band` (its left and right are the view's) with the lane's
     /// background and, while the grid is on, its lines over it.
-    pub fn draw(&self, canvas: &vg::Canvas, view: &Viewport, band: vg::Rect, s: f32, grid: Step) {
+    pub fn draw(&self, canvas: &vg::Canvas, view: &Viewport, band: vg::Rect, s: f32, grid: &Grid) {
         let mut cache = self.0.borrow_mut();
         let w = band.width().ceil() as i32;
-        let lines = grid.on;
-        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), band.left.to_bits(), w, s.to_bits(), grid);
+        let lines = grid.step.on;
+        let meter = if lines { crate::snap::meter_key(grid.meter) } else { 0 };
+        let key = (view.scroll_ticks.to_bits(), view.px_per_bar().to_bits(), band.left.to_bits(), w, s.to_bits(), grid.step, meter);
         if lines && cache.as_ref().is_none_or(|(k, _)| *k != key) {
             *cache = vg::surfaces::raster_n32_premul((w.max(1), 1)).map(|mut surface| {
                 let c = surface.canvas();
                 c.draw_rect(vg::Rect::from_wh(w as f32, 1.0), &gfx::fill(AUTO_LANE_BG));
                 let hl = gfx::hairline(s);
-                each_line(view, grid.ticks, band.left, band.width(), s, |x, line| {
+                each_line_in(view, grid, band.left, band.width(), s, |x, line| {
                     c.draw_rect(vg::Rect::from_xywh(x - band.left, 0.0, hl, 1.0), &gfx::fill(line.color()));
                 });
                 (key, surface.image_snapshot())
@@ -209,9 +252,13 @@ impl Strip {
 }
 
 #[cfg(test)]
+#[path = "lane_grid_meter_tests.rs"]
+mod meter_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Arrangement, Snap};
+    use crate::state::{Arrangement, Snap, PPQ};
     use crate::views::autolanes::{self, Editor};
 
     fn song(snap: bool, ppb: f64, scroll: f64) -> Arrangement {

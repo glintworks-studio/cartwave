@@ -1349,6 +1349,12 @@ impl Arrangement {
         Step { ticks: ticks.max(1), on: o.snap, bar: size == Snap::Bar && !o.triplet }
     }
 
+    /// Whether the grid in effect is a bar, straight or triplet (MT2: a
+    /// triplet bar is two thirds of each span's own bar).
+    pub fn grid_is_bars(&self) -> bool {
+        self.grid_size() == Snap::Bar
+    }
+
     /// A tick snapped to `step` in this song's meter ([`Step::round_in`]).
     pub fn snap_round(&self, step: Step, t: i64) -> i64 {
         step.round_in(t, &self.meter)

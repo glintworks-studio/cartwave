@@ -54,11 +54,24 @@ const STRIP_BG: Rgba = Rgba::hex(0x0A0A0A);
 pub const HELP: &str = "Overview: drag to scroll · drag up or down to zoom · click outside the frame to jump there · double-click to fit";
 
 /// The song's length in whole bars: the last clip or the loop end, at least
-/// four bars (the overview's extent and its label).
+/// four bars (the overview's extent and its label). The bars are the meter
+/// map's (MT2), a short one counted as one.
 pub fn song_bars(s: &Signals) -> u32 {
+    song_span(s).0
+}
+
+/// [`song_bars`], and where the last of them ends (ticks).
+pub fn song_span(s: &Signals) -> (u32, u32) {
     let loop_end = s.transport.with_untracked(|t| t.loop_end_ticks) as u32;
-    let end = s.arrangement.with_untracked(|a| a.song_end()).max(loop_end).max(4 * TICKS_PER_BAR);
-    end.div_ceil(TICKS_PER_BAR)
+    s.arrangement.with_untracked(|a| bars_to(&a.meter, a.song_end().max(loop_end)))
+}
+
+/// The whole bars of `meter` up to `end` (at least four): their count and
+/// where the last ends.
+pub fn bars_to(meter: &crate::state::MeterMap, end: u32) -> (u32, u32) {
+    let end = (end as i64).max(meter.bar_start(5));
+    let last = meter.bar_at(end - 1);
+    (last.number as u32, last.end() as u32)
 }
 
 /// How rows map to tracks: (row height, tracks per row, rows). Up to 6 px
@@ -91,6 +104,7 @@ fn shown_key(a: &crate::state::Arrangement) -> u64 {
         (c.id, c.lane, c.start_ticks, c.len_ticks, c.color.map(crate::state::rgb_hex)).hash(&mut h);
     }
     a.editing.is_empty().hash(&mut h);
+    crate::snap::meter_key(&a.meter).hash(&mut h);
     h.finish()
 }
 
@@ -169,7 +183,7 @@ impl Overview {
 
     /// Song ticks per overview px for a strip `w` px wide (logical).
     fn ticks_per_px(&self, w: f32) -> f64 {
-        (song_bars(&self.s) * TICKS_PER_BAR) as f64 / w.max(1.0) as f64
+        song_span(&self.s).1 as f64 / w.max(1.0) as f64
     }
 
     fn local(cx: &EventContext) -> (f32, f32, f32) {

@@ -23,7 +23,7 @@ use crate::ids::{Chan, TrackIx};
 use crate::input;
 use crate::notes::{self, Note, RowKind, MIN_NOTE_TICKS};
 use crate::shortcuts::{self, Action, Ctx};
-use crate::state::{Clip, PianoState, PPQ, TICKS_PER_BAR};
+use crate::state::{Clip, MeterMap, PianoState, PPQ, TICKS_PER_BAR};
 use crate::theme::tokens::*;
 use crate::{AppEvent, Signals};
 
@@ -1753,6 +1753,8 @@ impl View for PianoRoll {
                 // Sample and drum names label the DPCM and noise rows.
                 row_names.hash(&mut h);
                 marked.hash(&mut h);
+                // The ruler's bars and the bar lines are the meter map's (MT2).
+                (c.start_ticks, crate::snap::meter_key(&a.meter)).hash(&mut h);
                 h.finish()
             };
             let mut layer = self.layer.borrow_mut();
@@ -1765,7 +1767,7 @@ impl View for PianoRoll {
                 if let Some(surface) = layer.surface.as_mut() {
                     let lc = surface.canvas();
                     lc.clear(vg::Color::TRANSPARENT);
-                    draw_static(lc, s, &m, c, color, &p, &row_names, dragged, marked);
+                    draw_static(lc, s, &m, (c, &a.meter), color, &p, &row_names, dragged, marked);
                     layer.image = Some(surface.image_snapshot());
                     layer.key = key;
                 }
@@ -1870,7 +1872,7 @@ impl View for PianoRoll {
 /// `skip`: notes left out (being dragged: drawn live on top, so the layer
 /// isn't re-rendered for every pointer move).
 #[allow(clippy::too_many_arguments)]
-fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &PianoState, row_names: &[String], skip: &[u32], marked: &[u32]) {
+fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter): (&Clip, &MeterMap), color: Rgba, p: &PianoState, row_names: &[String], skip: &[u32], marked: &[u32]) {
     let g = m.geo;
     let px = |v: f32| v * s;
     let w = px(g.w);
@@ -1951,11 +1953,13 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         let mut t = (t0 / step).floor() * step;
         while t <= t1 {
             let x = px(m.x_of(t)).round();
-            // Bars and beats are the song's (F12), as the ruler's numbers.
-            let ti = t.round() as u32 + c.start_ticks;
-            let (alpha, show) = if ti.is_multiple_of(TICKS_PER_BAR) {
+            // Bars and beats are the song's (F12), as the ruler's numbers:
+            // the meter map's bars and its beats (MT2).
+            let ti = t.round() as i64 + c.start_ticks as i64;
+            let bar = meter.bar_at(ti);
+            let (alpha, show) = if ti == bar.start {
                 (0.16, true)
-            } else if ti.is_multiple_of(PPQ) {
+            } else if (ti - bar.start) % bar.sig.beat_ticks() as i64 == 0 {
                 (0.08, beat_px >= MIN_LINE_GAP)
             } else {
                 (0.035, grid_px >= MIN_LINE_GAP)
@@ -1967,7 +1971,7 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         }
         // Bars even when the grid is too dense to draw.
         if grid_px < MIN_LINE_GAP {
-            for (bt, _) in ruler_bars(c.start_ticks, t0, t1) {
+            for (bt, _) in ruler_bars_in(meter, c.start_ticks, t0, t1) {
                 let x = px(m.x_of(bt)).round();
                 if x >= gx0 {
                     canvas.draw_rect(vg::Rect::from_ltrb(x, top, x + s, bottom), &gfx::fill(Rgba::white(0.16)));
@@ -1993,8 +1997,8 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
         let bar_px = (TICKS_PER_BAR as f64 * m.ppt) as f32;
         let every = if bar_px >= 40.0 { 1 } else if bar_px >= 16.0 { 4 } else { 16 };
         let t0 = m.tick_at(g.grid_x0).max(0.0);
-        let first = first_song_bar(c.start_ticks);
-        for (bt, bar) in ruler_bars(c.start_ticks, t0, m.tick_at(g.w).min(c.len_ticks as f64)) {
+        let first = first_song_bar(meter, c.start_ticks);
+        for (bt, bar) in ruler_bars_in(meter, c.start_ticks, t0, m.tick_at(g.w).min(c.len_ticks as f64)) {
             let x = px(m.x_of(bt)).round();
             if (bar - first) % every == 0 && x >= gx0 {
                 canvas.draw_rect(vg::Rect::from_ltrb(x, gy0 * 0.45, x + s, gy0), &gfx::fill(TEXT_LO));
@@ -2010,24 +2014,31 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, c: &Clip, color: Rgba, p: &
 }
 
 /// The first whole song bar (1-based) at or after a clip's start.
-fn first_song_bar(clip_start: u32) -> i64 {
-    clip_start.div_ceil(TICKS_PER_BAR) as i64 + 1
+fn first_song_bar(meter: &MeterMap, clip_start: u32) -> i64 {
+    let b = meter.bar_at(clip_start as i64);
+    if b.start == clip_start as i64 {
+        b.number
+    } else {
+        b.number + 1
+    }
 }
 
 /// The song's bar lines from clip tick `t0` to `t1` (F12): each one's place
 /// in the clip (ticks from its start) and its bar number in the song, so a
 /// clip that starts off the bar reads 2, 3, 4 as the arrangement does, not
-/// "1.19", "2.19".
+/// "1.19", "2.19". A 4/4 song's bars ([`ruler_bars_in`]).
+#[cfg(test)]
 pub(crate) fn ruler_bars(clip_start: u32, t0: f64, t1: f64) -> Vec<(f64, i64)> {
-    let bar = TICKS_PER_BAR as f64;
+    ruler_bars_in(&MeterMap::default(), clip_start, t0, t1)
+}
+
+/// [`ruler_bars`] in a song counted by `meter` (MT2: the arrangement's bars,
+/// numbered on through changes).
+pub(crate) fn ruler_bars_in(meter: &MeterMap, clip_start: u32, t0: f64, t1: f64) -> Vec<(f64, i64)> {
     let start = clip_start as f64;
-    let mut song = ((start + t0.max(0.0)) / bar).ceil() * bar;
-    let mut v = Vec::new();
-    while song - start <= t1 {
-        v.push((song - start, (song / bar).round() as i64 + 1));
-        song += bar;
-    }
-    v
+    let from = (start + t0.max(0.0)).ceil() as i64;
+    let to = (start + t1).floor() as i64;
+    meter.bars(from, to + 1).map(|b| (b.start as f64 - start, b.number)).collect()
 }
 
 /// The notes and their volume-lane bars, for the notes `keep` accepts

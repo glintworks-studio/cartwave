@@ -2,7 +2,7 @@
 //! (Live 12 manual 6.10 and 26.6.2): a view setting, never in the file, in
 //! undo or in the unsaved mark.
 
-use crate::state::{Arrangement, Snap, Step};
+use crate::state::{Arrangement, MeterMap, Sig, Snap, Step};
 
 /// Settings ▸ Editing's arrangement grid that follows the zoom (Live 12
 /// manual 6.10; F2: a fixed 1/16 put new clips and edges off the bar at
@@ -35,7 +35,17 @@ impl Arrangement {
     /// The tick a gesture at `x` (lane-local logical px) means.
     pub fn snap_x(&self, x: f32, key: bool) -> u32 {
         let t = self.view.x_to_tick(x as f64).max(0.0).round() as i64;
-        self.step_held(key).round(t).max(0) as u32
+        self.grid_held(key).round(t).max(0) as u32
+    }
+
+    /// The grid in effect in this song's meter ([`Grid`]).
+    pub fn grid_in(&self) -> Grid<'_> {
+        Grid { meter: &self.meter, step: self.grid(), bars: self.grid_is_bars() }
+    }
+
+    /// [`Arrangement::grid_in`] for one gesture (`key`: [`Arrangement::step_held`]).
+    pub fn grid_held(&self, key: bool) -> Grid<'_> {
+        Grid { step: self.step_held(key), ..self.grid_in() }
     }
 
     /// How far a drag of `dx` logical px moves something in time: whole grid
@@ -79,7 +89,7 @@ impl Arrangement {
             .flat_map(|&e| others.iter().map(move |&o| o - e))
             .filter(|d| (*d as f64).abs() <= reach)
             .min_by_key(|d| d.abs())
-            .unwrap_or_else(|| step.round(first) - first)
+            .unwrap_or_else(|| self.grid_held(key).round(first) - first)
     }
 
     /// Another project replaces `cur`: what belongs to the view, not to the
@@ -92,6 +102,94 @@ impl Arrangement {
         self.grid_opts = cur.grid_opts;
     }
 }
+
+/// The grid in effect in a song's meter (batch 5 spec §2.3): the ticks its
+/// lines are on (`lane_grid`) and the ones positions snap to, the same ticks.
+///
+/// - A bar grid's lines are the map's bar lines.
+/// - A triplet bar is two thirds of the bar of the span it is in.
+/// - A note value (1/16, 1/4 …) counts from the start of its span, the song's
+///   start or the meter change before it, so each change's first bar starts
+///   on a line. A 4/4 song with no changes counts from the song's start, as
+///   the grid always has ([`Step::round`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Grid<'a> {
+    pub meter: &'a MeterMap,
+    pub step: Step,
+    /// The size is a bar (straight or triplet).
+    pub bars: bool,
+}
+
+impl Grid<'_> {
+    /// The span `t` is in: its start, signature and end (the next change).
+    pub fn span(&self, t: i64) -> (i64, Sig, Option<i64>) {
+        let ch = self.meter.changes();
+        let i = ch.partition_point(|c| c.tick as i64 <= t);
+        let end = ch.get(i).map(|c| c.tick as i64);
+        match i {
+            0 => (0, self.meter.song(), end),
+            _ => (ch[i - 1].tick as i64, ch[i - 1].sig, end),
+        }
+    }
+
+    /// The grid's spacing in a span of `sig`.
+    pub fn ticks_in(&self, sig: Sig) -> u32 {
+        match (self.bars, self.step.bar) {
+            (true, true) => sig.bar_ticks(),
+            (true, false) => sig.bar_ticks() * 2 / 3,
+            _ => self.step.ticks,
+        }
+        .max(1)
+    }
+
+    /// The grid lines at or before `t` and after it in `t`'s span (the
+    /// later one stops at the next change, itself a line).
+    fn around(&self, t: i64) -> (i64, i64) {
+        let (s0, sig, end) = self.span(t);
+        let g = self.ticks_in(sig) as i64;
+        let lo = s0 + (t - s0).div_euclid(g) * g;
+        (lo, end.map_or(lo + g, |e| (lo + g).min(e)))
+    }
+
+    /// The nearest grid line (on a tie the later), or `t` while snapping is
+    /// off. A 4/4 song with no changes: exactly [`Step::round`].
+    pub fn round(&self, t: i64) -> i64 {
+        match (self.step.on, self.step.bar) {
+            (false, _) => t,
+            (true, true) => self.meter.round_to_bar(t),
+            (true, false) => {
+                let (lo, hi) = self.around(t);
+                if t - lo >= hi - t {
+                    hi
+                } else {
+                    lo
+                }
+            }
+        }
+    }
+
+    /// The grid line at or before `t`, or `t` while snapping is off.
+    pub fn floor(&self, t: i64) -> i64 {
+        match (self.step.on, self.step.bar) {
+            (false, _) => t,
+            (true, true) => self.meter.floor_to_bar(t),
+            (true, false) => self.around(t).0,
+        }
+    }
+}
+
+/// A key for caches of what the meter map draws (bar lines, numbers).
+pub fn meter_key(m: &MeterMap) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    m.song().hash(&mut h);
+    m.changes().hash(&mut h);
+    h.finish()
+}
+
+#[cfg(test)]
+#[path = "snap_meter_tests.rs"]
+pub(crate) mod meter_tests;
 
 #[cfg(test)]
 mod tests {

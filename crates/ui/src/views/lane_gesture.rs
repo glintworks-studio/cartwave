@@ -152,7 +152,7 @@ impl Drag {
             0
         } else if self.first == self.last {
             let t = (t0 as f64 + a.view.px_to_ticks(dx as f64)).max(0.0).round() as i64;
-            a.step_held(key).round(t).max(0) - t0
+            a.grid_held(key).round(t).max(0) - t0
         } else {
             a.snap_delta(dx, key)
         };
