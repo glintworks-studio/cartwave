@@ -870,6 +870,10 @@ impl ExportDialog {
                     let verb = if check.marks == 1 { "sounds" } else { "sound" };
                     return st(Tone::Marks, &format!("{n} {verb} different on the NES."), &format!("{what} plays the NES version, the one you hear on the NES side."), true);
                 }
+                if c == Choice::Game {
+                    // The other cards' style, the owner's words (d-2026-12-10-57).
+                    return st(Tone::Ready, "Ready: the code plays your song the way the NES side does.", "", false);
+                }
                 st(Tone::Ready, "Ready for the NES: everything plays exactly as you hear it on the NES side.", "", false)
             }
         }
@@ -892,15 +896,16 @@ impl ExportDialog {
                 vec![row("", items, line)]
             }
             Choice::Game => {
-                let more = !self.game_songs.is_empty();
+                // Only this song: once a song is added (the owner, d-2026-12-10-57).
+                let mut songs = vec![on("Add a song…", Pick::AddSong)];
+                if !self.game_songs.is_empty() {
+                    songs.push(on(ONLY_THIS, Pick::OnlyThisSong));
+                }
                 vec![
+                    row("Songs", songs, &self.songs_line()),
+                    // Short, so the label and its buttons share a row (d-57).
                     row(
-                        "Songs",
-                        vec![on("Add a song…", Pick::AddSong), (ONLY_THIS.to_string(), Pick::OnlyThisSong, !busy && more, (!more).then_some("There is only this song."))],
-                        &self.songs_line(),
-                    ),
-                    row(
-                        "If something can't play on the NES",
+                        "Studio only",
                         vec![on("Export the NES version", Pick::DontExport(false)), on("Don't export", Pick::DontExport(true))],
                         "",
                     ),
@@ -978,7 +983,8 @@ impl ExportDialog {
     pub fn songs_line(&self) -> String {
         let this = if self.title.is_empty() { "this song".to_string() } else { self.title.clone() };
         if self.game_songs.is_empty() {
-            return format!("One song: {this}. Songs you add play from the same player, each with its own number.");
+            let _ = this;
+            return "Exports this song. Songs you add share the same player, and each gets its own number.".to_string();
         }
         let names: Vec<String> = self.game_songs.iter().map(|p| p.file_stem().and_then(|n| n.to_str()).unwrap_or("song").to_string()).collect();
         format!("{} songs, in this order: {this}, {}.", capitalised(&words(names.len() + 1)), names.join(", "))
@@ -1293,6 +1299,8 @@ pub fn build(cx: &mut Context, s: Signals) {
                     .gap(Pixels(GAP));
                 })
                 .id(SCROLL)
+                .class("export-scroll")
+                .show_vertical_scrollbar(true)
                 .width(Stretch(1.0))
                 .height(Auto)
                 .show_horizontal_scrollbar(false);
@@ -1410,7 +1418,9 @@ fn more(cx: &mut Context, s: Signals, d: &ExportDialog) {
                     })
                     .class("export-items");
                 })
-                .class("export-row");
+                .class("export-row")
+                // A label beside lines of words sits level with the first (d-57).
+                .alignment(if r.items.is_empty() && !r.line.is_empty() { Alignment::TopLeft } else { Alignment::Left });
                 if !r.line.is_empty() && !r.items.is_empty() {
                     Label::new(cx, r.line.clone()).class("export-status").class("export-note");
                 }

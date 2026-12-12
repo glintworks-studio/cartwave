@@ -1328,3 +1328,9 @@ modal-backdrop.fix-backdrop {
     height: auto;
     gap: 8px;
 }
+
+/* EE2 (the owner, d-2026-12-10-57): the export dialog's body shows that it
+   scrolls when the window is too short (the default thumb shows on hover only). */
+.export-scroll.v-scroll > scrollbar.vertical > .thumb {
+    opacity: 0.6;
+}

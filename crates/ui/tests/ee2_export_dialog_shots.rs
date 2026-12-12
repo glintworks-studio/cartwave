@@ -2,7 +2,8 @@
 //! the app without a window (the same way as MT5's top-bar stills): an NES
 //! project with every card showing, at 100 % and 150 %; For a game chosen
 //! with More options open, at 100 % and 150 %; and both in a window 720 px
-//! tall at 150 % (XP2's d-46: the dialog scrolls there). Written only when
+//! tall at 150 % (XP2's d-46: the dialog scrolls there), and there with a
+//! song added (d-2026-12-10-57). Written only when
 //! `EE2_SHOTS` names a folder (`EE2_TAG`: a word in the file names, as
 //! "before" or "after").
 
@@ -21,7 +22,7 @@ fn export_dialog_stills() {
     let out = std::path::PathBuf::from(out);
     std::fs::create_dir_all(&out).unwrap();
     let tag = std::env::var("EE2_TAG").unwrap_or_else(|_| "shot".into());
-    for (scene, h, scale) in [("nes-cards", 920.0f32, 1.0f32), ("nes-cards", 920.0, 1.5), ("nes-cards-720", 720.0, 1.5), ("game-more", 920.0, 1.0), ("game-more", 920.0, 1.5), ("game-more-720", 720.0, 1.5)] {
+    for (scene, h, scale) in [("nes-cards", 920.0f32, 1.0f32), ("nes-cards", 920.0, 1.5), ("nes-cards-720", 720.0, 1.5), ("game-more", 920.0, 1.0), ("game-more", 920.0, 1.5), ("game-more-720", 720.0, 1.5), ("game-song-added-720", 720.0, 1.5)] {
         let dir = std::env::temp_dir().join(format!("cartwave-ee2-shots-{}-{scene}-{}", std::process::id(), (scale * 100.0) as u32));
         let _ = std::fs::remove_dir_all(&dir);
         std::env::set_var("CARTWAVE_DATA_DIR", &dir);
@@ -44,10 +45,19 @@ fn export_dialog_stills() {
         frame(&mut cx);
         emit(&mut cx, AppEvent::ExportWav);
         frame(&mut cx);
-        if scene.starts_with("game-more") {
+        if scene.starts_with("game-") {
             emit(&mut cx, AppEvent::ExportPick(Pick::Choice(Choice::Game)));
             frame(&mut cx);
             emit(&mut cx, AppEvent::ExportPick(Pick::More));
+            frame(&mut cx);
+        }
+        if scene == "game-song-added-720" {
+            // A song added (as Add a song… does, without its chooser).
+            sig.export_dlg.update(|d| {
+                if let Some(d) = d {
+                    d.game_songs.push(std::path::PathBuf::from("Boss theme.cartwave"));
+                }
+            });
             frame(&mut cx);
         }
         let open = sig.export_dlg.get_untracked().map(|d| (d.chosen(), d.more, d.shown().len()));

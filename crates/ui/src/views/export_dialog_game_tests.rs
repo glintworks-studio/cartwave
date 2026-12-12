@@ -56,7 +56,9 @@ fn the_game_card_is_checked_as_an_nsf_with_its_own_mode() {
 fn songs_are_added_in_order_and_refused_with_a_reason() {
     let mut d = game();
     d.title = "Overworld".into();
-    assert_eq!(d.songs_line(), "One song: Overworld. Songs you add play from the same player, each with its own number.");
+    assert_eq!(d.songs_line(), "Exports this song. Songs you add share the same player, and each gets its own number.");
+    let items = |d: &ExportDialog| d.more().into_iter().find(|r| r.label == "Songs").unwrap().items.into_iter().map(|i| i.1).collect::<Vec<_>>();
+    assert_eq!(items(&d), [Pick::AddSong], "Only this song appears once a song is added");
     let nes = project(Console::Nes2A03);
     let a = std::path::PathBuf::from("songs/Boss.cartwave");
     let b = std::path::PathBuf::from("songs/Title.cartwave");
@@ -70,13 +72,11 @@ fn songs_are_added_in_order_and_refused_with_a_reason() {
     let none = project(Console::None);
     assert!(d.add_song("songs/Hum.cartwave".into(), &none, Console::Nes2A03, "").unwrap_err().contains("just-music"));
     assert_eq!(d.game_songs, vec![a, b]);
-    // Only this song: back to one; then the button is disabled, with why.
-    let only = |d: &ExportDialog| d.more().into_iter().find(|r| r.label == "Songs").unwrap().items.into_iter().find(|i| i.1 == Pick::OnlyThisSong).unwrap();
-    assert!(only(&d).2);
+    // Only this song: back to one; then the button goes.
+    assert_eq!(items(&d), [Pick::AddSong, Pick::OnlyThisSong]);
     d.pick(Pick::OnlyThisSong, None);
     assert!(d.game_songs.is_empty());
-    let i = only(&d);
-    assert_eq!((i.2, i.3), (false, Some("There is only this song.")));
+    assert_eq!(items(&d), [Pick::AddSong]);
     // The list is the export's, not a setting.
     assert!(!d.remembered().iter().any(|k| k.contains("Boss")));
 }
@@ -86,8 +86,10 @@ fn more_options_for_a_game() {
     let mut d = game();
     d.more = true;
     let labels: Vec<&str> = d.more().iter().map(|r| r.label).collect();
-    assert_eq!(labels, ["Songs", "If something can't play on the NES", "Files"]);
+    assert_eq!(labels, ["Songs", "Studio only", "Files"]);
+    assert_eq!(d.status().head, "Checking your song…");
     d.check = Some(Check::default());
+    assert_eq!((d.status().tone, d.status().head.as_str()), (Tone::Ready, "Ready: the code plays your song the way the NES side does."));
     let face = d.face_text();
     assert!(face.contains(&"Add a song…".to_string()) && face.contains(&DETAILS.to_string()), "{face:?}");
     // No number on the face (SN7): no cycles, no bytes, no digits.
