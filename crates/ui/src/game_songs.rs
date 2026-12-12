@@ -4,12 +4,15 @@
 //! README; and, for the tests and the README's cycle counts, the same files
 //! placed in Rust ([`link`]) and played as a game plays them ([`play`]).
 //!
-//! **Several songs** (the owner, d-2026-12-10-23 6): the player reads its
-//! song header at `cw_song` every frame, so the songs file's `cw_start`
-//! (A = the song) copies the chosen song's header into RAM there, then
-//! calls the player's `cw_init`. The player's bytes don't change (an NSF or
-//! ROM is byte for byte as before); with one song there is no copy and no
-//! RAM: `cw_song` is the header itself.
+//! **Several songs** (the owner, d-2026-12-10-23 6 and d-2026-12-10-52):
+//! the player reads the PLAY part of its song header at `cw_hdr` every
+//! frame, so the songs file's `cw_start` (A = the song) copies that part of
+//! the chosen song's header into RAM, then runs `cw_init_song` (the
+//! player's INIT, reading the rest of the header through a pointer); the
+//! songs share one DMC sample table. With one song there is no copy:
+//! `cw_song` and `cw_hdr` are its header, and `cw_start` calls `cw_init`.
+//! The player's length doesn't change, and an NSF or ROM sounds sample for
+//! sample as before (`tests/ee2_sample_for_sample.rs`).
 
 use std::fmt::Write;
 
@@ -431,7 +434,8 @@ pub fn readme(m: &GameMusic, player_bytes: usize) -> String {
         let _ = write!(s, ", and to the {chip}'s $9002, $A002 and $B002");
     }
     s.push_str(") and keeps cw_update from playing until the next cw_start.\n");
-    s.push_str("Call cw_start from your main code or from the NMI itself, as you like: while cw_start works (several thousand cycles) cw_update does nothing, so an NMI that comes in the middle can't play half a song. Don't call the player's cw_play from the NMI yourself: cw_update is cw_play with that guard.\n");
+    s.push_str("Clear the RAM at reset (as NESdev's init code does) or call cw_start (with a song or CW_STOP) before your NMI first calls cw_update: on uncleared RAM, cw_update would play whatever it finds.\n");
+    s.push_str("Call cw_start from your main code or from the NMI itself, but not from both: while cw_start works (several thousand cycles) cw_update does nothing, so an NMI that comes in the middle can't play half a song. Don't call the player's cw_play from the NMI yourself: cw_update is cw_play with that guard.\n");
     s.push_str("cw_update first writes the sound registers the last frame worked out, all at once, then works out the next frame; call it at the same point of every frame. The player uses no IRQ and changes only the sound registers, its zero page and its RAM. It uses A, X and Y; save them in your NMI if you need them.\n\n");
     s.push_str("Segments\n--------\n");
     let code = songs_code_bytes(m);
@@ -536,7 +540,7 @@ pub struct Linked {
     /// The player's.
     pub init: u16,
     pub play: u16,
-    /// Where the player reads the song header.
+    /// `cw_song`: the header INIT reads (several songs: the shared DMC table less `H_SAMPLES`).
     pub cw_song: u16,
     /// The songs file's flag (RAM).
     pub busy: u16,

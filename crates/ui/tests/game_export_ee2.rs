@@ -377,16 +377,17 @@ fn a_planted_fault_in_the_songs_file_is_caught() {
     assert_ne!(got, game_songs::link(&m, GAME_TODAY).unwrap().rom, "the planted pointer went unseen");
 }
 
-/// The whole corpus (every project file in the repository the NSF export
-/// takes): each song exported alone, placed at the moved layout, plays the
-/// NSF's writes frame for frame; and again as one of several songs (up to
-/// three corpus songs of one build in an export, as many as fit), each
-/// started on the machine the song before it played on. Ignored: it
-/// compiles them all.
-///   cargo test --release -p ui --test game_export_ee2 -- --ignored --nocapture
+/// Every project file in the repository the NSF export takes: each song
+/// exported alone, placed at the moved layout, plays the NSF's writes frame
+/// for frame; and again as one of several songs (up to three of one build
+/// in an export, as many as fit), each started on the machine the song
+/// before it played on. By default a seeded sample (a few files, two VRC6
+/// songs that make one multi-song export); `EE2_ALL=1` takes them all (the
+/// nightly full lane):
+///   EE2_ALL=1 cargo test --release -p ui --test game_export_ee2 corpus_ -- --nocapture
 #[test]
-#[ignore]
-fn whole_corpus_plays_the_nsfs_writes() {
+fn corpus_plays_the_nsfs_writes() {
+    let all = std::env::var("EE2_ALL").is_ok_and(|v| v == "1");
     let mut files = Vec::new();
     let mut stack = vec![root().join("docs")];
     while let Some(d) = stack.pop() {
@@ -400,6 +401,12 @@ fn whole_corpus_plays_the_nsfs_writes() {
         }
     }
     files.sort();
+    if !all {
+        files = sample(&files, 4);
+        for rel in [SONGS_VRC6[3], SONGS_VRC6[4]] {
+            files.push(root().join(rel));
+        }
+    }
     let (mut songs, mut skipped, mut frames, mut writes) = (0, 0, 0usize, 0usize);
     let mut kept: Vec<(String, Project, bool)> = Vec::new();
     let (mut sum_avg, mut max_peak) = (0u64, 0u32);
@@ -472,8 +479,39 @@ fn whole_corpus_plays_the_nsfs_writes() {
         }
     }
     println!("several songs: {together} songs in {exports} exports identical to their NSF frame for frame ({tframes} frames), each started after the one before");
-    println!("whole corpus: {songs} songs identical to their NSF frame for frame ({frames} frames, {writes} writes); {skipped} files skipped (no NES export); mean of averages {} cycles, highest peak {max_peak}", sum_avg / songs.max(1) as u64);
+    println!("corpus ({}): {songs} songs identical to their NSF frame for frame ({frames} frames, {writes} writes); {skipped} files skipped (no NES export); mean of averages {} cycles, highest peak {max_peak}", if all { "all" } else { "a seeded sample" }, sum_avg / songs.max(1) as u64);
     assert!(songs > 0);
+    assert!(exports > 0, "at least one export with several songs");
+    assert!(kept.iter().any(|k| k.2), "a VRC6 song");
+}
+
+/// `n` files picked from `files` by a fixed seed (the same every run).
+fn sample(files: &[PathBuf], n: usize) -> Vec<PathBuf> {
+    let mut x: u64 = 0x05EE_DEE2;
+    let mut out: Vec<PathBuf> = Vec::new();
+    while out.len() < n.min(files.len()) {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        let f = &files[(x >> 33) as usize % files.len()];
+        if !out.contains(f) {
+            out.push(f.clone());
+        }
+    }
+    out
+}
+
+/// Fable's R1: a game whose NMI calls `cw_update` before its first
+/// `cw_start`, with RAM cleared at reset (the README asks for it): nothing
+/// is written and nothing hangs.
+#[test]
+fn cw_update_before_the_first_cw_start_writes_nothing_on_cleared_ram() {
+    for songs in [vec![SONGS_2A03[3]], vec![SONGS_2A03[3], SONGS_2A03[6]], vec![SONGS_VRC6[3], SONGS_VRC6[4]]] {
+        let m = game_music(&songs.iter().map(|r| input(r)).collect::<Vec<_>>(), false).unwrap();
+        let l = game_songs::link(&m, GAME_MOVED).unwrap();
+        let mut g = Game::new(&l, 0);
+        for f in 0..30 {
+            assert_eq!(g.frame().unwrap().0, [], "{songs:?}: frame {f} before cw_start");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

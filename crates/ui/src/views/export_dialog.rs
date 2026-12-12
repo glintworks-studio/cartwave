@@ -1094,9 +1094,10 @@ fn pick_id(p: Pick) -> Option<&'static str> {
     Some(LOUD_REGIONS[i])
 }
 
-/// A loudness row with a caption under its buttons: 8 px between them.
+/// A loudness row (and For a game's Songs row, EE2) with a caption under
+/// its buttons: 8 px between them.
 pub fn caption_gap(r: &MoreRow) -> bool {
-    !r.line.is_empty() && r.items.first().is_some_and(|i| matches!(i.1, Pick::Loud(_) | Pick::Custom(_)))
+    !r.line.is_empty() && r.items.first().is_some_and(|i| matches!(i.1, Pick::Loud(_) | Pick::Custom(_) | Pick::AddSong))
 }
 
 /// What a Custom step does, on hover.

@@ -317,7 +317,7 @@ pub fn game_music(songs: &[GameInput], strict: bool) -> Result<GameMusic, String
                     }
                 };
                 if e > 85 {
-                    return Err(format!("{}: more than 85 sample settings across the songs.", g.name));
+                    return Err(format!("{}: more than 86 sample settings across the songs.", g.name));
                 }
                 map[slot] = e as u8;
                 any = true;
