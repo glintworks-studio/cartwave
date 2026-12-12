@@ -369,7 +369,7 @@ pub fn readme(m: &GameMusic, player_bytes: usize) -> String {
     if m.vrc6 {
         // The chip's name is the engine's word (chip::engine6502::notes).
         let chip = chip::engine6502::notes::build_line(true).0;
-        let _ = writeln!(s, "\nThe songs use the {chip}'s extra voices: the player writes the {chip} at $9000-$9003, $A000-$A002 and $B000-$B002, as mapper 24 wires it. On a mapper 26 board two address lines are swapped: change the {chip} equates in cartwave_player.s ($x001 and $x002 trade places).");
+        let _ = writeln!(s, "\nThe songs use the {chip}'s extra voices: the player writes the {chip} at $9000-$9003, $A000-$A002 and $B000-$B002, as mapper 24 wires it. A mapper 26 board swaps two address lines: this player doesn't play on one yet.");
     }
     s.push_str("\nThe songs\n---------\n");
     s.push_str("Cycles are the 6502's per call of cw_play, measured by playing the song (DMC stalls included). An NTSC frame has about 29,780.\n\n");
