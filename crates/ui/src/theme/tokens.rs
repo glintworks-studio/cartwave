@@ -227,8 +227,9 @@ pub const SWITCH_WELL: Rgba = Rgba::hex(0x0C0C0C);
 pub const SWITCH_LIT_TOP: Rgba = Rgba::hex(0xD6E464);
 pub const SWITCH_LIT_BOTTOM: Rgba = Rgba::hex(0xB9C845);
 pub const SWITCH_LIT_INK: Rgba = Rgba::hex(0x141414);
-/// The display well and the spectrum well.
-pub const DISPLAY_W: f32 = 560.0;
+/// The display well (624 since the METER cell's 48 px and its divider,
+/// batch 5 spec §2.4; it was 560) and the spectrum well.
+pub const DISPLAY_W: f32 = 624.0;
 pub const WELL_H: f32 = 56.0;
 pub const SPECTRUM_W: f32 = 216.0;
 /// View and transport keys; the TAP key.

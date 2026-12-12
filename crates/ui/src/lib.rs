@@ -3837,7 +3837,7 @@ impl AppState {
 /// Smallest window (logical px):
 /// - width: the inspector's fixed sections (dials, channels) plus the
 ///   smallest CLIP section and the panel's padding and gaps, or the top
-///   bar's fixed controls if wider (1144: the top bar never clips or touches);
+///   bar's fixed controls if wider (1208: the top bar never clips or touches);
 /// - height: 720 (polish pass): the lanes scroll, so a 1080p laptop at 125%
 ///   (1536×816 logical without the taskbar) fits; five lanes still show
 ///   above the inspector.
@@ -3893,12 +3893,13 @@ pub(crate) fn inspector_h(room: f32) -> f32 {
         h
     }
 }
-/// The narrowest window the top bar fits: keys 458, display and TAP 628,
-/// 12 px on each side of them and 2 × 16 padding, every right-hand utility
-/// collapsed (`views::barfit::fixed_w`: 1142), on the 4 px grid. The
+/// The narrowest window the top bar fits: keys 458, display and TAP 692
+/// (the display grew 64 px for its METER cell, MT5), 12 px on each side of
+/// them and 2 × 16 padding, every right-hand utility collapsed
+/// (`views::barfit::fixed_w`: 1206), on the 4 px grid. The
 /// inspector needs less (1116). `barfit_tests` lays the real bar out at this
 /// width and fails if the two disagree.
-const TOPBAR_MIN_W: u32 = 1144;
+const TOPBAR_MIN_W: u32 = 1208;
 
 const fn max_u32(a: u32, b: u32) -> u32 {
     if a > b {

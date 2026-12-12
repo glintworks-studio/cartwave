@@ -53,7 +53,8 @@ fn keys_w(auto_keys: bool) -> f32 {
 /// The width of what never gives way: the padding, the keys, the display and
 /// TAP, with `GAP` on both sides of the middle group (the bar's two spacers
 /// share what is left over, so the display stays between them with or
-/// without read-outs): 1142 px with the automation keys. The window's
+/// without read-outs): 1206 px with the automation keys (1142 before the
+/// display's METER cell). The window's
 /// minimum is this on the 4 px grid (`TOPBAR_MIN_W`).
 pub fn fixed_w(auto_keys: bool) -> f32 {
     2.0 * PAD + keys_w(auto_keys) + GAP + DISPLAY_W + GAP + KEY_TAP + GAP
@@ -61,7 +62,7 @@ pub fn fixed_w(auto_keys: bool) -> f32 {
 
 /// What row 1's right group shows in a window `w` logical px wide, and row
 /// 2's spectrum. The export key (SN7) comes first; CPU / MEMORY is shown
-/// while the room after the key and its gap holds it (from 1306 px with the
+/// while the room after the key and its gap holds it (from 1370 px with the
 /// automation keys). Since SN1 the spectrum is in row 2, from the left
 /// padding to 12 px before the switch.
 pub fn fit(w: f32, auto_keys: bool) -> BarFit {
@@ -78,7 +79,7 @@ pub fn row2_spectrum(w: f32, switch: bool) -> f32 {
 /// The export key (Studio | NES spec §6.1, SN7): 40 px, 12 px after CPU /
 /// MEMORY, the last thing in the bar. It is not a read-out: it keeps its
 /// place while CPU / MEMORY gives way, and goes only below
-/// the room for itself (under 1182 px with the automation keys), where
+/// the room for itself (under 1246 px with the automation keys), where
 /// Ctrl/Cmd+Shift+R and File ▸ Export… still open the dialog. The window's
 /// minimum stays the fixed controls' (UX.md TB8, PL-05).
 pub fn export_key(w: f32, auto_keys: bool) -> bool {

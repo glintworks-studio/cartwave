@@ -260,7 +260,7 @@ fn the_window_opens_at_its_last_size() {
     let bar = crate::menubar::height() as u32;
     let min = crate::MIN_WINDOW_SIZE;
     assert_eq!(st.start_window(None, (1440, 920), min, bar).0, (1300, 800), "and the next start opens at it");
-    assert_eq!(st.start_window(Some((1200, 760)), (1440, 920), min, bar).0, (1200, 760 + bar), "--size still wins");
+    assert_eq!(st.start_window(Some((1240, 760)), (1440, 920), min, bar).0, (1240, 760 + bar), "--size still wins");
     let _ = std::fs::remove_dir_all(dir);
 }
 

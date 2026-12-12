@@ -141,7 +141,7 @@ fn layout_in_its_own_process() {
     let min = MIN_WINDOW_SIZE.0;
     assert_eq!(min, TOPBAR_MIN_W, "the top bar sets the minimum width");
     let mut widths: Vec<u32> = (min..1508).step_by(4).collect();
-    widths.extend([min + 1, 1197, 1198, 1280, 1385, 1386, 1430, 1439, 1481, 1482, 1680, 1920]);
+    widths.extend([min + 1, 1261, 1262, 1280, 1385, 1386, 1430, 1439, 1481, 1482, 1680, 1920]);
     for scale in [1.0f32, 1.5] {
         for &w in &widths {
             // A real window is a whole number of device pixels wide.
@@ -161,7 +161,7 @@ fn layout_in_its_own_process() {
             for (id, x0, x1) in &b {
                 let want = match *id {
                     "spectrum" | "cpu-mem" => continue,
-                    "display" => 560.0,
+                    "display" => crate::theme::tokens::DISPLAY_W,
                     "key-tap" => 56.0,
                     _ => 40.0,
                 };
@@ -253,23 +253,24 @@ fn the_read_outs_give_way_in_order() {
     assert_eq!(f(1920.0), (1652.0, true));
     // SN11: CPU / MEMORY is 112 px (84 with "MEM").
     // SN7: the export key (40 px and its 12 px gap) comes first, so CPU /
-    // MEMORY needs 52 px more: it shows from 1306 px (1142 + 52 + 112).
+    // MEMORY needs 52 px more: it shows from 1370 px (1206 + 52 + 112; MT5's
+    // METER cell made the display 64 px wider).
     assert_eq!(f(1534.0), (1266.0, true), "everything, 12 px apart");
     assert_eq!(f(1533.0), (1265.0, true), "the spectrum follows the window");
     assert_eq!(f(1440.0), (1172.0, true), "the start size");
     assert_eq!(f(1438.0), (1170.0, true));
     assert_eq!(f(1437.0), (1169.0, true));
-    assert_eq!(f(1306.0), (1038.0, true));
-    assert_eq!(f(1305.0), (1037.0, false), "then CPU / MEMORY");
+    assert_eq!(f(1370.0), (1102.0, true));
+    assert_eq!(f(1369.0), (1101.0, false), "then CPU / MEMORY");
     assert_eq!(f(1250.0), (982.0, false), "the spectrum stays in row 2");
     assert_eq!(f(1249.0), (981.0, false));
     // The owner's measuring widths (2026-12-02).
     assert_eq!(f(1680.0), (1412.0, true));
     assert_eq!(f(1430.0), (1162.0, true));
     assert_eq!(f(1280.0), (1012.0, false));
-    assert_eq!(f(TOPBAR_MIN_W as f32), (876.0, false));
-    // Without the automation keys (a dev hook) the fixed controls are 981
-    // px, so with the key CPU / MEMORY shows from 1145 px.
+    assert_eq!(f(TOPBAR_MIN_W as f32), (940.0, false));
+    // Without the automation keys (a dev hook) the fixed controls are 1045
+    // px, so with the key CPU / MEMORY shows from 1209 px.
     assert_eq!(barfit::fit(1296.0, false), barfit::BarFit { spectrum: 1028.0, cpu_mem: true });
     assert_eq!(barfit::fit(1376.0, false), barfit::BarFit { spectrum: 1108.0, cpu_mem: true });
     // The whole mix is in a narrow spectrum: every band, in order, once.

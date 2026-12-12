@@ -29,8 +29,8 @@ fn the_switch_geometry_is_the_specs() {
 fn the_spectrum_has_row_2_and_cpu_memory_stays_in_row_1() {
     use super::super::barfit;
     assert_eq!(barfit::fit(1280.0, true), barfit::BarFit { spectrum: 1012.0, cpu_mem: false });
-    // After the export key (SN7): CPU / MEMORY from 1142 + 52 + 112 px.
-    assert!(barfit::fit(1306.0, true).cpu_mem && !barfit::fit(1305.0, true).cpu_mem);
+    // After the export key (SN7): CPU / MEMORY from 1206 + 52 + 112 px (MT5).
+    assert!(barfit::fit(1370.0, true).cpu_mem && !barfit::fit(1369.0, true).cpu_mem);
     assert_eq!(barfit::row2_spectrum(1600.0, true), 1332.0);
     assert_eq!(barfit::row2_spectrum(2560.0, true), 2292.0);
     assert_eq!(barfit::row2_spectrum(1280.0, false), 1248.0, "no switch: the whole row");

@@ -228,7 +228,7 @@ fn midi_export_goes_through_one_function_to_sn8s_writer() {
 fn the_export_key_comes_before_the_read_outs_and_keeps_the_minimum() {
     use crate::views::barfit;
     let fixed = barfit::fixed_w(true);
-    assert!(!barfit::export_key(1144.0, true), "no room at the minimum: the shortcut and the menu open it");
+    assert!(!barfit::export_key(crate::TOPBAR_MIN_W as f32, true), "no room at the minimum: the shortcut and the menu open it");
     assert!(barfit::export_key(fixed + 40.0, true));
     assert!(!barfit::export_key(fixed + 39.0, true));
     // Its 40 px and 12 px gap come off the read-outs: the start size keeps CPU / MEMORY.
@@ -240,7 +240,7 @@ fn the_export_key_comes_before_the_read_outs_and_keeps_the_minimum() {
         let f = barfit::fit(w, true);
         (if f.cpu_mem { crate::views::topbar::CPU_MEM_W + barfit::GAP } else { 0.0 }) + 40.0
     };
-    for w in (1182..=1920).map(|w| w as f32) {
+    for w in (1246..=1920).map(|w| w as f32) {
         assert!(used(w) <= w - fixed + 0.01, "{w} px: the right group needs {} of {}", used(w), w - fixed);
     }
 }

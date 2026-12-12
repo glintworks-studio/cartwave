@@ -1,6 +1,7 @@
 //! The Option D top bar (docs/design/VISUAL-SPEC.md §2; the approved mockup
 //! is docs/design/mockup-D.dc.html): view keys, transport keys, the display
-//! well with its read-out cells, the TAP key, and the CPU / MEM read-out.
+//! well with its read-out cells (METER after BPM: batch 5 spec §2.4), the TAP
+//! key, and the CPU / MEM read-out.
 //! The spectrum well is `chrome::SpectrumBox`.
 //!
 //! Everything is drawn procedurally. Icon shapes are the mockup's SVG path
@@ -12,7 +13,7 @@ use vizia::prelude::*;
 use vizia::vg;
 
 use super::gfx::{self, Face, KeyLook};
-use crate::state::{MeterMap, Transport, PPQ};
+use crate::state::{MeterMap, Sig, Transport, PPQ};
 use crate::theme::tokens::*;
 use crate::{AppEvent, Signals};
 
@@ -379,7 +380,11 @@ impl View for TopKeyView {
 
 /// Cell widths, left to right (logical px), and the divider between cells:
 /// 1 px with 8 px of margin on each side.
-pub const CELL_W: [f32; 6] = [72.0, 96.0, 80.0, 64.0, 64.0, 64.0];
+/// The last is METER (48 px after BPM, batch 5 spec §2.4).
+pub const CELL_W: [f32; 7] = [72.0, 96.0, 80.0, 64.0, 64.0, 64.0, 48.0];
+/// The cells, by index.
+const BPM_CELL: usize = 5;
+const METER_CELL: usize = 6;
 const DIVIDER_MARGIN: f32 = 8.0;
 const DIVIDER_H: f32 = 32.0;
 /// Every value sits on one baseline and every label on another (logical px
@@ -388,7 +393,7 @@ const DIVIDER_H: f32 = 32.0;
 /// both faces (VISUAL-SPEC.md §2.2, DESIGNPASS.md §display alignment).
 pub const VALUE_BASELINE: f32 = 27.0;
 pub const LABEL_BASELINE: f32 = 43.0;
-/// Inter 600 20 (TIME, BPM); JetBrains Mono 600 18 (POSITION, START, LENGTH).
+/// Inter 600 20 (TIME, BPM, METER); JetBrains Mono 600 18 (POSITION, START, LENGTH).
 const VALUE_PX: f32 = 20.0;
 const MONO_PX: f32 = 18.0;
 /// Labels: Inter 600 10, tracking .1em, #808080 (the 10 px exception, UX.md).
@@ -417,6 +422,63 @@ pub(super) fn bpm_scrub(y0: f32, y: f32, bpm0: f32, fine: bool, dragging: bool) 
     Some((bpm * 100.0).round() / 100.0)
 }
 
+/// METER drag: one step of the number under the press per this many logical
+/// px (the numerator by one, the denominator to the next note value).
+pub(super) const METER_PX_PER_STEP: f32 = 8.0;
+
+/// Which number of the METER cell a press is on: the cell's left half is the
+/// numerator, its right half the denominator (Live's Control Bar has the two
+/// as separate fields, 3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeterPart {
+    Num,
+    Den,
+}
+
+/// `sig` with the number `part` moved `steps` (up: more beats, a shorter
+/// beat note), held inside 1-99 over 1, 2, 4, 8, 16 (Live 6.5).
+pub fn meter_step(sig: Sig, part: MeterPart, steps: i32) -> Sig {
+    use crate::state::meter::{DENOMINATORS, MAX_NUMERATOR};
+    let (mut num, mut den) = (sig.num(), sig.den());
+    match part {
+        MeterPart::Num => num = (num as i32 + steps).clamp(1, MAX_NUMERATOR as i32) as u8,
+        MeterPart::Den => {
+            let i = DENOMINATORS.iter().position(|&d| d == den).unwrap_or(2) as i32;
+            den = DENOMINATORS[(i + steps).clamp(0, DENOMINATORS.len() as i32 - 1) as usize];
+        }
+    }
+    Sig::new(num, den).unwrap_or(sig)
+}
+
+/// The signature a press on the METER asks for after the pointer moved from
+/// `y0` to `y`: none while it is still a click (as the BPM's slop), else
+/// `sig0` with `part` moved one step per `METER_PX_PER_STEP` dragged up.
+pub fn meter_scrub(y0: f32, y: f32, sig0: Sig, part: MeterPart, dragging: bool) -> Option<Sig> {
+    if !dragging && (y - y0).abs() < BPM_CLICK_SLOP {
+        return None;
+    }
+    Some(meter_step(sig0, part, ((y0 - y) / METER_PX_PER_STEP).trunc() as i32))
+}
+
+/// The METER cell's hover without a song at hand (`DisplayWell::help_at`);
+/// the cell itself says which signature and where (`meter_help`).
+pub const METER_HELP: &str = "METER: the time signature at the playhead · drag up or down, or scroll: the left number is the beats in a bar, the right one the beat's note · the markers under the ruler show every change";
+
+/// The METER cell's hover (batch 5 spec §2.4): the signature in force at the
+/// playhead and where it starts, then how to change it.
+pub fn meter_help(meter: &MeterMap, ticks: f64) -> String {
+    let t = ticks.max(0.0) as i64;
+    let sig = meter.sig_at(t);
+    let since = match meter.changes().iter().rev().find(|c| c.tick as i64 <= t) {
+        Some(c) => format!("from bar {}", meter.bar_at(c.tick as i64).number),
+        None => "the song's".into(),
+    };
+    format!(
+        "METER: the time signature at the playhead ({}, {since}) · drag up or down, or scroll: the left number is the beats in a bar, the right one the beat's note · the markers under the ruler show every change",
+        sig.text()
+    )
+}
+
 /// What the display shows (one value per cell, plus the indicator states).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DisplayText {
@@ -431,6 +493,8 @@ pub struct DisplayText {
     pub start: String,
     pub length: String,
     pub bpm: String,
+    /// The time signature in force at the playhead ("3/4").
+    pub meter: String,
 }
 
 /// bar.beat.sixteenth of a position, 1-based, unpadded ("17.2.3"), from the
@@ -505,6 +569,7 @@ impl DisplayText {
             start: range.map_or("\u{2013}".into(), |(a, _)| s.arrangement.with_untracked(|m| position_text(&m.meter, a as f64))),
             length: range.map_or("\u{2013}".into(), |(a, b)| s.arrangement.with_untracked(|m| length_text(&m.meter, a, b))),
             bpm: format!("{bpm:.2}"),
+            meter: s.arrangement.with_untracked(|a| a.meter.sig_at(ticks.max(0.0) as i64).text()),
         }
     }
 }
@@ -516,15 +581,25 @@ struct Overhang {
     img: vg::Image,
 }
 
-/// The display well: indicators, TIME, POSITION, START, LENGTH and BPM,
-/// under an overhanging shadow. Read-only except BPM: drag or wheel it,
-/// double-click it to type.
+/// A press on the BPM or the METER cell, until its release.
+#[derive(Clone, Copy, Debug)]
+enum Scrub {
+    /// y at the press, the BPM then, dragged yet.
+    Bpm(f32, f32, bool),
+    /// y at the press, the number pressed, the signature then and the tick
+    /// it is in force at (the playhead at the press), dragged yet.
+    Meter(f32, MeterPart, Sig, u32, bool),
+}
+
+/// The display well: indicators, TIME, POSITION, START, LENGTH, BPM and
+/// METER, under an overhanging shadow. Read-only except BPM and METER: drag
+/// or wheel them; a click on the BPM types a tempo.
 pub struct DisplayWell {
     s: Signals,
-    /// A press on the BPM: (y at the press, the BPM then, dragged yet).
-    scrub: Option<(f32, f32, bool)>,
+    scrub: Option<Scrub>,
     wheel: crate::input::WheelSteps,
-    hover_bpm: bool,
+    /// The editable cell under the pointer (`BPM_CELL`, `METER_CELL`).
+    hover: Option<usize>,
     overhang: RefCell<Option<Overhang>>,
     /// The indicators cell, pre-rendered per state and scale.
     indicators: RefCell<Option<(IndKey, vg::Image)>>,
@@ -549,7 +624,7 @@ fn render_display_static(w: i32, h: i32, s: f32) -> Option<vg::Image> {
     let lf = gfx::font(Face::SemiBold, LABEL_PX * s);
     let ltr = LABEL_TRACKING * LABEL_PX * s;
     let lb = DisplayWell::label_base(0.0, s);
-    for (k, label) in ["TIME", "POSITION", "START", "LENGTH", "BPM"].into_iter().enumerate() {
+    for (k, label) in ["TIME", "POSITION", "START", "LENGTH", "BPM", "METER"].into_iter().enumerate() {
         let cx_ = (lefts[k + 1] + CELL_W[k + 1] * 0.5) * s;
         let lw = gfx::tracked_width(label, &lf, ltr);
         gfx::draw_text_tracked(canvas, label, (cx_ - lw * 0.5).round(), lb, &lf, ltr, TEXT_LO);
@@ -608,7 +683,7 @@ impl DisplayWell {
                 h.needs_redraw();
             }
         };
-        Self { s, scrub: None, wheel: Default::default(), hover_bpm: false, overhang: RefCell::new(None), indicators: RefCell::new(None), static_layer: RefCell::new(None) }
+        Self { s, scrub: None, wheel: Default::default(), hover: None, overhang: RefCell::new(None), indicators: RefCell::new(None), static_layer: RefCell::new(None) }
             .build(cx, |_| {})
             .class("display")
             .id("display")
@@ -621,7 +696,7 @@ impl DisplayWell {
     }
 
     /// The value line's baseline (device px) in a display whose snapped
-    /// top is `top` (device px): TIME, POSITION, START, LENGTH and BPM.
+    /// top is `top` (device px): TIME, POSITION, START, LENGTH, BPM, METER.
     pub fn value_base(top: f32, s: f32) -> f32 {
         (top + VALUE_BASELINE * s).round()
     }
@@ -648,12 +723,12 @@ impl DisplayWell {
 
     /// The cells' left edges (logical px from the display's left), centred
     /// as a group and snapped to whole px.
-    pub fn cell_lefts() -> [f32; 6] {
-        let total: f32 = CELL_W.iter().sum::<f32>() + 5.0 * (1.0 + 2.0 * DIVIDER_MARGIN);
-        // The mockup centres the group at 17.5 px; its dividers land on
-        // the whole pixel below (floor).
+    pub fn cell_lefts() -> [f32; 7] {
+        let total: f32 = CELL_W.iter().sum::<f32>() + (CELL_W.len() - 1) as f32 * (1.0 + 2.0 * DIVIDER_MARGIN);
+        // The mockup centred the group at 17.5 px (17 since METER); the
+        // dividers land on the whole pixel below (floor).
         let mut x = ((DISPLAY_W - total) * 0.5).floor();
-        let mut out = [0.0; 6];
+        let mut out = [0.0; 7];
         for (i, w) in CELL_W.iter().enumerate() {
             out[i] = x;
             x += w + 1.0 + 2.0 * DIVIDER_MARGIN;
@@ -667,7 +742,39 @@ impl DisplayWell {
         use crate::help_words as w;
         let lefts = Self::cell_lefts();
         let cell = lefts.iter().rposition(|&l| x >= l - DIVIDER_MARGIN).unwrap_or(0);
-        [w::DISPLAY_LIGHTS, w::DISPLAY_TIME, w::DISPLAY_POSITION, w::DISPLAY_START, w::DISPLAY_LENGTH, w::BPM][cell]
+        [w::DISPLAY_LIGHTS, w::DISPLAY_TIME, w::DISPLAY_POSITION, w::DISPLAY_START, w::DISPLAY_LENGTH, w::BPM, METER_HELP][cell]
+    }
+
+    /// The editable cell (`BPM_CELL`, `METER_CELL`) under `x`, with its
+    /// margins.
+    fn editable_at(x: f32) -> Option<usize> {
+        [BPM_CELL, METER_CELL].into_iter().find(|&k| {
+            let l = Self::cell_lefts()[k];
+            x >= l - DIVIDER_MARGIN && x <= l + CELL_W[k] + DIVIDER_MARGIN
+        })
+    }
+
+    /// The METER number under `x`: the cell's left half is the numerator.
+    pub fn meter_part(x: f32) -> MeterPart {
+        if x < Self::cell_lefts()[METER_CELL] + CELL_W[METER_CELL] * 0.5 {
+            MeterPart::Num
+        } else {
+            MeterPart::Den
+        }
+    }
+
+    /// The playhead's tick and the signature in force there.
+    fn meter_now(&self) -> (u32, Sig) {
+        let t = self.s.transport.with_untracked(|t| t.playhead_ticks).max(0.0) as u32;
+        (t, self.s.arrangement.with_untracked(|a| a.meter.sig_at(t as i64)))
+    }
+
+    /// Changes the signature in force at `tick` (never adds a change: spec
+    /// §2.4); the caller's commit or gesture end makes it one undo step.
+    fn set_meter(&self, tick: u32, sig: Sig) {
+        if self.s.arrangement.with_untracked(|a| a.meter.sig_at(tick as i64)) != sig {
+            self.s.arrangement.update(|a| a.meter.set_in_force(tick, sig));
+        }
     }
 
     /// Opens the BPM's text field over its cell, unless it is open: a
@@ -679,13 +786,16 @@ impl DisplayWell {
         }
         let s = cx.scale_factor();
         let b = cx.bounds();
-        let l = Self::cell_lefts()[5];
-        cx.emit(AppEvent::EditBpm(b.x / s + l - DIVIDER_MARGIN, b.y / s + (WELL_H - crate::edit::RENAME_H) * 0.5, CELL_W[5] + 2.0 * DIVIDER_MARGIN));
+        let l = Self::cell_lefts()[BPM_CELL];
+        cx.emit(AppEvent::EditBpm(b.x / s + l - DIVIDER_MARGIN, b.y / s + (WELL_H - crate::edit::RENAME_H) * 0.5, CELL_W[BPM_CELL] + 2.0 * DIVIDER_MARGIN));
     }
 
     fn over_bpm(x: f32) -> bool {
-        let l = Self::cell_lefts()[5];
-        x >= l - DIVIDER_MARGIN && x <= l + CELL_W[5] + DIVIDER_MARGIN
+        Self::editable_at(x) == Some(BPM_CELL)
+    }
+
+    fn over_meter(x: f32) -> bool {
+        Self::editable_at(x) == Some(METER_CELL)
     }
 
     fn overhang(&self, canvas: &Canvas, inner: vg::RRect, s: f32) {
@@ -759,34 +869,61 @@ impl View for DisplayWell {
         event.map(|we, meta| match we {
             WindowEvent::MouseDown(MouseButton::Left) if Self::over_bpm(local_mouse(cx).0) => {
                 let bpm = crate::tempo::shown_bpm(&self.s);
-                self.scrub = Some((local_mouse(cx).1, bpm, false));
+                self.scrub = Some(Scrub::Bpm(local_mouse(cx).1, bpm, false));
+                cx.emit(AppEvent::GestureBegin);
+                cx.capture();
+                meta.consume();
+            }
+            WindowEvent::MouseDown(MouseButton::Left) if Self::over_meter(local_mouse(cx).0) => {
+                let (x, y) = local_mouse(cx);
+                let (tick, sig) = self.meter_now();
+                self.scrub = Some(Scrub::Meter(y, Self::meter_part(x), sig, tick, false));
                 cx.emit(AppEvent::GestureBegin);
                 cx.capture();
                 meta.consume();
             }
             WindowEvent::MouseMove(_, _) => {
                 let (x, y) = local_mouse(cx);
-                if let Some((y0, bpm0, dragging)) = self.scrub {
-                    if let Some(bpm) = bpm_scrub(y0, y, bpm0, cx.modifiers().shift(), dragging) {
-                        self.scrub = Some((y0, bpm0, true));
-                        cx.emit(AppEvent::SetBpm(bpm));
+                match self.scrub {
+                    Some(Scrub::Bpm(y0, bpm0, dragging)) => {
+                        if let Some(bpm) = bpm_scrub(y0, y, bpm0, cx.modifiers().shift(), dragging) {
+                            self.scrub = Some(Scrub::Bpm(y0, bpm0, true));
+                            cx.emit(AppEvent::SetBpm(bpm));
+                        }
                     }
-                } else {
-                    cx.emit(AppEvent::HoverHelp(Self::help_at(x).into()));
-                    let over = Self::over_bpm(x);
-                    if over != self.hover_bpm {
-                        self.hover_bpm = over;
-                        cx.emit(WindowEvent::SetCursor(if over { CursorIcon::NsResize } else { CursorIcon::Default }));
+                    Some(Scrub::Meter(y0, part, sig0, tick, dragging)) => {
+                        if let Some(sig) = meter_scrub(y0, y, sig0, part, dragging) {
+                            self.scrub = Some(Scrub::Meter(y0, part, sig0, tick, true));
+                            self.set_meter(tick, sig);
+                            cx.needs_redraw();
+                        }
+                    }
+                    None => {
+                        let help = if Self::over_meter(x) {
+                            self.s.arrangement.with_untracked(|a| meter_help(&a.meter, self.s.transport.with_untracked(|t| t.playhead_ticks)))
+                        } else {
+                            Self::help_at(x).into()
+                        };
+                        cx.emit(AppEvent::HoverHelp(help));
+                        let over = Self::editable_at(x);
+                        if over != self.hover {
+                            self.hover = over;
+                            cx.emit(WindowEvent::SetCursor(if over.is_some() { CursorIcon::NsResize } else { CursorIcon::Default }));
+                            cx.needs_redraw();
+                        }
                     }
                 }
             }
             WindowEvent::MouseUp(MouseButton::Left) => {
-                if let Some((_, _, dragging)) = self.scrub.take() {
+                if let Some(scrub) = self.scrub.take() {
                     cx.emit(AppEvent::GestureEnd);
                     cx.release();
-                    // A click (no drag) opens the field: type a tempo, Enter (F8).
-                    if !dragging && Self::over_bpm(local_mouse(cx).0) {
-                        self.edit_bpm(cx);
+                    // A click (no drag) on the BPM opens the field: type a
+                    // tempo, Enter (F8).
+                    if let Scrub::Bpm(_, _, false) = scrub {
+                        if Self::over_bpm(local_mouse(cx).0) {
+                            self.edit_bpm(cx);
+                        }
                     }
                 }
             }
@@ -803,9 +940,20 @@ impl View for DisplayWell {
                 }
                 meta.consume();
             }
-            WindowEvent::MouseLeave if self.hover_bpm => {
-                self.hover_bpm = false;
+            WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if Self::over_meter(local_mouse(cx).0) => {
+                let steps = self.wheel.steps(crate::input::lines(we).1);
+                if steps != 0 {
+                    let (tick, sig) = self.meter_now();
+                    self.set_meter(tick, meter_step(sig, Self::meter_part(local_mouse(cx).0), steps));
+                    cx.emit(AppEvent::Commit);
+                    cx.needs_redraw();
+                }
+                meta.consume();
+            }
+            WindowEvent::MouseLeave if self.hover.is_some() => {
+                self.hover = None;
                 cx.emit(WindowEvent::SetCursor(CursorIcon::Default));
+                cx.needs_redraw();
             }
             _ => {}
         });
@@ -847,17 +995,18 @@ impl View for DisplayWell {
             }
         }
 
-        // 2–6. Value over label.
+        // 2–7. Value over label.
         let inter = gfx::font(Face::SemiBold, VALUE_PX * s);
         let mono_font = gfx::font(Face::MonoSemiBold, MONO_PX * s);
         // The widest digit, once per face (tabular figures).
         let (inter_cell, mono_cell) = (digit_cell(&inter), digit_cell(&mono_font));
-        let cells: [(&str, &str, bool); 5] = [
+        let cells: [(&str, &str, bool); 6] = [
             (&t.time, "TIME", false),
             (&t.position, "POSITION", true),
             (&t.start, "START", true),
             (&t.length, "LENGTH", true),
             (&t.bpm, "BPM", false),
+            (&t.meter, "METER", false),
         ];
         for (k, (value, label, mono)) in cells.into_iter().enumerate() {
             let (cl, cw) = (r.left + lefts[k + 1] * s, CELL_W[k + 1] * s);
@@ -872,7 +1021,15 @@ impl View for DisplayWell {
                 cell = digit_cell(&f);
                 w = tabular_width(&f, cell, value);
             }
-            let ink = if k == 4 && (self.scrub.is_some() || self.hover_bpm) { Rgba::white(1.0) } else { TEXT_VALUE };
+            // The cell being dragged, or under the pointer, is lit.
+            let cell_k = k + 1;
+            let pressed = match self.scrub {
+                Some(Scrub::Bpm(..)) => Some(BPM_CELL),
+                Some(Scrub::Meter(..)) => Some(METER_CELL),
+                None => None,
+            };
+            let lit = pressed.or(self.hover) == Some(cell_k);
+            let ink = if lit { Rgba::white(1.0) } else { TEXT_VALUE };
             draw_tabular(canvas, value, cx_ - w * 0.5, vb, &f, cell, ink);
             let _ = label;
         }
@@ -1039,7 +1196,7 @@ mod tests {
     #[test]
     fn cells_fill_the_display_symmetrically() {
         let l = DisplayWell::cell_lefts();
-        let right = l[5] + CELL_W[5];
+        let right = l[6] + CELL_W[6];
         // Centred within a pixel.
         assert!((l[0] - (DISPLAY_W - right)).abs() <= 1.0, "{l:?} {right}");
     }
@@ -1048,6 +1205,10 @@ mod tests {
 #[cfg(test)]
 #[path = "topbar_bpm_tests.rs"]
 mod bpm_tests;
+
+#[cfg(test)]
+#[path = "topbar_meter_cell_tests.rs"]
+mod meter_cell_tests;
 
 #[cfg(test)]
 #[path = "topbar_meter_tests.rs"]
