@@ -385,6 +385,21 @@ pub fn header(cx: &mut Context, s: Signals) -> Handle<'_, Chooser> {
         .height(Pixels(24.0))
 }
 
+/// The row read-out's width beside the field: its text's width (the
+/// read-out's face, JetBrains Mono 11) plus 2 px, at most 280 px, so it is as
+/// wide as its text and, being a stretch, gives way when the header is
+/// narrow, after the key hint and never the SCALE box (d-2026-12-10-59).
+/// Empty: 0 px.
+pub fn readout_w(text: &str) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    (gfx::text_width(&gfx::font(Face::Mono, 11.0), text).ceil() + 2.0).min(READOUT_MAX)
+}
+
+/// The read-out's widest slot (style.css `.piano-readout`).
+pub const READOUT_MAX: f32 = 280.0;
+
 /// The longest label the field can show (d-2026-12-10-59).
 pub const LONGEST: &str = "A# Major Pentatonic (clip)";
 

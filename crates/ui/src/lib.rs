@@ -4292,11 +4292,13 @@ fn piano_panel(cx: &mut Context, s: Signals) {
             views::scale_menu::header(cx, s);
             // The row read-out and the key hint share what the buttons leave
             // and give way, never the buttons (R13) or the SCALE box
-            // (d-2026-12-10-59): the read-out shows up to 208 px of its text,
+            // (d-2026-12-10-59): the read-out shows up to 280 px of its text,
             // and the hint takes the rest, truncated with "…" (its full text
-            // in the status bar on hover).
+            // in the status bar on hover); when room runs out the hint goes
+            // first, then the read-out.
             let hover = s.piano.map(|p| p.hover.clone());
-            Label::new(cx, hover).class("field-label").class("mono-info").class("piano-readout").id("piano-readout");
+            let readout_w = s.piano.map(|p| Pixels(views::scale_menu::readout_w(&p.hover)));
+            Label::new(cx, hover).class("field-label").class("mono-info").class("piano-readout").id("piano-readout").max_width(readout_w);
             let hint = piano_hint();
             Label::new(cx, hint.clone()).class("field-label").class("piano-hint").id("piano-hint").help(hint);
             Button::new(cx, |cx| Label::new(cx, "Close"))

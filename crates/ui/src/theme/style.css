@@ -598,13 +598,14 @@ label {
 /* The piano roll header's row read-out and key hint take what the buttons
    leave: the read-out its text (up to 280), the hint the rest, truncated with
    "…" (R13). The buttons never move. */
-/* At most 208 px (was 280), so at the 1208 px minimum the SCALE box keeps
-   its 260 px whole and only the key hint gives way (d-2026-12-10-59). The
-   longest piano read-out ("C#3   period 1234   +12.3 cents") still fits;
-   the noise rows' long note truncates with "…", as it already did. */
+/* As wide as its text, up to 280 px (the view sets the width from the text,
+   `scale_menu::readout_w`), and it gives way when the header runs out of
+   room: the key hint first (100 parts to 1), never the SCALE box
+   (d-2026-12-10-59). */
 .piano-readout {
-    width: auto;
-    max-width: 208px;
+    width: 100s;
+    min-width: 0px;
+    max-width: 280px;
     text-wrap: false;
     text-overflow: ellipsis;
 }

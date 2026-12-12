@@ -350,6 +350,16 @@ mod app {
                     assert!(close.2 >= 40.0 && close.0 + close.2 <= roll.0 + roll.2 + 1.0 / scale + 0.01, "{at}: Close is whole: {close:?}");
                 }
                 println!("{w} px at {scale}: widest label {:?} {:.1} px of content in a {} px box", widest.1, widest.0, super::FIELD_W);
+                // A normal window: a piano row's read-out is whole (the slot
+                // follows its text; the gate's piano_roll scene shows one).
+                if w >= 1440.0 {
+                    for text in ["A2   period 1016   -0.1 cents", "C#3   period 1234   +12.3 cents"] {
+                        app.cx.context().data::<AppState>().s.piano.update(|p| p.hover = text.into());
+                        app.lay_out();
+                        let r = app.bounds("piano-readout").unwrap();
+                        assert!(r.2 + 0.01 >= super::readout_w(text), "{w} px at {scale}: the read-out {text:?} is whole: {r:?}");
+                    }
+                }
                 assert!(widest.1.ends_with("(clip)"), "the widest is a clip label: {widest:?}");
             }
         }
