@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::file::Project;
+use crate::state::MeterMap;
 use crate::tracks::console_mute;
 use crate::offline::{self, Mix, Span, Start, Stop};
 use crate::state::{PPQ, TICKS_PER_BAR};
@@ -188,6 +189,25 @@ pub fn heard_for_mask(p: &Project, mask: u8) -> Vec<bool> {
 pub fn loop_ticks(p: &Project) -> (u32, u32) {
     let end = p.loop_end_ticks.max(PPQ);
     (p.loop_start_ticks.min(end - PPQ), end)
+}
+
+/// The sidecar's `loop_start_bar`, `loop_end_bar` and `bars_in_loop` for
+/// the loop `ls..le` (ticks): bar positions as the ruler numbers them, from
+/// 1, a fraction being the part of that bar's own length (a short bar counts
+/// whole). The meter map decides each bar's length (MT15, batch 5 spec
+/// §2.8); a 4/4 song with no changes keeps the 4/4 arithmetic, so its
+/// sidecar is byte-for-byte what it was.
+pub fn loop_bars(meter: &MeterMap, ls: u32, le: u32) -> (f64, f64, f64) {
+    if meter.is_four_four() {
+        let bar = TICKS_PER_BAR as f64;
+        return (ls as f64 / bar + 1.0, le as f64 / bar + 1.0, (le - ls) as f64 / bar);
+    }
+    let at = |t: u32| {
+        let b = meter.bar_at(t as i64);
+        b.number as f64 + (t as i64 - b.start) as f64 / b.len as f64
+    };
+    let (start, end) = (at(ls), at(le));
+    (start, end, end - start)
 }
 
 /// Renders one track (the mix, or a stem with `solo`, a lane-type mask:
@@ -908,6 +928,7 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
     }
     if let (true, Some((a, b))) = (o.json, layout.loop_) {
         let (ls, le) = loop_ticks(p);
+        let (start_bar, end_bar, bars_in_loop) = loop_bars(&p.arrangement.meter, ls, le);
         let names: Vec<String> = rendered.iter().map(|(n, _, _)| stem(n)).collect();
         let j = serde_json::json!({
             "format": "cartwave-loop",
@@ -921,9 +942,9 @@ pub fn export(p: &Project, o: &Options, dir: &Path, base: &str, ctl: &Control) -
             "intro_samples": a,
             "musical_loop_start_sample": layout.musical_loop_start,
             "bpm": p.bpm,
-            "loop_start_bar": ls as f64 / TICKS_PER_BAR as f64 + 1.0,
-            "loop_end_bar": le as f64 / TICKS_PER_BAR as f64 + 1.0,
-            "bars_in_loop": (le - ls) as f64 / TICKS_PER_BAR as f64,
+            "loop_start_bar": start_bar,
+            "loop_end_bar": end_bar,
+            "bars_in_loop": bars_in_loop,
             "gain_db": 20.0 * (gain as f64).log10(),
             "master_gain_db": if p.master_db.is_finite() { serde_json::json!(p.master_db) } else { serde_json::json!("-inf") },
             "tracks": names,
