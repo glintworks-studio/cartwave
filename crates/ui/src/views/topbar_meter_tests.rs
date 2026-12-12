@@ -122,8 +122,11 @@ fn length_over_a_short_bar() {
     assert_eq!(length_text(&m, 11_520, 13_440), "1.0.0", "the short bar is one bar");
     assert_eq!(length_text(&m, 11_520, 13_440 + 2880), "2.0.0");
     assert_eq!(length_text(&m, 11_520, 11_520 + 960), "0.1.0");
-    // From inside bar 4 (4/4) past the change: bars of the 4/4 in force there.
-    assert_eq!(length_text(&m, 11_520 + 960, 13_440 + 1920), "0.3.0");
-    assert_eq!(length_text(&m, 11_520 + 960, 13_440 + 2880), "1.0.0");
-    assert_eq!(length_text(&m, 11_520 + 960, 13_440 + 2880 + 1200), "1.1.1", "then the 3/4 bar's beats");
+    // From inside bar 4 (4/4) past the change (owner, d-2026-12-10-49, which
+    // replaces MT3's reading "bars of the 4/4 in force there"): whole bars as
+    // the ruler shows them, leftover beats in the bar they're in. One 4/4 beat
+    // and two 3/4 beats fill the 3/4 bar they end in.
+    assert_eq!(length_text(&m, 11_520 + 960, 13_440 + 1920), "1.0.0");
+    assert_eq!(length_text(&m, 11_520 + 960, 13_440 + 2880), "1.1.0", "bar 5, and bar 4's last beat");
+    assert_eq!(length_text(&m, 11_520 + 960, 13_440 + 2880 + 1200), "1.2.1", "then the 3/4 bar's beats");
 }

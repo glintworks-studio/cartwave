@@ -55,9 +55,11 @@ pub fn new_clip_start(a: &state::Arrangement, x: f32, no_snap: bool) -> u32 {
 }
 
 /// A new clip's length (A8): one bar of the meter in force where it starts
-/// (MT2; 3840 ticks in 4/4).
+/// (MT2; 3840 ticks in 4/4); in a short bar, to its end (owner,
+/// d-2026-12-10-49: the bar clicked in, ending on the next bar line).
 pub fn new_clip_len(a: &state::Arrangement, start: u32) -> u32 {
-    a.meter.sig_at(start as i64).bar_ticks()
+    let bar = a.meter.bar_at(start as i64);
+    if bar.is_short() { ((bar.end() - start as i64) as u32).max(MIN_CLIP_TICKS) } else { bar.sig.bar_ticks() }
 }
 
 pub fn clip_at(a: &state::Arrangement, x: f32, y: f32) -> Option<u32> {

@@ -514,38 +514,97 @@ pub fn position_text(meter: &MeterMap, ticks: f64) -> String {
     format!("{}.{}.{}", p.bar, p.beat, p.ticks / SIXTEENTH + 1)
 }
 
-/// bars.beats.sixteenths of the span `start..end`, 0-based ("2.0.0"),
-/// counted from the start (batch 5 spec §2.4): whole bars of the map first (a
-/// selection from a bar line counts the map's bars, a short bar as one), then
-/// beats and sixteenths of the signature in force where the bars end. From
-/// inside a bar, a bar is the length of the bar in force there. In 4/4 this
-/// is the plain division it always was.
+/// bars.beats.sixteenths of the span `start..end`, 0-based ("2.0.0"), from
+/// the meter map (batch 5 spec §2.4; owner, d-2026-12-10-49):
+/// - whole bars as the ruler shows them, a short bar as one (a 4/4 bar and a
+///   3/4 bar read 2.0.0, not 1.3.0);
+/// - the leftover before the first whole bar and after the last counts in
+///   the beats of the bar it is in, and the two together make one more bar
+///   when they fill a bar of the signature they end in; the beats and
+///   sixteenths shown are that signature's (the first bar's when the span
+///   ends on a bar line).
+///
+/// In 4/4 this is the plain division it always was. It runs every frame, so
+/// it only looks up the two ends' bars.
 pub fn length_text(meter: &MeterMap, start: u32, end: u32) -> String {
-    let (mut at, end) = (start as i64, end.max(start) as i64);
-    let mut bars = 0;
-    loop {
-        let b = meter.bar_at(at);
-        if b.start == at {
-            // From a bar line: the map's bars up to the one `end` is in.
-            let e = meter.bar_at(end);
-            bars += e.number - b.number;
-            at = e.start;
-            break;
-        }
-        // From inside a bar: whole bars of the signature in force, up to the
-        // next change (one sum per span, so a long selection stays cheap).
-        let len = b.sig.bar_ticks() as i64;
-        let next = meter.changes().iter().map(|c| c.tick as i64).find(|&t| t > at).unwrap_or(i64::MAX);
-        let fit = (end - at) / len;
-        let take = if next == i64::MAX { fit } else { fit.min((next - at + len - 1) / len) };
-        if take == 0 {
-            break;
-        }
-        at += take * len;
-        bars += take;
+    let (start, end) = (start as i64, end.max(start) as i64);
+    let (first, last) = (meter.bar_at(start), meter.bar_at(end));
+    let (mut bars, head, tail, sig) = if first.number == last.number {
+        (0, end - start, 0, first.sig)
+    } else {
+        // Whole bars run from the first bar line at or after `start` to the
+        // last one at or before `end`.
+        let whole_from = if first.start == start { first.number } else { first.number + 1 };
+        let head = if first.start == start { 0 } else { first.end() - start };
+        let tail = end - last.start;
+        (last.number - whole_from, head, tail, if tail > 0 || head == 0 { last.sig } else { first.sig })
+    };
+    let mut rest = head + tail;
+    if rest >= sig.bar_ticks() as i64 {
+        bars += 1;
+        rest -= sig.bar_ticks() as i64;
     }
-    let (rest, beat) = (end - at, meter.sig_at(at).beat_ticks() as i64);
+    let beat = sig.beat_ticks() as i64;
     format!("{bars}.{}.{}", rest / beat, rest % beat / SIXTEENTH as i64)
+}
+
+/// A bar's meter as its length reads: its signature, or for a short bar the
+/// length in the largest note that fits it whole ("7/8" for a 4/4 bar cut
+/// after seven eighths, "2/4" for one cut after two beats).
+pub fn bar_meter(bar: &crate::state::meter::Bar) -> String {
+    if !bar.is_short() {
+        return bar.sig.text();
+    }
+    let den = crate::state::meter::DENOMINATORS
+        .into_iter()
+        .filter(|&d| d >= bar.sig.den())
+        .find(|&d| bar.len.is_multiple_of(4 * PPQ / d as u32))
+        .unwrap_or(16);
+    format!("{}/{den}", ((bar.len as f64 / (4 * PPQ / den as u32) as f64).round() as u32).max(1))
+}
+
+/// The LENGTH cell's hover (owner, d-2026-12-10-49): in a song with meter
+/// changes, the whole bars the selection counts and their meters ("1 bar
+/// (7/8)", "1 bar (4/4) + 2 bars (3/4)"), then what the cell shows. A 4/4
+/// song, or no selection, keeps the plain words.
+pub fn length_help(meter: &MeterMap, range: Option<(u32, u32)>) -> String {
+    let plain = crate::help_words::DISPLAY_LENGTH;
+    let Some((start, end)) = range else { return plain.into() };
+    if meter.is_four_four() {
+        return plain.into();
+    }
+    let (start, end) = (start as i64, end.max(start) as i64);
+    let first = meter.bar_at(start);
+    let mut at = if first.start == start { start } else { first.end() };
+    let last_line = meter.bar_at(end).start;
+    // Runs of whole bars by meter, a span at a time (cheap for any length).
+    let mut runs: Vec<(i64, String)> = vec![];
+    while at < last_line {
+        let b = meter.bar_at(at);
+        let (n, step) = if b.is_short() {
+            (1, b.len as i64)
+        } else {
+            let next = meter.changes().iter().map(|c| c.tick as i64).find(|&t| t > at).unwrap_or(i64::MAX);
+            let len = b.sig.bar_ticks() as i64;
+            let n = ((next.min(last_line) - at) / len).max(1);
+            (n, n * len)
+        };
+        let m = bar_meter(&b);
+        match runs.last_mut() {
+            Some((k, prev)) if *prev == m => *k += n,
+            _ => runs.push((n, m)),
+        }
+        at += step;
+    }
+    if runs.is_empty() {
+        return plain.into();
+    }
+    let shown = 4;
+    let mut words: Vec<String> = runs.iter().take(shown).map(|(n, m)| format!("{n} bar{} ({m})", if *n == 1 { "" } else { "s" })).collect();
+    if runs.len() > shown {
+        words.push("\u{2026}".into());
+    }
+    format!("LENGTH: {} · {}", words.join(" + "), plain.trim_start_matches("LENGTH: "))
 }
 
 /// A sixteenth note in ticks: the clock's third field.
@@ -912,6 +971,9 @@ impl View for DisplayWell {
                     None => {
                         let help = if Self::over_meter(x) {
                             self.s.arrangement.with_untracked(|a| meter_help(&a.meter, self.s.transport.with_untracked(|t| t.playhead_ticks)))
+                        } else if Self::help_at(x) == crate::help_words::DISPLAY_LENGTH {
+                            let range = self.s.time_sel.get_untracked().map(|t| (t.start, t.end)).or_else(|| self.s.arrangement.with_untracked(|a| a.selection_span()));
+                            self.s.arrangement.with_untracked(|a| length_help(&a.meter, range))
                         } else {
                             Self::help_at(x).into()
                         };
@@ -1227,3 +1289,7 @@ mod meter_cell_tests;
 #[cfg(test)]
 #[path = "topbar_meter_tests.rs"]
 mod meter_tests;
+
+#[cfg(test)]
+#[path = "topbar_short_bar_tests.rs"]
+mod short_bar_tests;
