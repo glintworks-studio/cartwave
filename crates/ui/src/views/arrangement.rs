@@ -522,7 +522,7 @@ impl Arrangement {
             if mods.shift() {
                 if let Some(ts) = self.s.time_sel.get_untracked() {
                     let (tick, lane) = self.tick_lane_at(mx, my, !crate::input::bypass_snap(&mods));
-                    let g = self.s.arrangement.with_untracked(|a| a.grid().ticks);
+                    let g = self.s.arrangement.with_untracked(|a| a.grid_in().ticks_at(tick as i64));
                     let sel = TimeSel {
                         start: ts.start.min(tick),
                         end: ts.end.max(if tick >= ts.end { tick + g } else { tick }).max(ts.start.min(tick) + 1),
@@ -694,7 +694,7 @@ impl Arrangement {
         }
         let (tick, lane) = self.tick_lane_at(mx, my, snap);
         let (start, end) = (td.tick.min(tick), td.tick.max(tick));
-        let grid = self.s.arrangement.with_untracked(|a| a.grid().ticks);
+        let grid = self.s.arrangement.with_untracked(|a| a.grid_in().ticks_at(start as i64));
         let sel = TimeSel {
             start,
             end: if end > start { end } else { start + grid },

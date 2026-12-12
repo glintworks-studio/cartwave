@@ -212,3 +212,58 @@ fn one_bar_is_the_bar_in_force() {
     assert_eq!(new_clip_start(&a, x, false), 30240, "Bar grid: the 7/8 bar's line");
     assert_eq!(new_clip_start(&a, x, true), 32240, "the key: at the pointer");
 }
+
+/// Review G7: what is drawn is what snaps. Over the exit map at every fixed
+/// grid (zoomed in so no line is thinned out), each drawn line is a fixed
+/// point of `Grid::round`, and `round` of any tick is a drawn line.
+#[test]
+fn the_lines_drawn_are_the_snap_points() {
+    let ppb = 640.0;
+    for snap in Snap::ALL {
+        for triplet in [false, true] {
+            let mut drawn = vec![];
+            let mut a = song(snap, triplet, false, ppb, 0.0);
+            a.meter = exit_map();
+            let w = 1440.0f32;
+            let span = a.view.x_to_tick(w as f64) - 1000.0;
+            let mut scroll = 0.0;
+            while scroll < 48000.0 {
+                a.view.scroll_ticks = scroll;
+                let mut xs = vec![];
+                each_line_in(&a.view, &a.grid_in(), 0.0, w, 1.0, |x, l| xs.push((x, l)));
+                drawn.extend(xs.into_iter().filter(|(x, _)| *x >= 0.0 && *x < w).map(|(x, l)| (a.view.x_to_tick(x as f64), l)));
+                scroll += span;
+            }
+            let g = a.grid_in();
+            let px = |t: f64| t * a.view.px_per_tick;
+            // Ticks of lines, from whole px: within a px of the exact line.
+            // A triplet bar's bar lines are drawn but aren't on its grid (as
+            // in 4/4 since the grid was built).
+            for &(t, l) in &drawn {
+                if snap == Snap::Bar && triplet && l == Line::Bar {
+                    continue;
+                }
+                let r = g.round(t.round() as i64) as f64;
+                assert!(px((r - t).abs()) <= 1.0, "{snap:?} triplet {triplet}: line at {t} snaps to {r}");
+            }
+            for t in (0..47000).step_by(37) {
+                let r = g.round(t) as f64;
+                assert!(drawn.iter().any(|(d, _)| px((d - r).abs()) <= 1.0), "{snap:?} triplet {triplet}: {t} snaps to {r}, not drawn");
+            }
+        }
+    }
+}
+
+/// Review G5: a short bar too narrow for its number isn't labelled, so the
+/// next bar's number doesn't land on it.
+#[test]
+fn a_narrow_short_bar_has_no_number() {
+    use crate::state::meter::{Change, Sig};
+    // 4/4, then 3/4 one eighth into bar 3: bar 3 is an eighth long.
+    let m = MeterMap::new(Sig::FOUR_FOUR, vec![Change { tick: 7680 + 480, sig: Sig::new(3, 4).unwrap() }]);
+    let view = Viewport { px_per_tick: 92.0 / TICKS_PER_BAR as f64, scroll_ticks: 0.0 };
+    let mut seen = vec![];
+    crate::views::ruler::each_bar(&view, &m, 0.0, 1440.0, 1.0, |_, b, labelled| seen.push((b.number, b.len, labelled)));
+    assert_eq!(seen[2], (3, 480, false), "bar 3: one eighth, 11.5 px, no number");
+    assert!(seen[3].2, "bar 4 keeps its number");
+}

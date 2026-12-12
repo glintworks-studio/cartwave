@@ -108,10 +108,14 @@ impl Arrangement {
 ///
 /// - A bar grid's lines are the map's bar lines.
 /// - A triplet bar is two thirds of the bar of the span it is in.
-/// - A note value (1/16, 1/4 …) counts from the start of its span, the song's
-///   start or the meter change before it, so each change's first bar starts
-///   on a line. A 4/4 song with no changes counts from the song's start, as
-///   the grid always has ([`Step::round`]).
+/// - A triplet bar counts from the start of its span (the song's start or
+///   the meter change before it), so a 4/4 song's is where it always was.
+/// - A note value (1/16, 1/4 …) restarts at each bar line, so every bar line
+///   is a line and an odd bar's last cell is short (7/8 at 1/4: three
+///   quarters and an eighth), as the ruler's ticks count. Every note value,
+///   straight or triplet, divides a 4/4 bar, so a 4/4 song's lines are the
+///   ones counted from the song's start, as the grid always had them
+///   ([`Step::round`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Grid<'a> {
     pub meter: &'a MeterMap,
@@ -142,11 +146,30 @@ impl Grid<'_> {
         .max(1)
     }
 
-    /// The grid lines at or before `t` and after it in `t`'s span (the
-    /// later one stops at the next change, itself a line).
+    /// The grid's spacing where `t` is (the bar in force there for a bar
+    /// grid): the least length a gesture's selection or loop takes.
+    pub fn ticks_at(&self, t: i64) -> u32 {
+        self.ticks_in(self.span(t).1)
+    }
+
+    /// Where the grid's lines count from for a line at or after `t`, and
+    /// where they stop (a line itself): the bar for a note value, the span
+    /// for a triplet bar.
+    pub fn counted_from(&self, t: i64) -> (i64, Option<i64>) {
+        if self.bars {
+            let (s0, _, end) = self.span(t);
+            (s0, end)
+        } else {
+            let b = self.meter.bar_at(t);
+            (b.start, Some(b.end()))
+        }
+    }
+
+    /// The grid lines at or before `t` and after it (the later one stops at
+    /// the bar's end for a note value, at the next change for a triplet bar).
     fn around(&self, t: i64) -> (i64, i64) {
-        let (s0, sig, end) = self.span(t);
-        let g = self.ticks_in(sig) as i64;
+        let (s0, end) = self.counted_from(t);
+        let g = self.ticks_at(t) as i64;
         let lo = s0 + (t - s0).div_euclid(g) * g;
         (lo, end.map_or(lo + g, |e| (lo + g).min(e)))
     }

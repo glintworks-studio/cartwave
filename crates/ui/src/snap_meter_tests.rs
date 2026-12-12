@@ -63,31 +63,73 @@ fn snap_to_bar_lands_on_the_maps_bar_lines() {
     assert_eq!(a.snap_x(a.view.tick_to_x(18240.0 + 700.0) as f32, false), 18240);
 }
 
-/// A note value counts from the change before it, so each change's first
-/// bar starts on a line, and a line is never past the next change.
+/// Review G1: a note value restarts at each bar line, so every bar line is
+/// a snap point. 7/8 at 1/4: bar 10's line (30240, an eighth past a quarter
+/// counted from the change) is where a drag lands, and the bar's last cell is
+/// an eighth.
 #[test]
-fn a_note_grid_counts_from_each_change() {
+fn a_note_grid_restarts_at_each_bar_line() {
     let mut a = song(Snap::Quarter, false, false, 92.0);
     a.meter = exit_map();
     let g = a.grid_in();
-    // 7/8 from 26880: quarters at 26880 + 960 k; bar 10 starts at 30240 (an
-    // eighth), the quarter after it at 30720.
-    assert_eq!(g.round(30300), 30720, "the nearer of 29760 and 30720");
-    assert_eq!(g.floor(30300), 29760);
-    // The 7/8 span ends at 36960, 3 eighths past 33600's quarter (36480):
-    // the line after 36480 is the change itself, not 37440.
+    assert_eq!(g.round(30240), 30240, "bar 10's line is a snap point");
+    assert_eq!(g.round(30300), 30240);
+    assert_eq!(g.round(30240 - 100), 30240);
+    assert_eq!(g.floor(30300), 30240);
+    // Bar 10: 30240, 31200, 32160, 33120, then the eighth to bar 11 at 33600.
+    assert_eq!(g.round(33120 + 200), 33120);
+    assert_eq!(g.round(33120 + 300), 33600);
+    assert_eq!(g.floor(33599), 33120);
+    // The 7/8 span ends at 36960: the line after 36480 is the change.
     assert_eq!(g.round(36900), 36960);
     assert_eq!(g.round(36600), 36480);
     // From the change on, 4/4 quarters count from 36960.
     assert_eq!(g.round(36960 + 960 + 400), 36960 + 960);
     assert_eq!(g.floor(36960 + 959), 36960);
-    // Eighths in 7/8 are on every bar line.
-    a.snap = Snap::Eighth;
+    // 3/4 at 1/2: each bar's half line is on its beat 3 (bar 6 from 18240).
+    a.snap = Snap::Half;
     let g = a.grid_in();
-    for bar in [26880, 30240, 33600] {
-        assert_eq!(g.round(bar + 100), bar);
-        assert_eq!(g.round(bar - 100), bar);
+    assert_eq!(g.round(18240), 18240);
+    assert_eq!(g.round(18240 + 1900), 18240 + 1920);
+    assert_eq!(g.round(18240 + 2700), 21120, "the bar's last cell is a quarter");
+    // A drag onto bar 10's line snaps there.
+    a.snap = Snap::Quarter;
+    assert_eq!(a.snap_shift(&[30240 + 150], &[], false), -150);
+}
+
+/// Every bar line of the exit map is a fixed point of `round` and `floor`
+/// at every fixed grid size, straight and triplet.
+#[test]
+fn every_bar_line_is_a_snap_point_at_every_note_grid() {
+    let m = exit_map();
+    for snap in Snap::ALL {
+        for triplet in [false, true] {
+            let mut a = song(snap, triplet, false, 92.0);
+            a.meter = m.clone();
+            let g = a.grid_in();
+            if snap == Snap::Bar && triplet {
+                continue; // two thirds of a bar: every second bar line (below)
+            }
+            for b in m.bars(0, 50000) {
+                assert_eq!(g.round(b.start), b.start, "{snap:?} triplet {triplet}: bar {}", b.number);
+                assert_eq!(g.floor(b.start), b.start, "{snap:?} triplet {triplet}: bar {}", b.number);
+            }
+        }
     }
+}
+
+/// Review G4: a gesture's least length is the grid where it is: a bar grid
+/// with the insert marker in 4/4 still takes a 7/8 bar in the 7/8 part.
+#[test]
+fn a_grid_step_is_the_bar_where_the_gesture_is() {
+    let mut a = song(Snap::Bar, false, false, 92.0);
+    a.meter = exit_map();
+    let g = a.grid_in();
+    assert_eq!(g.ticks_at(0), 3840);
+    assert_eq!(g.ticks_at(18240), 2880);
+    assert_eq!(g.ticks_at(30240), 3360);
+    a.snap = Snap::Quarter;
+    assert_eq!(a.grid_in().ticks_at(30240), 960, "a note value is the same everywhere");
 }
 
 /// A triplet bar is two thirds of the bar where it is: 1920 in 3/4, 2240 in

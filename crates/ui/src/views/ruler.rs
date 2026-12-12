@@ -109,14 +109,16 @@ impl Ruler {
                     snap.round(t as i64).max(0) as f64
                 }
             };
-            let g = snap.step.ticks as f64;
+            // The least loop: one grid step where it ends (Start) or starts
+            // (End): the bar there for a bar grid.
+            let g = |t: f64| snap.ticks_at(t as i64) as f64;
             match part {
                 BracePart::Body => {
                     let ns = q(s0 + d);
                     (ns, ns + (e0 - s0))
                 }
-                BracePart::Start => (q(s0 + d).min(e0 - g), e0),
-                BracePart::End => (s0, q(e0 + d).max(s0 + g)),
+                BracePart::Start => (q(s0 + d).min(e0 - g(e0 - 1.0)), e0),
+                BracePart::End => (s0, q(e0 + d).max(s0 + g(s0))),
             }
         });
         cx.emit(AppEvent::SetLoop(start, end));
@@ -170,11 +172,14 @@ pub const SCRUB_HELP: &str = "Scrub area: click to place the playhead (while pla
 /// The beat-time ruler's hover help (polish 2 §6.5, §7.1).
 pub const RULER_HELP: &str = "Ruler: click to place the playhead · drag up or down to zoom, sideways to scroll · Shift+drag scrubs · double-click to fit";
 
+/// The least room (logical px) a bar number gets.
+const LABEL_ROOM: f64 = 44.0;
+
 /// Picks a bar-label step so labels never collide.
 pub fn label_step(px_per_bar: f64) -> u32 {
     [1u32, 2, 4, 8, 16, 32, 64]
         .into_iter()
-        .find(|n| px_per_bar * *n as f64 >= 44.0)
+        .find(|n| px_per_bar * *n as f64 >= LABEL_ROOM)
         .unwrap_or(128)
 }
 
@@ -397,7 +402,10 @@ pub fn each_bar(view: &Viewport, meter: &MeterMap, left: f32, w: f32, s: f32, mu
             continue;
         }
         let x = (left + view.tick_to_x(b.start as f64) as f32 * s).round();
-        f(x, &b, bar.rem_euclid(step) == 0);
+        // A short bar narrower than a label's room isn't labelled, so its
+        // number and the next don't overlap.
+        let room = !b.is_short() || view.px_per_tick * b.len as f64 >= LABEL_ROOM;
+        f(x, &b, room && bar.rem_euclid(step) == 0);
     }
 }
 

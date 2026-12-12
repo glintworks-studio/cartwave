@@ -71,12 +71,18 @@ pub fn bar_step(px_per_bar: f64) -> u32 {
 /// in drawing order: a bar's inner lines, then its own. The lines are the
 /// divisions of the grid in effect (`ticks`, `Arrangement::grid`), counted from
 /// the song's start as snapping counts them, and the bars at any grid: a 4/4
-/// song's ([`each_line_in`] with no meter changes).
+/// song's ([`each_line_in`] with no meter changes; `ticks` a 4/4 grid's: a
+/// note value, or 2560 for the triplet bar). The reference for
+/// `tests/main_lane_view.rs`; views draw with [`each_line_in`].
 #[inline]
 pub fn each_line(view: &Viewport, ticks: u32, left: f32, w: f32, s: f32, f: impl FnMut(f32, Line)) {
     let four = MeterMap::default();
-    let grid = Grid { meter: &four, step: Step { ticks, on: true, bar: false }, bars: false };
-    each_line_in(view, &grid, left, w, s, f);
+    each_line_in(view, &four_four(&four, ticks), left, w, s, f);
+}
+
+/// A 4/4 song's grid of `ticks` (a note value, or 2560: the triplet bar).
+fn four_four(four: &MeterMap, ticks: u32) -> Grid<'_> {
+    Grid { meter: four, step: Step { ticks, on: true, bar: false }, bars: !TICKS_PER_BAR.is_multiple_of(ticks) }
 }
 
 /// Calls `f` with every line's left edge (px, whole) over `left .. left + w`,
@@ -104,8 +110,8 @@ pub fn each_line_in(view: &Viewport, grid: &Grid, left: f32, w: f32, s: f32, mut
         let bx = left + view.tick_to_x(b.start as f64) as f32 * s;
         // Bars thinned out: no lines inside them either.
         if bars == 1 {
-            let (s0, sig, _) = grid.span(b.start);
-            let step = spacing_upto(view, grid.ticks_in(sig), full) as i64;
+            let (s0, _) = grid.counted_from(b.start);
+            let step = spacing_upto(view, grid.ticks_in(b.sig), full) as i64;
             let beat = b.sig.beat_ticks() as i64;
             let mut t = s0 + (b.start - s0 + step - 1).div_euclid(step) * step;
             while t < b.end() {
@@ -182,14 +188,14 @@ pub fn draw_lines_in(
 #[cfg(test)]
 pub fn mesh(view: &Viewport, ticks: u32, across: (f32, f32, f32), down: (f32, f32, f32), clip: vg::Rect, ink: impl Fn(Line) -> Option<Rgba>) -> (Vec<vg::Point>, Vec<vg::Color>) {
     let four = MeterMap::default();
-    mesh_in(view, &Grid { meter: &four, step: Step { ticks, on: true, bar: false }, bars: false }, across, down, clip, ink)
+    mesh_in(view, &four_four(&four, ticks), across, down, clip, ink)
 }
 
 /// [`draw_lines_in`] for a 4/4 song with no meter changes and a grid of `ticks`.
 #[cfg(test)]
 pub fn draw_lines(canvas: &vg::Canvas, view: &Viewport, ticks: u32, across: (f32, f32, f32), down: (f32, f32, f32), clip: vg::Rect, ink: impl Fn(Line) -> Option<Rgba>) {
     let four = MeterMap::default();
-    draw_lines_in(canvas, view, &Grid { meter: &four, step: Step { ticks, on: true, bar: false }, bars: false }, across, down, clip, ink)
+    draw_lines_in(canvas, view, &four_four(&four, ticks), across, down, clip, ink)
 }
 
 /// The lines Main's row shows: its bars only (the board), and as a lane in
