@@ -1,5 +1,5 @@
-//! The export dialog (Studio | NES spec §6.2, SN7; before it T62): four
-//! choices as radio cards, one status line in words, More options per
+//! The export dialog (Studio | NES spec §6.2, SN7; before it T62): five
+//! choices as radio cards (the fifth, For a game, EE2: batch 6 spec §5.1), one status line in words, More options per
 //! choice, Cancel and Export…. Its behaviour stays (UX.md §5.7 E1-E5): the
 //! choices are remembered, Esc closes, Enter opens the save dialog, and a
 //! refusal disables Export… and says why, first.
@@ -20,18 +20,21 @@ use crate::hw_export::{Check, Target};
 use crate::parts::Side;
 use crate::{AppEvent, Signals};
 
-/// The four choices (spec §6.2), in the dialog's order.
+/// The five choices (spec §6.2; For a game, batch 6 spec §5.1), in the
+/// dialog's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Choice {
     #[default]
     Audio,
     NesMusic,
     Cartridge,
+    /// The music and its player as source for a game (EE2).
+    Game,
     Midi,
 }
 
 impl Choice {
-    pub const ALL: [Choice; 4] = [Choice::Audio, Choice::NesMusic, Choice::Cartridge, Choice::Midi];
+    pub const ALL: [Choice; 5] = [Choice::Audio, Choice::NesMusic, Choice::Cartridge, Choice::Game, Choice::Midi];
 
     /// The name on its card (the format in brackets, after the plain name).
     pub fn name(self) -> &'static str {
@@ -39,6 +42,7 @@ impl Choice {
             Choice::Audio => "Audio file (WAV)",
             Choice::NesMusic => "NES music file (NSF)",
             Choice::Cartridge => "NES cartridge (ROM)",
+            Choice::Game => "For a game (source code)",
             Choice::Midi => "MIDI file",
         }
     }
@@ -49,6 +53,7 @@ impl Choice {
             Choice::Audio => "audio",
             Choice::NesMusic => "nsf",
             Choice::Cartridge => "rom",
+            Choice::Game => "game",
             Choice::Midi => "midi",
         }
     }
@@ -59,7 +64,7 @@ impl Choice {
 
     /// Made from the NES side (hidden in a "Just music" project).
     pub fn nes(self) -> bool {
-        matches!(self, Choice::NesMusic | Choice::Cartridge)
+        matches!(self, Choice::NesMusic | Choice::Cartridge | Choice::Game)
     }
 
     pub fn card_id(self) -> &'static str {
@@ -67,6 +72,7 @@ impl Choice {
             Choice::Audio => "export-card-audio",
             Choice::NesMusic => "export-card-nsf",
             Choice::Cartridge => "export-card-rom",
+            Choice::Game => "export-card-game",
             Choice::Midi => "export-card-midi",
         }
     }
@@ -125,6 +131,10 @@ pub enum Pick {
     /// Custom's steps: one LU quieter or louder, the peak ceiling half a dB
     /// lower or higher.
     Custom(Step),
+    /// For a game: add another project's song (the view opens the chooser).
+    AddSong,
+    /// For a game: back to this song alone.
+    OnlyThisSong,
 }
 
 /// The loudness presets (XP2; VISION "Export": "Game: −16 LUFS / −1 dBTP").
@@ -230,6 +240,11 @@ pub struct ExportDialog {
     /// cap, d-2026-12-10-44): the target's name, and the result's words
     /// (owner, d-2026-12-10-46).
     pub held_back: Option<(String, String)>,
+    /// For a game: the other projects' songs, after this one (not remembered:
+    /// they belong to this export).
+    pub game_songs: Vec<std::path::PathBuf>,
+    /// For a game: "Don't export" when something sounds different.
+    pub game_strict: bool,
 }
 
 pub const GROUP_NAMES: [&str; 4] = ["melody", "bass", "drums", "—"];
@@ -335,6 +350,8 @@ pub const CANCEL: &str = "Cancel";
 pub const GO: &str = "Export…";
 pub const SHOW_ME: &str = "Show me";
 pub const DETAILS: &str = "File details…";
+/// For a game: back to this song alone.
+pub const ONLY_THIS: &str = "Only this song";
 /// The key's hover help (spec §6.1).
 pub const KEY_HELP: &str = "Export: save your song as audio, an NES file or MIDI.";
 
@@ -370,6 +387,8 @@ impl ExportDialog {
             preset: Preset::Game,
             custom: CUSTOM_START,
             held_back: None,
+            game_songs: Vec::new(),
+            game_strict: false,
         }
     }
 
@@ -460,6 +479,8 @@ impl ExportDialog {
             Choice::NesMusic if self.nsfe => Some(Target::Nsfe),
             Choice::NesMusic => Some(Target::Nsf),
             Choice::Cartridge => Some(Target::Rom),
+            // Checked as an NSF: the same player and data (EE2).
+            Choice::Game => Some(Target::Nsf),
             Choice::Audio | Choice::Midi => None,
         }
     }
@@ -469,6 +490,7 @@ impl ExportDialog {
         match self.chosen() {
             Choice::NesMusic => self.nsf_strict,
             Choice::Cartridge => self.rom_strict,
+            Choice::Game => self.game_strict,
             _ => false,
         }
     }
@@ -529,7 +551,7 @@ impl ExportDialog {
             Pick::LoudPeak => matches!(o.loudness, Loudness::Peak { .. }),
             Pick::LoudLufs => matches!(o.loudness, Loudness::Lufs { .. }),
             Pick::Loud(p) => matches!(o.loudness, Loudness::Lufs { .. }) && self.preset == p,
-            Pick::Custom(_) => false,
+            Pick::Custom(_) | Pick::AddSong | Pick::OnlyThisSong => false,
         }
     }
 
@@ -545,6 +567,7 @@ impl ExportDialog {
             Pick::DontExport(on) => match self.chosen() {
                 Choice::NesMusic => self.nsf_strict = on,
                 Choice::Cartridge => self.rom_strict = on,
+                Choice::Game => self.game_strict = on,
                 _ => {}
             },
             Pick::Sound(s) => self.sound = s,
@@ -586,6 +609,9 @@ impl ExportDialog {
                     }
                 }
             }
+            // The chooser is the view's (`add_song`); it calls `add_song` here.
+            Pick::AddSong => {}
+            Pick::OnlyThisSong => self.game_songs.clear(),
         }
         let redo = before != (self.target(), self.strict());
         if redo || matches!(p, Pick::Choice(_)) {
@@ -635,6 +661,7 @@ impl ExportDialog {
             format!("nsfe:{}", self.nsfe as u8),
             format!("nsf-mode:{}", mode(self.nsf_strict)),
             format!("rom-mode:{}", mode(self.rom_strict)),
+            format!("game-mode:{}", mode(self.game_strict)),
             format!(
                 "sound:{}",
                 match self.sound {
@@ -696,6 +723,7 @@ impl ExportDialog {
                 ("nsfe", b) => self.nsfe = b == "1",
                 ("nsf-mode", m) => self.nsf_strict = m == "strict",
                 ("rom-mode", m) => self.rom_strict = m == "strict",
+                ("game-mode", m) => self.game_strict = m == "strict",
                 ("sound", "now") => self.sound = Sound::Now,
                 ("sound", "studio") => self.sound = Sound::Studio,
                 ("sound", "nes") => self.sound = Sound::Nes,
@@ -772,6 +800,7 @@ impl ExportDialog {
             }
             Choice::NesMusic => "Plays in NES music players, exactly like the NES side.".into(),
             Choice::Cartridge => "Plays in NES emulators and on a flash cartridge, exactly like the NES side.".into(),
+            Choice::Game => "The music and its player, as code for your own NES game.".into(),
             Choice::Midi => match self.midi_notes() {
                 MidiNotes::Written => "Saves your notes as you wrote them. Sounds aren't included.".into(),
                 MidiNotes::NesPlays => "Saves the notes the NES plays. Sounds aren't included.".into(),
@@ -811,8 +840,12 @@ impl ExportDialog {
                 let side = side_name(self.sound_side());
                 st(Tone::Ready, &format!("Ready: the file sounds the way the {side} side plays your song."), "", false)
             }
-            c @ (Choice::NesMusic | Choice::Cartridge) => {
-                let what = if c == Choice::Cartridge { "The cartridge" } else { "The file" };
+            c @ (Choice::NesMusic | Choice::Cartridge | Choice::Game) => {
+                let what = match c {
+                    Choice::Cartridge => "The cartridge",
+                    Choice::Game => "The code",
+                    _ => "The file",
+                };
                 let Some(check) = &self.check else {
                     return st(Tone::Plain, "Checking your song…", "", false);
                 };
@@ -857,6 +890,22 @@ impl ExportDialog {
                     line = "One note at a time per part, the NES version of every chord; parts with no voice left out.";
                 }
                 vec![row("", items, line)]
+            }
+            Choice::Game => {
+                let more = !self.game_songs.is_empty();
+                vec![
+                    row(
+                        "Songs",
+                        vec![on("Add a song…", Pick::AddSong), (ONLY_THIS.to_string(), Pick::OnlyThisSong, !busy && more, (!more).then_some("There is only this song."))],
+                        &self.songs_line(),
+                    ),
+                    row(
+                        "If something can't play on the NES",
+                        vec![on("Export the NES version", Pick::DontExport(false)), on("Don't export", Pick::DontExport(true))],
+                        "",
+                    ),
+                    row("Files", Vec::new(), "A folder: the player, the songs and their samples as source for your game's assembler, and a README on how to call them."),
+                ]
             }
             c @ (Choice::NesMusic | Choice::Cartridge) => {
                 let mut v = Vec::new();
@@ -923,6 +972,38 @@ impl ExportDialog {
                 v
             }
         }
+    }
+
+    /// For a game: the songs in order, in words.
+    pub fn songs_line(&self) -> String {
+        let this = if self.title.is_empty() { "this song".to_string() } else { self.title.clone() };
+        if self.game_songs.is_empty() {
+            return format!("One song: {this}. Songs you add play from the same player, each with its own number.");
+        }
+        let names: Vec<String> = self.game_songs.iter().map(|p| p.file_stem().and_then(|n| n.to_str()).unwrap_or("song").to_string()).collect();
+        format!("{} songs, in this order: {this}, {}.", capitalised(&words(names.len() + 1)), names.join(", "))
+    }
+
+    /// For a game: adds a song from another project (`path`, `project`).
+    /// Refused, with the words why, when it is this song, already added,
+    /// or for another console (`this`: this project's).
+    pub fn add_song(&mut self, path: std::path::PathBuf, project: &crate::file::Project, this: crate::target::Target, this_path: &str) -> Result<(), String> {
+        use crate::target::Target as T;
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("That project").to_string();
+        if !this_path.is_empty() && std::path::Path::new(this_path) == path.as_path() {
+            return Err(format!("{name} is this song: it is in the export already."));
+        }
+        if self.game_songs.contains(&path) {
+            return Err(format!("{name} is in the list already."));
+        }
+        match (project.target, this) {
+            (T::None, _) => return Err(format!("{name} is a just-music project: it has no NES voices.")),
+            (a, b) if a != b => return Err(format!("{name} is for another console: songs in one export share the player, so they need the same console.")),
+            _ => {}
+        }
+        self.game_songs.push(path);
+        self.result.clear();
+        Ok(())
     }
 
     /// The group chips' words (Audio, Groups stems), in order.
@@ -1042,7 +1123,7 @@ fn minus(v: f64) -> String {
 }
 
 /// A More options toggle; a disabled one says why on hover (E3).
-fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bool, why: Option<&'static str>) {
+fn toggle(cx: &mut Context, s: Signals, d: &ExportDialog, text: String, p: Pick, enabled: bool, why: Option<&'static str>) {
     let on = d.picked(p);
     let why = if d.running.is_some() { Some("Wait for the export to finish (or cancel it).") } else { why };
     let button = move |cx: &mut Context| {
@@ -1050,7 +1131,13 @@ fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bo
             .class("btn")
             .toggle_class("checked", on)
             .disabled(!enabled)
-            .on_press(move |cx| cx.emit(AppEvent::ExportPick(p)));
+            .on_press(move |cx| {
+                if p == Pick::AddSong {
+                    add_song(s);
+                } else {
+                    cx.emit(AppEvent::ExportPick(p));
+                }
+            });
         let b = match pick_id(p) {
             Some(id) => b.id(id),
             None => b,
@@ -1069,6 +1156,37 @@ fn toggle(cx: &mut Context, d: &ExportDialog, text: String, p: Pick, enabled: bo
         }
         None => button(cx),
     }
+}
+
+/// For a game's Add a song…: the project chooser (`CARTWAVE_ADD_SONG`
+/// instead, for scripted tests), then the song is added to the list, or the
+/// status line says why not.
+fn add_song(s: Signals) {
+    let cur = s.file_path.get_untracked();
+    let path = match crate::dev::var_os("CARTWAVE_ADD_SONG") {
+        Some(p) => std::path::PathBuf::from(p),
+        None => match crate::dialogs::Chooser::project(false, &cur).pick("Add") {
+            crate::dialogs::Picked::File(p) => p,
+            crate::dialogs::Picked::Canceled => return,
+            crate::dialogs::Picked::NoChooser(words) => {
+                s.export_dlg.update(|d| {
+                    if let Some(d) = d {
+                        d.result = words.clone();
+                    }
+                });
+                return;
+            }
+        },
+    };
+    let this = s.target.get_untracked();
+    let r = crate::file::load(&path).map_err(|e| format!("Couldn't open {}: {e}", crate::shown::file_name(&path)));
+    s.export_dlg.update(|d| {
+        if let Some(d) = d {
+            if let Err(why) = r.and_then(|p| d.add_song(path.clone(), &p, this, &cur)) {
+                d.result = crate::shown::without_home(&why);
+            }
+        }
+    });
 }
 
 /// A radio card: the ring and dot, the name, its line. A click (or Space
@@ -1165,7 +1283,7 @@ pub fn build(cx: &mut Context, s: Signals) {
                         .class("export-cards");
                         status_line(cx, d.status());
                         if d.more {
-                            more(cx, d);
+                            more(cx, s, d);
                         }
                     })
                     .id("export-body")
@@ -1268,7 +1386,7 @@ pub fn fit_height(window_bottom: f32, scroll_top: f32, under_scroll: f32, margin
 }
 
 /// More options: the chosen card's rows.
-fn more(cx: &mut Context, d: &ExportDialog) {
+fn more(cx: &mut Context, s: Signals, d: &ExportDialog) {
     let busy = d.running.is_some();
     VStack::new(cx, |cx| {
         Label::new(cx, "MORE OPTIONS").class("section-title");
@@ -1283,7 +1401,7 @@ fn more(cx: &mut Context, d: &ExportDialog) {
                     Label::new(cx, if long { "" } else { r.label }).class("export-label");
                     HStack::new(cx, |cx| {
                         for (text, p, enabled, why) in r.items.clone() {
-                            toggle(cx, d, text, p, enabled, why);
+                            toggle(cx, s, d, text, p, enabled, why);
                         }
                         if !r.line.is_empty() && r.items.is_empty() {
                             Label::new(cx, r.line.clone()).class("export-status");
@@ -1341,6 +1459,10 @@ fn more(cx: &mut Context, d: &ExportDialog) {
 #[cfg(test)]
 #[path = "export_dialog_loudness_tests.rs"]
 mod loudness_tests;
+
+#[cfg(test)]
+#[path = "export_dialog_game_tests.rs"]
+mod game_tests;
 
 #[cfg(test)]
 mod tests {

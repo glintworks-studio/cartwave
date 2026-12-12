@@ -50,7 +50,20 @@ pub fn player_source(vrc6: bool) -> String {
 /// from the same instruction list the source is printed from (the song
 /// right after the code). At [`LAYOUT_TODAY`] it is [`Engine::code`](engine::Engine::code).
 pub fn player_bytes_at(vrc6: bool, at: Layout) -> Vec<u8> {
-    Source::new(&engine::program(vrc6)).bytes_at(at)
+    player_placed(vrc6, at, None).0
+}
+
+/// [`player_bytes_at`], with the song's header at `song` (`None`: right
+/// after the code; EE2: in RAM when a game export has several songs), and
+/// where `cw_init` and `cw_play` land.
+pub fn player_placed(vrc6: bool, at: Layout, song: Option<u16>) -> (Vec<u8>, u16, u16) {
+    let src = Source::new(&engine::program(vrc6));
+    let bytes = match song {
+        Some(s) => src.bytes_with(at, s),
+        None => src.bytes_at(at),
+    };
+    let entry = |name: &str| at.org + src.labels.iter().find(|l| l.1 == name).expect("an entry point").0 as u16;
+    (bytes, entry("cw_init"), entry("cw_play"))
 }
 
 /// What one operand means, so it can be printed as a name and moved with
@@ -351,8 +364,14 @@ impl Source {
     }
 
     fn bytes_at(&self, to: Layout) -> Vec<u8> {
-        let mut out = self.code.clone();
         let end = self.code.len() as u16;
+        self.bytes_with(to, to.org.wrapping_add(end))
+    }
+
+    /// [`Source::bytes_at`], with the song's header at `song` (EE2: in RAM
+    /// when a game export has several songs).
+    fn bytes_with(&self, to: Layout, song: u16) -> Vec<u8> {
+        let mut out = self.code.clone();
         let move_code = |v: u16| v.wrapping_sub(self.org).wrapping_add(to.org);
         for (at, it) in &self.items {
             let Item::Insn { arg, .. } = it else { continue };
@@ -364,7 +383,7 @@ impl Source {
                 Arg::Zp(b) => out[at + 1] = to.zp.wrapping_add(b),
                 Arg::Ram(off) => word(&mut out, to.ram + off),
                 Arg::Code(..) => word(&mut out, move_code(u16::from_le_bytes([self.code[at + 1], self.code[at + 2]]))),
-                Arg::Song(off) => word(&mut out, to.org.wrapping_add(end).wrapping_add(off)),
+                Arg::Song(off) => word(&mut out, song.wrapping_add(off)),
                 Arg::None | Arg::Imm(_) | Arg::Reg(_) | Arg::Branch(_) => {}
             }
         }
@@ -415,9 +434,10 @@ fn header_comment(vrc6: bool, bytes: usize, ram: usize) -> String {
 ;    misrepresented as being the original software.
 ; 3. This notice may not be removed or altered from any source distribution.
 ;
-; How a game uses it: call cw_init once (A = the song, X = the region; both
-; are ignored for now: one song, NTSC), then cw_play once per frame, from the
-; NMI. Each cw_play first writes the registers the last frame worked out, all
+; How a game uses it: call cw_start once (cartwave_songs.s; A = the song,
+; X = the region, NTSC for now), which picks the song and calls cw_init (it
+; plays the song whose header is at cw_song), then cw_play once per frame,
+; from the NMI. Each cw_play first writes the registers the last frame worked out, all
 ; at once, then works out the next frame. To stop, stop calling cw_play and
 ; write $00 to $4015. The player uses no IRQ and touches nothing but the
 ; registers listed below, its zero page and its RAM.
@@ -434,3 +454,4 @@ fn header_comment(vrc6: bool, bytes: usize, ram: usize) -> String {
 "
     )
 }
+

@@ -4684,6 +4684,9 @@ impl AppState {
             self.export_midi(&dlg, &cur, &stem);
             return;
         }
+        if dlg.chosen() == views::export_dialog::Choice::Game {
+            return export::game_go(self, &dlg, &cur, stem);
+        }
         if dlg.target().is_some() {
             let stem = stem.to_string();
             self.export_hardware(&dlg, &cur, &stem);

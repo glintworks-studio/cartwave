@@ -173,3 +173,216 @@ mod tests {
         assert!(peak < 0.02, "empty slot played: {peak}");
     }
 }
+
+// ----------------------------------------------------------------------------
+// EE2: Export ▸ For a game (batch 6 spec §5.1): the music and its player as
+// ca65 source, in a folder of its own.
+// ----------------------------------------------------------------------------
+
+/// The player and the files around it (EE1, EE2). Declared here, beside the
+/// export that uses it, so the shared `lib.rs` keeps its list.
+#[path = "game_code.rs"]
+pub mod game_code;
+/// The songs, samples and files of a game export (EE2).
+#[path = "game_songs.rs"]
+pub mod game_songs;
+
+use game_songs::{GameMusic, GameSong, SongFacts};
+use vizia::prelude::SignalUpdate;
+
+/// One song to export: its name (its file's) and project.
+pub struct GameInput {
+    pub name: String,
+    pub project: Project,
+}
+
+/// A song as the NSF export plays it: its mixdown, song, ticks and loop.
+struct Prepared {
+    mix: Box<::engine::Mixdown>,
+    snap: ::engine::SongSnapshot,
+    c: ::engine::console::Compiled,
+}
+
+fn prepare(p: &Project) -> Prepared {
+    let hw = crate::hw_export::console_only(p);
+    let heard = crate::tracks::audible(&hw.arrangement, &hw.mute, &hw.solo);
+    let (mut mix, snap) = offline::mixdown(&hw, crate::render::SAMPLE_RATE, &heard, true);
+    let start = if crate::nsf::looping(&hw) {
+        Start { loop_start: Some(hw.loop_start_ticks as f64), loop_end: Some(crate::nsf::loop_end_of(&hw) as f64), seek: None }
+    } else {
+        Start { loop_end: Some(crate::NO_LOOP_TICKS), ..Default::default() }
+    };
+    start.play(&mut mix.player);
+    let c = ::engine::console::compile_song(&mix.player, &snap.view(), &crate::nsf::plan(&hw, 0));
+    Prepared { mix, snap, c }
+}
+
+/// The song data for the build `vrc6` at `base`, with its pointers
+/// (`relocs`), or (`relocs` false, the song's own build) as `compile_loop`
+/// writes it, for the tests' comparison.
+fn compile_prepared(o: &Prepared, base: u16, vrc6: bool, relocs: bool) -> Result<(Vec<u8>, Vec<chip::engine6502::compile::Reloc>), chip::engine6502::compile::CompileError> {
+    use chip::engine6502::compile::{compile_loop, compile_relocatable, Input, Reloc};
+    let d = &o.mix.player.driver;
+    let song = o.snap.view();
+    let inp = Input { song: &song, params: &d.params, mute: d.mute, solo: d.solo, samples: d.samples(), vrc6: d.vrc6 };
+    let mut buf = vec![0u8; 0x10000 - base as usize];
+    if !relocs {
+        let st = compile_loop(&inp, &o.c.ticks, o.c.loop_from, base, &mut buf)?;
+        buf.truncate(st.bytes);
+        return Ok((buf, Vec::new()));
+    }
+    let mut rel = vec![Reloc::default(); buf.len() / 2];
+    let (st, n) = compile_relocatable(&inp, &o.c.ticks, o.c.loop_from, base, vrc6, &mut buf, &mut rel)?;
+    buf.truncate(st.bytes);
+    rel.truncate(n);
+    Ok((buf, rel))
+}
+
+/// For the tests: `p`'s song data at `base`, for the build `vrc6` (`None`:
+/// its own), with every pointer listed; or, with `relocs` false, as
+/// `compile_loop` writes it for its own build (no holes).
+pub fn game_song_data(p: &Project, base: u16, vrc6: Option<bool>, relocs: bool) -> Result<(Vec<u8>, Vec<chip::engine6502::compile::Reloc>), String> {
+    let o = prepare(p);
+    let v = vrc6.unwrap_or(o.c.engine.vrc6);
+    compile_prepared(&o, base, v, relocs).map_err(|e| format!("{e:?}"))
+}
+
+/// Compiles the songs into one export: the player's build is the VRC6's if
+/// any song plays a VRC6 voice (the others are compiled for it too), and
+/// each song is checked as an NSF would be (`strict`: "Don't export" when
+/// something sounds different). Song 0 first. Never on the audio thread.
+pub fn game_music(songs: &[GameInput], strict: bool) -> Result<GameMusic, String> {
+    use chip::engine6502::compile::CompileError;
+    if songs.is_empty() {
+        return Err("No song to export.".into());
+    }
+    let mut ones = Vec::new();
+    for g in songs {
+        // The NSF's checks and refusals, said with the song's name.
+        crate::hw_export::export(&g.project, crate::hw_export::Target::Nsf, strict, &crate::hw_export::meta_for(&g.name)).map_err(|why| {
+            let why = why.replacen("The NSF", "The song", 1);
+            if songs.len() > 1 { format!("{}: {why}", g.name) } else { why }
+        })?;
+        ones.push(prepare(&g.project));
+    }
+    let vrc6 = ones.iter().any(|o| o.c.engine.vrc6);
+    let mut music = GameMusic { vrc6, songs: Vec::new(), samples: Vec::new() };
+    // Compiled at $4000 (any address: every pointer is listed and the
+    // songs file writes each as a label).
+    const BASE: u16 = 0x4000;
+    for (g, o) in songs.iter().zip(&ones) {
+        let (data, relocs) = compile_prepared(o, BASE, vrc6, true).map_err(|e| match e {
+            CompileError::TooBig => format!("{}: the song's data is over 48 KB.", g.name),
+            CompileError::Unsupported(why) => format!("{}: the NES player can't play {why} yet.", g.name),
+        })?;
+        // The samples the DMC plays (as the NSF holds them), each once.
+        let mut slots = [None; chip::samples::SAMPLE_COUNT];
+        if !o.c.sample_ranges.is_empty() {
+            let rom = &o.mix.player.synth.rom;
+            for (slot, s) in o.mix.player.driver.samples().iter().enumerate().filter(|(_, s)| s.present) {
+                let off = s.addr_reg as usize * 64;
+                let n = (s.len_reg as usize * 16 + 1).min(chip::dmc::ROM_SIZE - off);
+                let bytes = rom[off..off + n].to_vec();
+                let k = match music.samples.iter().position(|b| *b == bytes) {
+                    Some(k) => k,
+                    None => {
+                        music.samples.push(bytes);
+                        music.samples.len() - 1
+                    }
+                };
+                slots[slot] = Some(k);
+            }
+        }
+        let facts = SongFacts { frames: o.c.ticks.len(), loop_from: o.c.loop_from, avg_cycles: 0, peak_cycles: 0 };
+        music.songs.push(GameSong { name: g.name.clone(), data, relocs, samples: slots, facts });
+    }
+    // The CPU per frame, measured by playing each song as a game would
+    // (today's layout; when the songs don't fit 32 KB together, unmeasured).
+    if let Ok(l) = game_songs::link(&music, game_songs::GAME_TODAY) {
+        for k in 0..music.songs.len() {
+            let frames = music.songs[k].facts.frames;
+            if let Ok((_, cycles)) = game_songs::play(&l, k as u8, frames) {
+                let f = &mut music.songs[k].facts;
+                f.peak_cycles = cycles.iter().copied().max().unwrap_or(0);
+                f.avg_cycles = (cycles.iter().map(|&c| c as u64).sum::<u64>() / cycles.len().max(1) as u64) as u32;
+            }
+        }
+    }
+    Ok(music)
+}
+
+/// The files of a game export, by name, in the order they are written.
+pub fn game_files(m: &GameMusic) -> Vec<(&'static str, String)> {
+    let player = game_code::player_source(m.vrc6);
+    let player_bytes = chip::engine6502::engine::build_for(m.vrc6).code().len();
+    vec![
+        ("cartwave.inc", game_songs::include_source(m)),
+        ("cartwave_player.s", player),
+        ("cartwave_songs.s", game_songs::songs_source(m)),
+        ("cartwave_samples.s", game_songs::samples_source(m)),
+        ("example.cfg", game_songs::example_cfg(m)),
+        ("README.txt", game_songs::readme(m, player_bytes)),
+    ]
+}
+
+/// Writes the export into `dir` (made if missing): its files' paths.
+pub fn write_game(m: &GameMusic, dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't make the folder {}: {e}", crate::shown::file_name(dir)))?;
+    let mut out = Vec::new();
+    for (name, text) in game_files(m) {
+        let p = dir.join(name);
+        std::fs::write(&p, text).map_err(|e| format!("Couldn't write {name}: {e}"))?;
+        out.push(p);
+    }
+    Ok(out)
+}
+
+/// The words the dialog shows after a game export.
+pub fn game_result(m: &GameMusic, dir: &Path) -> String {
+    let n = m.songs.len();
+    let songs = if n == 1 { "one song".to_string() } else { format!("{} songs", crate::views::export_dialog::words(n)) };
+    format!("Exported {songs} and the player to the folder {}. Its README says how to use them.", crate::shown::file_name(dir))
+}
+
+/// Export… on the For a game card: the songs (this one first, then the
+/// ones added in More options), the folder to make, the files.
+pub(crate) fn game_go(app: &mut crate::AppState, dlg: &crate::views::export_dialog::ExportDialog, cur: &Path, stem: &str) {
+    let say = |app: &mut crate::AppState, msg: String| {
+        app.s.export_dlg.update(|d| {
+            if let Some(d) = d {
+                d.result = crate::shown::without_home(&msg);
+            }
+        });
+    };
+    let mut songs = vec![GameInput { name: stem.to_string(), project: app.project() }];
+    for path in &dlg.game_songs {
+        match crate::file::load(path) {
+            Ok(p) => songs.push(GameInput { name: path.file_stem().and_then(|n| n.to_str()).unwrap_or("song").to_string(), project: p }),
+            Err(e) => return say(app, format!("Couldn't open {}: {e}", crate::shown::file_name(path))),
+        }
+    }
+    let m = match game_music(&songs, dlg.game_strict) {
+        Ok(m) => m,
+        Err(why) => return say(app, why),
+    };
+    let Some(dir) = game_folder(app, stem, cur) else { return };
+    let msg = match write_game(&m, &dir) {
+        Ok(_) => game_result(&m, &dir),
+        Err(e) => e,
+    };
+    say(app, msg);
+}
+
+/// Where the folder goes: `CARTWAVE_EXPORT_TO` (scripted tests), else the
+/// save chooser, for a folder named after the song, in the project's folder.
+fn game_folder(app: &mut crate::AppState, stem: &str, cur: &Path) -> Option<std::path::PathBuf> {
+    if let Some(p) = crate::dev::var_os("CARTWAVE_EXPORT_TO") {
+        return Some(std::path::PathBuf::from(p));
+    }
+    let mut d = rfd::FileDialog::new().set_title("Export for a game: the folder to make").set_file_name(format!("{stem} for a game"));
+    if let Some(dir) = cur.parent().filter(|d| d.is_dir()) {
+        d = d.set_directory(dir);
+    }
+    let _ = app;
+    d.save_file()
+}

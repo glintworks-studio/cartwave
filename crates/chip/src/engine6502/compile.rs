@@ -83,6 +83,19 @@ pub struct Stats {
     pub vrc6: bool,
 }
 
+/// A pointer in the song data (EE2: the data as a game's linker places
+/// it): its low byte at `lo` and its high byte at `hi` (offsets from the
+/// data's start; a word's are next to each other, a stream's start is
+/// split across the header's two rows), holding the address of the data's
+/// byte `to`. `to` may be below 0 or past the end: an instrument's table
+/// address less twice its first index (`I_PTAB`, `I_ETAB`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reloc {
+    pub lo: u16,
+    pub hi: u16,
+    pub to: i32,
+}
+
 struct Out<'o> {
     buf: &'o mut [u8],
     len: usize,
@@ -91,6 +104,10 @@ struct Out<'o> {
     /// Byte ranges (offsets from `base`, sorted, apart) the data must not
     /// use: the DPCM samples, a ROM's shell and vectors (spec D-03).
     holes: &'o [(usize, usize)],
+    /// The pointers written, when the caller asked for them
+    /// ([`compile_relocatable`]), and how many.
+    rel: Option<&'o mut [Reloc]>,
+    n_rel: usize,
 }
 
 impl Out<'_> {
@@ -106,13 +123,23 @@ impl Out<'_> {
     /// to overwrite (the samples go there).
     fn place<F: FnMut(&mut Self) -> Result<(), CompileError>>(&mut self, mut f: F) -> Result<usize, CompileError> {
         loop {
-            let at = self.len;
+            let (at, n_rel) = (self.len, self.n_rel);
             f(self)?;
             match self.hole_in(at, self.len) {
                 None => return Ok(at),
-                Some((_, e)) => self.len = e,
+                Some((_, e)) => (self.len, self.n_rel) = (e, n_rel),
             }
         }
+    }
+
+    /// Notes a pointer (`Reloc`) when the caller asked for them.
+    fn rel(&mut self, lo: usize, hi: usize, to: i32) -> Result<(), CompileError> {
+        if let Some(r) = self.rel.as_deref_mut() {
+            let slot = r.get_mut(self.n_rel).ok_or(CompileError::Unsupported("more pointers than the list has room for"))?;
+            *slot = Reloc { lo: lo as u16, hi: hi as u16, to };
+            self.n_rel += 1;
+        }
+        Ok(())
     }
 
     /// Where a stream may start: room for an event and a jump before the
@@ -132,6 +159,7 @@ impl Out<'_> {
             self.push(EV_LOOP)?;
             self.push(to as u8)?;
             self.push((to >> 8) as u8)?;
+            self.rel(self.len - 2, self.len - 1, e as i32)?;
             self.len = e;
         }
         for &b in bytes {
@@ -436,10 +464,25 @@ pub fn compile_around(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>
             m += 1;
         }
     }
-    compile_in(inp, ticks, loop_from, base, &hs[..m], out)
+    compile_in(inp, ticks, loop_from, base, &hs[..m], None, out, None).map(|(st, _)| st)
 }
 
-fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, holes: &[(usize, usize)], out: &mut [u8]) -> Result<Stats, CompileError> {
+/// EE2 (batch 6 spec §5.2, "GE2"): the song data for a game, which its own
+/// linker places. [`compile_loop`] (no holes: a game puts the DPCM samples
+/// in a segment of their own), for the engine build `vrc6` (a song that
+/// plays no VRC6 lane can be compiled for the VRC6 build, to share one
+/// player with VRC6 songs; the other way round is refused), with every
+/// pointer the data holds listed in `relocs` ([`Reloc`]): written with a
+/// label in place of `base`, the data plays wherever it is put. Returns
+/// the stats and how many pointers were listed. The bytes are exactly
+/// [`compile_loop`]'s when `vrc6` is the song's own build.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_relocatable(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, vrc6: bool, out: &mut [u8], relocs: &mut [Reloc]) -> Result<(Stats, usize), CompileError> {
+    compile_in(inp, ticks, loop_from, base, &[], Some(vrc6), out, Some(relocs))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: u16, holes: &[(usize, usize)], build: Option<bool>, out: &mut [u8], rel: Option<&mut [Reloc]>) -> Result<(Stats, usize), CompileError> {
     if loop_from.is_some_and(|f| f >= ticks.len()) {
         return Err(CompileError::Unsupported("a loop to a frame past the end"));
     }
@@ -448,12 +491,16 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
             return Err(CompileError::Unsupported("automation (T47b)"));
         }
     }
-    let vrc6 = uses_vrc6(inp);
+    let vrc6 = match build {
+        Some(false) if uses_vrc6(inp) => return Err(CompileError::Unsupported("a VRC6 song for the 2A03 build")),
+        Some(b) => b,
+        None => uses_vrc6(inp),
+    };
     let h = Header::new(vrc6);
     let lanes = h.lanes as usize;
     // Nothing past $FFFF: the data must fit the address space from `base`.
     let room = (0x10000 - base as usize).min(out.len());
-    let mut o = Out { buf: &mut out[..room], len: 0, base, holes };
+    let mut o = Out { buf: &mut out[..room], len: 0, base, holes, rel, n_rel: 0 };
     for _ in 0..h.len {
         o.push(0)?;
     }
@@ -507,6 +554,7 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
     for lane in 0..lanes {
         o.stream_start();
         let start = o.len;
+        let rel_start = o.n_rel;
         let level = p.get(lane, ParamId::Volume) as u8;
         let env = lane_env(inp, lane);
         // The lane's state as the driver keeps it.
@@ -665,14 +713,16 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
                     flush(&mut o, &mut wait)?;
                     let to = at_addr(base, at)?;
                     o.ev(&[EV_LOOP, to as u8, (to >> 8) as u8])?;
+                    o.rel(o.len - 2, o.len - 1, at as i32)?;
                 }
                 None => o.ev(&[EV_END])?,
             }
             let addr = at_addr(base, start)?;
             o.set(h.spl as usize + lane, addr as u8);
             o.set(h.sph as usize + lane, (addr >> 8) as u8);
+            o.rel(h.spl as usize + lane, h.sph as usize + lane, start as i32)?;
         } else {
-            o.len = start;
+            (o.len, o.n_rel) = (start, rel_start);
         }
     }
     stats.stream_bytes = o.len - stream_start;
@@ -687,7 +737,7 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
         blocks[k] = at + I_VIB_BLOCK as usize;
     }
     stats.instruments = insts.n;
-    patch_insts(&mut o, &h, base, &addrs);
+    patch_insts(&mut o, &h, base, &addrs)?;
     // Vibrato blocks.
     for k in 0..insts.n {
         let (inst, kd) = insts.keys[k];
@@ -696,6 +746,7 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
         let Some(r) = insts.range[k].filter(|_| has_vib(&i) && !env_mode(&i, kd)) else { continue };
         let at = o.place(|o| write_vib_block(o, &i, osc, r, base))?;
         o.set16(blocks[k], at_addr(base, at)?);
+        o.rel(blocks[k], blocks[k] + 1, at as i32)?;
         let head = blocks[k] - I_VIB_BLOCK as usize;
         o.set(head + I_VIB_BASE as usize, r.lo as u8);
         stats.table_bytes += o.len - at;
@@ -721,6 +772,7 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
             Ok(())
         })?;
         o.set16(head + I_PTAB as usize, (base as i32 + at as i32 - 2 * acc.lo) as u16);
+        o.rel(head + I_PTAB as usize, head + I_PTAB as usize + 1, at as i32 - 2 * acc.lo)?;
         stats.table_bytes += o.len - at;
     }
 
@@ -750,7 +802,9 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
                     continue;
                 }
                 let entries = at_addr(base, o.len)?;
-                o.set16(at + 2 * (note - r.lo) as usize, entries);
+                let (slot, e_at) = (at + 2 * (note - r.lo) as usize, o.len);
+                o.set16(slot, entries);
+                o.rel(slot, slot + 1, e_at as i32)?;
                 let (count, back) = match lp {
                     Some((f0, len)) if n > f0 + len => (f0 + len, Some(f0)),
                     _ => (n, None),
@@ -767,14 +821,17 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
                 }
                 if let Some(f0) = back {
                     let to = entries.checked_add(2 * f0 as u16).ok_or(CompileError::TooBig)?;
+                    let lo = o.len;
                     o.push(to as u8)?;
                     o.push(E_LOOP)?;
                     o.push((to >> 8) as u8)?;
+                    o.rel(lo, lo + 2, (e_at + 2 * f0) as i32)?;
                 }
             }
             Ok(())
         })?;
         o.set16(head + I_ETAB as usize, (base as i32 + at as i32 - 2 * r.lo) as u16);
+        o.rel(head + I_ETAB as usize, head + I_ETAB as usize + 1, at as i32 - 2 * r.lo)?;
         stats.table_bytes += o.len - at;
     }
 
@@ -800,6 +857,8 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
         let hi_at = lo_at + count;
         o.set16(h as usize, at_addr(base, lo_at)?);
         o.set16(h as usize + 2, at_addr(base, hi_at)?);
+        o.rel(h as usize, h as usize + 1, lo_at as i32)?;
+        o.rel(h as usize + 2, h as usize + 3, hi_at as i32)?;
         o.set(h as usize + 4, r.lo as u8);
     }
     // The saw's rate rows: per base rate b, the rate at each volume macro
@@ -814,11 +873,12 @@ fn compile_in(inp: &Input, ticks: &[FrameTick], loop_from: Option<usize>, base: 
             Ok(())
         })?;
         o.set16(h.sawt as usize, at_addr(base, at)?);
+        o.rel(h.sawt as usize, h.sawt as usize + 1, at as i32)?;
     }
     stats.table_bytes = vib_bytes + o.len - tables_at;
     stats.bytes = o.len;
     stats.vrc6 = vrc6;
-    Ok(stats)
+    Ok((stats, o.n_rel))
 }
 
 /// The address of the song data's byte `at` loaded at `base`; past $FFFF,
@@ -830,7 +890,7 @@ fn at_addr(base: u16, at: usize) -> Result<u16, CompileError> {
 /// Replaces each `EV_INST`'s index with the instrument's address, walking
 /// every lane's stream from the header (over a hole: an `EV_LOOP` forward;
 /// the song's loop goes back, and ends the stream).
-fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
+fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) -> Result<(), CompileError> {
     for lane in 0..h.lanes as usize {
         let hi = o.buf[h.sph as usize + lane];
         if hi == 0 {
@@ -848,7 +908,9 @@ fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
                 }
                 EV_END => break,
                 EV_INST => {
-                    o.set16(at + 1, addrs[o.buf[at + 1] as usize]);
+                    let to = addrs[o.buf[at + 1] as usize];
+                    o.set16(at + 1, to);
+                    o.rel(at + 1, at + 2, (to - base) as i32)?;
                     at += 3;
                 }
                 EV_VOL | EV_WAIT => at += 2,
@@ -856,6 +918,7 @@ fn patch_insts(o: &mut Out, h: &Header, base: u16, addrs: &[u16; MAX_INST]) {
             }
         }
     }
+    Ok(())
 }
 
 /// The lane's envelope mode: the control on the 2A03 pulse and noise;
@@ -981,6 +1044,7 @@ fn write_vib_block(o: &mut Out, i: &Instrument, osc: Osc, r: Range, base: u16) -
         };
         rows[ph] = row;
         o.set16(ptrs + 2 * ph, at_addr(base, row)?);
+        o.rel(ptrs + 2 * ph, ptrs + 2 * ph + 1, row as i32)?;
     }
     Ok(())
 }

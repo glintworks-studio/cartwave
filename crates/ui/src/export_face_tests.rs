@@ -110,6 +110,7 @@ fn each_choice_has_its_line() {
             ("Audio file (WAV)", "For videos, games and sharing. Sounds the way you hear it now: Studio.".to_string()),
             ("NES music file (NSF)", "Plays in NES music players, exactly like the NES side.".to_string()),
             ("NES cartridge (ROM)", "Plays in NES emulators and on a flash cartridge, exactly like the NES side.".to_string()),
+            ("For a game (source code)", "The music and its player, as code for your own NES game.".to_string()),
             ("MIDI file", "Saves your notes as you wrote them. Sounds aren't included.".to_string()),
         ]
     );

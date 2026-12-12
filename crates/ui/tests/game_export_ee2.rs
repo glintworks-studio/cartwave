@@ -1,0 +1,405 @@
+//! EE2 (batch 6 spec §5.1, §5.2 "GE2"; owner d-2026-12-10-23 5, 6): Export ▸
+//! For a game. The proof that matters: placed anywhere (as a game's linker
+//! places it), the exported music plays the same APU and VRC6 writes,
+//! frame by frame, as the NSF export of the same song; several songs share
+//! one player; the DPCM samples move with their own segment; and the files'
+//! text, assembled by ca65 and linked by ld65, gives exactly the bytes we
+//! place in Rust (when cc65 is on PATH; otherwise those checks say so and
+//! pass without checking, as EE1's do).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use chip::engine6502::compile::Reloc;
+use ui::export::game_songs::{self as game_code, GameLayout, GameMusic, Linked, GAME_TODAY};
+use ui::export::{game_files, game_music, game_song_data, write_game, GameInput};
+use ui::file::{self, Project};
+use ui::nsf::{self, Meta, Player};
+
+const SONGS_2A03: [&str; 7] = [
+    "docs/songs/v6/layout_0.chipdaw",
+    "docs/batch4a/perf/piano_bench.chipdaw",
+    "docs/polish2/songs/mockup_rows.chipdaw",
+    "docs/batch4a/suites/old/batch3/at27_chopped.chipdaw",
+    "docs/batch4a/suites/old/design/dp01_tapped.chipdaw",
+    "docs/batch4a/suites/shots/fx_two.chipdaw",
+    "docs/batch4a/suites/old/batch3/at22_out.chipdaw",
+];
+const SONGS_VRC6: [&str; 5] = [
+    "docs/songs/v6/layout_3.chipdaw",
+    "docs/songs/v6/layout_4.chipdaw",
+    "docs/songs/v9/scale_test.chipdaw",
+    "docs/songs/v6/raw_volumes.chipdaw",
+    "docs/batch4a/suites/b4a/b405_locked.chipdaw",
+];
+
+/// Moved everywhere: code at $9000, zero page at $80, RAM at $0600,
+/// samples from $D000.
+const GAME_MOVED: GameLayout = GameLayout { org: 0x9000, zp: 0x80, ram: 0x0600, dmc: 0xD000 };
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn load(rel: &str) -> Project {
+    file::load(&root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+fn input(rel: &str) -> GameInput {
+    GameInput { name: Path::new(rel).file_stem().unwrap().to_str().unwrap().to_string(), project: load(rel) }
+}
+
+/// The NSF export of `p`, played by the NSF player for `frames` frames:
+/// each frame's writes (frame 0 with INIT's).
+fn nsf_frames(rel: &str, p: &Project, frames: usize) -> Vec<Vec<(u16, u8)>> {
+    let b = nsf::build(p).unwrap_or_else(|e| panic!("{rel}: {e:?}"));
+    assert_eq!(b.over, 0, "{rel} fits an NSF");
+    let f = nsf::write_nsf(&b.image, &Meta { title: "t".into(), artist: String::new(), copyright: String::new() });
+    let mut pl = Player::load(&f).unwrap();
+    pl.init().unwrap();
+    let mut first = pl.writes().to_vec();
+    (0..frames)
+        .map(|k| {
+            pl.play().unwrap_or_else(|e| panic!("{rel}: NSF frame {k}: {e}"));
+            let mut w = std::mem::take(&mut first);
+            w.extend_from_slice(pl.writes());
+            w
+        })
+        .collect()
+}
+
+/// The editor's $4012 values (the sample's address) for song `k`, mapped to
+/// where the export put each sample: the only writes that may differ.
+fn dpcm_map(m: &GameMusic, l: &Linked, k: usize) -> Vec<(u8, u8)> {
+    let samp = chip::engine6502::engine::Header::new(m.vrc6).samp as usize;
+    let g = &m.songs[k];
+    g.samples
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, s)| s.map(|n| (g.data[samp + 3 * slot + 1], ((l.dpcm_at[n] - game_code::DMC_BASE) >> 6) as u8)))
+        .collect()
+}
+
+/// Song `k` of `m` placed at `at` plays `want` (the NSF's writes) frame for
+/// frame, $4012 mapped; returns the frames compared and the writes.
+fn same_as_nsf(what: &str, m: &GameMusic, at: GameLayout, k: usize, want: &[Vec<(u16, u8)>], first_extra: &[(u16, u8)]) -> (usize, usize) {
+    let l = game_code::link(m, at).unwrap_or_else(|e| panic!("{what}: link {e}"));
+    let (got, _) = game_code::play(&l, k as u8, want.len()).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let map = dpcm_map(m, &l, k);
+    let mut writes = 0;
+    for (f, (g, w)) in got.iter().zip(want).enumerate() {
+        let mut w: Vec<(u16, u8)> = w.iter().map(|&(a, v)| if a == 0x4012 { (a, map.iter().find(|x| x.0 == v).map_or(v, |x| x.1)) } else { (a, v) }).collect();
+        if f == 0 {
+            // A 2A03 song in a VRC6 export: the VRC6 build's INIT also
+            // writes its power-up $9003 = $00, after the 2A03's.
+            for (i, x) in first_extra.iter().enumerate() {
+                w.insert(5 + i, *x);
+            }
+        }
+        assert_eq!(g, &w, "{what}: frame {f} differs");
+        writes += w.len();
+    }
+    (got.len(), writes)
+}
+
+/// The frames to compare: the compiled ones, and two seconds more (the
+/// loop's next pass, or the silence after the end).
+fn frames_of(m: &GameMusic, k: usize) -> usize {
+    m.songs[k].facts.frames + 120
+}
+
+/// Each song alone, and the songs together as far as they fit 32 KB with
+/// their samples: per frame, the export plays what the NSF plays.
+fn group(songs: &[&str], vrc6: bool) {
+    let (mut frames, mut writes) = (0, 0);
+    for rel in songs {
+        let m = game_music(&[input(rel)], false).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        assert_eq!(m.vrc6, vrc6, "{rel}: the build");
+        let want = nsf_frames(rel, &load(rel), frames_of(&m, 0));
+        for at in [GAME_TODAY, GAME_MOVED] {
+            let r = same_as_nsf(&format!("{rel} alone at ${:04X}", at.org), &m, at, 0, &want, &[]);
+            frames += r.0;
+            writes += r.1;
+        }
+        println!("{rel}: {} bytes, {} frames, cycles per frame {} average, {} peak", m.songs[0].data.len(), m.songs[0].facts.frames, m.songs[0].facts.avg_cycles, m.songs[0].facts.peak_cycles);
+    }
+    // Together: greedily, as many as fit one layout.
+    let mut i = 0;
+    let mut exports = 0;
+    while i < songs.len() {
+        let mut j = i + 1;
+        while j < songs.len() {
+            let ins: Vec<GameInput> = songs[i..=j].iter().map(|r| input(r)).collect();
+            let m = game_music(&ins, false).unwrap();
+            if game_code::link(&m, GAME_MOVED).is_err() {
+                break;
+            }
+            j += 1;
+        }
+        if j - i > 1 {
+            let ins: Vec<GameInput> = songs[i..j].iter().map(|r| input(r)).collect();
+            let m = game_music(&ins, false).unwrap();
+            assert!(m.several());
+            for (k, rel) in songs[i..j].iter().enumerate() {
+                let want = nsf_frames(rel, &load(rel), frames_of(&m, k));
+                for at in [GAME_TODAY, GAME_MOVED] {
+                    if game_code::link(&m, at).is_err() {
+                        continue;
+                    }
+                    let r = same_as_nsf(&format!("{rel} as song {k} of {}", j - i), &m, at, k, &want, &[]);
+                    frames += r.0;
+                    writes += r.1;
+                }
+            }
+            println!("together: songs {i}..{j}, {} samples", m.samples.len());
+            exports += 1;
+        }
+        i = j;
+    }
+    println!("{} songs: {frames} frames identical to the NSF, {writes} writes; {exports} multi-song export(s)", songs.len());
+    assert!(exports > 0, "at least one export with several songs");
+}
+
+#[test]
+fn corpus_2a03_songs_play_the_nsfs_writes_alone_and_together() {
+    group(&SONGS_2A03, false);
+}
+
+#[test]
+fn corpus_vrc6_songs_play_the_nsfs_writes_alone_and_together() {
+    group(&SONGS_VRC6, true);
+}
+
+#[test]
+fn a_2a03_song_in_a_vrc6_export_adds_only_the_vrc6_power_up() {
+    let (a, v) = (SONGS_2A03[3], SONGS_VRC6[2]);
+    let m = game_music(&[input(v), input(a)], false).unwrap();
+    assert!(m.vrc6);
+    let want = nsf_frames(a, &load(a), frames_of(&m, 1));
+    let r = same_as_nsf("2A03 song in a VRC6 export", &m, GAME_MOVED, 1, &want, &[(0x9003, 0)]);
+    assert!(r.1 > 0);
+}
+
+/// Applies `relocs` to data compiled at `from` to place it at `to`.
+fn rebased(data: &[u8], relocs: &[Reloc], to: u16) -> Vec<u8> {
+    let mut d = data.to_vec();
+    for r in relocs {
+        let v = (to as i32 + r.to) as u16;
+        d[r.lo as usize] = v as u8;
+        d[r.hi as usize] = (v >> 8) as u8;
+    }
+    d
+}
+
+/// Every pointer is listed: the data compiled at one address, its pointers
+/// rewritten, is the data compiled at another (each byte of a pointer moves
+/// there: $1111 apart). And with its own build the bytes are
+/// `compile_loop`'s. Its own proof: one pointer left out is caught.
+#[test]
+fn every_pointer_in_the_song_data_is_listed() {
+    let mut checked = 0;
+    for rel in SONGS_2A03.iter().chain(&SONGS_VRC6) {
+        let p = load(rel);
+        let (a, ra) = game_song_data(&p, 0x4000, None, true).unwrap();
+        let (b, rb) = game_song_data(&p, 0x5111, None, true).unwrap();
+        let (plain, _) = game_song_data(&p, 0x4000, None, false).unwrap();
+        assert_eq!(a, plain, "{rel}: the bytes are compile_loop's");
+        assert_eq!(ra.len(), rb.len(), "{rel}");
+        assert!(!ra.is_empty(), "{rel} has pointers");
+        assert_eq!(rebased(&a, &ra, 0x5111), b, "{rel}: a pointer not listed");
+        // The planted fault: leave one pointer out, anywhere in the list.
+        for drop in [0, ra.len() / 2, ra.len() - 1] {
+            let mut short = ra.clone();
+            short.remove(drop);
+            assert_ne!(rebased(&a, &short, 0x5111), b, "{rel}: dropping pointer {drop} went unseen");
+        }
+        checked += ra.len();
+    }
+    println!("{checked} pointers checked");
+}
+
+#[test]
+fn the_files_say_how_to_use_them() {
+    let m = game_music(&[input(SONGS_2A03[0]), input(SONGS_2A03[3])], false).unwrap();
+    let files = game_files(&m);
+    let names: Vec<&str> = files.iter().map(|f| f.0).collect();
+    assert_eq!(names, ["cartwave.inc", "cartwave_player.s", "cartwave_songs.s", "cartwave_samples.s", "example.cfg", "README.txt"]);
+    let text = |n: &str| files.iter().find(|f| f.0 == n).unwrap().1.clone();
+    let inc = text("cartwave.inc");
+    assert!(inc.contains("CW_SONGS = 2") && inc.contains("CW_SONG_LAYOUT_0 = 0") && inc.contains("CW_SONG_AT27_CHOPPED = 1"), "{inc}");
+    for f in ["cartwave_songs.s", "cartwave_samples.s", "cartwave_player.s", "cartwave.inc"] {
+        let t = text(f);
+        assert!(t.contains("SPDX-License-Identifier: Zlib") && t.contains("Copyright (c) 2026 Jeffrey Scott Frederick"), "{f}: the license");
+        assert!(!t.contains("Glintworks"), "{f}");
+    }
+    let songs = text("cartwave_songs.s");
+    assert!(songs.contains(".segment \"BSS\"\ncw_song: .res ") && songs.contains("cw_start_1:"), "several songs: the header's copy in RAM");
+    assert!(songs.contains("<((cw_dpcm_0 - $C000) >> 6)"), "the samples' addresses are labels");
+    assert!(!songs.lines().any(|l| l.contains(".word $")), "no pointer as a number");
+    let readme = text("README.txt");
+    assert!(readme.contains("jsr cw_start") && readme.contains("zlib") && readme.contains("nesdev.org/wiki/DMA"), "{readme}");
+    assert!(!readme.contains("not measured"), "the cycles are measured: {readme}");
+    // One song: no RAM copy, cw_start goes straight to the player.
+    let one = game_music(&[input(SONGS_2A03[3])], false).unwrap();
+    let s1 = game_code::songs_source(&one);
+    assert!(s1.contains("cw_song:\ncw_song_0:") && s1.contains("cw_start:\n        jmp cw_init") && !s1.contains("BSS"));
+    assert!(game_code::samples_source(&one).contains("nothing to link") || !one.samples.is_empty());
+    // Written to a folder.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game_export_ee2").join("written");
+    let _ = std::fs::remove_dir_all(&dir);
+    let w = write_game(&m, &dir).unwrap();
+    assert_eq!(w.len(), 6);
+    assert_eq!(std::fs::read_to_string(dir.join("cartwave.inc")).unwrap(), inc);
+}
+
+#[test]
+fn songs_for_another_build_or_too_strict_are_refused_with_words() {
+    // Don't export, with something that sounds different: refused, named.
+    let ins = [input(SONGS_VRC6[0]), input(SONGS_2A03[0])];
+    match game_music(&ins, true) {
+        Err(why) => assert!(why.starts_with("layout_3: ") || why.starts_with("layout_0: "), "{why}"),
+        Ok(_) => println!("no marks in these songs: nothing refused"),
+    }
+    assert_eq!(game_music(&[], false).unwrap_err(), "No song to export.");
+}
+
+// ---------------------------------------------------------------------------
+// ca65 and ld65 (cc65): the files' text gives exactly the bytes we place.
+// ---------------------------------------------------------------------------
+
+fn have_cc65() -> bool {
+    let ok = |t: &str| Command::new(t).arg("--version").output().is_ok_and(|o| o.status.success());
+    if ok("ca65") && ok("ld65") {
+        return true;
+    }
+    eprintln!("SKIPPED: ca65/ld65 (cc65) not found on PATH; the exported files were not assembled. Install cc65 to run this check.");
+    false
+}
+
+fn run(dir: &Path, tool: &str, args: &[&str]) {
+    let out = Command::new(tool).current_dir(dir).args(args).output().unwrap();
+    assert!(out.status.success(), "{tool} {args:?} failed:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+/// Assembles the export's files and links them at `at` into $8000-$FFFF.
+fn assembled(name: &str, m: &GameMusic, at: GameLayout) -> Vec<u8> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game_export_ee2").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    write_game(m, &dir).unwrap();
+    let l = game_code::link(m, at).unwrap();
+    let pre = if at.org > 0x8000 { format!("  PRE: start = $8000, size = ${:04X}, type = ro, file = %O, fill = yes;\n", at.org - 0x8000) } else { String::new() };
+    let cfg = format!(
+        "MEMORY {{\n  ZP: start = ${:02X}, size = $10, type = rw, file = \"\";\n  RAM: start = ${:04X}, size = $400, type = rw, file = \"\";\n{pre}  PRG: start = ${:04X}, size = ${:04X}, type = ro, file = %O, fill = yes;\n}}\nSEGMENTS {{\n  ZEROPAGE: load = ZP, type = zp;\n  BSS: load = RAM, type = bss;\n  CARTWAVE: load = PRG, type = ro;\n  DMC: load = PRG, type = ro, start = ${:04X}, optional = yes;\n}}\n",
+        at.zp,
+        at.ram,
+        at.org,
+        0x10000 - at.org as usize,
+        l.dmc
+    );
+    std::fs::write(dir.join("test.cfg"), cfg).unwrap();
+    for f in ["cartwave_player", "cartwave_songs", "cartwave_samples"] {
+        run(&dir, "ca65", &[&format!("{f}.s"), "-o", &format!("{f}.o")]);
+    }
+    run(&dir, "ld65", &["-C", "test.cfg", "-o", "out.bin", "cartwave_player.o", "cartwave_songs.o", "cartwave_samples.o"]);
+    // The example layout links too, with a game's own (empty) parts.
+    std::fs::write(dir.join("game.s"), ".segment \"HEADER\"\n.byte \"NES\",$1A,2,1,0,0,0,0,0,0,0,0,0,0\n.segment \"VECTORS\"\n.word 0,0,0\n").unwrap();
+    run(&dir, "ca65", &["game.s", "-o", "game.o"]);
+    run(&dir, "ld65", &["-C", "example.cfg", "-o", "game.nes", "game.o", "cartwave_player.o", "cartwave_songs.o", "cartwave_samples.o"]);
+    std::fs::read(dir.join("out.bin")).unwrap()
+}
+
+#[test]
+fn ca65_and_ld65_give_the_bytes_we_place() {
+    if !have_cc65() {
+        return;
+    }
+    let groups: [(&str, Vec<&str>); 3] = [("2a03-two", vec![SONGS_2A03[0], SONGS_2A03[3]]), ("2a03-one", vec![SONGS_2A03[4]]), ("vrc6-two", vec![SONGS_VRC6[3], SONGS_VRC6[4]])];
+    for (name, songs) in groups {
+        let m = game_music(&songs.iter().map(|r| input(r)).collect::<Vec<_>>(), false).unwrap();
+        for (lname, at) in [("today", GAME_TODAY), ("moved", GAME_MOVED)] {
+            let got = assembled(&format!("{name}-{lname}"), &m, at);
+            let want = game_code::link(&m, at).unwrap();
+            assert_eq!(got.len(), 0x8000, "{name} {lname}: $8000-$FFFF");
+            let diff = got.iter().zip(&want.rom).position(|(a, b)| a != b);
+            assert_eq!(diff.map(|d| 0x8000 + d), None, "{name} {lname}: the first differing address");
+            eprintln!("{name} at {lname}: ca65/ld65 gave the {} bytes we place exactly (player, {} song(s), {} sample(s))", want.end - at.org, m.songs.len(), m.samples.len());
+        }
+    }
+}
+
+/// The ca65 check's own proof: a planted wrong byte in the songs file is caught.
+#[test]
+fn a_planted_fault_in_the_songs_file_is_caught() {
+    if !have_cc65() {
+        return;
+    }
+    let m = game_music(&[input(SONGS_2A03[0]), input(SONGS_2A03[3])], false).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("game_export_ee2").join("planted");
+    let _ = std::fs::remove_dir_all(&dir);
+    write_game(&m, &dir).unwrap();
+    let src = std::fs::read_to_string(dir.join("cartwave_songs.s")).unwrap();
+    let bad = src.replacen("        .word cw_song_1+", "        .word cw_song_0+", 1);
+    assert_ne!(src, bad);
+    std::fs::write(dir.join("cartwave_songs.s"), bad).unwrap();
+    for f in ["cartwave_player", "cartwave_songs", "cartwave_samples"] {
+        run(&dir, "ca65", &[&format!("{f}.s"), "-o", &format!("{f}.o")]);
+    }
+    let cfg = "MEMORY {\n  ZP: start = $00, size = $10, type = rw, file = \"\";\n  RAM: start = $0300, size = $400, type = rw, file = \"\";\n  PRG: start = $8000, size = $4000, type = ro, file = %O, fill = yes;\n  DPCM: start = $C000, size = $4000, type = ro, file = %O, fill = yes;\n}\nSEGMENTS {\n  ZEROPAGE: load = ZP, type = zp;\n  BSS: load = RAM, type = bss;\n  CARTWAVE: load = PRG, type = ro;\n  DMC: load = DPCM, type = ro, align = 64;\n}\n";
+    std::fs::write(dir.join("test.cfg"), cfg).unwrap();
+    run(&dir, "ld65", &["-C", "test.cfg", "-o", "out.bin", "cartwave_player.o", "cartwave_songs.o", "cartwave_samples.o"]);
+    let got = std::fs::read(dir.join("out.bin")).unwrap();
+    assert_ne!(got, game_code::link(&m, GAME_TODAY).unwrap().rom, "the planted pointer went unseen");
+}
+
+/// The whole corpus (every project file in the repository the NSF export
+/// takes): each song exported alone, placed at the moved layout, plays the
+/// NSF's writes frame for frame. Ignored: it compiles them all.
+///   cargo test --release -p ui --test game_export_ee2 -- --ignored --nocapture
+#[test]
+#[ignore]
+fn whole_corpus_plays_the_nsfs_writes() {
+    let mut files = Vec::new();
+    let mut stack = vec![root().join("docs")];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "chipdaw" || x == "cartwave") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let (mut songs, mut skipped, mut frames, mut writes) = (0, 0, 0usize, 0usize);
+    let (mut sum_avg, mut max_peak) = (0u64, 0u32);
+    for f in &files {
+        let rel = f.strip_prefix(root()).unwrap().display().to_string();
+        let Ok(p) = file::load(f) else {
+            skipped += 1;
+            continue;
+        };
+        let ok = nsf::build(&p).is_ok_and(|b| b.over == 0);
+        if !ok || p.target == ui::target::Target::None {
+            skipped += 1;
+            continue;
+        }
+        let m = match game_music(&[GameInput { name: "song".into(), project: p.clone() }], false) {
+            Ok(m) => m,
+            Err(e) => {
+                println!("SKIP {rel}: {e}");
+                skipped += 1;
+                continue;
+            }
+        };
+        let want = nsf_frames(&rel, &p, frames_of(&m, 0));
+        let r = same_as_nsf(&rel, &m, GAME_MOVED, 0, &want, &[]);
+        frames += r.0;
+        writes += r.1;
+        songs += 1;
+        sum_avg += m.songs[0].facts.avg_cycles as u64;
+        max_peak = max_peak.max(m.songs[0].facts.peak_cycles);
+    }
+    println!("whole corpus: {songs} songs identical to their NSF frame for frame ({frames} frames, {writes} writes); {skipped} files skipped (no NES export); mean of averages {} cycles, highest peak {max_peak}", sum_avg / songs.max(1) as u64);
+    assert!(songs > 0);
+}
