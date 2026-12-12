@@ -30,3 +30,4 @@ only when the CEO picks it for a build. Keep entries to a line or two.
 | The mixer's strips fit the room the bottom pane leaves (or the pane hides in the mixer until Shift+Tab) | Presets batch | The 356 px pane covers the strips' readouts while a track is selected (PRESETS.md §4) |
 | Studio noise / DPCM voices at the console's level | Presets batch | 2.3–3.6 LU louder than through the console's mixer (RUNLOG PB-D7); after 4c's tnd calibration |
 | A time signature per clip (display only, as Live 12) | Batch 5 spec | Not built in batch 5 (the owner, d-2026-12-10-22 8a): the song's meter rules; Live shows a clip's meter for display only |
+| Flats spelling for note and key names (D♭, not C#), as an option | Owner, d-2026-12-10-58 | After 1.0. Today every name uses sharps (batch 5 spec §3.1) |

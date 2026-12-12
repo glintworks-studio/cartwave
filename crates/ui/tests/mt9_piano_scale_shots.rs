@@ -3,6 +3,7 @@
 //! names a folder; the file builds on main too, so the same code takes the
 //! before and the after (`MT9_TAG`). Scenes: the demo song's first pulse
 //! clip with no scale; the song in A Minor; that clip with its own E Minor;
+//! a selected note next to one outside the scale; the clip set to Chromatic;
 //! the drum part in an A Minor song; the SCALE chooser open (after only: on
 //! main there is no field to click).
 
@@ -50,6 +51,15 @@ impl App {
 
     fn arrangement(&mut self, f: impl FnOnce(&mut ui::state::Arrangement)) {
         self.cx.context().data::<AppState>().s.arrangement.update(f);
+        self.frame();
+    }
+
+    fn with_arrangement<R>(&mut self, f: impl FnOnce(&ui::state::Arrangement) -> R) -> R {
+        self.cx.context().data::<AppState>().s.arrangement.with_untracked(f)
+    }
+
+    fn select(&mut self, sel: Vec<u32>) {
+        self.cx.context().data::<AppState>().s.piano.update(|p| p.sel = sel);
         self.frame();
     }
 
@@ -113,8 +123,26 @@ fn piano_scale_stills() {
         app.shot(&out, &format!("{tag}-1-no-scale"));
         app.arrangement(|a| a.scale = Some(a_minor));
         app.shot(&out, &format!("{tag}-2-song-a-minor"));
+        // A selected note next to one outside the scale (d-2026-12-10-58:
+        // the dashed outline must not look like a selection).
+        let pick = app.with_arrangement(|a| {
+            let c = a.clip(lead).unwrap();
+            let mut ns: Vec<_> = c.notes.iter().filter(|n| n.start < c.len_ticks).collect();
+            ns.sort_by_key(|n| n.start);
+            let i = ns.iter().position(|n| !scales::contains(a_minor, n.pitch))?;
+            ns.get(i + 1).or(i.checked_sub(1).and_then(|j| ns.get(j))).map(|n| n.id)
+        });
+        if let Some(id) = pick {
+            app.select(vec![id]);
+            app.shot(&out, &format!("{tag}-2b-selected-next-to-outside"));
+            app.select(Vec::new());
+        }
         app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(e_minor));
         app.shot(&out, &format!("{tag}-3-clip-e-minor"));
+        // Chromatic for this clip only: "No scale (this clip)", drawn as none.
+        app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(Key::new(0, &ALL[scales::CHROMATIC])));
+        app.shot(&out, &format!("{tag}-3b-clip-chromatic"));
+        app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(e_minor));
         let drums = app.clip_on(3);
         app.send(AppEvent::OpenPiano(drums));
         app.shot(&out, &format!("{tag}-4-drums-in-a-minor"));

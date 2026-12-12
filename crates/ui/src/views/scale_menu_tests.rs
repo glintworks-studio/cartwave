@@ -170,6 +170,25 @@ fn the_chooser_opens_below_the_field_or_above_it_inside_the_window() {
     assert_eq!(200.0 + dy, 8.0);
 }
 
+/// d-2026-12-10-58 (4): the greyed drum field's hover, word for word.
+#[test]
+fn the_drum_fields_hover_says_drums_dont_use_a_scale() {
+    assert_eq!(DRUM_HELP, "Drums don't use a scale.");
+}
+
+/// d-2026-12-10-58 (review M4): MT1's model stays; a clip set to Chromatic
+/// for this clip only is how it turns the song's scale off, and it reads
+/// "No scale (this clip)". It draws as no scale.
+#[test]
+fn a_chromatic_clip_reads_no_scale_this_clip() {
+    let (mut a, lead, _, _) = song();
+    a.scale = Some(key(A, scales::MINOR));
+    assert!(apply(&mut a, lead, Target::Clip, Item::Scale(scales::CHROMATIC)));
+    assert_eq!(label(&a, lead), "No scale (this clip)");
+    assert_eq!(shown_key(&a, lead), None, "drawn as no scale");
+    assert_eq!(a.scale, Some(key(A, scales::MINOR)), "the song keeps its scale");
+}
+
 // ───────────────────────────── The app ─────────────────────────────
 
 mod app {

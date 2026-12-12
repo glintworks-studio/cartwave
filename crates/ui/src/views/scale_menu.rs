@@ -20,10 +20,13 @@
 //!   scale (A Minor)" when the song has one, which is what the model does,
 //!   said in words; with no song scale it is "No scale". A clip that already
 //!   follows the song has nothing to turn off: the row is greyed and its
-//!   hover says why.
+//!   hover says why. A clip turns the song's scale off with Chromatic for
+//!   this clip only (d-2026-12-10-58): it reads "No scale (this clip)" and
+//!   draws as no scale.
 //! - **Drum and sample parts** (noise kits, DPCM): VISION's "Scale has no
 //!   effect on drum and sample rows". The field is greyed, reads "No scale"
-//!   (the song's isn't shown on them) and doesn't open; its hover says why.
+//!   (the song's isn't shown on them) and doesn't open; its hover says
+//!   "Drums don't use a scale." (d-2026-12-10-58).
 //!
 //! The chooser never moves or deletes a note (VISION: existing notes are
 //! never deleted when the scale changes).
@@ -58,7 +61,7 @@ pub enum Item {
 }
 
 /// The hover line on a drum or sample part (spec §3.6).
-pub const DRUM_HELP: &str = "Drum rows are drums, not notes: a scale doesn't apply";
+pub const DRUM_HELP: &str = "Drums don't use a scale.";
 
 // ───────────────────────────── The model ─────────────────────────────
 
@@ -70,13 +73,19 @@ pub fn is_drum(a: &Arrangement, cid: u32) -> bool {
     !matches!(RowKind::for_lane(lane.layout_chan().0), RowKind::Piano { .. })
 }
 
+/// Whether a key lights rows and flags notes: every scale but Chromatic,
+/// which holds every note and so draws as no scale (d-2026-12-10-58).
+pub fn lights(k: Key) -> bool {
+    k.scale.key != ALL[scales::CHROMATIC].key
+}
+
 /// The scale clip `cid` is drawn in: its own, else the song's; `None` with
-/// no scale and on a drum part (spec §3.2, §3.6).
+/// no scale, with Chromatic and on a drum part (spec §3.2, §3.6).
 pub fn shown_key(a: &Arrangement, cid: u32) -> Option<Key> {
     if is_drum(a, cid) {
         return None;
     }
-    a.clip(cid).and_then(|c| a.scale_of(c))
+    a.clip(cid).and_then(|c| a.scale_of(c)).filter(|&k| lights(k))
 }
 
 /// The clips a "This clip only" pick sets: the selected clips when the open
@@ -103,7 +112,11 @@ pub fn label(a: &Arrangement, cid: u32) -> String {
     }
     let Some(c) = a.clip(cid) else { return "No scale".into() };
     match (c.scale, a.scale) {
+        // Chromatic holds every note: it reads as no scale (d-2026-12-10-58,
+        // review M4: how a clip turns the song's scale off).
+        (Some(k), _) if !lights(k) => "No scale (this clip)".into(),
         (Some(k), _) => format!("{} (this clip)", k.name()),
+        (None, Some(k)) if !lights(k) => "No scale (song)".into(),
         (None, Some(k)) => format!("{} (song)", k.name()),
         (None, None) => "No scale".into(),
     }

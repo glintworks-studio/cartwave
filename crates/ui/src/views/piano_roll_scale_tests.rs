@@ -27,10 +27,15 @@ fn clip_with(lane: usize, pitches: &[u8]) -> (crate::state::Arrangement, u32) {
 
 /// The roll's static layer for clip `id`, drawn in `key`, and its map.
 fn paint(a: &crate::state::Arrangement, id: u32, key: Option<Key>, centre: u8) -> (Vec<u8>, Map) {
+    paint_sel(a, id, key, centre, &[])
+}
+
+/// As [`paint`], with the notes `sel` selected.
+fn paint_sel(a: &crate::state::Arrangement, id: u32, key: Option<Key>, centre: u8, sel: &[u32]) -> (Vec<u8>, Map) {
     let c = a.clip(id).unwrap();
     let chan = a.lanes[c.lane].layout_chan();
     let kind = RowKind::for_lane(chan.0);
-    let p = PianoState { centre_row: Some(kind.row_of(centre)), row_h: 12.0, ..Default::default() };
+    let p = PianoState { centre_row: Some(kind.row_of(centre)), row_h: 12.0, sel: sel.to_vec(), ..Default::default() };
     let m = Map::new(&p, Geo::new(W as f32, H as f32, chan), kind, note_rows(c, kind), c.len_ticks);
     let mut surface = vg::surfaces::raster_n32_premul((W, H)).unwrap();
     let cv = surface.canvas();
@@ -112,16 +117,16 @@ fn a_note_outside_the_scale_is_outlined_and_the_others_are_not() {
     let (plain, m) = paint(&a, id, None, 76);
     let (lit, _) = paint(&a, id, Some(a_minor()), 76);
     let c = a.clip(id).unwrap();
-    // Count the near-white pixels on each note's top edge.
+    // Count the pixels on each note's top edge that the scale brightens.
     let edge = |px: &[u8], n: &Note| {
         let y = (m.y_of_row(m.kind.row_of(n.pitch)) + 1.0).round();
         let (x0, x1) = (m.x_of(n.start as f64).round() as i32, m.x_of(n.end() as f64).round() as i32);
-        (x0 + 2..x1 - 2).filter(|&x| at(px, x as f32, y).iter().all(|&v| v > 200)).count()
+        let sum = |p: [u8; 3]| p.iter().map(|&v| v as i32).sum::<i32>();
+        (x0 + 2..x1 - 2).filter(|&x| sum(at(px, x as f32, y)) > sum(at(&plain, x as f32, y)) + 30).count()
     };
     for n in &c.notes {
         let outside = !scales::contains(a_minor(), n.pitch);
-        let (before, after) = (edge(&plain, n), edge(&lit, n));
-        assert_eq!(before, 0, "no white edge without a scale");
+        let after = edge(&lit, n);
         if outside {
             assert!(after >= 4, "{} is outlined: {after} white px", notes::note_name(n.pitch));
             let w = (m.x_of(n.end() as f64) - m.x_of(n.start as f64)) as usize;
@@ -135,7 +140,7 @@ fn a_note_outside_the_scale_is_outlined_and_the_others_are_not() {
 }
 
 #[test]
-fn the_root_keys_carry_their_names_instead_of_the_cs() {
+fn the_root_keys_are_named_next_to_the_cs() {
     let (a, id) = clip_with(0, &[]);
     let (plain, m) = paint(&a, id, None, 72);
     let (lit, _) = paint(&a, id, Some(a_minor()), 72);
@@ -146,7 +151,8 @@ fn the_root_keys_carry_their_names_instead_of_the_cs() {
         (1..m.row_h as i32 - 1).flat_map(|dy| (0..20).map(move |dx| (dx, dy))).filter(|&(dx, dy)| at(px, x0 + dx as f32, y0 + dy as f32)[0] < 120).count()
     };
     assert!(ink(&plain, 60) > 0 && ink(&plain, 69) == 0, "today: C4 is named, A4 isn't: {} {} rh {} gx0 {}", ink(&plain, 60), ink(&plain, 69), m.row_h, m.geo.grid_x0);
-    assert!(ink(&lit, 69) > 0 && ink(&lit, 60) == 0, "in A Minor: A4 is named, C4 isn't");
+    assert!(ink(&lit, 69) > 0 && ink(&lit, 60) > 0, "in A Minor: A4 is named and C4 still is (d-2026-12-10-58)");
+    assert_eq!(ink(&lit, 64), 0, "E4 (in the scale, neither C nor the root) isn't");
 }
 
 #[test]
@@ -181,4 +187,44 @@ fn the_hover_line_names_a_note_outside_the_scale() {
     d.scale = Some(a_minor());
     let c = d.clip(did).unwrap().clone();
     assert_eq!(outside_words(&d, &c, 1), None, "drums: never");
+}
+
+/// d-2026-12-10-58 (3): the dashed outline must not look like a selection.
+/// Next to a selected note it is fainter: its outline pixels are dimmer
+/// than the selection ring's, and it has no glow around the note.
+#[test]
+fn the_out_of_scale_outline_is_quieter_than_a_selection() {
+    // G#4 (outside A Minor) and A4 selected, side by side.
+    let (a, id) = clip_with(0, &[68, 69]);
+    let (lit, m) = paint_sel(&a, id, Some(a_minor()), 72, &[2]);
+    let c = a.clip(id).unwrap();
+    let top = |n: &Note| (m.y_of_row(m.kind.row_of(n.pitch)) + 1.0).round();
+    let span = |n: &Note| (m.x_of(n.start as f64).round() as i32 + 3, m.x_of(n.end() as f64).round() as i32 - 3);
+    let mean = |n: &Note| {
+        let (x0, x1) = span(n);
+        let v: Vec<i32> = (x0..x1).map(|x| at(&lit, x as f32, top(n)).iter().map(|&v| v as i32).sum::<i32>()).collect();
+        (v.iter().sum::<i32>() as f32 / v.len() as f32, *v.iter().max().unwrap())
+    };
+    let (out_mean, out_max) = mean(&c.notes[0]);
+    let (sel_mean, sel_max) = mean(&c.notes[1]);
+    assert!(out_mean + 60.0 < sel_mean, "the dashes are fainter on average: {out_mean} vs the selection's {sel_mean}");
+    assert!(out_max < sel_max, "and never as bright: {out_max} vs {sel_max}");
+    // No glow: the row just above the out-of-scale note is plain row color.
+    let (x0, x1) = span(&c.notes[0]);
+    let above = top(&c.notes[0]) - 2.0;
+    for x in x0..x1 {
+        let p = at(&lit, x as f32, above);
+        assert!(p.iter().all(|&v| v < 60), "no glow above the dashed note at x {x}: {p:?}");
+    }
+}
+
+/// d-2026-12-10-58: Chromatic (every note) draws as no scale.
+#[test]
+fn chromatic_draws_as_no_scale_in_the_view() {
+    let (mut a, id) = clip_with(0, &[68]);
+    a.clip_mut(id).unwrap().scale = Some(Key::new(0, &ALL[scales::CHROMATIC]));
+    let c = a.clip(id).unwrap().clone();
+    assert_eq!(outside_words(&a, &c, 1), None);
+    assert!(!super::super::scale_menu::lights(Key::new(0, &ALL[scales::CHROMATIC])));
+    assert!(super::super::scale_menu::lights(a_minor()));
 }

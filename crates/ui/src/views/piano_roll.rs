@@ -1520,7 +1520,7 @@ fn volume_at(y: f32, v0: f32, v1: f32) -> u8 {
 /// the clip is drawn in (MT9, spec §3.2): "G#4 is outside A Minor."
 fn outside_words(a: &crate::state::Arrangement, c: &Clip, id: u32) -> Option<String> {
     let kind = RowKind::for_lane(a.lanes.get(c.lane)?.layout_chan().0);
-    let k = a.scale_of(c).filter(|_| piano_rows(kind))?;
+    let k = a.scale_of(c).filter(|&k| piano_rows(kind) && super::scale_menu::lights(k))?;
     let n = c.notes.iter().find(|n| n.id == id)?;
     (!scales::contains(k, n.pitch)).then(|| format!("{} is outside {}.", notes::note_name(n.pitch), k.name()))
 }
@@ -1747,7 +1747,8 @@ impl View for PianoRoll {
             let px = |v: f32| v * s;
             // The scale the rows and notes show (MT9; spec §3.2): the clip's
             // own, else the song's; never on drum and sample rows (§3.6).
-            let scale_key = if matches!(kind, RowKind::Piano { .. }) { a.scale_of(c) } else { None };
+            // Chromatic draws as no scale (d-2026-12-10-58).
+            let scale_key = if matches!(kind, RowKind::Piano { .. }) { a.scale_of(c).filter(|&k| super::scale_menu::lights(k)) } else { None };
 
             let checked = self.s.checked.get_untracked();
             // The Studio side shows no marks (spec §2, SN4 job 2).
@@ -1957,9 +1958,10 @@ fn draw_static(canvas: &vg::Canvas, s: f32, m: &Map, (c, meter, key): (&Clip, &M
         let key_col = if matches!(in_key, Some((false, _))) { BG_INSET.lighten(0.02).mix(key_col, KEY_OUT_OF_SCALE) } else { key_col };
         let kx1 = if black { gx0 * 0.62 } else { gx0 - s };
         canvas.draw_rect(vg::Rect::from_ltrb(0.0, y, kx1, y + rh - s), &gfx::fill(key_col));
-        // The keys name their Cs; with a scale, the root's keys (A3, A4).
+        // The keys name their Cs; with a scale, the root's keys too (A3,
+        // A4; d-2026-12-10-58: the Cs stay).
         let named = match key.filter(|_| piano) {
-            Some(k) => kind.pitch_of(row) % 12 == k.root,
+            Some(k) => kind.pitch_of(row) % 12 == k.root || kind.pitch_of(row).is_multiple_of(12),
             None => kind.pitch_of(row).is_multiple_of(12),
         };
         let label = match kind {
@@ -2128,8 +2130,11 @@ fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, (c, key): (&Clip, Option<Sca
         } else if outside {
             // A note outside the scale keeps its colour and gets a 1 px
             // dashed white outline (MT9; spec §3.2): flagged, never moved.
-            let mut st = gfx::stroke(Rgba::white(0.9), hl);
-            st.set_path_effect(vg::PathEffect::dash(&[2.0 * s, 2.0 * s], 0.0));
+            // Quieter than a selection's solid white ring and glow
+            // (d-2026-12-10-58): half-strength white, short dashes with
+            // equal gaps, no glow.
+            let mut st = gfx::stroke(Rgba::white(OUTLINE_ALPHA), hl);
+            st.set_path_effect(vg::PathEffect::dash(&[3.0 * s, 3.0 * s], 0.0));
             canvas.draw_rrect(rr.with_inset((hl * 0.5, hl * 0.5)), &st);
         } else {
             gfx::ring_vgrad(canvas, &rr, hl, body.lighten(0.35), Rgba::black(0.45));
@@ -2176,10 +2181,14 @@ fn draw_notes(canvas: &vg::Canvas, s: f32, m: &Map, (c, key): (&Clip, Option<Sca
 }
 
 /// Rows in a scale (MT9, spec §3.2): `#1D1D1D` in the scale, the root's
-/// `#2A2720` (the display's warm white at low strength), `#0B0B0B` outside.
+/// `#34302A` (the display's warm white at low strength), `#0B0B0B` outside.
 /// No lime, amber or purple (VISION principle 1).
 const ROW_IN_SCALE: Rgba = Rgba::hex(0x1D1D1D);
-const ROW_ROOT: Rgba = Rgba::hex(0x2A2720);
+/// The root's row: warmer and brighter than at first (d-2026-12-10-58: more
+/// contrast against the in-scale rows at 100 %).
+const ROW_ROOT: Rgba = Rgba::hex(0x34302A);
+/// The out-of-scale note's dashed outline: white at half strength.
+const OUTLINE_ALPHA: f32 = 0.5;
 const ROW_OUT_OF_SCALE: Rgba = Rgba::hex(0x0B0B0B);
 /// A key outside the scale: 30 % of its colour (spec §3.2).
 const KEY_OUT_OF_SCALE: f32 = 0.3;
