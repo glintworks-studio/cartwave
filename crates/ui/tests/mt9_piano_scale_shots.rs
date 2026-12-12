@@ -21,16 +21,21 @@ struct App {
     cx: BackendContext,
     ev: EventManager,
     scale: f32,
+    w: f32,
 }
 
 impl App {
     fn new(scale: f32) -> App {
+        App::sized(W, scale)
+    }
+
+    fn sized(w: f32, scale: f32) -> App {
         let cx = ui::headless::app();
         let mut cx = BackendContext::new(cx);
-        cx.add_main_window(Entity::root(), &WindowDescription::new().with_inner_size(W as u32, H as u32), 1.0);
+        cx.add_main_window(Entity::root(), &WindowDescription::new().with_inner_size(w as u32, H as u32), 1.0);
         cx.set_scale_factor(scale as f64);
-        cx.set_window_size(Entity::root(), W * scale, H * scale);
-        let mut app = App { cx, ev: EventManager::new(), scale };
+        cx.set_window_size(Entity::root(), w * scale, H * scale);
+        let mut app = App { cx, ev: EventManager::new(), scale, w };
         app.send(AppEvent::Tick);
         app.frame();
         app
@@ -95,7 +100,7 @@ impl App {
     fn shot(&mut self, out: &std::path::Path, name: &str) {
         self.cx.needs_refresh(Entity::root());
         self.frame();
-        let (pw, ph) = ((W * self.scale) as i32, (H * self.scale) as i32);
+        let (pw, ph) = ((self.w * self.scale) as i32, (H * self.scale) as i32);
         let mut a = vg::surfaces::raster_n32_premul((pw, ph)).unwrap();
         let mut b = vg::surfaces::raster_n32_premul((pw, ph)).unwrap();
         self.cx.draw(Entity::root(), &mut a, &mut b);
@@ -139,7 +144,7 @@ fn piano_scale_stills() {
         }
         app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(e_minor));
         app.shot(&out, &format!("{tag}-3-clip-e-minor"));
-        // Chromatic for this clip only: "No scale (this clip)", drawn as none.
+        // Chromatic for this clip only: "No scale (clip)", drawn as none.
         app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(Key::new(0, &ALL[scales::CHROMATIC])));
         app.shot(&out, &format!("{tag}-3b-clip-chromatic"));
         app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(e_minor));
@@ -158,6 +163,19 @@ fn piano_scale_stills() {
             a.clip_mut(lead).unwrap().scale = None;
         });
         app.shot(&out, &format!("{tag}-6-no-scale-again"));
+        // The longest label (d-2026-12-10-59), whole, at 1440 px and at the
+        // 1208 px minimum with the longest row read-out: the key hint gives
+        // way, never the SCALE box.
+        let longest = Key::new(10, &ALL[9]);
+        app.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(longest));
+        app.shot(&out, &format!("{tag}-7-longest-label"));
+        let mut narrow = App::sized(1208.0, scale);
+        let lead = narrow.clip_on(0);
+        narrow.send(AppEvent::OpenPiano(lead));
+        narrow.arrangement(|a| a.clip_mut(lead).unwrap().scale = Some(longest));
+        narrow.cx.context().data::<AppState>().s.piano.update(|p| p.hover = "noise period index 15   (the Period control overrides the row)".into());
+        narrow.frame();
+        narrow.shot(&out, &format!("{tag}-8-longest-label-1208"));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

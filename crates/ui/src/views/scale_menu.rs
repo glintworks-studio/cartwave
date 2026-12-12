@@ -3,7 +3,7 @@
 //! its own, both set here.
 //!
 //! The field in the piano roll's header reads what the open clip is in: "A
-//! Minor (song)", "E Minor (this clip)", "Mixed" (several selected clips
+//! Minor (song)", "E Minor (clip)", "Mixed" (several selected clips
 //! that differ) or "No scale". A click opens the chooser: ROOT (12 keys in
 //! two rows), SCALE (the 14 of `scales::ALL`, two columns, never scrolls),
 //! FOR (The whole song / This clip only) and the row that turns a scale off.
@@ -21,7 +21,7 @@
 //!   said in words; with no song scale it is "No scale". A clip that already
 //!   follows the song has nothing to turn off: the row is greyed and its
 //!   hover says why. A clip turns the song's scale off with Chromatic for
-//!   this clip only (d-2026-12-10-58): it reads "No scale (this clip)" and
+//!   this clip only (d-2026-12-10-58): it reads "No scale (clip)" and
 //!   draws as no scale.
 //! - **Drum and sample parts** (noise kits, DPCM): VISION's "Scale has no
 //!   effect on drum and sample rows". The field is greyed, reads "No scale"
@@ -114,8 +114,8 @@ pub fn label(a: &Arrangement, cid: u32) -> String {
     match (c.scale, a.scale) {
         // Chromatic holds every note: it reads as no scale (d-2026-12-10-58,
         // review M4: how a clip turns the song's scale off).
-        (Some(k), _) if !lights(k) => "No scale (this clip)".into(),
-        (Some(k), _) => format!("{} (this clip)", k.name()),
+        (Some(k), _) if !lights(k) => "No scale (clip)".into(),
+        (Some(k), _) => format!("{} (clip)", k.name()),
         (None, Some(k)) if !lights(k) => "No scale (song)".into(),
         (None, Some(k)) => format!("{} (song)", k.name()),
         (None, None) => "No scale".into(),
@@ -332,18 +332,21 @@ pub fn header(cx: &mut Context, s: Signals) -> Handle<'_, Chooser> {
             Button::new(cx, move |cx| {
                 HStack::new(cx, move |cx| {
                     Label::new(cx, "SCALE").class("field-label");
-                    // The value truncates with "…" when the header is
-                    // narrow; the hover line has it whole.
-                    Label::new(cx, text).id("piano-scale-value").width(Stretch(1.0)).min_width(Pixels(0.0)).text_wrap(false).text_overflow(TextOverflow::Ellipsis);
+                    // Never cut (d-2026-12-10-59): the box is sized for the
+                    // longest label, `LONGEST`.
+                    Label::new(cx, text).id("piano-scale-value").text_wrap(false);
                 })
-                .width(Stretch(1.0))
+                .id("piano-scale-content")
+                .width(Auto)
                 .height(Stretch(1.0))
                 .gap(Pixels(8.0))
                 .alignment(Alignment::Center)
             })
             .id("piano-scale")
             .class("btn")
-            .width(Stretch(1.0))
+            .width(Auto)
+            .min_width(Pixels(FIELD_W))
+            .alignment(Alignment::Left)
             .opacity(drum.map(|d| if *d { 0.4 } else { 1.0 }))
             // On the press: while open, the field holds the pointer and a
             // press on it closes the chooser (`Chooser::event`).
@@ -374,18 +377,20 @@ pub fn header(cx: &mut Context, s: Signals) -> Handle<'_, Chooser> {
                     .bind(hover, |mut h| h.needs_redraw());
             });
         })
-        // A slot of its own (a fixed width, so a new value moves nothing),
-        // which gives way before the buttons when the window is narrow: it
-        // shares what the buttons leave with the key hint, four parts to
-        // one.
-        .width(Stretch(4.0))
-        .min_width(Pixels(0.0))
-        .max_width(Pixels(FIELD_W))
+        // A slot of its own, as wide as the longest label needs, so a new
+        // value moves nothing and no label is ever cut; when the header runs
+        // out of room the key hint gives way, never this box
+        // (d-2026-12-10-59).
+        .width(Auto)
         .height(Pixels(24.0))
 }
 
-/// The SCALE field's widest slot: "SCALE  A Minor (this clip)" whole.
-pub const FIELD_W: f32 = 200.0;
+/// The longest label the field can show (d-2026-12-10-59).
+pub const LONGEST: &str = "A# Major Pentatonic (clip)";
+
+/// The SCALE field's width: "SCALE" and [`LONGEST`] whole, with the
+/// button's padding, on the 4 px grid (`scale_menu_tests` checks it fits).
+pub const FIELD_W: f32 = 260.0;
 
 impl Chooser {
     fn close(&self, cx: &mut EventContext) {

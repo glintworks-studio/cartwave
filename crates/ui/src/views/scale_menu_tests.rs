@@ -31,7 +31,7 @@ fn the_field_reads_no_scale_the_songs_or_the_clips_own() {
     a.scale = Some(key(A, scales::MINOR));
     assert_eq!(label(&a, lead), "A Minor (song)");
     a.clip_mut(bass).unwrap().scale = Some(key(E, scales::MINOR));
-    assert_eq!(label(&a, bass), "E Minor (this clip)");
+    assert_eq!(label(&a, bass), "E Minor (clip)");
     assert_eq!(label(&a, lead), "A Minor (song)", "the other clip still follows the song");
     assert_eq!(shown_key(&a, bass), Some(key(E, scales::MINOR)));
     assert_eq!(shown_key(&a, lead), Some(key(A, scales::MINOR)));
@@ -51,7 +51,7 @@ fn several_selected_clips_that_differ_read_mixed() {
     assert_eq!(a.clip(lead).unwrap().scale, Some(key(E, scales::MINOR)));
     assert_eq!(a.clip(bass).unwrap().scale, Some(key(E, scales::MINOR)));
     assert_eq!(a.clip(drums).unwrap().scale, None);
-    assert_eq!(label(&a, lead), "E Minor (this clip)");
+    assert_eq!(label(&a, lead), "E Minor (clip)");
     // The open clip outside the selection: only it.
     a.selection = vec![bass, drums];
     assert_eq!(clip_targets(&a, lead), vec![lead]);
@@ -178,13 +178,13 @@ fn the_drum_fields_hover_says_drums_dont_use_a_scale() {
 
 /// d-2026-12-10-58 (review M4): MT1's model stays; a clip set to Chromatic
 /// for this clip only is how it turns the song's scale off, and it reads
-/// "No scale (this clip)". It draws as no scale.
+/// "No scale (clip)". It draws as no scale.
 #[test]
 fn a_chromatic_clip_reads_no_scale_this_clip() {
     let (mut a, lead, _, _) = song();
     a.scale = Some(key(A, scales::MINOR));
     assert!(apply(&mut a, lead, Target::Clip, Item::Scale(scales::CHROMATIC)));
-    assert_eq!(label(&a, lead), "No scale (this clip)");
+    assert_eq!(label(&a, lead), "No scale (clip)");
     assert_eq!(shown_key(&a, lead), None, "drawn as no scale");
     assert_eq!(a.scale, Some(key(A, scales::MINOR)), "the song keeps its scale");
 }
@@ -300,6 +300,62 @@ mod app {
     }
 
     #[test]
+    fn no_scale_label_is_ever_cut_and_the_hint_gives_way() {
+        in_child("views::scale_menu::tests::app::labels_in_its_own_process");
+    }
+
+    /// d-2026-12-10-59: every label the field can show fits the box whole,
+    /// the box keeps its width (`FIELD_W`) for all of them, and at the
+    /// narrowest windows (1208 px, and the app's own minimum) with the
+    /// longest row read-out, the key hint gives way: the box and Close stay
+    /// whole.
+    #[test]
+    fn labels_in_its_own_process() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let long_readout = "noise period index 15   (the Period control overrides the row)".to_string();
+        for scale in [1.0f32, 1.5] {
+            for w in [1208.0f32, crate::MIN_WINDOW_SIZE.0 as f32, 1440.0] {
+                let mut app = App::new(w, 920.0, scale);
+                let lead = app.clip_on(0);
+                app.send(AppEvent::OpenPiano(lead));
+                app.cx.context().data::<AppState>().s.piano.update(|p| p.hover = long_readout.clone());
+                app.lay_out();
+                let mut keys: Vec<Option<Key>> = vec![None];
+                for r in 0..12u8 {
+                    for sc in &ALL {
+                        keys.push(Some(Key::new(r, sc)));
+                    }
+                }
+                let mut widest = (0.0f32, String::new());
+                for k in keys {
+                    app.cx.context().data::<AppState>().s.arrangement.update(|a| a.clip_mut(lead).unwrap().scale = k);
+                    app.lay_out();
+                    let words = app.arr(|a| super::label(a, lead));
+                    let field = app.bounds("piano-scale").unwrap();
+                    let content = app.bounds("piano-scale-content").unwrap();
+                    let value = app.bounds("piano-scale-value").unwrap();
+                    let at = format!("{w} px at {scale}, {words:?}");
+                    assert!((field.2 - super::FIELD_W).abs() < 0.01, "{at}: the box keeps its width: {field:?}");
+                    assert!(content.0 >= field.0 && content.0 + content.2 <= field.0 + field.2 + 0.01, "{at}: the label is inside the box: {content:?} in {field:?}");
+                    assert!(value.0 + value.2 <= field.0 + field.2 - 8.0 + 0.01, "{at}: room to spare at the right: {value:?} in {field:?}");
+                    if content.2 > widest.0 {
+                        widest = (content.2, words.clone());
+                    }
+                    let close = app.bounds("piano-close").unwrap();
+                    let hint = app.bounds("piano-hint").unwrap();
+                    let roll = app.bounds("piano-roll").unwrap();
+                    assert!(field.0 + field.2 <= hint.0 + 0.01 + 1.0 / scale, "{at}: the hint gives way, never the box: {hint:?}");
+                    assert!(close.2 >= 40.0 && close.0 + close.2 <= roll.0 + roll.2 + 1.0 / scale + 0.01, "{at}: Close is whole: {close:?}");
+                }
+                println!("{w} px at {scale}: widest label {:?} {:.1} px of content in a {} px box", widest.1, widest.0, super::FIELD_W);
+                assert!(widest.1.ends_with("(clip)"), "the widest is a clip label: {widest:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_pointer_sets_the_song_and_a_clip_scale_one_undo_step_each() {
         in_child("views::scale_menu::tests::app::pointer_in_its_own_process");
     }
@@ -336,7 +392,7 @@ mod app {
             let e = app.item(Item::Root(4));
             app.click(e);
             assert_eq!(app.arr(|a| (a.scale, a.clip(lead).unwrap().scale)), (Some(Key::new(9, &ALL[scales::MINOR])), Some(Key::new(4, &ALL[scales::MINOR]))));
-            assert_eq!(app.arr(|a| super::label(a, lead)), "E Minor (this clip)");
+            assert_eq!(app.arr(|a| super::label(a, lead)), "E Minor (clip)");
 
             // A click on the field again closes it, and one outside does too;
             // neither changes anything.
