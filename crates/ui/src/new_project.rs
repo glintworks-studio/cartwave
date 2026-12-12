@@ -12,6 +12,12 @@
 
 use chip::voice::VoiceKind;
 
+/// The five styles a project can start with (batch 8, NP2). Declared here,
+/// not in `lib.rs`: a style is a new project's music.
+#[path = "templates.rs"]
+pub mod templates;
+pub use templates::Style;
+
 use crate::file::Project;
 use crate::instruments::LaneInstrument;
 use crate::parts::Role;
@@ -159,10 +165,18 @@ pub fn voice_name(channel: usize) -> &'static str {
 /// The new project's song: the choice's parts, named by role, each on its
 /// voice with its starting sound; no clips.
 pub fn arrangement(c: Choice) -> Arrangement {
+    arrangement_in(c, Style::Empty)
+}
+
+/// The song for a choice started with style `s`: the choice's parts, each
+/// with the style's sound for its role (else its own), and the style's
+/// music (`templates::write`).
+pub fn arrangement_in(c: Choice, s: Style) -> Arrangement {
     let mut a = Arrangement::empty();
     a.lanes.clear();
     a.instruments.lanes.clear();
     for (i, p) in parts(c).into_iter().enumerate() {
+        let p = PartSpec { sound: s.sound(p.role).unwrap_or(p.sound), ..p };
         let at = a.insert_track(i, p.kind, p.colour());
         let inst = LaneInstrument::named(p.sound);
         let l = &mut a.lanes[at];
@@ -184,15 +198,31 @@ pub fn arrangement(c: Choice) -> Arrangement {
     }
     let clips = a.clips.clone();
     a.instruments.prune(&clips);
+    templates::write(&mut a, s);
     a
 }
 
 /// The new project for a choice: its parts, its console (and the console's
 /// output filter), the defaults of every new project.
 pub fn project(c: Choice) -> Project {
+    project_in(c, Style::Empty)
+}
+
+/// The new project for a choice started with style `s` (batch 8 spec §1):
+/// [`project`]'s, with the style's song, tempo and loop (bars 1-8, on).
+/// Empty is exactly [`project`].
+pub fn project_in(c: Choice, s: Style) -> Project {
     let target = c.target();
     // A new project opens on the Studio side (spec §2, SN1).
-    Project { arrangement: arrangement(c), target, filter: crate::tracks::default_filter(target), filter_auto: true, side: crate::parts::Side::Studio, ..Project::new_empty() }
+    let mut p = Project { arrangement: arrangement_in(c, s), target, filter: crate::tracks::default_filter(target), filter_auto: true, side: crate::parts::Side::Studio, ..Project::new_empty() };
+    if s != Style::Empty {
+        p.bpm = s.bpm();
+        p.arrangement.bpm = p.bpm;
+        p.loop_start_ticks = 0;
+        p.loop_end_ticks = templates::BARS * crate::state::TICKS_PER_BAR;
+        p.loop_on = true;
+    }
+    p
 }
 
 /// The example song: the demo song the app starts with, on its console.
