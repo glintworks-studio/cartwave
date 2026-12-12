@@ -379,9 +379,17 @@ impl View for TopKeyView {
 // ─────────────────────────────── The display ───────────────────────────────
 
 /// Cell widths, left to right (logical px), and the divider between cells:
-/// 1 px with 8 px of margin on each side.
-/// The last is METER (48 px after BPM, batch 5 spec §2.4).
-pub const CELL_W: [f32; 7] = [72.0, 96.0, 80.0, 64.0, 64.0, 64.0, 48.0];
+/// 1 px with 8 px of margin on each side. The last is METER, after BPM
+/// (batch 5 spec §2.4). The owner (d-2026-12-10-53): every value has the
+/// same room to its dividers, BPM too (it touched them at 64 px), inside the
+/// 624 px display. Each value cell is its longest value plus that room
+/// (`LONGEST`, `topbar_meter_cell_tests`): TIME "0:00.00", POSITION, START
+/// and LENGTH a bar under 100 ("99.4.4"; longer ones shrink, as before),
+/// BPM "300.00" and METER the widest allowed meter, "99/16", so the bar never
+/// shifts when the meter changes.
+pub const CELL_W: [f32; 7] = [72.0, 82.0, 68.0, 68.0, 68.0, 76.0, 64.0];
+/// The longest value each value cell is sized for (see `CELL_W`).
+pub const LONGEST: [&str; 6] = ["0:00.00", "99.4.4", "99.4.4", "99.4.4", "300.00", "99/16"];
 /// The cells, by index.
 const BPM_CELL: usize = 5;
 const METER_CELL: usize = 6;
@@ -462,7 +470,7 @@ pub fn meter_scrub(y0: f32, y: f32, sig0: Sig, part: MeterPart, dragging: bool) 
 
 /// The METER cell's hover without a song at hand (`DisplayWell::help_at`);
 /// the cell itself says which signature and where (`meter_help`).
-pub const METER_HELP: &str = "METER: the time signature at the playhead · drag up or down, or scroll: the left number is the beats in a bar, the right one the beat's note · the markers under the ruler show every change";
+pub const METER_HELP: &str = "METER: the time signature at the playhead · drag up or down, or scroll: the left number is the beats in a bar, the right one the beat's note · click to type one (3/4, 6/8) · the markers under the ruler show every change";
 
 /// The METER cell's hover (batch 5 spec §2.4): the signature in force at the
 /// playhead and where it starts, then how to change it.
@@ -474,7 +482,7 @@ pub fn meter_help(meter: &MeterMap, ticks: f64) -> String {
         None => "the song's".into(),
     };
     format!(
-        "METER: the time signature at the playhead ({}, {since}) · drag up or down, or scroll: the left number is the beats in a bar, the right one the beat's note · the markers under the ruler show every change",
+        "METER: the time signature at the playhead ({}, {since}) · drag up or down, or scroll: the left number is the beats in a bar, the right one the beat's note · click to type one (3/4, 6/8) · the markers under the ruler show every change",
         sig.text()
     )
 }
@@ -725,8 +733,8 @@ impl DisplayWell {
     /// as a group and snapped to whole px.
     pub fn cell_lefts() -> [f32; 7] {
         let total: f32 = CELL_W.iter().sum::<f32>() + (CELL_W.len() - 1) as f32 * (1.0 + 2.0 * DIVIDER_MARGIN);
-        // The mockup centred the group at 17.5 px (17 since METER); the
-        // dividers land on the whole pixel below (floor).
+        // Centered (12 px each side since METER); the dividers land on the
+        // whole pixel below (floor).
         let mut x = ((DISPLAY_W - total) * 0.5).floor();
         let mut out = [0.0; 7];
         for (i, w) in CELL_W.iter().enumerate() {
@@ -777,17 +785,20 @@ impl DisplayWell {
         }
     }
 
-    /// Opens the BPM's text field over its cell, unless it is open: a
-    /// double-click's release must not open a second field over the first
-    /// (the first one's late blur would close it).
-    fn edit_bpm(&self, cx: &mut EventContext) {
-        if self.s.rename.with_untracked(|r| r.as_ref().is_some_and(|r| r.target == crate::edit::RenameTarget::Bpm)) {
+    /// Opens the BPM's or the METER's (`k`) text field over its cell, unless
+    /// it is open: a double-click's release must not open a second field
+    /// over the first (the first one's late blur would close it).
+    fn edit_cell(&self, cx: &mut EventContext, k: usize) {
+        use crate::edit::RenameTarget;
+        let target = if k == METER_CELL { RenameTarget::Meter } else { RenameTarget::Bpm };
+        if self.s.rename.with_untracked(|r| r.as_ref().is_some_and(|r| r.target == target)) {
             return;
         }
         let s = cx.scale_factor();
         let b = cx.bounds();
-        let l = Self::cell_lefts()[BPM_CELL];
-        cx.emit(AppEvent::EditBpm(b.x / s + l - DIVIDER_MARGIN, b.y / s + (WELL_H - crate::edit::RENAME_H) * 0.5, CELL_W[BPM_CELL] + 2.0 * DIVIDER_MARGIN));
+        let l = Self::cell_lefts()[k];
+        let (x, y, w) = (b.x / s + l - DIVIDER_MARGIN, b.y / s + (WELL_H - crate::edit::RENAME_H) * 0.5, CELL_W[k] + 2.0 * DIVIDER_MARGIN);
+        cx.emit(if k == METER_CELL { AppEvent::EditMeter(x, y, w) } else { AppEvent::EditBpm(x, y, w) });
     }
 
     fn over_bpm(x: f32) -> bool {
@@ -918,17 +929,20 @@ impl View for DisplayWell {
                 if let Some(scrub) = self.scrub.take() {
                     cx.emit(AppEvent::GestureEnd);
                     cx.release();
-                    // A click (no drag) on the BPM opens the field: type a
-                    // tempo, Enter (F8).
-                    if let Scrub::Bpm(_, _, false) = scrub {
-                        if Self::over_bpm(local_mouse(cx).0) {
-                            self.edit_bpm(cx);
-                        }
+                    // A click (no drag) opens the cell's field: type a tempo
+                    // (F8) or a time signature, Enter.
+                    let x = local_mouse(cx).0;
+                    match scrub {
+                        Scrub::Bpm(_, _, false) if Self::over_bpm(x) => self.edit_cell(cx, BPM_CELL),
+                        Scrub::Meter(.., false) if Self::over_meter(x) => self.edit_cell(cx, METER_CELL),
+                        _ => {}
                     }
                 }
             }
-            WindowEvent::MouseDoubleClick(MouseButton::Left) if Self::over_bpm(local_mouse(cx).0) => {
-                self.edit_bpm(cx);
+            WindowEvent::MouseDoubleClick(MouseButton::Left) if Self::editable_at(local_mouse(cx).0).is_some() => {
+                if let Some(k) = Self::editable_at(local_mouse(cx).0) {
+                    self.edit_cell(cx, k);
+                }
                 meta.consume();
             }
             WindowEvent::MouseScroll(..) | WindowEvent::MouseScrollPixels(..) if Self::over_bpm(local_mouse(cx).0) => {

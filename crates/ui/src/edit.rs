@@ -155,6 +155,8 @@ pub enum RenameTarget {
     Preset(usize),
     /// The display's BPM (a double-click types a tempo).
     Bpm,
+    /// The display's METER (a click types a time signature, MT5).
+    Meter,
     /// A track's volume / pan value (a double-click types it, polish 2 §3).
     Volume(usize),
     Pan(usize),
@@ -736,6 +738,11 @@ impl AppState {
                 let (x, y) = self.preset_rename_at;
                 RenameSpec { target, x, y, w: RENAME_TRACK_W + 40.0, text: p.name }
             }
+            RenameTarget::Meter => {
+                let (x, y, w) = self.bpm_rename_at;
+                let t = self.s.transport.with_untracked(|t| t.playhead_ticks).max(0.0) as i64;
+                RenameSpec { target, x, y, w, text: self.s.arrangement.with_untracked(|a| a.meter.sig_at(t).text()) }
+            }
             RenameTarget::Bpm => {
                 let (x, y, w) = self.bpm_rename_at;
                 let bpm = crate::tempo::shown_bpm(&self.s);
@@ -807,6 +814,16 @@ impl AppState {
                     }
                 }
                 None => self.set_status(format!("\"{text}\" isn't a pan value. Type C, 25L, 30R, -25 or +25.")),
+            },
+            // The signature in force at the playhead, never a new change
+            // (batch 5 spec §2.4); typed as Live takes it (6.5): "3/4", "6 8".
+            RenameTarget::Meter => match crate::state::Sig::parse(&text) {
+                Some(sig) => {
+                    let t = self.s.transport.with_untracked(|t| t.playhead_ticks).max(0.0) as u32;
+                    self.s.arrangement.update(|a| a.meter.set_in_force(t, sig));
+                    self.commit();
+                }
+                None => self.set_status(format!("\"{text}\" isn't a time signature. Type two numbers, such as 3/4 or 6/8: 1 to 99 beats over 1, 2, 4, 8 or 16.")),
             },
             RenameTarget::Bpm => match crate::views::topbar::parse_bpm(&text) {
                 Some(b) => {

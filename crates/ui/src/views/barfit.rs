@@ -60,6 +60,12 @@ pub fn fixed_w(auto_keys: bool) -> f32 {
     2.0 * PAD + keys_w(auto_keys) + GAP + DISPLAY_W + GAP + KEY_TAP + GAP
 }
 
+/// The window's minimum width may never pass this (the owner,
+/// d-2026-12-10-53): 1208 px since MT5's METER cell. Anything added to the
+/// top bar later (RC8's Metronome key …) must fit by compacting the bar, not
+/// by widening it past 1280; `topbar_meter_cell_tests` fails if it does.
+pub const MIN_W_CEILING: f32 = 1280.0;
+
 /// What row 1's right group shows in a window `w` logical px wide, and row
 /// 2's spectrum. The export key (SN7) comes first; CPU / MEMORY is shown
 /// while the room after the key and its gap holds it (from 1370 px with the

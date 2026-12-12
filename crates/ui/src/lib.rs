@@ -655,7 +655,7 @@ pub struct AppState {
     /// The `CARTWAVE_AUTO_OVERRIDE` hook (Batch 5's audio gate): when it
     /// started, toggles made.
     auto_over: Option<(Instant, u32)>,
-    /// Where the BPM field opens (window logical x, y, width).
+    /// Where the BPM or METER field opens (window logical x, y, width).
     bpm_rename_at: (f32, f32, f32),
     /// The track gains the engine has (it starts at unity).
     sent_gains: [f32; 8],
@@ -696,6 +696,8 @@ pub enum AppEvent {
     /// Double-click on the display's BPM: type a tempo in a field at
     /// (x, y, width), window logical px.
     EditBpm(f32, f32, f32),
+    /// A click on the display's METER: type a time signature (MT5).
+    EditMeter(f32, f32, f32),
     /// A track's volume fader: lane, 0..1 of the fader's travel.
     SetLaneVolume(usize, f32),
     /// A track's pan, −50 … 50 (polish 2 §3: saved; heard on studio tracks from Batch 4b).
@@ -1021,6 +1023,10 @@ impl Model for AppState {
             AppEvent::EditBpm(x, y, w) => {
                 self.bpm_rename_at = (*x, *y, *w);
                 self.open_rename(edit::RenameTarget::Bpm);
+            }
+            AppEvent::EditMeter(x, y, w) => {
+                self.bpm_rename_at = (*x, *y, *w);
+                self.open_rename(edit::RenameTarget::Meter);
             }
             AppEvent::SetLaneVolume(lane, db) => {
                 // Polish 2 §3: the track volume in dB (a post-chip gain; the

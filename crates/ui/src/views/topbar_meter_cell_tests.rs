@@ -11,13 +11,49 @@ fn sig(n: u8, d: u8) -> Sig {
 }
 
 #[test]
-fn the_meter_cell_is_48_px_after_bpm_and_the_cells_stay_centred() {
-    assert_eq!(CELL_W[METER_CELL], 48.0);
+fn the_meter_cell_is_after_bpm_and_the_cells_stay_centered() {
     assert_eq!(METER_CELL, BPM_CELL + 1);
     let l = DisplayWell::cell_lefts();
     assert_eq!(l[METER_CELL], l[BPM_CELL] + CELL_W[BPM_CELL] + 1.0 + 2.0 * DIVIDER_MARGIN, "one divider between BPM and METER");
-    assert_eq!(l[0], 17.0, "the group sits 17 px in from each side of the 624 px display");
-    assert_eq!(DISPLAY_W - (l[METER_CELL] + CELL_W[METER_CELL]), 17.0);
+    assert_eq!(l[0], 12.0, "the group sits 12 px in from each side of the 624 px display");
+    assert_eq!(DISPLAY_W - (l[METER_CELL] + CELL_W[METER_CELL]), 12.0);
+}
+
+/// The owner (d-2026-12-10-53): every value, BPM too, has the same room to
+/// its dividers, measured on the longest value each cell is sized for.
+#[test]
+fn every_value_has_the_same_room_to_its_dividers() {
+    let inter = gfx::font(Face::SemiBold, VALUE_PX);
+    let mono = gfx::font(Face::MonoSemiBold, MONO_PX);
+    let room: Vec<f32> = (1..CELL_W.len())
+        .map(|k| {
+            let f = if (2..=4).contains(&k) { &mono } else { &inter };
+            let w = tabular_width(f, digit_cell(f), LONGEST[k - 1]);
+            (CELL_W[k] + 2.0 * DIVIDER_MARGIN - w) * 0.5
+        })
+        .collect();
+    let (lo, hi) = room.iter().fold((f32::MAX, f32::MIN), |(a, b), &r| (a.min(r), b.max(r)));
+    assert!(hi - lo <= 1.0, "room to the dividers differs by more than 1 px: {room:?}");
+    assert!(lo >= 9.0, "at least 9 px each side: {room:?}");
+}
+
+#[test]
+fn the_widest_meter_fits_without_shrinking() {
+    let inter = gfx::font(Face::SemiBold, VALUE_PX);
+    let w = tabular_width(&inter, digit_cell(&inter), "99/16");
+    assert!(w <= CELL_W[METER_CELL], "99/16 is {w} px in a {} px cell", CELL_W[METER_CELL]);
+    // Tabular digits: every two-digit meter is as wide, so the bar never shifts.
+    assert_eq!(tabular_width(&inter, digit_cell(&inter), "12/16"), w);
+}
+
+/// The hard ceiling (d-2026-12-10-53): the window's minimum width never
+/// passes 1280 px; later keys must compact the bar, not widen it.
+#[test]
+fn the_minimum_width_stays_under_the_ceiling() {
+    use crate::views::barfit;
+    let min = (barfit::fixed_w(true) / 4.0).ceil() * 4.0;
+    assert!(min <= barfit::MIN_W_CEILING, "the top bar needs {min} px: compact it, the ceiling is {}", barfit::MIN_W_CEILING);
+    assert!(crate::MIN_WINDOW_SIZE.0 as f32 <= barfit::MIN_W_CEILING);
 }
 
 #[test]

@@ -170,10 +170,34 @@ fn an_edit_changes_the_change_in_force_not_the_song() {
 }
 
 #[test]
-fn a_click_without_a_drag_changes_nothing() {
-    let mut app = App::new(|_| {});
+fn a_click_opens_the_field_and_a_typed_meter_is_one_undo_step() {
+    let mut app = App::new(|a| a.meter.insert(Change { tick: 4 * 3840, sig: sig(3, 4) }));
+    let bar6 = app.s.arrangement.with_untracked(|a| a.meter.bar_start(6));
+    app.playhead(bar6 as f64);
     let p = app.meter_point(false);
     app.drag(p, 2.0);
+    let spec = app.s.rename.get_untracked().expect("a click opens the METER's field");
+    assert_eq!(spec.target, ui::edit::RenameTarget::Meter);
+    assert_eq!(spec.text, "3/4", "it starts with the signature at the playhead");
+    assert_eq!(app.changes(), vec![(4 * 3840, sig(3, 4))], "a click changes nothing");
+    app.send(AppEvent::RenameText("7 8".into()));
+    app.send(AppEvent::RenameCommit(false));
+    assert_eq!(app.changes(), vec![(4 * 3840, sig(7, 8))], "the change in force is now 7/8");
     assert_eq!(app.song_sig(), sig(4, 4));
-    assert!(app.s.rename.get_untracked().is_none(), "no field opens (typing is a follow-up)");
+    assert_eq!(app.shown(), "7/8");
+    app.send(AppEvent::Undo);
+    assert_eq!(app.changes(), vec![(4 * 3840, sig(3, 4))], "one undo step");
+}
+
+#[test]
+fn a_meter_out_of_range_is_refused_in_words() {
+    let mut app = App::new(|_| {});
+    let p = app.meter_point(true);
+    app.drag(p, 0.0);
+    assert!(app.s.rename.get_untracked().is_some());
+    app.send(AppEvent::RenameText("5/3".into()));
+    app.send(AppEvent::RenameCommit(false));
+    assert_eq!(app.song_sig(), sig(4, 4));
+    let status = app.s.status.get_untracked();
+    assert!(status.contains("isn't a time signature"), "{status:?}");
 }
